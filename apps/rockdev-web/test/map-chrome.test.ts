@@ -108,13 +108,15 @@ describe("compact map chrome", () => {
     expect(boundedLegend).toContain('position: static;');
     expect(cesiumStyles).toContain('display: flow-root;');
     expect(cesiumStyles).not.toContain('flex: 1 1 200px');
-    // The phone propose action lives in the bottom navigation (add={mobilePropose}); the floating
+    // The propose action lives in the destination drawer (add={mobilePropose}); the floating
     // location button and the control column share one bottom offset so open panels end above it.
     expect(styles).toMatch(/--map-location-bottom:\s*min\(max\(64px, calc\(var\(--map-bottom-inset\) \+ var\(--map-native-credit-height\)/u);
     expect(styles).toMatch(/\.workspace-location-control\{[^}]*bottom:var\(--map-location-bottom\)/u);
     expect(declarationBlock('.workspace-map-controls')).toContain('bottom: calc(var(--map-location-bottom) + var(--map-location-size) + 12px);');
     expect(workspace).toContain("add={mobilePropose}");
-    expect(styles).toContain("--rd-navigation-inset");
+    // Phones have no bottom bar: the sheet and map reach the edge, clearing only the safe area.
+    expect(styles).not.toContain("--rd-navigation-inset");
+    expect(styles).toContain("--rd-safe-bottom:env(safe-area-inset-bottom)");
   });
 
   it("does not render or calculate an imagery-availability toast", () => {

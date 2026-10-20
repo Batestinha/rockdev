@@ -65,6 +65,7 @@ export function AppShell({
           gap: 20,
         }}
       >
+        <div id="app-shell-leading" className="app-shell-leading" />
         <div className="app-shell-brand">
           <Typography.Title level={3} style={{ color: "white", margin: 0 }}>
             {title}

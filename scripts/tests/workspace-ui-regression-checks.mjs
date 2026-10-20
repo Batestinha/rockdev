@@ -179,8 +179,8 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(500);
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await hidePanel();
-  if(offlineFieldEnabled)await click('.workspace-bottom-navigation [data-destination="offline"]');
-  else await named('Discovery','.workspace-bottom-navigation button[data-destination]');await eventually(async()=>!await hidden());
+  await click('.workspace-mobile-menu-toggle');await delay(300);
+  await click(`#workspace-menu [data-destination="${offlineFieldEnabled?'offline':'discovery'}"]`);await eventually(async()=>!await hidden());
   assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'));
   await record('mobile-chrome-reopens-panel-without-overflow',true);
 }

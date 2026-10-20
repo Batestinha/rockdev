@@ -957,6 +957,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 :root[data-theme="dark"] { --workspace-translucent: rgb(22 35 30 / 94%); --topomare-app-background: #101b17; color: #dce9e2; background: #101b17; }
 
 /* Compact app shell and deterministic mobile sheet. */
+.app-shell-leading,
 .app-shell-account-trigger,
 .app-shell-mobile-navigation,
 .app-shell-mobile-workspace-actions,
@@ -995,7 +996,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
     z-index: 70; /* Account actions must remain above an expanded inspector. */
     box-sizing: border-box;
     display: grid !important;
-    grid-template-columns: auto minmax(0, 1fr) auto;
+    grid-template-columns: auto auto minmax(0, 1fr) auto;
     gap: 6px !important;
     width: auto;
     min-height: var(--rockdev-mobile-appbar-height) !important;
@@ -1004,10 +1005,10 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
     border-radius: 14px;
     box-shadow: 0 5px 18px rgb(0 0 0 / 28%);
   }
-  .app-shell-brand { grid-column: 1; grid-row: 1; min-width: 0; }
+  .app-shell-brand { grid-column: 2; grid-row: 1; min-width: 0; }
   .app-shell-brand h3 { margin: 0 !important; font-size: 18px !important; line-height: 52px !important; }
   .app-shell-brand > .ant-typography:not(h3) { display: none; }
-  .app-shell-mobile-navigation { display: flex; grid-column: 2; grid-row: 1; min-width: 0; justify-content: center; }
+  .app-shell-mobile-navigation { display: flex; grid-column: 3; grid-row: 1; min-width: 0; justify-content: center; }
   .workspace-mobile-navigation { min-width: 0; width: 100%; justify-content: center; }
   .workspace-mobile-view-switch { min-width: 0; max-width: 210px; flex: 1 1 auto; background: rgb(255 255 255 / 14%); }
   .workspace-mobile-view-switch .ant-segmented-item { color: #e8f4ee; }
@@ -1015,7 +1016,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .workspace-mobile-view-switch .ant-segmented-item-label { box-sizing: border-box; min-width: 44px; min-height: 44px; padding-inline: 10px; line-height: 44px; }
   .workspace-mobile-view-switch .workspace-view-label svg { display: none; }
   .workspace-mobile-navigation > .ant-btn { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; color: white; }
-  .app-shell-account { display: block !important; grid-column: 3; grid-row: 1; min-width: 44px; }
+  .app-shell-account { display: block !important; grid-column: 4; grid-row: 1; min-width: 44px; }
   /* .ant-btn raises specificity over antd's icon-only sizing (32px). */
   .app-shell-header .app-shell-account-trigger.ant-btn, .app-shell-account-trigger { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; color: white; font-size: 20px; }
   .app-shell-account-content {
@@ -1092,13 +1093,13 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .workspace-global-notices .ant-alert-action { margin-inline-start: 0; max-width: 100%; }
   .workspace-global-notices .ant-btn { min-height: 44px; max-width: 100%; height: auto; white-space: normal; overflow-wrap: anywhere; }
   .app-shell-content:has(.rockdev-tool-rail[data-sheet-detent="peek"]:not([hidden])) > .workspace-global-notices {
-    /* The sheet sits on top of the bottom navigation, so notices clear both. */
-    bottom: calc(var(--rockdev-mobile-peek-height) + var(--rd-navigation-inset, 0px) + 8px);
-    max-height: min(35dvh, calc(100dvh - var(--rockdev-mobile-peek-height) - var(--rd-navigation-inset, 0px) - var(--rockdev-mobile-chrome-bottom) - 16px));
+    /* Notices float just above the sheet. */
+    bottom: calc(var(--rockdev-mobile-peek-height) + 8px);
+    max-height: min(35dvh, calc(100dvh - var(--rockdev-mobile-peek-height) - var(--rockdev-mobile-chrome-bottom) - 16px));
   }
   .app-shell-content:has(.rockdev-tool-rail[data-sheet-detent="intermediate"]:not([hidden])) > .workspace-global-notices {
-    bottom: calc(var(--rockdev-mobile-intermediate-height) + var(--rd-navigation-inset, 0px) + 8px);
-    max-height: max(0px, calc(100dvh - var(--rockdev-mobile-intermediate-height) - var(--rd-navigation-inset, 0px) - var(--rockdev-mobile-chrome-bottom) - 16px));
+    bottom: calc(var(--rockdev-mobile-intermediate-height) + 8px);
+    max-height: max(0px, calc(100dvh - var(--rockdev-mobile-intermediate-height) - var(--rockdev-mobile-chrome-bottom) - 16px));
   }
   .app-shell-content:has(.rockdev-tool-rail[data-sheet-detent="near-full"]:not([hidden])) > .workspace-global-notices { visibility: hidden; }
   .rockdev-map-workspace,

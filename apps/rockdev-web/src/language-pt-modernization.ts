@@ -1,6 +1,6 @@
 export const portugueseModernization:Record<string,string>={
   'Explore':'Explorar','Workspace':'Espaço de trabalho','Workspaces':'Espaços de trabalho',
-  'Field navigation':'Navegação no terreno','More':'Mais',
+  'More':'Mais','Menu, {count} items need attention':'Menu, {count} itens precisam de atenção',
   'Skip to workspace':'Saltar para o espaço de trabalho',
   'Expand workspace':'Expandir espaço de trabalho','Reduce workspace':'Reduzir espaço de trabalho',
   'This workspace could not load.':'Não foi possível carregar este espaço de trabalho.',

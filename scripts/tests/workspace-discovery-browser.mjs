@@ -1067,7 +1067,7 @@ try {
   await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.style"));
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});
   await delay(300);
-  assert(await evaluate("(()=>{const panel=document.querySelector('#workspace-context'),r=panel.getBoundingClientRect();return panel.dataset.sheetDetent==='near-full'&&r.top>=76&&Math.abs(r.bottom-(innerHeight-64))<=2&&r.height>=innerHeight-141&&document.documentElement.scrollWidth<=innerWidth;})()"),'The near-full scanning panel must preserve the phone header and fit the viewport');
+  assert(await evaluate("(()=>{const panel=document.querySelector('#workspace-context'),r=panel.getBoundingClientRect();return panel.dataset.sheetDetent==='near-full'&&r.top>=76&&Math.abs(r.bottom-innerHeight)<=2&&r.height>=innerHeight-77&&document.documentElement.scrollWidth<=innerWidth;})()"),'The near-full scanning panel must preserve the phone header and fit the viewport');
   await record('mobile-workspace-bottom-panel',true);
   await click('[aria-label="Hide side panel"]');
   await eventually(()=>evaluate("document.querySelector('.site-map').getBoundingClientRect().height>innerHeight*.6"));

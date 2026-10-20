@@ -105,8 +105,8 @@ try{
   stage='unfinished-draft-retained';await propose('Retained unfinished boulder');
   await clickText('', '.workspace-detail-panel[aria-label="Add boulder"] .workspace-panel-heading-actions [aria-label="Close selection"]');
   assert.notEqual(await cursor(),'crosshair');
-  if(!android)await page.locator('.workspace-menu-toggle').click();
-  await page.locator(android?'.workspace-bottom-navigation':'.workspace-task-rail').getByRole('button',{name:/^My work/}).click();
+  await page.locator(android?'.workspace-mobile-menu-toggle':'.workspace-menu-toggle').click();
+  await page.locator('.workspace-task-rail').getByRole('button',{name:/^My work/}).click();
   await until(async()=>(await bodyText()).includes('Unfinished new place'));
   await page.getByRole('region',{name:'My work',exact:true}).getByRole('button',{name:'Resume',exact:true}).first().click();
   assert.equal(await page.evaluate(()=>document.querySelector('.create-location-card #name').value),'Retained unfinished boulder');record(stage);

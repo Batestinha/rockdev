@@ -44,8 +44,11 @@ try{
   report.viewport=await page.evaluate(()=>({width:innerWidth,height:innerHeight,dpr:devicePixelRatio,screen:[screen.width,screen.height],secure:isSecureContext}));
   await step('native-viewport-map-and-navigation-targets',async()=>{
     assert(report.viewport.width<=600);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
-    const targets=await page.locator('.workspace-bottom-navigation button').evaluateAll(elements=>elements.map(e=>{const r=e.getBoundingClientRect();return {label:e.getAttribute('aria-label')??e.textContent.trim(),width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};}));
+    await tap(page.locator('.workspace-mobile-menu-toggle'));await page.locator('#workspace-menu[data-open="true"]').waitFor();await page.waitForTimeout(300);
+    const targets=await page.locator('.workspace-mobile-menu-toggle,#workspace-menu .ant-btn').evaluateAll(elements=>elements.map(e=>{const r=e.getBoundingClientRect();return {label:e.getAttribute('aria-label')??e.textContent.trim(),width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};}));
     assert(targets.every(t=>t.width>=44&&t.height>=44&&t.hit));report.navigationTargets=targets;
+    await page.screenshot({path:join(output,'menu-light-en.png')});
+    await tap(page.getByRole('button',{name:'Close menu',exact:true}));await page.locator('#workspace-menu[data-open="false"]').waitFor();
     await page.screenshot({path:join(output,'map-light-en.png')});
   });
   await step('trusted-touch-map-list-map',async()=>{
@@ -65,11 +68,13 @@ try{
     adb('shell','input','keyevent','4');await input.fill('');await tap(page.getByRole('button',{name:'Close search',exact:true}).first());
   });
   await step('paths-deep-link-and-browser-back',async()=>{
-    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'Paths',exact:true}));await page.waitForURL('**panel=paths*');
+    const destination=async name=>{await tap(page.locator('.workspace-mobile-menu-toggle'));await page.waitForTimeout(300);
+      await tap(page.locator('#workspace-menu').getByRole('button',{name,exact:true}));};
+    await destination('Paths');await page.waitForURL('**panel=paths*');
     await page.getByRole('searchbox',{name:'Search trails',exact:true}).waitFor();
-    const panel=await page.locator('#workspace-context').boundingBox(),nav=await page.locator('.workspace-bottom-navigation').boundingBox();assert(panel.y+panel.height<=nav.y+1);
+    const panel=await page.locator('#workspace-context').boundingBox();assert(panel.y+panel.height<=report.viewport.height+1);
     await page.screenshot({path:join(output,'paths.png')});
-    await tap(page.locator('.workspace-bottom-navigation').getByRole('button',{name:'Offline',exact:true}));await page.waitForURL('**panel=offline*');
+    await destination('Offline');await page.waitForURL('**panel=offline*');
     await page.goBack();await page.waitForURL('**panel=paths*');await page.getByRole('searchbox',{name:'Search trails',exact:true}).waitFor();
   });
   await step('dark-portuguese-accessibility-and-reflow',async()=>{

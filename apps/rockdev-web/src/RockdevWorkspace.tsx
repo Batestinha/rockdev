@@ -441,6 +441,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [sheetDetent,setSheetDetent]=useState<SheetDetent>(()=>initialLocation().place||initialLocation().candidate?'intermediate':initialLocation().panel?'near-full':'closed');
   const [mobileSearchOpen,setMobileSearchOpen]=useState(false);
   const [mobileNavigationTarget,setMobileNavigationTarget]=useState<HTMLElement|null>(null);
+  const [mobileMenuTarget,setMobileMenuTarget]=useState<HTMLElement|null>(null);
   const [filtersOpen,setFiltersOpen]=useState(false);
   const mapWorkspace=useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -450,6 +451,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[]);
   useEffect(()=>{
     setMobileNavigationTarget(document.getElementById('app-shell-mobile-navigation'));
+    setMobileMenuTarget(document.getElementById('app-shell-leading'));
   },[]);
   useEffect(()=>{
     const element=mapWorkspace.current;if(!element)return;
@@ -1771,9 +1773,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
       t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
     action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null;
-  // The bottom navigation's rendered height includes env(safe-area-inset-bottom), which a fixed 64px missed on notched phones.
-  const bottomNavigationHeight=compactLayout?document.querySelector('.workspace-bottom-navigation')?.getBoundingClientRect().height||64:0;
-  const mapBottomInset=compactLayout?bottomNavigationHeight+(panelOpen?sheetHeight(sheetDetent,window.innerHeight):0):0;
+  const mapBottomInset=compactLayout&&panelOpen?sheetHeight(sheetDetent,window.innerHeight):0;
   const changeMainView=(next:MainView)=>{
     setWorkspace('places');setTaskPanel(undefined);authoredTrails.setOpen(false);authoredTrails.setEditing(false);
     setMainView(next);if(compactLayout)setLegendOpen(false);setCanvasTool("BROWSE");setMobileSearchOpen(false);
@@ -1835,7 +1835,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const hasRetainedPlaceDraft=Boolean(createMutationId&&!createOpen&&!createdInline&&!queuedInline);
   const addIntents=creatableKinds.filter((kind):kind is AddIntent=>kind==='BOULDER'||kind==='SEARCH_AREA');
   const [menuOpen,setMenuOpen]=useState(false);
-  const mobilePropose=addIntents.length?<AddPlaceMenu navigation intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
+  const mobilePropose=addIntents.length?<AddPlaceMenu intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
   const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
     mapKinds:visibleVectorKinds,mapStages:visibleVectorStages};
   const filterActions:ResultsFilterActions={onKind:setInventoryKind,onStage:changeInventoryLifecycle,onCharacteristics:setCharacteristicFilters,
@@ -1885,6 +1885,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           else if(destination==='offline'||destination==='work'||destination==='osm'||destination==='preferences'){closeMobileAccountMenu();openTaskPanel(destination);}
           else openWorkspaceSection(destination);
         }}/>
+      {/* Phones open the same destination drawer from the app bar; the badge carries the drafts and unsynced changes the drawer lists. */}
+      {compactLayout&&mobileMenuTarget?createPortal(<Button type="text" className="workspace-mobile-menu-toggle" icon={<Menu size={20}/>}
+        aria-label={offline.pendingCount+draftCount?t('Menu, {count} items need attention',{count:offline.pendingCount+draftCount}):t('Menu')}
+        aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>{closeMobileAccountMenu();setMenuOpen(open=>!open);}}>
+        {offline.pendingCount+draftCount?<span className="workspace-menu-badge" aria-hidden="true"/>:null}</Button>,mobileMenuTarget):null}
       {mobileNavigationTarget?createPortal(<div className="workspace-mobile-navigation">
         <Button type="text" className="workspace-mobile-search" icon={mobileSearchVisible?<X size={20}/>:<Search size={20}/>}
           aria-label={t(mobileSearchVisible?"Close search":"Open search")} aria-expanded={mobileSearchVisible}

@@ -5,7 +5,7 @@ import {useLanguage} from './language.js';
 
 export type AddIntent='BOULDER'|'SEARCH_AREA';
 /** Starts from what the user is recording; how the position is supplied is chosen inside the task. */
-export function AddPlaceMenu({navigation=false,intents,onChoose}:{navigation?:boolean;intents:readonly AddIntent[];onChoose:(intent:AddIntent)=>void}){
+export function AddPlaceMenu({intents,onChoose}:{intents:readonly AddIntent[];onChoose:(intent:AddIntent)=>void}){
   const {t}=useLanguage(),[open,setOpen]=useState(false);
   const trigger=useRef<HTMLButtonElement>(null);
   useEffect(()=>{
@@ -18,11 +18,11 @@ export function AddPlaceMenu({navigation=false,intents,onChoose}:{navigation?:bo
   },[open]);
   const labels:Record<AddIntent,string>={BOULDER:t('Add boulder'),SEARCH_AREA:t('Mark scouting area')};
   if(intents.length===1){const intent=intents[0]!;
-    return <Button ref={trigger} type="primary" icon={<MapPinPlus size={navigation?20:17} aria-hidden="true"/>} {...(navigation?{'aria-label':t('Add')}:{})} onClick={()=>onChoose(intent)}>{navigation?t('Add'):labels[intent]}</Button>;}
-  return <Dropdown trigger={['click']} placement={navigation?'topRight':'bottomLeft'} open={open} onOpenChange={setOpen} overlayClassName="proposal-method-menu"
+    return <Button ref={trigger} type="primary" icon={<MapPinPlus size={17} aria-hidden="true"/>} onClick={()=>onChoose(intent)}>{labels[intent]}</Button>;}
+  return <Dropdown trigger={['click']} placement="bottomLeft" open={open} onOpenChange={setOpen} overlayClassName="proposal-method-menu"
     menu={{items:intents.map(intent=>({key:intent,label:labels[intent],icon:intent==='BOULDER'?<Mountain size={18} aria-hidden="true"/>:<ScanSearch size={18} aria-hidden="true"/>})),
       onClick:({key})=>{setOpen(false);onChoose(key as AddIntent);}}}>
-    <Button ref={trigger} type="primary" icon={<MapPinPlus size={navigation?20:17} aria-hidden="true"/>} aria-label={t('Add')} aria-haspopup="menu" aria-expanded={open}>
+    <Button ref={trigger} type="primary" icon={<MapPinPlus size={17} aria-hidden="true"/>} aria-label={t('Add')} aria-haspopup="menu" aria-expanded={open}>
       {t('Add')}<span className="proposal-chevron" aria-hidden="true"/></Button>
   </Dropdown>;
 }

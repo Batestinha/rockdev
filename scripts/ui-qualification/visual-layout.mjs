@@ -39,7 +39,7 @@ try{
         const location=(await boxes(page,'.workspace-location-button'))[0];
         if(location){
           for(const [name,selector] of Object.entries({toolbar:'.map-toolbar',panel:'.map-panel-switches > details',sheet:'.rockdev-tool-rail',
-            'bottom navigation':'.workspace-bottom-navigation',notices:'.workspace-global-notices:not(:empty)','map notices':'.workspace-map-notices:not(:empty)'}))
+            notices:'.workspace-global-notices:not(:empty)','map notices':'.workspace-map-notices:not(:empty)'}))
             for(const box of await boxes(page,selector))if(overlap(location,box)>4)fail(`${state}: location button overlaps ${name}`);
           if(location.y+location.h>height)fail(`${state}: location button is below the viewport`);
         }
@@ -58,6 +58,23 @@ try{
       for(let index=0;index<await summaries.count();index++){
         await summaries.nth(index).click();await page.waitForTimeout(300);await shot(`panel-${index}`);await checkMapChrome(`panel ${index} open`);
         await page.locator('.map-panel-switches > details[open] > summary').first().click();await page.waitForTimeout(200);
+      }
+      // Phones reach the destinations through the app bar's drawer: it must open on the surface palette, fit the viewport and take focus.
+      if(await page.locator('.workspace-mobile-menu-toggle').count()){
+        await page.locator('.workspace-mobile-menu-toggle').click();await page.waitForTimeout(400);await shot('menu');
+        const drawer=await page.evaluate(()=>{const nav=document.querySelector('#workspace-menu'),r=nav.getBoundingClientRect(),surface=getComputedStyle(document.documentElement).getPropertyValue('--rd-surface').trim();
+          const probe=document.createElement('div');probe.style.color=surface;document.body.append(probe);const expected=getComputedStyle(probe).color;probe.remove();
+          return {open:nav.dataset.open,left:r.left,right:r.right,background:getComputedStyle(nav).backgroundColor,expected,focused:nav.contains(document.activeElement),
+            clipped:[...nav.querySelectorAll('.ant-btn')].filter(b=>b.scrollWidth>b.clientWidth+1).map(b=>b.textContent.trim()),
+            small:[...nav.querySelectorAll('.ant-btn')].filter(b=>{const q=b.getBoundingClientRect();return q.height<44||q.width<44;}).map(b=>b.textContent.trim()||b.getAttribute('aria-label'))};});
+        if(drawer.open!=='true')fail('menu drawer did not open');
+        if(drawer.left<-1||drawer.right>width+1)fail('menu drawer runs outside the viewport');
+        if(drawer.background!==drawer.expected)fail(`menu drawer background ${drawer.background} differs from the surface ${drawer.expected}`);
+        if(!drawer.focused)fail('menu drawer did not take focus');
+        for(const label of drawer.clipped)fail(`menu item label overflows: ${label}`);
+        for(const label of drawer.small)fail(`menu item is smaller than 44px: ${label}`);
+        await page.keyboard.press('Escape');await page.waitForTimeout(300);
+        if(await page.locator('#workspace-menu[data-open="true"]').count())fail('Escape did not close the menu drawer');
       }
       await open('/?view=map&panel=discovery');await shot('discovery');
       // With the side panel open, the Inspect hint must stay clear of the tool row and the zoom control.

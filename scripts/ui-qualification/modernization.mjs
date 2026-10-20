@@ -33,7 +33,8 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
     const task=async name=>{
       if(name==='Administration'){if(width<600)await activate(page.locator('.app-shell-account-trigger'));
         return activate(page.locator('.workspace-account-actions').getByRole('button',{name,exact:true}));}
-      return activate(page.locator(width<600?'.workspace-bottom-navigation':'.workspace-task-rail').getByRole('button',{name,exact:true}));
+      if(width<600){await activate(page.locator('.workspace-mobile-menu-toggle'));await page.locator('#workspace-menu[data-open="true"]').waitFor();await page.waitForTimeout(300);}
+      return activate(page.locator('.workspace-task-rail').getByRole('button',{name,exact:true}));
     };
     const explore=async name=>width<600?activate(page.locator('.workspace-mobile-view-switch').getByText(name,{exact:true})):activate(page.locator('.workspace-view-tabs').getByRole('button',{name,exact:true}));
     const navigate=async url=>{await fixture.http.settle(page);await page.goto(url);await waitForConnectedWorkspace(page);};
@@ -121,8 +122,7 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
         if(width>800){const original=await panel.boundingBox();assert(original.width<width*.4,'Opening a record over Administration must use the normal inspector width');await activate(expand);
           await page.waitForFunction(w=>document.querySelector('#workspace-context').getBoundingClientRect().width>w+100,original.width);
           await activate(page.getByRole('button',{name:'Reduce workspace',exact:true}));}
-        else {const rect=await panel.boundingBox(),nav=await page.locator('.workspace-bottom-navigation').boundingBox();
-          assert(rect.y+rect.height<=nav.y+1,'Inspector must stop above bottom navigation');}
+        else {const rect=await panel.boundingBox();assert(rect.y+rect.height<=page.viewportSize().height+1,'Inspector must stay inside the viewport');}
         assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
         }
       });

@@ -6,7 +6,7 @@ describe("mobile workspace sheet", () => {
     expect(sheetHeight("closed", 844)).toBe(0);
     expect(sheetHeight("peek", 844)).toBeCloseTo(143.48);
     expect(sheetHeight("intermediate", 844)).toBe(422);
-    expect(sheetHeight("near-full", 844)).toBe(704);
+    expect(sheetHeight("near-full", 844)).toBe(768);
   });
 
   it("snaps to the nearest allowed detent", () => {

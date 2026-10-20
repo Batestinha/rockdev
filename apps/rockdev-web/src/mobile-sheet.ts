@@ -2,9 +2,9 @@ export type SheetDetent = "closed" | "peek" | "intermediate" | "near-full";
 
 export const SHEET_DETENTS: readonly SheetDetent[] = ["closed", "peek", "intermediate", "near-full"];
 
-export function sheetHeight(detent: SheetDetent, viewportHeight: number, safeAreaTop = 0, navigationInset = 64): number {
+export function sheetHeight(detent: SheetDetent, viewportHeight: number, safeAreaTop = 0): number {
   if (detent === "closed") return 0;
-  const nearFull = Math.max(0, viewportHeight - safeAreaTop - 76 - navigationInset);
+  const nearFull = Math.max(0, viewportHeight - safeAreaTop - 76);
   const peek = Math.min(nearFull, Math.min(152, Math.max(120, viewportHeight * 0.17)));
   if (detent === "peek") return peek;
   if (detent === "near-full") return nearFull;

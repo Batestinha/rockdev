@@ -40,13 +40,13 @@ export async function qualifyCompactHeader(page,options){
   if(options.width>800&&!(options.width<=1000&&options.height<=500))return {compact:false};
   const geometry=await page.evaluate(()=>{
     const header=document.querySelector('.app-shell-header').getBoundingClientRect();
-    const controls=[...document.querySelectorAll('.workspace-bottom-navigation button,.workspace-mobile-navigation > button,.app-shell-account-trigger')]
-      .map(element=>{const r=element.getBoundingClientRect(),owner=(element.closest('.workspace-bottom-navigation')??document.querySelector('.app-shell-header')).getBoundingClientRect();return {owner:{x:owner.x,y:owner.y,width:owner.width,height:owner.height},label:element.getAttribute('aria-label')??element.textContent.trim(),
+    const controls=[...document.querySelectorAll('.workspace-mobile-menu-toggle,.workspace-mobile-navigation > button,.app-shell-account-trigger')]
+      .map(element=>{const r=element.getBoundingClientRect(),owner=document.querySelector('.app-shell-header').getBoundingClientRect();return {owner:{x:owner.x,y:owner.y,width:owner.width,height:owner.height},label:element.getAttribute('aria-label')??element.textContent.trim(),
         x:r.x,y:r.y,width:r.width,height:r.height,hit:element.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};})
       .filter(r=>r.width>0&&r.height>0);
     return {header:{x:header.x,y:header.y,width:header.width,height:header.height},controls};
   });
-  assert(geometry.controls.length>=4,'View, search and account controls must be present');
+  assert(geometry.controls.length>=3,'Menu, search and account controls must be present');
   for(const control of geometry.controls){
     assert(control.width>=44&&control.height>=44,`${control.label} must retain a 44px touch target`);
     assert(control.hit,`${control.label} must receive input at its centre`);

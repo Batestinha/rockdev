@@ -87,7 +87,7 @@ export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime
       if(!mobile&&index==='08'){await reset(base);await step(`${device}-08b-menu`,[()=>evaluate("(()=>{const b=document.querySelector('.workspace-menu-toggle');if(!b)return false;b.click();return true;})()")]);}
     }
     await reset(base);
-    await step(`${device}-12-add`,[async()=>{await evaluate("document.querySelector('.workspace-menu-toggle[aria-expanded=false]')?.click()");await delay(300);return true;},()=>evaluate(`(()=>{const e=[...document.querySelectorAll('.workspace-bottom-proposal button,.workspace-rail-add button')].find(e=>e.getClientRects().length);if(!e)return false;e.click();return true;})()`)]);
+    await step(`${device}-12-add`,[async()=>{await evaluate("document.querySelector('.workspace-menu-toggle[aria-expanded=false],.workspace-mobile-menu-toggle[aria-expanded=false]')?.click()");await delay(300);return true;},()=>evaluate(`(()=>{const e=[...document.querySelectorAll('.workspace-rail-add button')].find(e=>e.getClientRects().length);if(!e)return false;e.click();return true;})()`)]);
     await reset(base);
     await step(`${device}-13-account`,[()=>press('^(Mais|Conta|More|Account)','.app-shell-header')]);
     await reset(base);

@@ -147,7 +147,6 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
           for(const text of ['Google Maps','Upgrade for commercial use.','IBCAO'])assert(geometry.text.includes(text),'Missing provider credit '+text);
           assert(geometry.images.length>0,'The native Cesium logo must remain rendered');
         }
-        if(geometry.compact)assert(geometry.fabRect,'Exercise the visible Add navigation, not a hidden action');
         visualChecks.push({check:'long-credit-layout',provider,viewport,expanded,...geometry,passed:true});
         if(output&&width===390)await page.screenshot({path:join(output,provider.replaceAll(' ','-')+'-credits-'+expanded+'.png')});
       }
