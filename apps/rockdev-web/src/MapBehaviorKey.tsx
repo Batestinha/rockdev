@@ -1,6 +1,7 @@
 import {Typography} from 'antd';
 import {candidateGroupPresentation} from './presentation-registry.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
+import {humanPotentialBadge,machineCandidateBadge} from './MapVectorSymbol.js';
 import {placeArtworkPresentation} from './place-artwork.js';
 import {useLanguage} from './language.js';
 export function MapBehaviorKey(){
@@ -9,13 +10,13 @@ export function MapBehaviorKey(){
     <details><summary>{t('Candidate evidence groups')}</summary>
       {Object.values(candidateGroupPresentation).map(group=><div className="legend-candidate-group" role="group" aria-label={t(group.label)} key={group.label}>
         <Typography.Text className="legend-heading">{t(group.label)}</Typography.Text>
-        {group.artworks.map(artwork=><span className="legend-row" key={artwork}><PlaceArtworkSymbol artwork={artwork} size={24}/>{t(placeArtworkPresentation[artwork].label)}</span>)}
+        {group.artworks.map(artwork=><span className="legend-row" key={artwork}><PlaceArtworkSymbol artwork={artwork} badge={machineCandidateBadge}/>{t(placeArtworkPresentation[artwork].label)}</span>)}
         <Typography.Text type="secondary">{t(group.description)}</Typography.Text>
       </div>)}
     </details>
     <details><summary>{t('Search areas')}</summary>
       <p>{t('Candidate search areas show the terrain they were proposed from: rock clusters, rockfall receiving slopes or exposed bedrock.')}</p>
-      <p><span className="legend-row"><PlaceArtworkSymbol artwork="MANUAL_SEARCH_AREA" size={24}/>{t(placeArtworkPresentation.MANUAL_SEARCH_AREA.label)}</span>
+      <p><span className="legend-row"><PlaceArtworkSymbol artwork="MANUAL_SEARCH_AREA" badge={humanPotentialBadge}/>{t(placeArtworkPresentation.MANUAL_SEARCH_AREA.label)}</span>
         {t('A boulder under a magnifying glass marks a search area someone drew by hand. It is not a candidate.')}</p>
       <p>{t('Boulders people find inside a search area raise its ranking.')}</p>
     </details>

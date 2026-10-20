@@ -21,7 +21,7 @@ import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type Goog
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, candidateClusterColor, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
-import { artworkRevision } from "./place-artwork.js";
+import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
 import { AREA_FOOTPRINT_MIN_ZOOM, isCurrentDetectorCandidate } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
@@ -622,7 +622,7 @@ export function GooglePlaceMap(props: Props) {
         hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
         icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
-        image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:selected?44:36,sizePreserved:true,
+        image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:mapPlacePriority(place,selected),
         activate:()=>{
           const peers=isHumanMapPlace(place)?mapNodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(placesById.get(n.placeId)!)):mapNodes;
@@ -655,7 +655,7 @@ export function GooglePlaceMap(props: Props) {
         hits:()=>[markerHit(candidateMapHit(candidate))],
         title:`${candidateDisplay(candidate).label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStatusPresentation[candidate.status].label}`,
         icon:`${candidateMarkerImageId(candidate)}:${artworkRevision()}`,image:()=>discoveryMarkerImage(candidateDisplay(candidate).artwork,candidate.status),
-        size:selected?44:36,sizePreserved:true,
+        size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:1,
         activate:()=>latest.current.onDetectorCandidateSelect?.(candidate.candidateId)});
     }
@@ -677,7 +677,7 @@ export function GooglePlaceMap(props: Props) {
         const lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
         items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:child.name,
           ...(place?{hits:()=>[markerHit(placeMapHit(place)!)]}:{}),
-          icon:`fan:${markerKind}:${lifecycle}:${artworkRevision()}`,image:()=>markerImage(markerKind,lifecycle),size:36,sizePreserved:true,
+          icon:`fan:${markerKind}:${lifecycle}:${artworkRevision()}`,image:()=>markerImage(markerKind,lifecycle),size:markerDisplaySize(zoom),sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:600,
           activate:()=>latest.current.onSelect(child.placeId)});
         if(sdk.Polyline3DElement){

@@ -1,8 +1,8 @@
 import { useId } from "react";
-import { markerGeometry, placeArtworkPresentation, type PlaceArtworkKey } from "./place-artwork.js";
+import { LEGEND_SYMBOL_SIZE, markerGeometry, placeArtworkPresentation, type PlaceArtworkKey } from "./place-artwork.js";
 
 /** DOM twin of placeMarkerImage: the same plate, artwork, magnifier and badge geometry. */
-export function PlaceArtworkSymbol({ artwork, badge, size = 32 }: {
+export function PlaceArtworkSymbol({ artwork, badge, size = LEGEND_SYMBOL_SIZE }: {
   artwork: PlaceArtworkKey; badge?: { color: string; glyph: string; ink: string } | undefined; size?: number;
 }) {
   const clip = useId(), presentation = placeArtworkPresentation[artwork], { plate, art, badge: b, magnifier: m } = markerGeometry;
@@ -21,6 +21,6 @@ export function PlaceArtworkSymbol({ artwork, badge, size = 32 }: {
     </g> : null}
     {badge ? <><circle cx={b.cx} cy={b.cy} r={b.r} fill={badge.color} stroke="white" strokeWidth="1.8"/>
       <text x={b.cx} y={b.cy + .5} dominantBaseline="central" textAnchor="middle" fill={badge.ink}
-        fontFamily="sans-serif" fontSize="9" fontWeight="bold">{badge.glyph}</text></> : null}
+        fontFamily="sans-serif" fontSize="10" fontWeight="bold">{badge.glyph}</text></> : null}
   </svg>;
 }

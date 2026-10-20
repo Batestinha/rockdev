@@ -1,10 +1,9 @@
 import {Typography} from 'antd';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,type MapLayerDescriptor} from '@topomare/rockdev-contracts';
 import {useEffect,useRef,type ReactNode} from 'react';
-import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
+import {MapVectorSymbol} from './MapVectorSymbol.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
 import {OfficialRouteSwatch} from './OfficialRoutesLegend.js';
-import {PlaceSymbol} from './PlaceSymbol.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
 import {scanStages} from './discovery-progress.js';
 import {useLanguage} from './language.js';
@@ -26,7 +25,7 @@ const sacDefinitions:Record<number,string>={
   5:'Often pathless; easy climbing passages and real exposure.',
   6:'Mostly pathless; climbing up to grade II and very exposed.',
 };
-const kindSymbol=(kind:MapVectorKind)=>kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<PlaceArtworkSymbol artwork={kind}/>;
+const kindSymbol=(kind:MapVectorKind)=><MapVectorSymbol kind={kind}/>;
 const line=(color:string,dash?:string,width=3)=><svg width="34" height="12" viewBox="0 0 34 12" aria-hidden="true"><path d="M0 6H34" stroke={color} strokeWidth={width} {...(dash?{strokeDasharray:dash}:{})}/></svg>;
 
 /** The map legend: read-only, and built only from what the map currently shows. */

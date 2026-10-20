@@ -1,9 +1,9 @@
 import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
 import { PlaceArtworkSymbol } from "./PlaceArtworkSymbol.js";
-import { candidateArtwork } from "./place-artwork.js";
+import { LEGEND_SYMBOL_SIZE, candidateArtwork } from "./place-artwork.js";
 import { candidateStatusPresentation } from "./presentation-registry.js";
 
-export function DiscoveryCandidateSymbol({ kind, areaType, status, size = 32 }: {
+export function DiscoveryCandidateSymbol({ kind, areaType, status, size = LEGEND_SYMBOL_SIZE }: {
   kind: DiscoveryMapMarker["candidateKind"]; areaType?: DiscoveryMapMarker["areaType"]; status?: DiscoveryMapMarker["status"]; size?: number;
 }) {
   const review = status ? candidateStatusPresentation[status] : undefined;

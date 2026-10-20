@@ -1,4 +1,4 @@
-import { candidateArtwork, drawStageBadge, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
+import { MARKER_IMAGE_PIXELS, MARKER_IMAGE_SCALE, candidateArtwork, drawStageBadge, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
   DiscoveryMapMarker,
   RockdevPlaceKind,
@@ -93,13 +93,13 @@ export function markerImage(kind: MapMarkerKey, lifecycle: RockdevPlaceLifecycle
   const presentation = lifecyclePresentation[lifecycle];
   const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
   if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR") return placeMarkerImage(kind, badge);
-  const size = 80;
+  const size = MARKER_IMAGE_PIXELS;
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("browser cannot create Rockdev marker images");
-  context.scale(2,2);
+  context.scale(MARKER_IMAGE_SCALE, MARKER_IMAGE_SCALE);
   context.clearRect(0, 0, size, size);
   context.beginPath();
   context.arc(19, 19, 15, 0, Math.PI * 2);

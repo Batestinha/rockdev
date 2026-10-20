@@ -1,8 +1,7 @@
 import {Button,Checkbox,Segmented,Select,Space,Tag,Typography} from 'antd';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type CharacteristicFilterQueryV2,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {CharacteristicFilterControl} from './CharacteristicFilterControl.js';
-import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
-import {PlaceSymbol} from './PlaceSymbol.js';
+import {MapVectorSymbol} from './MapVectorSymbol.js';
 import {useLanguage} from './language.js';
 import {mapVectorKindGroups,mapVectorKinds,mapVectorStages,defaultMapVectorStages,toggleMapVectorGroup,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 import {candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
@@ -18,7 +17,7 @@ export interface ResultsFilterState {kind:BrowseKind|undefined;stage:BrowseStage
 export interface ResultsFilterActions {onKind:(kind:BrowseKind|undefined)=>void;onStage:(stage:BrowseStage|undefined)=>void;
   onCharacteristics:(value:CharacteristicFilterQueryV2)=>void;onArchive:(archive:BrowseArchive)=>void;
   onMapKinds:(kinds:MapVectorKind[])=>void;onMapStages:(stages:MapVectorStage[])=>void}
-const vectorSymbol=(kind:MapVectorKind)=>kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<PlaceArtworkSymbol artwork={kind}/>;
+const vectorSymbol=(kind:MapVectorKind)=><MapVectorSymbol kind={kind}/>;
 const sameSet=(left:readonly string[],right:readonly string[])=>left.length===right.length&&left.every(value=>right.includes(value));
 
 /** The single home for what results include. Map-only visibility is a labelled subsection, not a second filter. */

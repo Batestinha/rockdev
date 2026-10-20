@@ -28,6 +28,7 @@ import type {
 } from "@topomare/rockdev-contracts";
 import { buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1,OUTDOOR_LAND_COLORS,viaFerrataExpression } from "@topomare/rockdev-contracts";
 import maplibregl, {
+  type ExpressionSpecification,
   type GeoJSONSource,
   type LngLatBoundsLike,
   type Map as MapLibreMap,
@@ -64,7 +65,7 @@ import {
 } from "./site-map-policy.js";
 import { AREA_FOOTPRINT_MIN_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorCandidatesGeoJson } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
-import { loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
+import { MARKER_IMAGE_CSS_PIXELS, MARKER_SIZE, loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
 import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
@@ -478,6 +479,17 @@ function emptyLine(): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
 
+/**
+ * Zoom-scaled marker size: the region size at the region zoom, the detail size from the detail zoom,
+ * selected markers 20% larger. Companion circles pass their radius as a fraction of the marker size.
+ */
+function markerScale(selected: number, other = selected): ExpressionSpecification {
+  const { regionZoom, region, detailZoom, detail, selectedScale } = MARKER_SIZE;
+  const at = (size: number) => ["case", ["get", "selected"], size * selectedScale * selected, size * other];
+  return ["interpolate", ["linear"], ["zoom"], regionZoom, at(region), detailZoom, at(detail)] as unknown as ExpressionSpecification;
+}
+const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
+
 function installMarkerImages(instance: MapLibreMap, replace = false) {
   const put = (id: string, image: () => ImageData) => {
     if (!instance.hasImage(id)) instance.addImage(id, image(), { pixelRatio: 2 });
@@ -547,7 +559,7 @@ function addInteractiveLayers(
     id: "rockdev-detector-candidate-halo", type: "circle", source: "rockdev-detector-candidates",
     filter: ["!", ["has", "point_count"]],
     paint: {
-      "circle-radius": ["case", ["get", "selected"], 23, 17],
+      "circle-radius": markerScale(23 / 44, 17 / 36),
       "circle-color": "#102a43",
       "circle-opacity": ["case", ["get", "selected"], 0.9, 0],
     },
@@ -555,7 +567,7 @@ function addInteractiveLayers(
   instance.addLayer({
     id: "rockdev-detector-candidates", type: "symbol", source: "rockdev-detector-candidates",
     filter: ["!", ["has", "point_count"]],
-    layout: { "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.1, 0.9],
+    layout: { "icon-image": ["get", "iconId"], "icon-size": markerIconSize,
       "icon-allow-overlap": true, "icon-ignore-placement": true, "icon-pitch-alignment": "viewport",
       "icon-rotation-alignment": "viewport", "symbol-sort-key": ["case", ["get", "selected"], 1, 0] },
   });
@@ -577,7 +589,7 @@ function addInteractiveLayers(
     id: "rockdev-place-halo", type: "circle", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],
     paint: {
-      "circle-radius": ["case", ["get", "selected"], 11, 8],
+      "circle-radius": markerScale(11 / 44, 8 / 36),
       "circle-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
       "circle-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1],
     },
@@ -586,7 +598,7 @@ function addInteractiveLayers(
     id: "rockdev-places", type: "symbol", source: "rockdev-places",
     filter: ["==", ["get", "nodeKind"], "PLACE"],
     layout: {
-      "icon-image": ["get", "iconId"], "icon-size": ["case", ["get", "selected"], 1.1, 0.9],
+      "icon-image": ["get", "iconId"], "icon-size": markerIconSize,
       "icon-allow-overlap": true,
       "icon-ignore-placement": true,
       "icon-rotation-alignment": "viewport",

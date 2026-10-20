@@ -66,12 +66,30 @@ export function artworkBox(width:number,height:number) {
   return {x:box.cx-w/2,y:box.cy-h/2,width:w,height:h};
 }
 
+/** Marker bitmaps are drawn at three times the 40-unit geometry and registered at pixel ratio 2 (60 CSS px), so they stay sharp up to the largest selected size. */
+export const MARKER_IMAGE_PIXELS=120;
+export const MARKER_IMAGE_CSS_PIXELS=MARKER_IMAGE_PIXELS/2;
+export const MARKER_IMAGE_SCALE=MARKER_IMAGE_PIXELS/40;
+/** Legend, filter, search-result and panel symbols share one size. Larger rows wrap labels on phones. */
+export const LEGEND_SYMBOL_SIZE=32;
+/**
+ * Displayed marker size in CSS px: about 40 at region zoom, where dense clusters would collide,
+ * growing to 52 from zoom 15, where individual boulders are read. Selected markers are 20% larger.
+ */
+export const MARKER_SIZE={regionZoom:11,region:40,detailZoom:15,detail:52,selectedScale:1.2} as const;
+/** Size at a whole zoom level, for renderers that rebuild markers when it changes. */
+export function markerDisplaySize(zoom:number,selected=false) {
+  const {regionZoom,region,detailZoom,detail,selectedScale}=MARKER_SIZE;
+  const t=Math.min(1,Math.max(0,(Math.round(zoom)-regionZoom)/(detailZoom-regionZoom)));
+  return Math.round((region+(detail-region)*t)*(selected?selectedScale:1));
+}
+
 export function drawStageBadge(context:CanvasRenderingContext2D,badge:{color:string;glyph:string;ink:string}) {
   const {cx,cy,r}=markerGeometry.badge;
   context.save();context.shadowColor='transparent';
   context.beginPath();context.arc(cx,cy,r,0,Math.PI*2);
   context.fillStyle=badge.color;context.fill();context.strokeStyle='#ffffff';context.lineWidth=1.8;context.stroke();
-  context.fillStyle=badge.ink;context.font='bold 9px sans-serif';context.textAlign='center';context.textBaseline='middle';
+  context.fillStyle=badge.ink;context.font='bold 10px sans-serif';context.textAlign='center';context.textBaseline='middle';
   context.fillText(badge.glyph,cx,cy+.5);
   context.restore();
 }
@@ -89,12 +107,12 @@ function drawMagnifier(context:CanvasRenderingContext2D) {
   context.restore();
 }
 
-/** 80×80 bitmap (40×40 at 2×) used by MapLibre, Google 3D and Cesium. */
+/** 120×120 bitmap of the 40-unit geometry, used by MapLibre, Google 3D and Cesium. */
 export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:string;ink:string}):ImageData {
-  const canvas=document.createElement('canvas');canvas.width=80;canvas.height=80;
+  const canvas=document.createElement('canvas');canvas.width=MARKER_IMAGE_PIXELS;canvas.height=MARKER_IMAGE_PIXELS;
   const context=canvas.getContext('2d',{willReadFrequently:true});
   if(!context)throw new Error('Browser cannot draw place markers');
-  context.scale(2,2);
+  context.scale(MARKER_IMAGE_SCALE,MARKER_IMAGE_SCALE);
   const presentation=placeArtworkPresentation[key],{cx,cy,r}=markerGeometry.plate;
   context.save();
   context.shadowColor='rgba(16,42,67,.45)';context.shadowBlur=2.5;context.shadowOffsetY=1;
@@ -110,7 +128,7 @@ export function placeMarkerImage(key:PlaceArtworkKey,badge?:{color:string;glyph:
   context.strokeStyle=presentation.ring;context.lineWidth=2.5;context.stroke();
   if(presentation.magnifier)drawMagnifier(context);
   if(badge)drawStageBadge(context,badge);
-  const pixels=context.getImageData(0,0,80,80);
+  const pixels=context.getImageData(0,0,MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.
-  return new ImageData(new Uint8ClampedArray(pixels.data),80,80);
+  return new ImageData(new Uint8ClampedArray(pixels.data),MARKER_IMAGE_PIXELS,MARKER_IMAGE_PIXELS);
 }

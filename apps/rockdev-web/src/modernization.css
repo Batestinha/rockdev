@@ -21,6 +21,8 @@
   color:var(--rd-text); background:var(--rd-canvas);
 }
 button,input,select,textarea { font:inherit; }
+/* Select lists match their control's width by default, so a select in a narrow row opened a list too narrow to read. Keep a readable minimum, within the viewport. */
+.ant-select-dropdown { min-width:min(16rem,calc(100vw - 32px)) !important; }
 :where(button,a,input,select,textarea,summary,[tabindex]):focus-visible {
   outline:3px solid var(--rd-focus); outline-offset:3px;
 }
@@ -45,6 +47,10 @@ button,input,select,textarea { font:inherit; }
 .workflow-section-heading p { margin:0 0 16px; }
 .workflow-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 16px; border-radius:8px; background:var(--rd-muted); }
 .workspace-panel-heading { gap:8px; border-bottom:1px solid var(--rd-border); margin-bottom:16px; }
+/* A long Back label in a narrow panel moves the actions above the title instead of squeezing it to one letter per line. */
+.workspace-panel-heading { flex-wrap:wrap-reverse; }
+.workspace-panel-title { flex:1 1 10rem; }
+.workspace-panel-heading-actions { margin-left:auto; }
 .rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > .workspace-panel-chrome { display:none; }
 .workspace-panel-title h4 { line-height:1.4; overflow-wrap:break-word; min-width:0; } /* breaks only words longer than the line, never "Neighbo r" */
 .workspace-panel-heading-actions { flex-shrink:0; flex-wrap:wrap; justify-content:flex-end; }
