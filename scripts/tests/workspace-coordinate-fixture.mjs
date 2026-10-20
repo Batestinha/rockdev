@@ -13,7 +13,8 @@ const unavailable={...layer,id:'30000000-0000-5000-8000-000000000321',key:'icnf.
 const display='50000000-0000-5000-8000-000000000321';
 const v2=(item,bindings)=>({...item,displayReleaseId:item.tiles?display:null,sourceBindings:bindings,geologyRevision:null,
   tiles:item.tiles?`/v2/rockdev/overlays/${item.id}/${display}/tiles/{z}/{x}/{y}.mvt`:null});
-const displayCatalog=OverlayCatalogV2Schema.parse({schemaVersion:2,layers:[
+// Served only by the coordinates phase; other phases keep their own display catalogue.
+export const coordinateOverlayCatalog=OverlayCatalogV2Schema.parse({schemaVersion:2,layers:[
   v2(layer,[{kind:'SOURCE',sourceId:id,snapshotId:snapshot}]),
   ...landLayers.map(item=>v2(item,[{kind:'LAND',key:item.key==='land.ownership'?'ifap-baldios2025':'cos2025',releaseId:snapshot}])),
   v2(unavailable,[])]});
@@ -35,7 +36,6 @@ export async function coordinateRequestFixture(requestId,request,fulfill){
   const body=readsBody&&request.postData?JSON.parse(request.postData):undefined;
   if(path==='/api/v1/rockdev/icnf-overlay')return await fulfill(requestId,{schemaVersion:1,processingVersion:2,expectedSources:15,sources:[source],layer})??true;
   if(path.startsWith('/api/v1/rockdev/icnf-overlay/')&&path.endsWith('.mvt'))return await fulfill(requestId,Buffer.alloc(0),200,'application/vnd.mapbox-vector-tile')??true;
-  if(path==='/api/v2/rockdev/overlays')return await fulfill(requestId,displayCatalog)??true;
   if(path.startsWith('/api/v2/rockdev/overlays/'+id+'/')&&path.endsWith('.mvt'))return await fulfill(requestId,Buffer.alloc(0),200,'application/vnd.mapbox-vector-tile')??true;
   if(/^\/api\/v[12]\/rockdev\/overlays\/.+\.mvt$/u.test(path)&&Object.values(LAND_OVERLAYS).some(definition=>path.includes(definition.id))){
     const kind=path.includes(LAND_OVERLAYS.classification.id)?'classification':'ownership',zoom=Number(path.split('/tiles/')[1].split('/')[0]);

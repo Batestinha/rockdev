@@ -1,4 +1,4 @@
-import {coordinateRequestFixture} from './workspace-coordinate-fixture.mjs';
+import {coordinateRequestFixture,coordinateOverlayCatalog} from './workspace-coordinate-fixture.mjs';
 // Development only. Build and browser phases run sequentially in bounded scopes.
 // Example (from repository root):
 // node --import tsx scripts/tests/workspace-discovery-browser.mjs build /absolute/proof
@@ -342,7 +342,7 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v2/rockdev/scanning/selections')return await fulfill(requestId,regressionFixtures?regressionFixtures.currentScanningStatus():ScanningSelectionListSchema.parse({schemaVersion:2,
       queueGeneration:0,queuePaused:false,items:[],nextCursor:null}));
     if(regressionFixtures&&path==='/api/v2/rockdev/scanning/selection-cells')return await fulfill(requestId,regressionFixtures.currentSelectionCells(url.searchParams,nativeCells));
-    if(path==='/api/v2/rockdev/overlays')return await fulfill(requestId,regressionFixtures?.currentRockOverlayCatalog??{schemaVersion:2,layers:[]});
+    if(path==='/api/v2/rockdev/overlays')return await fulfill(requestId,mode==='coordinates'?coordinateOverlayCatalog:regressionFixtures?.currentRockOverlayCatalog??{schemaVersion:2,layers:[]});
     if(regressionFixtures&&path.startsWith('/api/v2/rockdev/overlays/')&&path.endsWith('.mvt'))return await fulfill(requestId,regressionFixtures.currentRockVectorTile,200,'application/vnd.mapbox-vector-tile');
     if(path==='/api/v1/rockdev/overlays'||path==='/api/v2/rockdev/scanning/datasets')return await fulfill(requestId,{schemaVersion:1,layers:[]});
     if(path==='/api/v2/rockdev/scanning/sources')return await fulfill(requestId,ScanningSourceListSchema.parse({schemaVersion:1,sources:[],adapters:[]}));
