@@ -12,8 +12,9 @@ export async function discoveryJson(path:string,init?:RequestInit,maximum=8*1024
   let size=0,text="";const decoder=new TextDecoder("utf-8",{fatal:true});
   try {for(;;){const part=await reader.read();if(part.done)break;size+=part.value.byteLength;if(size>maximum)throw new Error("Discovery response exceeds its size limit");text+=decoder.decode(part.value,{stream:true});}text+=decoder.decode();}
   finally {await reader.cancel().catch(()=>undefined);reader.releaseLock();}
-  const result=JSON.parse(text) as unknown;
-  if(!response.ok){const error=result as {message?:string;error?:string};throw new Error(error.message??error.error??`Discovery request failed (${response.status})`);}
+  let result:unknown;
+  try{result=JSON.parse(text) as unknown;}catch{if(response.ok)throw new Error("Discovery response could not be read");result={};}
+  if(!response.ok){const error=(result??{}) as {message?:string;error?:string};throw new Error(error.message??error.error??`Discovery request failed (${response.status})`);}
   return result;
 }
 export const discoveryPost=(path:string,body:unknown)=>discoveryJson(path,{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});

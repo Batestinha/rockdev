@@ -6,7 +6,10 @@ async function request(path:string,init:RequestInit={}):Promise<unknown>{
   const response=await apiRequest(path,{...init,cache:'no-store',redirect:'error',signal:init.signal?AbortSignal.any([init.signal,deadline]):deadline});
   const text=await response.text();
   if(text.length>1_048_576)throw new Error('The publication response exceeds its size limit');
-  const body=text?JSON.parse(text) as unknown:undefined;
+  // A gateway error page is HTML; report the status instead of the parser's message.
+  let body:unknown;
+  try{body=text?JSON.parse(text) as unknown:undefined;}
+  catch{if(response.ok)throw new Error('The publication response could not be read');body=undefined;}
   if(!response.ok){
     const detail=body&&typeof body==='object'?body as {message?:unknown;error?:unknown}:{};
     const error=new Error(typeof detail.message==='string'?detail.message:typeof detail.error==='string'?detail.error:`Publication request failed (${response.status})`) as Error&{status?:number;code?:string};

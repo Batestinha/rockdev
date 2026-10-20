@@ -5,7 +5,7 @@ export async function scanningRequest(path:string,body?:unknown,signal?:AbortSig
   const response=await apiRequest(path,{...(signal?{signal}:{}),...(body===undefined?{}:{
     method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body),
   })});
-  const result:unknown=await response.json();
+  const result:unknown=await response.json().catch(()=>{if(response.ok)throw Error('The scanning response could not be read');return null;});
   if(!response.ok){
     const message=typeof result==='object'&&result!==null&&'message' in result?String(result.message):'Scanning request failed; refresh and try again.';
     throw Error(message);

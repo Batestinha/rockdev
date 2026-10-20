@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "bc833efe5296506e76c2682544089661b96ceb9457a09984d81509fcb22b28d7",
+  "catalogueSha256": "ef7d29f4fb419302828ffbfa35cad451c329deeb7889b32b40a8ca419173c06b",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3306,6 +3306,35 @@
       "method": "GET",
       "routeTemplate": "/v1/rockdev/work-feed",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v3.trails.merge",
+      "method": "POST",
+      "routeTemplate": "/v3/rockdev/trails/merge",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v3.trails.by-trailId.split",
+      "method": "POST",
+      "routeTemplate": "/v3/rockdev/trails/:trailId/split",
+      "parameterPatterns": {
+        "trailId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v3.osm.contributions",
+      "method": "GET",
+      "routeTemplate": "/v3/rockdev/osm/contributions",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v3.osm.objects.by-type.by-id",
+      "method": "GET",
+      "routeTemplate": "/v3/rockdev/osm/objects/:type/:id",
+      "parameterPatterns": {
+        "type": "node|way",
+        "id": "[1-9][0-9]{0,15}"
+      }
     }
   ]
 }
