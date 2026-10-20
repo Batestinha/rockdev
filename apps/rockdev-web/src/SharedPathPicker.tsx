@@ -43,7 +43,7 @@ export function SharedPathPicker({online,near,onUse,onConnect}:{online:boolean;n
    {online?<><Button onClick={()=>setEditing(!editing)}>{t('Edit shared section facts or split')}</Button>
     {editing?<><Alert type="info" message={t('Saving a shared section updates all trails and approaches that use it.')}/>
      <PathEvidenceForm value={path.metadata} onChange={metadata=>setPaths(v=>v.map(p=>p.metadata.segmentId===id?{...p,metadata}:p))}/>
-     <Space wrap><Button disabled={busy} onClick={()=>attempt(async()=>put(await saveSharedFacts(path)))}>{t('Save shared section facts')}</Button>
+     <Space wrap><Button type="primary" disabled={busy} onClick={()=>attempt(async()=>put(await saveSharedFacts(path)))}>{t('Save shared section facts')}</Button>
       <Button disabled={busy||from===0||from===path.coordinates.length-1} onClick={()=>attempt(async()=>{const result=await editSharedPaths(splitPathSection(path,from,crypto.randomUUID()));setPaths(v=>[...result.sections,...v.filter(p=>p.metadata.segmentId!==id)]);setId(undefined);setEditing(false);})}>{t('Split at entry point')}</Button></Space></>:null}</>:null}
   </>:null}
  </Space>}]} />;

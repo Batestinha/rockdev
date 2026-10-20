@@ -22,7 +22,7 @@ function SectionFacts({paths,cap,canEdit,busy,dirty,onChange,onSave,attempt}:{pa
  useEffect(()=>{if(cap.canReview)attempt(async()=>setSources(RegistrySchema.parse(await osmRequest('osm/sources'))));},[cap.canReview]);
  return <Collapse items={paths.map(path=>({key:path.metadata.segmentId,label:`${t('Section facts')} · ${pathTags(path.metadata).name??path.metadata.segmentId.slice(0,8)}`,children:<Space direction="vertical" style={{width:'100%'}}>
   <fieldset disabled={!canEdit||busy} style={{border:0,padding:0,width:'100%'}}><PathEvidenceForm value={path.metadata} onChange={metadata=>onChange({...path,metadata})}/></fieldset>
-  <Button disabled={!canEdit||busy||!dirty.includes(path.metadata.segmentId)} onClick={()=>onSave(path)}>{t('Save shared section facts')}</Button>
+  <Button type="primary" disabled={!canEdit||busy||!dirty.includes(path.metadata.segmentId)} onClick={()=>onSave(path)}>{t('Save shared section facts')}</Button>
   {cap.canReview?<><Input aria-label={t('Source permission reference')} placeholder={t('Permission or licence reference')} value={sourceReference} onChange={e=>setSourceReference(e.target.value)}/>
    {path.metadata.sources.filter(s=>s.permission!=='BLOCKED'&&!/google/i.test(s.sourceId)).map(source=><Button key={source.sourceId+source.edition} disabled={busy||sourceReference.trim().length<10} onClick={()=>attempt(async()=>{
      const result={sourceId:source.sourceId,edition:source.edition,...z.object({revision:z.number()}).parse(await osmRequest('osm/sources',{sourceId:source.sourceId,edition:source.edition,expectedRevision:sources.find(s=>s.sourceId===source.sourceId&&s.edition===source.edition)?.revision??0,permission:'ALLOWED',permissionReference:sourceReference}))};

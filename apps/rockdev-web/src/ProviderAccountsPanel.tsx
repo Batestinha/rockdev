@@ -1,3 +1,4 @@
+import {ArrowDown,ArrowUp} from 'lucide-react';
 import {useCallback,useEffect,useState} from 'react';
 import {Alert,Button,Card,Form,Input,List,Modal,Select,Space,Switch,Tag,Typography} from 'antd';
 import {ProviderCredentialSchema,Map3DStartResponseSchema,type ProviderKey,type ProviderAccountList,type ProviderAccountMetadata,
@@ -93,8 +94,8 @@ function AccountPool({provider,title,active}:{provider:ProviderKey;title:string;
           <Space wrap>
             <Button size="small" disabled={busy} onClick={()=>edit(account)}>{t('Edit / rotate')}</Button>
             <Button size="small" disabled={busy} onClick={()=>void test(account)}>{t('Test')}</Button>
-            <Button size="small" aria-label={`Move ${account.label} up`} disabled={busy||index===0} onClick={()=>void move(index,-1)}>↑</Button>
-            <Button size="small" aria-label={`Move ${account.label} down`} disabled={busy||index===(pool?.accounts.length??0)-1} onClick={()=>void move(index,1)}>↓</Button>
+            <Button size="small" aria-label={`Move ${account.label} up`} disabled={busy||index===0} icon={<ArrowUp size={14} aria-hidden="true"/>} onClick={()=>void move(index,-1)}/>
+            <Button size="small" aria-label={`Move ${account.label} down`} disabled={busy||index===(pool?.accounts.length??0)-1} icon={<ArrowDown size={14} aria-hidden="true"/>} onClick={()=>void move(index,1)}/>
             <Button size="small" danger disabled={busy} onClick={()=>themedConfirm({title:t('Delete this provider account?'),
               content:t('Existing acquisition evidence is retained. The credential will be removed.'),okText:t('Delete'),cancelText:t('Cancel'),
               onOk:()=>perform(async()=>setPool(await providerAccounts(provider,'DELETE','/'+account.accountId,{expectedRevision:account.revision})))}

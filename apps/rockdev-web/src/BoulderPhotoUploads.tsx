@@ -39,7 +39,7 @@ export function BoulderPhotoUploads({ boulderId, canAdd, available, photos }: {
   return <>
     <PhotoPicker draftKey={key} canAdd={allowed} disabled={!available||saving} online={offline.online} uploadOnSelect />
     {!offline.online && allowed && available && pendingPhotos(draft).length > 0 ?
-      <Button loading={saving||draft.running} onClick={()=>void save()}>{t("Save photos on device")}</Button> : null}
+      <Button type="primary" loading={saving||draft.running} onClick={()=>void save()}>{t("Save photos on device")}</Button> : null}
     {error?<Alert type="error" message={tm(error)}/>:null}
     <SavedPhotoDrafts boulderId={boulderId}/>
     {offline.online && canAdd && available && pendingPhotos(draft).some(photo => photo.state === "SELECTED") ?

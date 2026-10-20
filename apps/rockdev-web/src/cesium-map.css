@@ -2,8 +2,10 @@
 .cesium-map-wrapper { position: relative; }
 .cesium-map-host, .cesium-edit-handles { position: absolute; inset: 0; }
 .cesium-edit-handles { pointer-events: none; z-index: 3; }
-.cesium-edit-handle { position: absolute; transform: translate(-50%,-50%); pointer-events: auto; touch-action: none; border: 2px solid #7c3aed; border-radius: 50%; background: white; color: #7c3aed; width: 24px; height: 24px; cursor: grab; }
-.cesium-edit-handle:focus-visible { outline: 3px solid #facc15; outline-offset: 2px; }
+.cesium-edit-handle { position: absolute; transform: translate(-50%,-50%); pointer-events: auto; touch-action: none; border-radius: 50%; cursor: grab; }
+/* Same handle as the 2D editor (.approach-map-vertex); trail points keep their shared .trail-map-point look. */
+.cesium-edit-handle:not(.trail-map-point) { width: 22px; height: 22px; border: 2px solid #fff; background: #276c48; color: #fff; }
+.cesium-edit-handle:focus-visible { outline: 3px solid #e6a43b; outline-offset: 2px; }
 .cesium-trail-preview { position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden; pointer-events: none; }
 .cesium-map-navigation { position: absolute; top: 10px; left: 10px; z-index: 4; }
 .cesium-map-status { position: absolute; top: 12px; left: 58px; right: 12px; z-index: 4; background: var(--rd-raised); color: var(--rd-text); border: 1px solid var(--rd-border); border-radius: 8px; box-shadow: 0 2px 8px #10271b30; padding: 8px 12px; pointer-events: none; }

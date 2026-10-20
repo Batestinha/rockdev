@@ -1,3 +1,4 @@
+import {ArrowDown,ArrowUp} from 'lucide-react';
 import {memo,startTransition,useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
@@ -55,8 +56,8 @@ export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onCh
         {unavailable?<Typography.Text role="status" type="secondary">{t(!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view')}</Typography.Text>:null}
         {state.visible?<><Slider min={0} max={100} value={Math.round(state.opacity*100)} ariaLabelForHandle={t("{layer} opacity",{layer:t(layer.title)})}
           onChange={(opacity:number)=>update(state.id,{opacity:opacity/100})}/>
-          <Space wrap><Button size="small" disabled={index===0} aria-label={t("Move {layer} up",{layer:t(layer.title)})} onClick={()=>move(group.states,index,-1)}>↑</Button>
-            <Button size="small" disabled={index===group.states.length-1} aria-label={t("Move {layer} down",{layer:t(layer.title)})} onClick={()=>move(group.states,index,1)}>↓</Button>
+          <Space wrap><Button size="small" disabled={index===0} aria-label={t("Move {layer} up",{layer:t(layer.title)})} icon={<ArrowUp size={14} aria-hidden="true"/>} onClick={()=>move(group.states,index,-1)}/>
+            <Button size="small" disabled={index===group.states.length-1} aria-label={t("Move {layer} down",{layer:t(layer.title)})} icon={<ArrowDown size={14} aria-hidden="true"/>} onClick={()=>move(group.states,index,1)}/>
             {(layer.kind!=='GEOLOGY'||layer.id==='lneg-rock-types')&&layer.id!=='openstreetmap'&&layer.id!=='ortofotos'?<Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
               onClick={()=>onInspect(state.id)}>{t("Inspect layer")}</Button>:null}</Space></>:null}
         {layer.id==='lneg-rock-types'&&state.visible&&rockTypes?<RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection}/>:null}

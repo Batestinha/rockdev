@@ -16,7 +16,7 @@ export function MapToolbar({active,routeAvailable,onTool,threeD}:{active:readonl
   const threeDButton=threeD?<Button key="3d" role="switch" aria-checked={threeD.active} aria-label={t('Enable 3D view')}
     {...(threeD.unavailableReason&&!threeD.active?{'aria-description':t(threeD.unavailableReason)}:{})}
     className="map-toolbar-3d" type={threeD.active?'primary':'default'} loading={threeD.loading&&threeD.active}
-    onClick={()=>{if(threeD.unavailableReason&&!threeD.active){void themedMessage.info(t(threeD.unavailableReason));return;}threeD.onToggle();}}>3D</Button>:null;
+    onClick={()=>{if(threeD.unavailableReason&&!threeD.active){void themedMessage.info(t(threeD.unavailableReason));return;}threeD.onToggle();}}>{threeD.loading&&threeD.active?null:'3D'}</Button>:null; // The spinner replaces the label inside the 40px button.
   const tools=[
     ...(routeAvailable?[{key:'route' as const,label:t('Route'),icon:<Navigation size={18} aria-hidden="true"/>}]:[]),
     {key:'measure' as const,label:t('Measure distance'),icon:<Ruler size={18} aria-hidden="true"/>},

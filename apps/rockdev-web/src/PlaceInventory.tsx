@@ -1,6 +1,6 @@
 import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from "react";
 import {Alert,Button,Empty,Segmented,Select,Skeleton,Space,Table,Tag,Tooltip,Typography} from "antd";
-import {Images,MapPin} from "lucide-react";
+import {ChevronDown,ChevronRight,Dot,Images,MapPin} from "lucide-react";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,
   type RockdevBrowseNodeV2,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
 import {loadPlaceDetail,loadUnifiedBrowse} from "./place-api.js";
@@ -94,9 +94,10 @@ function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,
   const {t,tm}=useLanguage();
   const hasChildren=item.children.length>0||item.record?.hasChildren;
   const selected=!!item.record&&isSelected(item.record);
-  return <div className="unified-browse-tree-row" style={{paddingLeft:depth*18}} data-selected={selected} data-node-id={item.nodeId}>
+  return <div className="unified-browse-tree-row" style={{paddingLeft:depth?18:0}} data-selected={selected} data-node-id={item.nodeId}>
     <div><Button type="text" size="small" aria-label={`${t(expanded?"Collapse":"Expand")} ${item.name}`} disabled={!hasChildren}
-      onClick={()=>setExpanded(value=>!value)}>{hasChildren?expanded?"▾":"▸":"·"}</Button>
+      icon={hasChildren?expanded?<ChevronDown size={16} aria-hidden="true"/>:<ChevronRight size={16} aria-hidden="true"/>:<Dot size={16} aria-hidden="true"/>}
+      onClick={()=>setExpanded(value=>!value)}/>
       <Button type="link" size="small" aria-current={selected?'true':undefined} disabled={!item.record} onClick={()=>item.record&&onOpen(item.record)}>{item.kind==="BRANCH"?t(item.name):item.name}</Button>
       {item.kind!=="BRANCH"?<Tag>{t(item.kind.toLowerCase().replaceAll("_"," "))}</Tag>:null}{filtering&&item.matched?<Tag color="green">{t("Match")}</Tag>:null}
       {item.record?.placeId&&draftIds?.has(item.record.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}

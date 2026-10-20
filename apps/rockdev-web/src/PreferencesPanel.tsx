@@ -3,11 +3,10 @@ import type {ReactNode} from 'react';
 import {useLanguage} from './language.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {WorkspacePreferences} from './WorkspacePreferences.js';
+import {WorkflowSection} from './WorkflowSurface.js';
 
 function Group({title,scope,children}:{title:string;scope:string;children:ReactNode}){
-  return <section className="preferences-group" aria-label={title}>
-    <Space wrap align="center"><Typography.Title level={5} style={{margin:0}}>{title}</Typography.Title><Tag>{scope}</Tag></Space>
-    <div className="preferences-group-content">{children}</div></section>;
+  return <WorkflowSection title={<>{title} <Tag>{scope}</Tag></>}>{children}</WorkflowSection>;
 }
 
 /** Personal settings, each labelled with where it applies. Shared settings stay in Administration. */

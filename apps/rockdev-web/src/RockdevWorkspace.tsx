@@ -2517,8 +2517,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <PlaceDetailContent>
             {selectedPlace.kind!=='BOULDER'&&visibleSelectedChildren.length?<>
               <Typography.Text type="secondary">{t("{count} immediate child places",{count:visibleSelectedChildren.length})}</Typography.Text>
-              {visibleSelectedChildren.map(child=><Button key={child.placeId} type="link" onClick={()=>selectMapPlace(child.placeId)}>
-                {child.name} · {child.kind}</Button>)}
+              <ul className="place-child-list">{visibleSelectedChildren.map(child=><li key={child.placeId}>
+                <Button type="link" onClick={()=>selectMapPlace(child.placeId)}>{child.name}</Button>
+                <Tag>{t(child.kind.toLowerCase().replaceAll("_"," "))}</Tag></li>)}</ul>
             </>:null}
             <SectionNavigation label={t('Place sections')} active={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)} items={[
               {key:'overview',label:t('Overview')},

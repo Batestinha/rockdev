@@ -183,9 +183,6 @@ button,input,select,textarea { font:inherit; }
   /* A sheet covering the map would push the location button under the command bar. */
   .rockdev-map-workspace:has(.rockdev-tool-rail[data-sheet-detent="near-full"]:not([hidden])) .workspace-location-control { display:none; }
 }
-.my-work-section .ant-typography { margin-bottom:4px; }
-.preferences-group { padding:12px 0; border-bottom:1px solid var(--rd-border); }
-.preferences-group-content { margin-top:8px; }
 .results-filters section > .ant-typography:first-child { display:block; margin-bottom:2px; }
 @media (min-width:801px) and (min-height:501px), (min-width:1001px) {
   .workspace-mobile-view-switch { display:none; }
@@ -299,9 +296,9 @@ button,input,select,textarea { font:inherit; }
 .map-panel-switches > details:nth-of-type(1) { grid-column:2; }
 .map-panel-switches > details:nth-of-type(2) { grid-column:3; }
 .rockdev-map-frame .map-panel-switches > details[open] { grid-column:1 / -1; grid-row:2; min-height:0; max-height:none; overflow-y:auto; }
-.rockdev-map-key { box-sizing:border-box; border:1px solid var(--rd-border); border-radius:12px; background:var(--rd-surface); box-shadow:0 4px 18px #10271b18; font-size:14px; overscroll-behavior:contain; scrollbar-width:thin; }
-.rockdev-map-key > summary { position:sticky; top:0; z-index:2; cursor:pointer; padding:8px 10px; font-weight:600; background:var(--rd-surface); border-radius:12px; }
-.rockdev-map-key[open] > summary { border-bottom:1px solid var(--rd-border); border-radius:12px 12px 0 0; }
+.rockdev-map-frame .rockdev-map-legend,.rockdev-map-key { box-sizing:border-box; border:1px solid var(--rd-border); border-radius:12px; background:var(--rd-surface); box-shadow:0 4px 18px #10271b18; font-size:14px; overscroll-behavior:contain; scrollbar-width:thin; }
+.rockdev-map-frame .rockdev-map-legend > summary,.rockdev-map-key > summary { position:sticky; top:0; z-index:2; cursor:pointer; padding:8px 10px; font-weight:600; background:var(--rd-surface); border-radius:12px; }
+.rockdev-map-frame .rockdev-map-legend[open] > summary,.rockdev-map-key[open] > summary { border-bottom:1px solid var(--rd-border); border-radius:12px 12px 0 0; }
 .map-key-content { display:grid; gap:12px; padding:10px; overflow-wrap:anywhere; }
 .map-key-section { display:grid; gap:4px; }
 .map-key-section + .map-key-section { padding-top:10px; border-top:1px solid var(--rd-border); }
@@ -366,3 +363,13 @@ button,input,select,textarea { font:inherit; }
 }
 @media (prefers-reduced-motion:reduce) { .workspace-task-rail { transition:none!important; } }
 @media (max-width:800px), (max-width:1000px) and (max-height:500px) { .workspace-menu-backdrop,.workspace-rail-caption .workspace-menu-close { display:none; } }
+/* Inspector child places: left-aligned names with the same translated kind tag as the browse tree. */
+.place-child-list { list-style:none; margin:0; padding:0; display:grid; gap:2px; }
+.place-child-list li { display:flex; align-items:center; gap:8px; min-width:0; }
+.place-child-list .ant-btn-link { height:auto; min-height:32px; padding-inline:0; justify-content:flex-start; text-align:left; white-space:normal; overflow-wrap:anywhere; min-width:0; }
+.place-child-list .ant-tag { margin:0; flex-shrink:0; }
+/* Layers keeps the older .rockdev-map-legend rules for its content; its pill and panel box match Legend at every width. */
+.rockdev-map-frame .rockdev-map-legend { min-width:0; padding:0; backdrop-filter:none; }
+.rockdev-map-frame .rockdev-map-legend[open] { width:auto; max-width:100%; }
+/* Flat panels that cannot nest WorkflowSection use the same section heading. */
+.workflow-section-title.ant-typography { margin:20px 0 8px; padding-top:20px; border-top:1px solid var(--rd-border); }

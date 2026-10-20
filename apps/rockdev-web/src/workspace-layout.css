@@ -948,9 +948,6 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .rockdev-map-workspace .site-map { height: max(120px, calc(100dvh - var(--workspace-map-top, 180px) - 8px)); min-height: 0; }
   .rockdev-tool-rail { max-height: 90dvh; }
   .rockdev-map-legend { position: absolute; align-self: auto; margin-top: 0; height: auto; max-height: calc(100% - 45px); }
-  .rockdev-map-workspace:not(.panel-collapsed) .rockdev-map-legend {
-    max-height: min(calc(100% - 45px), max(64px, calc(100dvh - var(--workspace-map-top, 180px) - var(--rockdev-mobile-panel-height, var(--rockdev-initial-panel-height, 28dvh)) - 20px)));
-  }
   .rockdev-command-actions { width: auto; }
 }
 

@@ -183,10 +183,10 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
         <Button icon={<RefreshCw size={14}/>} onClick={()=>void reload()} loading={loading}>{t("Refresh access")}</Button>
         {canEdit&&place.kind==="SECTOR"?<Button icon={<ParkingCircle size={15}/>} onClick={()=>openParking()}>{t("Add parking")}</Button>:null}
         {canEdit&&place.kind==="SECTOR"?<Button icon={<MapPinPlus size={15}/>} onClick={()=>openPoint()}>{t("Add sector access point")}</Button>:null}
-        {canEdit&&data?.parkings.length&&destinations.length?<Button type="primary" ghost icon={<Navigation size={15}/>} onClick={()=>openRoute()}>{t("Add approach")}</Button>:null}
+        {canEdit&&data?.parkings.length&&destinations.length?<Button type="primary" icon={<Navigation size={15}/>} onClick={()=>openRoute()}>{t("Add approach")}</Button>:null}
       </Space>
       {loading?<Spin/>:null}
-      <Typography.Title level={5}>{t("Parking")}</Typography.Title>
+      <Typography.Title level={4} className="workflow-section-title">{t("Parking")}</Typography.Title>
       {data?.parkings.length?data.parkings.map(parking=><Card size="small" key={parking.parkingId} title={parking.name}
         extra={canEdit&&parking.placeIds.includes(place.placeId)?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openParking(parking)}>{t("Edit")}</Button>
           <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("parkings",parking.parkingId,parking.aggregateRevision,"parking")}>{t("Retire")}</Button></Space>:null}>
@@ -194,14 +194,14 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
           {parking.capacity?<Tag>{t("{value1} spaces", {value1: parking.capacity})}</Tag>:null}{parking.placeIds.length>1?<Tag>{t("Shared by {value1} places", {value1: parking.placeIds.length})}</Tag>:null}</Space>
         {parking.notes?<Typography.Paragraph>{parking.notes}</Typography.Paragraph>:null}
       </Card>):<Typography.Text type="secondary">{t("No applicable parking recorded.")}</Typography.Text>}
-      {place.kind==="SECTOR"?<><Typography.Title level={5}>{t("Sector access points")}</Typography.Title>
+      {place.kind==="SECTOR"?<><Typography.Title level={4} className="workflow-section-title">{t("Sector access points")}</Typography.Title>
         {data?.accessPoints.length?data.accessPoints.map(point=><Card size="small" key={point.accessPointId} title={point.name}
           extra={canEdit?<Space><Button size="small" icon={<Pencil size={13}/>} onClick={()=>openPoint(point)}>{t("Edit")}</Button>
             <Button size="small" danger icon={<Trash2 size={13}/>} onClick={()=>retire("sector-points",point.accessPointId,point.aggregateRevision,"access point")}>{t("Retire")}</Button></Space>:null}>
           <Tag>{point.location.coordinates[1].toFixed(6)}, {point.location.coordinates[0].toFixed(6)}</Tag>
           {point.notes?<Typography.Paragraph>{point.notes}</Typography.Paragraph>:null}
         </Card>):<Typography.Text type="secondary">{t("No sector access points recorded.")}</Typography.Text>}</>:null}
-      {place.kind==="SECTOR"?<><Typography.Title level={5}>{t("Saved approaches")}</Typography.Title>
+      {place.kind==="SECTOR"?<><Typography.Title level={4} className="workflow-section-title">{t("Saved approaches")}</Typography.Title>
         <Space wrap align="start">
           <Select mode="multiple" aria-label={t("Filter approaches by distance stars")} placeholder={t("Any distance")}
             style={{minWidth:180}} value={distanceStars} onChange={values=>setDistanceStars(values)} options={distanceStarOptions}/>

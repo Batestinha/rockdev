@@ -47,7 +47,7 @@ export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:stri
       <PhotoSourcePicker label="Replacement photo selection" inputLabel="Replacement photo" disabled={saving}
         onFiles={files=>{setFile(files[0]);setError(undefined);}}/>
       {file?<Typography.Text>{file.name}</Typography.Text>:null}
-      <Space><Button loading={saving} disabled={!file} onClick={()=>void save()}>{t("Save replacement on device")}</Button>
+      <Space><Button type="primary" loading={saving} disabled={!file} onClick={()=>void save()}>{t("Save replacement on device")}</Button>
         <Button disabled={saving} onClick={()=>{setSelecting(false);setFile(undefined);}}>{t("Cancel")}</Button></Space>
     </>}
     {error?<Alert type="warning" message={tm(error)}/>:null}

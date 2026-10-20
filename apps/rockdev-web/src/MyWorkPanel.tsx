@@ -6,6 +6,7 @@ import {loadWorkFeed} from './publication-api.js';
 import {discardWorkspaceDraft,listWorkspaceDrafts,subscribeWorkspaceDrafts,type DraftDescriptor,type DraftTaskKind} from './workspace-draft-registry.js';
 import {requestWorkspaceOpen,workItemOpenRequest} from './workspace-open.js';
 import {themedConfirm} from './antd-feedback.js';
+import {WorkflowSection} from './WorkflowSurface.js';
 
 /** A draft held by a live editor in this tab; it resumes through the owning editor. */
 export interface LiveDraft {id:string;kind:DraftTaskKind;title:string;detail?:string;onResume:()=>void;onDiscard?:()=>void}
@@ -32,7 +33,7 @@ export function useWorkFeed(online:boolean,active:boolean){
 }
 
 function Section({title,count,children}:{title:string;count:number;children:ReactNode}){
-  return <section className="my-work-section" aria-label={title}><Typography.Title level={5}>{title} <Tag>{count}</Tag></Typography.Title>{children}</section>;
+  return <WorkflowSection title={<>{title} <Tag>{count}</Tag></>}>{children}</WorkflowSection>;
 }
 
 export function MyWorkPanel({actorId,online,active,liveDrafts,queueAttention,onOpenOffline}:{actorId:string|undefined;online:boolean;active:boolean;

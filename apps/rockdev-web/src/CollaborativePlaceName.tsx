@@ -213,7 +213,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
         persist(value,revision.current,id);
         if(timer.current)clearTimeout(timer.current);
         if(offline.online)timer.current=window.setTimeout(()=>void save(),750);}}/>
-    {!offline.online?<Button disabled={!offline.canCapture("rockdev.location.transition")||unknownRecoveryBase.current} onClick={()=>void save()}>{t("Save name on device")}</Button>:null}
+    {!offline.online?<Button type="primary" disabled={!offline.canCapture("rockdev.location.transition")||unknownRecoveryBase.current} onClick={()=>void save()}>{t("Save name on device")}</Button>:null}
     {unknownRecoveryBase.current&&!current?<Alert type="info" message={t('Review this retained name draft before saving it.')}
       description={offline.online?<Button onClick={refocusName}>{t('Review saved name')}</Button>:t('Connect to review and save this draft.')}/>:null}
     <Typography.Text type={status.startsWith("Draft")||status.includes("revoked")||status.includes("Another")||

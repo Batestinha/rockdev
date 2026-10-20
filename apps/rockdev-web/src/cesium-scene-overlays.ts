@@ -103,12 +103,12 @@ export class CesiumSceneOverlays {
     if(this.images.size>=512)this.images.delete(this.images.keys().next().value!);
     this.images.set(key,canvas);return canvas;
   }
-  private glyph(text:string,fill='#fffdf7',selected=false){
-    return this.image('glyph:'+text+fill+selected,()=>{
+  private glyph(text:string,fill='#fffdf7',selected=false,ink='#102a43'){
+    return this.image('glyph:'+text+fill+selected+ink,()=>{
       const canvas=document.createElement('canvas');canvas.width=canvas.height=80;const ctx=canvas.getContext('2d')!;
       ctx.beginPath();ctx.arc(40,40,34,0,Math.PI*2);ctx.fillStyle=fill;ctx.fill();
       ctx.lineWidth=selected?7:4;ctx.strokeStyle=selected?'#102a43':'#fff';ctx.stroke();
-      ctx.fillStyle='#102a43';ctx.font='bold 26px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,40,41);
+      ctx.fillStyle=ink;ctx.font='bold 26px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(text,40,41);
       return ctx.getImageData(0,0,80,80);
     });
   }
@@ -246,7 +246,7 @@ export class CesiumSceneOverlays {
           if(!props.approachDraft)this.actions.set(labelKey,this.actions.get(key)!);
         }
         for(const parking of overlay.parkings){
-          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.glyph('P','#bfdbfe'),32,true);
+          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.glyph('P','#1f2937',false,'#ffffff'),32,true); // Same dark P as the 2D and Google parking markers.
           if(!props.approachDraft)this.actions.set(key,{priority:160,hits:()=>hits.filter(hit=>hit.key==='parking:'+parking.parkingId),run:()=>overlay.onParking(parking.parkingId)});
         }
       }

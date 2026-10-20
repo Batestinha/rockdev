@@ -1,3 +1,4 @@
+import {ChevronDown,ChevronRight} from 'lucide-react';
 import {useState} from 'react';
 import {Button,Checkbox,Input,Space} from 'antd';
 import {ROCK_TYPE_TREE,ROCK_TYPE_LEAVES,rockTypeLeaves,toggleRockType,type RockTypeTaxon} from '@topomare/rockdev-contracts';
@@ -15,7 +16,7 @@ export function RockTypeTree({selection,onChange}:{selection:readonly string[];o
     return <div key={node.id}>
       <div className="rock-type-row" style={{paddingLeft:depth*10}}>
         {node.children?<button className="rock-type-expand" type="button" aria-label={`${t(open?'Collapse':'Expand')} ${language==='pt'?node.portuguese:node.name}`} aria-expanded={open}
-          onClick={()=>setExpanded(ids=>ids.includes(node.id)?ids.filter(id=>id!==node.id):[...ids,node.id])}>{open?'▾':'▸'}</button>:<i className="rock-type-swatch" style={{background:node.color}}/>}
+          onClick={()=>setExpanded(ids=>ids.includes(node.id)?ids.filter(id=>id!==node.id):[...ids,node.id])}>{open?<ChevronDown size={14} aria-hidden="true"/>:<ChevronRight size={14} aria-hidden="true"/>}</button>:<i className="rock-type-swatch" style={{background:node.color}}/>}
         <Checkbox checked={count===leaves.length} indeterminate={count>0&&count<leaves.length}
           onChange={event=>onChange(toggleRockType(selection,node,event.target.checked))} title={language==='pt'?node.name:node.portuguese}>{language==='pt'?node.portuguese:node.name}</Checkbox>
       </div>

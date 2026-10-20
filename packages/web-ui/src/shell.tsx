@@ -1,4 +1,5 @@
 import { Button, Layout, Space, Typography } from "antd";
+import { MoreVertical } from "lucide-react";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { SignOutButton } from "./auth.js";
@@ -74,7 +75,7 @@ export function AppShell({
         <div className="app-shell-account" style={{display:'flex',alignItems:'center',flexWrap:'wrap',gap:8}}>
           <Button className="app-shell-account-trigger" type="text" aria-label={accountMenuLabel}
             aria-controls="app-shell-account-content" aria-expanded={mobileAccountOpen}
-            onClick={() => setMobileAccountOpen(open => !open)}>•••</Button>
+            icon={<MoreVertical size={20} aria-hidden="true" />} onClick={() => setMobileAccountOpen(open => !open)} />
           <div id="app-shell-account-content" className="app-shell-account-content" data-open={mobileAccountOpen}
             onClick={event=>{if((event.target as Element).closest('button'))setMobileAccountOpen(false);}}>
             <div id="app-shell-mobile-workspace-actions" className="app-shell-mobile-workspace-actions" />
