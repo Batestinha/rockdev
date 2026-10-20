@@ -3,14 +3,22 @@ import {outdoorPoiCategory,outdoorPoiIcon,isViaFerrata} from '@topomare/rockdev-
 import {candidatePresentation,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 export type MapHitKind='AUTHORED_TRAIL'|'AUTHORITY_ROUTE'|'PLACE'|'CANDIDATE'|'ROAD'|'TRAIL'|'POI'|'APPROACH'|'PARKING'|'SCAN_CELL'|'BUILDING';
+/** marker: the hit came from a tapped symbol (place, candidate or parking marker), not a line, area or basemap feature. */
 export type MapHit={key:string;kind:MapHitKind;id:string;name:string;objectType:string;stage?:string;context?:string;
-  geometry:GeoJSON.Geometry;properties?:Record<string,unknown>;activate?:()=>void};
+  geometry:GeoJSON.Geometry;properties?:Record<string,unknown>;activate?:()=>void;marker?:boolean};
 export type MapHitCollection={hits:MapHit[];truncated:boolean;coordinate?:[number,number];zoom?:number;contextPlaceId?:string};
 export const MAXIMUM_MAP_HITS=1000;
 export function collectMapHits(hits:readonly MapHit[],options:Omit<MapHitCollection,'hits'|'truncated'>&{truncated?:boolean}={}):MapHitCollection {
   const unique=new Map<string,MapHit>();let truncated=!!options.truncated;
   for(const hit of hits){if(unique.has(hit.key))continue;if(unique.size>=MAXIMUM_MAP_HITS){truncated=true;break;}unique.set(hit.key,hit);}
   return {...options,hits:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.key.localeCompare(b.key)),truncated};
+}
+export const markerHit=(hit:MapHit):MapHit=>({...hit,marker:true});
+/** Map apps let a tapped marker win over the road, trail or footprint beneath it: when markers were hit,
+ * only they are offered (one marker opens directly), otherwise every hit is. */
+export function preferMarkerHits(collection:MapHitCollection):MapHitCollection {
+  const markers=collection.hits.filter(hit=>hit.marker);
+  return markers.length?{...collection,hits:markers}:collection;
 }
 export function placeMapHit(place:RockdevPlaceV4,activate?:()=>void,parentName?:string):MapHit|undefined {
   const geometry=place.kind==='BOULDER'?place.location:place.footprint;if(!geometry)return;

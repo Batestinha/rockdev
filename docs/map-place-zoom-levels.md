@@ -27,6 +27,29 @@ is outside the viewport but one of its descendants is inside, its named
 marker uses the first visible descendant as its display anchor. The original
 place identity and footprint remain intact.
 
+## Drill-down
+
+Selecting a container opens its branch (`hierarchyExpansion`) regardless of zoom; the zoom table above
+applies only while nothing is selected.
+
+- **Tapping.** A tapped marker or container label wins over the road, trail, POI or footprint beneath it
+  (`preferMarkerHits`). One marker opens directly; the chooser appears only when several markers overlap,
+  or when no marker was hit and several other features were.
+- **Framing.** A selected container is fitted to its footprint with the inspector's padding in 2D, Cesium
+  and Google, up to two zoom levels past its reveal threshold (at most 18). A container that is already
+  fully visible does not move the camera, so choosing a smaller sibling never zooms out. Boulders do not
+  move the camera; "Show on map" from the list frames containers once (no second zoom-17 move).
+- **Context.** Markers and labels outside the selected branch (not its ancestors, not inside it) are drawn
+  at reduced opacity. 2D shows collision-aware names for regions, areas, sectors and scouting areas.
+  A container whose label point is off-screen is anchored at its visible descendant nearest that label
+  point, so the marker does not jump between descendants while panning.
+- **Going up.** The inspector always shows the ancestry trail, from the server detail when it belongs to
+  the selected place and otherwise from loaded places (offline, or while the detail loads). Each step
+  selects and frames that container. On desktop, Escape selects the parent, then closes at the top;
+  text fields, open drawers, menus, dialogs and active Measure/Inspect keep their own Escape.
+- **Going down.** Child places are grouped by kind, naturally sorted, limited to 12 per group with
+  "Show all"; hovering or focusing one highlights it on the map.
+
 Geographic assignment distances are separate global administration settings;
 see [Geographic container distances](geographic-container-distances.md).
 

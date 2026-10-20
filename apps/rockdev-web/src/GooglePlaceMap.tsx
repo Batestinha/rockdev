@@ -34,7 +34,7 @@ import {
   type GoogleClusterPointProperties,
 } from "./google-map-clusters.js";
 import {PublishedTerrainSampler} from './published-terrain-sampler.js';
-import {placeMapHit,candidateMapHit,osmMapHit,accessMapHits,scanMapHit,geometryCoordinates,type MapHit} from './map-hits.js';
+import {markerHit,placeMapHit,candidateMapHit,osmMapHit,accessMapHits,scanMapHit,geometryCoordinates,type MapHit} from './map-hits.js';
 import {collectSpatialMapHits,type MapHitTarget} from './map-hit-spatial.js';
 import {googleMapHitProjection} from './google-map-hit-projection.js';
 import {googleHitHighlight} from './google-hit-highlight.js';
@@ -493,7 +493,7 @@ export function GooglePlaceMap(props: Props) {
       if(casing){instance.append(casing.element);selectedPolygons.current.push(casing.element);}
       polygon.element.setAttribute('aria-label',`${place.name} footprint`);
       if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
-        event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[placeMapHit(place)!],place.labelPoint.coordinates as [number,number]);
+        event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[markerHit(placeMapHit(place)!)],place.labelPoint.coordinates as [number,number]);
         else latest.current.onSelect(place.placeId);});
       instance.append(polygon.element);selectedPolygons.current.push(polygon.element);
     }
@@ -604,7 +604,7 @@ export function GooglePlaceMap(props: Props) {
       const place=placesById.get(node.placeId);if(!place)continue;
       const selected=selectedAncestors.has(place.placeId);
       items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
-        hits:()=>[placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!],
+        hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
         icon:`place:${place.kind==='BOULDER'?place.featureKind:place.kind}:${place.lifecycle}`,
         image:()=>markerImage(place.kind==='BOULDER'?place.featureKind:place.kind,place.lifecycle),size:selected?44:36,sizePreserved:true,
@@ -625,7 +625,7 @@ export function GooglePlaceMap(props: Props) {
         const group=groupsById.get(result.clusterId)!,selected=group.members.includes(props.selectedDetectorCandidateId??'');
         const nextZoom=candidateClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
         items.push({id:group.id,coordinate:result.coordinate,selected,
-          hits:()=>group.members.slice(0,1001).flatMap(id=>{const candidate=candidatesById.get(id);return candidate?[candidateMapHit(candidate)]:[];}),
+          hits:()=>group.members.slice(0,1001).flatMap(id=>{const candidate=candidatesById.get(id);return candidate?[markerHit(candidateMapHit(candidate))]:[];}),
           title:`${result.count.toLocaleString()} discovery candidates`,
           icon:`cluster:candidate:${result.abbreviatedCount}:${size}:${selected}`,
           image:()=>clusterMarkerImage(result.count,result.abbreviatedCount,selected),size,sizePreserved:true,
@@ -637,7 +637,7 @@ export function GooglePlaceMap(props: Props) {
       const candidate=candidatesById.get(result.id);if(!candidate)continue;
       const selected=candidate.candidateId===props.selectedDetectorCandidateId;
       items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
-        hits:()=>[candidateMapHit(candidate)],
+        hits:()=>[markerHit(candidateMapHit(candidate))],
         title:`${candidatePresentation[candidate.candidateKind].label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStatusPresentation[candidate.status].label}`,
         icon:`candidate:${candidate.candidateKind}:${candidate.status}`,image:()=>discoveryMarkerImage(candidate.candidateKind,candidate.status),
         size:selected?44:36,sizePreserved:true,
@@ -661,7 +661,7 @@ export function GooglePlaceMap(props: Props) {
         const markerKind=place?.kind==='BOULDER'?place.featureKind:child.kind;
         const lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
         items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:child.name,
-          ...(place?{hits:()=>[placeMapHit(place)!]}:{}),
+          ...(place?{hits:()=>[markerHit(placeMapHit(place)!)]}:{}),
           icon:`fan:${markerKind}:${lifecycle}`,image:()=>markerImage(markerKind,lifecycle),size:36,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:600,
           activate:()=>latest.current.onSelect(child.placeId)});

@@ -101,13 +101,14 @@ export function sceneViewport(viewer:Viewer,camera:MapCamera):MapViewport{
     south:Math.max(-85,camera.center[1]-span,Math.min(...ys)-pad),
     north:Math.min(85,camera.center[1]+span,Math.max(...ys)+pad),zoom:camera.zoom};
 }
-export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly number[])[],bottomInset=0,maximumZoom=18){
+/** rightInset reserves the desktop inspector, as the 2D and Google fits do, and centres the fit in the visible part. */
+export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly number[])[],bottomInset=0,maximumZoom=18,rightInset=0){
   if(!coordinates.length)return;
   const west=Math.min(...coordinates.map(c=>c[0]!)),east=Math.max(...coordinates.map(c=>c[0]!)),
     south=Math.min(...coordinates.map(c=>c[1]!)),north=Math.max(...coordinates.map(c=>c[1]!));
-  const center:[number,number]=[(west+east)/2,(south+north)/2];
+  let center:[number,number]=[(west+east)/2,(south+north)/2];
   const width=viewer.canvas.clientWidth,height=viewer.canvas.clientHeight;
-  const usableWidth=Math.max(100,width-96),usableHeight=Math.max(100,height-Math.min(bottomInset,height*.45)-112);
+  const usableWidth=Math.max(100,width-96-rightInset),usableHeight=Math.max(100,height-Math.min(bottomInset,height*.45)-112);
   const cosine=Math.max(.2,Math.cos(CMath.toRadians(center[1]))),heading=viewer.camera.heading;
   // Fit in the current orientation, reserving a half-view margin for relief
   // and oblique projection. A geographic rectangle placed on the ellipsoid
@@ -117,5 +118,8 @@ export function fitSceneCoordinates(viewer:Viewer,coordinates:readonly (readonly
   const x=dx*Math.abs(Math.cos(heading))+dy*Math.abs(Math.sin(heading));
   const y=dy*Math.abs(Math.cos(heading))+dx*Math.abs(Math.sin(heading));
   const zoom=Math.max(0,Math.min(maximumZoom,Math.log2(Math.min(usableWidth*360/(512*x),usableHeight*360/(512*y)))-1));
+  // Move the camera half the reserved width towards the panel so the fit sits in the unobstructed area.
+  const shift=rightInset/2*360/(512*2**(zoom+1));
+  if(shift)center=[center[0]+shift*Math.cos(heading),center[1]-shift*Math.sin(heading)*cosine];
   return moveSceneCamera(viewer,{center,zoom,bearing:CMath.toDegrees(heading)});
 }

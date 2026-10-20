@@ -84,7 +84,8 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const fitCamera=(coordinates:readonly (readonly number[])[],maximumZoom=18)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;
     cameraAnchor.current?.cancel();
-    const placement=fitSceneCoordinates(v,coordinates,latest.current.mapBottomInset,maximumZoom);
+    const rightInset=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches?0:Math.min(440,v.canvas.clientWidth*.4);
+    const placement=fitSceneCoordinates(v,coordinates,latest.current.mapBottomInset,maximumZoom,rightInset);
     if(placement)cameraAnchor.current?.set(placement);
   };
   const report=()=>{

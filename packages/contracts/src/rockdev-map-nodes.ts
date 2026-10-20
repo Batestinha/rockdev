@@ -83,13 +83,18 @@ export function buildMapNodesV1(places: readonly RockdevPlaceV4[], zoom: number,
     if (measuring.has(place.placeId)) return {count:0,anchor:null,bounds:null};
     measuring.add(place.placeId);
     const point = markerPoint(place);
-    let count=1, anchor=point && inside(point)?point:null;
+    const own = point && inside(point) ? point : null;
+    let count=1, anchor=own, anchorDistance=Infinity;
     let bounds:[Point,Point]|null=point?[[...point],[...point]]:null;
     for (const child of children.get(place.placeId) ?? []) {
       const next=measure(child); count+=next.count;
-      // A container outside the viewport remains named, anchored at a visible
-      // descendant instead of skipping directly to that descendant's level.
-      anchor ??= next.anchor;
+      // A container outside the viewport remains named, anchored at the visible
+      // descendant nearest its own label point (stable while panning), instead of
+      // skipping directly to that descendant's level.
+      if (!own && next.anchor) {
+        const distance = point ? (next.anchor[0]-point[0])**2+(next.anchor[1]-point[1])**2 : 0;
+        if (distance < anchorDistance) { anchor=next.anchor; anchorDistance=distance; }
+      }
       if (next.bounds) bounds=bounds?[
         [Math.min(bounds[0][0],next.bounds[0][0]),Math.min(bounds[0][1],next.bounds[0][1])],
         [Math.max(bounds[1][0],next.bounds[1][0]),Math.max(bounds[1][1],next.bounds[1][1])],

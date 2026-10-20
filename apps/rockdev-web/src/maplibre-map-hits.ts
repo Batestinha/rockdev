@@ -4,7 +4,7 @@ import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contract
 import type {MapContainerFootprint} from './map-hierarchy-context.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import {AuthorityRoutePropertiesSchema} from '@topomare/rockdev-contracts';
-import {authorityRouteHit,accessMapHits,candidateMapHit,collectMapHits,osmMapHit,placeMapHit,MAXIMUM_MAP_HITS,type MapHit,type MapHitCollection} from './map-hits.js';
+import {authorityRouteHit,accessMapHits,candidateMapHit,collectMapHits,markerHit,osmMapHit,placeMapHit,MAXIMUM_MAP_HITS,type MapHit,type MapHitCollection} from './map-hits.js';
 export type MapLibreHitContext={places:readonly RockdevPlaceV4[];footprints:readonly MapContainerFootprint[]|undefined;
   candidates:readonly DiscoveryMapMarker[];candidatesVisible:boolean;access:WorkspaceAccessOverlay|undefined};
 type HitContextReader=MapLibreHitContext|(()=>MapLibreHitContext);
@@ -21,7 +21,7 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
   const context=current();
   const places=new Map(context.places.map(place=>[place.placeId,place])),candidates=new Map(context.candidates.map(c=>[c.candidateId,c]));
   const access=new Map(context.access?accessMapHits(context.access).map(hit=>[hit.key,hit]):[]);
-  const hits:MapHit[]=extra.flatMap(hit=>hit.kind==='PARKING'||hit.kind==='APPROACH'?(access.get(hit.key)?[access.get(hit.key)!]:[]):[hit]);
+  const hits:MapHit[]=extra.flatMap(hit=>hit.kind==='PARKING'||hit.kind==='APPROACH'?(access.get(hit.key)?[{...access.get(hit.key)!,...(hit.marker?{marker:true}:{})}]:[]):[hit]);
   for(const feature of features.slice(0,2000)){
     const layer=feature.layer.id,p=feature.properties??{},id=String(p.id??feature.id??'');
     if(feature.source==='rockdev-thematic'&&typeof p.authoredTrail==='string'&&p.authoredTrail){
@@ -31,10 +31,11 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
     }else if(feature.source==='rockdev-places'||feature.source==='rockdev-overlap-fan'||feature.source==='rockdev-selected-footprint'){
       const placeId=String(p.placeId??p.id??'');
       if(feature.source==='rockdev-selected-footprint'&&!context.footprints?.some(item=>item.place.placeId===placeId&&item.interactive))continue;
-      const place=places.get(placeId),hit=place&&placeMapHit(place,undefined,place.parentPlaceId?places.get(place.parentPlaceId)?.name:undefined);if(hit)hits.push(hit);
+      const place=places.get(placeId),hit=place&&placeMapHit(place,undefined,place.parentPlaceId?places.get(place.parentPlaceId)?.name:undefined);
+      if(hit)hits.push(feature.source==='rockdev-selected-footprint'?hit:markerHit(hit));
     }else if(feature.source==='rockdev-detector-candidates'&&context.candidatesVisible){
       if(typeof p.cluster_id==='number')continue;
-      const candidate=candidates.get(id);if(candidate)hits.push(candidateMapHit(candidate));
+      const candidate=candidates.get(id);if(candidate)hits.push(markerHit(candidateMapHit(candidate)));
     }else if(feature.source==='rockdev-access-overlay'){
       const line=context.access?.lines.find(line=>line.lineId===p.lineId);if(!line)continue;
       for(const choice of line.choices)hits.push({key:`approach:${choice.approachId}:${choice.pathId}`,kind:'APPROACH',id:choice.pathId,
@@ -52,7 +53,7 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
     else if(layer.endsWith('poi-icons')||layer.endsWith('poi-labels'))hits.push(osmMapHit('POI',id,feature.geometry,p));
     else if(layer.endsWith('buildings-3d'))hits.push(osmMapHit('BUILDING',id,feature.geometry,p));
   }
-  if(context.candidatesVisible)for(const id of leaves){const candidate=candidates.get(id);if(candidate)hits.push(candidateMapHit(candidate));}
+  if(context.candidatesVisible)for(const id of leaves){const candidate=candidates.get(id);if(candidate)hits.push(markerHit(candidateMapHit(candidate)));}
   return collectMapHits(hits,{truncated:partial||features.length>2000||clusters.length>8,coordinate:[coordinate.lng,coordinate.lat],zoom});
   };
   if(!clusters.length)return collect([],false);

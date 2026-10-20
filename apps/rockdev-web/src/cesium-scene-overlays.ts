@@ -26,7 +26,7 @@ import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
 import {CesiumIdleWork} from './cesium-idle-work.js';
 import {retainStaticCesiumSymbols} from './cesium-static-symbols.js';
 import {osmRoadStyle,OSM_ROAD_CASING} from './osm-roads.js';
-import {authorityRouteHit,collectMapHits,placeMapHit,candidateMapHit,osmMapHit,scanMapHit,accessMapHits,type MapHit} from './map-hits.js';
+import {authorityRouteHit,collectMapHits,markerHit,placeMapHit,candidateMapHit,osmMapHit,scanMapHit,accessMapHits,type MapHit} from './map-hits.js';
 import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,CONTAINER_BOUNDARY_CASING} from './container-footprint-style.js';
 
 type Point=readonly number[];
@@ -158,7 +158,7 @@ export class CesiumSceneOverlays {
         const kind=place.kind==='BOULDER'?place.featureKind:place.kind,key='place:'+place.placeId,active=selected.has(place.placeId);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
           this.image(kind+place.lifecycle,()=>markerImage(kind,place.lifecycle)),active?44:36,props.namesEnabled??true);
-        this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[placeMapHit(place)!],run:()=>{
+        this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[markerHit(placeMapHit(place)!)],run:()=>{
           const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
           const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
           if(props.onNodeSelect)props.onNodeSelect(overlap??node);else props.onSelect(place.placeId);
@@ -178,13 +178,13 @@ export class CesiumSceneOverlays {
           const id='candidate-group:'+group.id;
           this.marker(source,id,item.coordinate,item.count+' discovery candidates',this.glyph(item.abbreviatedCount,candidateClusterColor(item.count),active),
             item.count<25?32:item.count<100?42:54);
-          this.actions.set(id,{priority:active?110:30,hits:()=>group.members.slice(0,1001).flatMap(id=>{const item=byId.get(id);return item?[candidateMapHit(item)]:[];}),run:()=>props.onCandidateGroupSelect?.({
+          this.actions.set(id,{priority:active?110:30,hits:()=>group.members.slice(0,1001).flatMap(id=>{const item=byId.get(id);return item?[markerHit(candidateMapHit(item))]:[];}),run:()=>props.onCandidateGroupSelect?.({
             ids:group.members,coordinate:item.coordinate,zoom:index.getClusterExpansionZoom(item.clusterId)})});
         }else{
           const candidate=byId.get(item.id)!;const id='candidate:'+candidate.candidateId,active=candidate.candidateId===props.selectedDetectorCandidateId;
           this.marker(source,id,candidate.location.coordinates,candidatePresentation[candidate.candidateKind].label+' · '+candidateStatusPresentation[candidate.status].label,
             this.image(candidate.candidateKind+candidate.status,()=>discoveryMarkerImage(candidate.candidateKind,candidate.status)),active?44:36);
-          this.actions.set(id,{priority:active?100:1,hits:()=>[candidateMapHit(candidate)],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
+          this.actions.set(id,{priority:active?100:1,hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
         }
       }
       if(props.fanNode?.kind==='COUNT_GROUP'){
@@ -197,7 +197,7 @@ export class CesiumSceneOverlays {
             lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
           this.marker(source,key,coordinate,child.name,this.image(kind+lifecycle,()=>markerImage(kind,lifecycle)),36,true);
           this.line(source,key+':line',[child.point,coordinate],'#102a43',2);
-          this.actions.set(key,{priority:600,hits:()=>place?[placeMapHit(place)!]:[],run:()=>props.onSelect(child.placeId)});
+          this.actions.set(key,{priority:600,hits:()=>place?[markerHit(placeMapHit(place)!)]:[],run:()=>props.onSelect(child.placeId)});
         });
       }
       if(props.geographicSelection)this.marker(source,'geographic',props.geographicSelection.location.coordinates,

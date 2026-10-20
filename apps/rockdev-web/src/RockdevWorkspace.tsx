@@ -211,7 +211,7 @@ import {MapBehaviorKey} from './MapBehaviorKey.js';
 import {ContainerColors} from './ContainerColors.js';
 import {useContainerColors} from './use-container-colors.js';
 import {MapHitChooser} from './MapHitChooser.js';
-import {collectMapHits,placeMapHit,candidateMapHit,scanMapHit,accessMapHits,mapHitBounds,reconcileMapHitCollection,refreshMapHit,type MapHit,type MapHitCollection} from './map-hits.js';
+import {collectMapHits,preferMarkerHits,placeMapHit,candidateMapHit,scanMapHit,accessMapHits,mapHitBounds,reconcileMapHitCollection,refreshMapHit,type MapHit,type MapHitCollection} from './map-hits.js';
 import {readMapAppearance,applySavedPackBasemap,MAP_APPEARANCE_KEY,type MapPresentation} from './map-presentation.js';
 import {MapBasemapControl} from './MapBasemapControl.js';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences} from './map-control-preferences.js';
@@ -224,6 +224,7 @@ import {
 } from "./site-map-policy.js";
 import {themedConfirm} from './antd-feedback.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
+import {PlaceBreadcrumb,PlaceChildList,placeAncestry} from './PlaceHierarchyNavigation.js';
 
 const states: RockdevPlaceLifecycle[] = [
   "POTENTIAL_UNVISITED",
@@ -1202,7 +1203,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     navigateMapSelection({kind:'FEATURE',hit,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});
   },[selectMapPlace,selectDetectorCandidate,navigateMapSelection,selectedPlaceId,showTrails,authoredTrails.inspect]);
   const selectMapHits=useCallback((collection:MapHitCollection)=>{
-    const next=collectMapHits(collection.hits,{...collection,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});
+    const next=preferMarkerHits(collectMapHits(collection.hits,{...collection,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}));
     if(next.hits.length===1&&!next.truncated){selectMapHit(next.hits[0]!);return;}
     if(next.hits.length)navigateMapSelection({kind:'HITS',collection:next});
   },[selectedPlaceId,selectMapHit,navigateMapSelection]);
@@ -1224,7 +1225,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const known=offlinePlaces.find(place=>place.placeId===placeId)||placeFeed?.places.find(place=>place.placeId===placeId);
     const locate=(place:RockdevPlaceV4)=>{
       if(request!==searchLocateRequest.current)return;
-      const point=place.kind==='BOULDER'?place.location:place.labelPoint;
+      // Containers are framed once by the selection's footprint fit; a second zoom-17 move here made the camera jump twice.
+      if(place.kind!=='BOULDER')return;
+      const point=place.location;
       if(!point){setActionStatus('This place has no map position yet.');return;}
       setDiscoveryLocate(current=>({coordinate:point.coordinates as [number,number],revision:(current?.revision??0)+1}));
     };
@@ -1264,7 +1267,28 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   mapHitPlaces.current=mapHierarchyPlaces;
   const containerFootprints=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,
     new Set(mapHierarchyPlaces.map(place=>place.placeId))).footprints,[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces]);
+  // Server ancestry when loaded; otherwise the loaded hierarchy (offline, or before the detail request returns).
+  // The server chain is kept only while it belongs to the selected place: until the next detail arrives it still
+  // describes the previous selection, which made Escape re-select the place just navigated to.
+  const selectedAncestry=useMemo(()=>selectedAncestorChain.length&&selectedAncestorChain.at(-1)?.placeId===selectedPlace?.parentPlaceId?
+    selectedAncestorChain:placeAncestry(selectedPlace,contextPlaces),[selectedAncestorChain,selectedPlace,contextPlaces]);
   const visibleSelectedChildren=useMemo(()=>mapHierarchyPlaces.filter(place=>place.parentPlaceId===selectedPlaceId),[mapHierarchyPlaces,selectedPlaceId]);
+  // Desktop Escape climbs one level (selecting and framing the parent container), then closes at the top.
+  // Phones use Escape for the sheet; fields, menus and dialogs keep their own Escape.
+  useEffect(()=>{
+    // Measure and Inspect own Escape while active (they cancel the tool).
+    if(compactLayout||!detailsOpen||!selectedPlace||measuring||inspectingPoint)return;
+    const escape=(event:globalThis.KeyboardEvent)=>{
+      if(event.key!=='Escape'||event.defaultPrevented||document.querySelector('.ant-modal-root .ant-modal,.ant-drawer-open,.ant-dropdown:not(.ant-dropdown-hidden),.ant-select-dropdown:not(.ant-select-dropdown-hidden)'))return;
+      // Text entry keeps Escape; checkboxes, switches and buttons (including ones left focused in a closed drawer) do not.
+      const target=event.target as HTMLElement|null;
+      if(target?.closest('textarea,select,[contenteditable="true"],input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"])'))return;
+      event.preventDefault();const parent=selectedAncestry.at(-1);
+      if(parent)selectMapPlace(parent.placeId);else closeMapSelection();
+    };
+    // Capture phase: focus left inside a closed antd drawer would otherwise swallow the key in the drawer's own handler.
+    window.addEventListener('keydown',escape,true);return()=>window.removeEventListener('keydown',escape,true);
+  },[compactLayout,detailsOpen,selectedPlace,selectedAncestry,selectMapPlace,closeMapSelection,measuring,inspectingPoint]);
   useEffect(()=>{
     if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
     if(selectedPlace.kind==='BOULDER'){setPendingContainerExploreId(undefined);return;}
@@ -1273,7 +1297,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const node:MapNodeV1={kind:'PLACE',key:`place:${selectedPlace.placeId}`,placeId:selectedPlace.placeId,
       point:[(west+east)/2,(south+north)/2],bounds,immediateMemberCount:1,
       underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind])+1};
-    setExploreNode({node,revision:Date.now(),fitBounds:true,maximumZoom:MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind]});
+    // Fit the footprint without stopping at the reveal threshold (that zoomed the map out when a smaller sibling was chosen);
+    // two levels past it keeps tiny sectors from filling the screen.
+    setExploreNode({node,revision:Date.now(),fitBounds:true,maximumZoom:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind]+2)});
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
@@ -2519,12 +2545,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             description={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")}/>:null}
         {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
           <PlaceDetailContent>
-            {selectedPlace.kind!=='BOULDER'&&visibleSelectedChildren.length?<>
-              <Typography.Text type="secondary">{t("{count} immediate child places",{count:visibleSelectedChildren.length})}</Typography.Text>
-              <ul className="place-child-list">{visibleSelectedChildren.map(child=><li key={child.placeId}>
-                <Button type="link" onClick={()=>selectMapPlace(child.placeId)}>{child.name}</Button>
-                <Tag>{t(child.kind.toLowerCase().replaceAll("_"," "))}</Tag></li>)}</ul>
-            </>:null}
+            <PlaceBreadcrumb ancestors={selectedAncestry} current={selectedPlace.name} onSelect={selectMapPlace}/>
+            {selectedPlace.kind!=='BOULDER'?<PlaceChildList children={visibleSelectedChildren} onSelect={selectMapPlace}
+              onHighlight={place=>setHighlightedHit(place?placeMapHit(place):undefined)}/>:null}
             <SectionNavigation label={t('Place sections')} active={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)} items={[
               {key:'overview',label:t('Overview')},
               ...(selectedPlace.kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:[]),
@@ -2552,11 +2575,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
             }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>}>
               <Space direction="vertical" size="small" className="site-detail-stack">
-                {selectedAncestorChain.length?<div className="place-breadcrumb" aria-label={t('Place hierarchy')}>
-                  {selectedAncestorChain.map((ancestor,index)=><span key={ancestor.placeId}>
-                    {index>0?<span aria-hidden="true"> › </span>:null}<Button type="link" size="small" onClick={()=>selectMapPlace(ancestor.placeId)}>{ancestor.name}</Button>
-                  </span>)}<span aria-hidden="true"> › </span><strong>{selectedPlace.name}</strong>
-                </div>:<strong>{selectedPlace.name}</strong>}
+                <strong>{selectedPlace.name}</strong>
                 <Space wrap>
                   <AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>
                   <Tag>{t(selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>
@@ -2569,7 +2588,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {selectedPlace.kind==='BOULDER'&&selectedPlace.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap',marginBottom:0}}>{selectedPlace.notes}</Typography.Paragraph>:null}
                 {selectedPlace.kind!=='BOULDER'&&selectedPlace.groupCounts?<Typography.Text>{t('{value1} of {value2} eligible objects advanced',
                   {value1:selectedPlace.groupCounts.advanced,value2:selectedPlace.groupCounts.eligible})}</Typography.Text>:null}
-                {selectedPlace.kind!=='BOULDER'?<Typography.Text>{t('{count} immediate child places',{count:visibleSelectedChildren.length})}</Typography.Text>:null}
               </Space>
             </Card>
             <PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>

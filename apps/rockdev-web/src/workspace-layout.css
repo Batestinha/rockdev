@@ -1016,7 +1016,8 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   .workspace-mobile-view-switch .workspace-view-label svg { display: none; }
   .workspace-mobile-navigation > .ant-btn { flex: 0 0 44px; width: 44px; height: 44px; padding: 0; color: white; }
   .app-shell-account { display: block !important; grid-column: 3; grid-row: 1; min-width: 44px; }
-  .app-shell-account-trigger { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; color: white; font-size: 20px; }
+  /* .ant-btn raises specificity over antd's icon-only sizing (32px). */
+  .app-shell-header .app-shell-account-trigger.ant-btn, .app-shell-account-trigger { display: inline-flex; width: 44px; height: 44px; align-items: center; justify-content: center; color: white; font-size: 20px; }
   .app-shell-account-content {
     position: fixed;
     top: calc(var(--rockdev-mobile-chrome-bottom) + 6px);

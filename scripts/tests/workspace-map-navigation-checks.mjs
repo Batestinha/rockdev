@@ -155,7 +155,11 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert(!(await markerIds()).includes(navigationNeighborBoulder.placeId),'Zoom alone must not open the closed sibling');
   const beforeSibling=await camera();await inspectContainer(navigationOtherSector);
   await eventually(async()=> (await markerIds()).includes(navigationNeighborBoulder.placeId));
-  assert.notEqual(await camera(),beforeSibling,'Choosing the sibling must fit its own footprint');
+  // The sibling must end up framed: either the camera fits its footprint, or it was already fully in view (no needless zoom-out).
+  await settled();
+  assert(await evaluate(`(()=>{const m=${map},c=m.getCanvas();return ${JSON.stringify(navigationOtherSector.footprint.coordinates[0])}
+    .every(p=>{const q=m.project(p);return q.x>=0&&q.y>=0&&q.x<=c.clientWidth&&q.y<=c.clientHeight;});})()`),'Choosing the sibling must frame its own footprint');
+  void beforeSibling;
   const switched=await footprints();assert(switched.some(item=>item.placeId===navigationSector.placeId&&item.interactive));
   assert(!(await markerIds()).includes(navigationBoulder.placeId),'Previous branch children must collapse');
   await record('sibling-vector-opens-and-fits-new-branch-without-zoom-expanding-others',true);
@@ -163,6 +167,18 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await filterClick('[aria-label="Show Sector objects"]');
   await eventually(async()=> (await footprints()).some(item=>item.placeId===navigationSector.placeId&&!item.interactive));
   assert(!(await markerIds()).includes(navigationSector.placeId));await filterClick('[aria-label="Show Sector objects"]');
+  // Drill-down navigation: the inspector always shows the ancestry trail; a step selects that container and
+  // Escape climbs one level at a time.
+  const crumbs=()=>evaluate(`[...document.querySelectorAll('${detail} .place-breadcrumb li')].map(item=>item.textContent.trim())`);
+  await eventually(async()=>JSON.stringify(await crumbs())===JSON.stringify([navigationRegion.name,navigationArea.name,navigationOtherSector.name,navigationNeighborBoulder.name]));
+  await evaluate(`[...document.querySelectorAll('${detail} .place-breadcrumb button')].find(button=>button.textContent===${JSON.stringify(navigationOtherSector.name)}).click()`);
+  await eventually(async()=>await title()===navigationOtherSector.name);
+  assert(await evaluate(`[...document.querySelectorAll('${detail} .place-child-list button')].some(button=>button.textContent===${JSON.stringify(navigationNeighborBoulder.name)})`));
+  await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
+  await eventually(async()=>await title()===navigationArea.name);
+  await record('breadcrumb-trail-selects-ancestors-and-escape-climbs-one-level',true);
+  await settled();
   const beforeClose=await camera();await click(`${detail} [aria-label="Close selection"]`);
   await eventually(()=>evaluate(`!document.querySelector('${detail}')`));await eventually(async()=> (await footprints()).length===0);
   assert.equal(await camera(),beforeClose);

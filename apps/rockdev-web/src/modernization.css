@@ -46,7 +46,7 @@ button,input,select,textarea { font:inherit; }
 .workflow-summary { display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:12px 16px; border-radius:8px; background:var(--rd-muted); }
 .workspace-panel-heading { gap:8px; border-bottom:1px solid var(--rd-border); margin-bottom:16px; }
 .rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > .workspace-panel-chrome { display:none; }
-.workspace-panel-title h4 { line-height:1.4; overflow-wrap:anywhere; }
+.workspace-panel-title h4 { line-height:1.4; overflow-wrap:break-word; min-width:0; } /* breaks only words longer than the line, never "Neighbo r" */
 .workspace-panel-heading-actions { flex-shrink:0; flex-wrap:wrap; justify-content:flex-end; }
 .workspace-panel-heading-actions > .ant-btn:not(:first-child) { padding-inline:8px; }
 .workspace-detail-content { min-width:0; }
@@ -372,3 +372,11 @@ button,input,select,textarea { font:inherit; }
 .rockdev-map-frame .rockdev-map-legend[open] { width:auto; max-width:100%; }
 /* Flat panels that cannot nest WorkflowSection use the same section heading. */
 .workflow-section-title.ant-typography { margin:20px 0 8px; padding-top:20px; border-top:1px solid var(--rd-border); }
+/* Place drill-down: ancestry trail and grouped child places. */
+.place-breadcrumb ol { display:flex; flex-wrap:wrap; align-items:center; gap:0 2px; margin:0; padding:0; list-style:none; font-size:13px; }
+.place-breadcrumb li { display:inline-flex; align-items:center; gap:2px; min-width:0; color:var(--rd-secondary); }
+.place-breadcrumb li[aria-current="page"] { color:var(--rd-text); font-weight:600; }
+.place-breadcrumb .ant-btn-link { min-height:32px; padding-inline:2px; }
+.place-child-groups { display:grid; gap:12px; }
+.place-child-group h5 { display:flex; align-items:center; gap:6px; margin:0 0 4px; font-size:13px; font-weight:600; color:var(--rd-secondary); }
+.place-child-group h5 .ant-tag { margin:0; }

@@ -1,5 +1,11 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  'Regions':'Regiões',
+  'Sectors':'Setores',
+  'Place hierarchy':'Hierarquia do local',
+  'Places inside':'Locais incluídos',
+  'Show fewer':'Mostrar menos',
+  'Show all {count}':'Mostrar todos ({count})',
   'Zoom into a bounded area to load discovery candidates.':'Aproxime-se de uma área delimitada para carregar candidatos de descoberta.',
   'Discovery candidates need an online connection.':'Os candidatos de descoberta precisam de ligação à internet.',
   'OSM test server: contributions here only change the sandbox map.':'Servidor de testes de OSM: as contribuições aqui alteram apenas o mapa de testes.',

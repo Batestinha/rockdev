@@ -427,6 +427,8 @@ export function mapPointsGeoJson(
 ): GeoJSON.FeatureCollection {
   const byId = new Map(places.map(place => [place.placeId, place]));
   const highlighted=mapNodeSelectionAncestors([...selectedNodePlaceIds,...(selectedPlaceId?[selectedPlaceId]:[])],places);
+  // With a place selected, markers outside its branch (not its ancestors, not inside it) recede so the drill-down reads as context.
+  const insideSelection=(place:RockdevPlaceV4)=>{for(let id:string|null|undefined=place.parentPlaceId,steps=0;id&&steps<16;id=byId.get(id)?.parentPlaceId,steps++)if(id===selectedPlaceId)return true;return false;};
   return {
     type: "FeatureCollection",
     features: buildMapNodesV1(places, zoom,viewport,expansion).flatMap((node) => {
@@ -443,6 +445,7 @@ export function mapPointsGeoJson(
           color:place?lifecyclePresentation[place.lifecycle].color:"#315c3a",
           iconId:place?mapMarkerImageId(place.kind==="BOULDER"?place.featureKind:place.kind,place.lifecycle):undefined,
           selected:node.key===selectedNodeKey || (place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
+          dimmed:Boolean(selectedPlaceId&&place&&!highlighted.has(place.placeId)&&!insideSelection(place)),
         },
       }];
     }),
@@ -565,6 +568,7 @@ function addInteractiveLayers(
     paint: {
       "circle-radius": ["case", ["get", "selected"], 11, 8],
       "circle-color": ["case", ["get", "selected"], "#102a43", "#ffffff"],
+      "circle-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1],
     },
   });
   instance.addLayer({
@@ -577,6 +581,19 @@ function addInteractiveLayers(
       "icon-rotation-alignment": "viewport",
       "symbol-sort-key": ["get", "priority"],
     },
+    paint: { "icon-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.45, 1] },
+  });
+  // Container names (as the 3D renderers already show), placed under the marker and dropped where they would collide.
+  instance.addLayer({
+    id: "rockdev-place-labels", type: "symbol", source: "rockdev-places",
+    filter: ["all", ["==", ["get", "nodeKind"], "PLACE"], ["in", ["get", "kind"], ["literal", ["REGION", "AREA", "SECTOR", "SEARCH_AREA"]]]],
+    layout: {
+      "text-field": ["get", "name"], "text-font": [MAP_FONT], "text-size": ["case", ["get", "selected"], 13, 12],
+      "text-anchor": "top", "text-offset": [0, 1.25], "text-max-width": 10, "text-padding": 2,
+      "text-optional": true, "symbol-sort-key": ["-", 0, ["get", "priority"]],
+    },
+    paint: { "text-color": "#102a43", "text-halo-color": "#ffffff", "text-halo-width": 1.5,
+      "text-opacity": ["case", ["boolean", ["get", "dimmed"], false], 0.5, 1] },
   });
   instance.addSource('rockdev-overlap-fan',{type:'geojson',data:emptyProfile()});
   instance.addLayer({id:'rockdev-overlap-leaders',type:'line',source:'rockdev-overlap-fan',
@@ -1186,7 +1203,7 @@ export function PlaceMap({
         if(mapHitsRef.current){hitDispatch.dispatch(instance,instance.project(parking.coordinate),()=>hitContext.current,collection=>{
           if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);
         },[{
-          key:'parking:'+parking.parkingId,kind:'PARKING',id:parking.parkingId,name:parking.name,objectType:'Parking',geometry:{type:'Point',coordinates:parking.coordinate},
+          key:'parking:'+parking.parkingId,kind:'PARKING',id:parking.parkingId,name:parking.name,objectType:'Parking',geometry:{type:'Point',coordinates:parking.coordinate},marker:true,
           activate:()=>accessOverlay?.onParking(parking.parkingId)}]);}
         else accessOverlay?.onParking(parking.parkingId);});
       markers.push(new maplibregl.Marker({element:button}).setLngLat(parking.coordinate).addTo(instance));}
@@ -1400,7 +1417,16 @@ export function PlaceMap({
     const padding=mobile?{left:24,right:24,top:40,bottom:Math.min(mapBottomInset+24,instance.getCanvas().clientHeight*.45)}:
       {left:48,right:Math.min(440,instance.getCanvas().clientWidth*.4),top:56,bottom:56};
     const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:exploreNode?.maximumZoom??node.nextExpansionZoom});
-    if(camera)instance.easeTo({...camera,...(exploreNode?.fitBounds?{}:{zoom:Math.max(camera.zoom??instance.getZoom(),node.nextExpansionZoom)}),duration:350});
+    if(!camera)return;
+    if(exploreNode?.fitBounds){
+      // A container that is already fully visible in the padded view stays where it is: selecting a sibling
+      // never zooms the map out just because the fit has a maximum zoom.
+      const canvas=instance.getCanvas(),corners=[[west,south],[east,north],[west,north],[east,south]].map(c=>instance.project(c as [number,number]));
+      const visible=corners.every(p=>p.x>=padding.left&&p.x<=canvas.clientWidth-padding.right&&p.y>=padding.top&&p.y<=canvas.clientHeight-padding.bottom);
+      if(visible&&instance.getZoom()>=(camera.zoom??0))return;
+      instance.easeTo({...camera,duration:350});return;
+    }
+    instance.easeTo({...camera,zoom:Math.max(camera.zoom??instance.getZoom(),node.nextExpansionZoom),duration:350});
   },[exploreNode?.revision,active,mapRevision,mapBottomInset]);
 
   useEffect(()=>{
