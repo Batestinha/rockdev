@@ -62,8 +62,9 @@ import {
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
-import { candidatesFromMapHits, detectorCandidatesGeoJson } from "./detector-map-policy.js";
+import { AREA_FOOTPRINT_MIN_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorCandidatesGeoJson } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
+import { loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
 import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
@@ -80,7 +81,7 @@ import {
 import { type TerrainSampleStatus,type TerrainProfileSample } from "./terrain-sampler.js";
 import {PublishedTerrainSampler} from './published-terrain-sampler.js';
 import {
-  candidateClusterColors, candidatePresentation, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage,
+  candidateClusterColors, candidateStatusPresentation, lifecyclePresentation, mapMarkerImageId, mapMarkerKinds, markerImage, placeMarkerKey,
   RESTRICTED_TRAIL_CASING, trailPresentation,
 } from "./presentation-registry.js";
 import {
@@ -443,7 +444,7 @@ export function mapPointsGeoJson(
           kind: place?.kind, state: place?.lifecycle,
           priority:place?mapPlacePriority(place,highlighted.has(place.placeId)):0,
           color:place?lifecyclePresentation[place.lifecycle].color:"#315c3a",
-          iconId:place?mapMarkerImageId(place.kind==="BOULDER"?place.featureKind:place.kind,place.lifecycle):undefined,
+          iconId:place?mapMarkerImageId(placeMarkerKey(place),place.lifecycle):undefined,
           selected:node.key===selectedNodeKey || (place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
           dimmed:Boolean(selectedPlaceId&&place&&!highlighted.has(place.placeId)&&!insideSelection(place)),
         },
@@ -477,6 +478,19 @@ function emptyLine(): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: [] };
 }
 
+function installMarkerImages(instance: MapLibreMap, replace = false) {
+  const put = (id: string, image: () => ImageData) => {
+    if (!instance.hasImage(id)) instance.addImage(id, image(), { pixelRatio: 2 });
+    else if (replace) instance.updateImage(id, image());
+  };
+  for (const artwork of placeArtworkKeys)
+    for (const status of Object.keys(candidateStatusPresentation) as DiscoveryMapMarker["status"][])
+      put(discoveryMarkerImageId(artwork, status), () => discoveryMarkerImage(artwork, status));
+  for (const kind of mapMarkerKinds)
+    for (const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>)
+      put(mapMarkerImageId(kind, lifecycle), () => markerImage(kind, lifecycle));
+}
+
 function addInteractiveLayers(
   instance: MapLibreMap,
   hierarchyPlaces: RockdevPlaceV4[],
@@ -485,18 +499,9 @@ function addInteractiveLayers(
   selectedDetectorCandidateId: string | undefined,
   showDetectorCandidates: boolean,
 ) {
-  for (const kind of Object.keys(candidatePresentation) as DiscoveryMapMarker["candidateKind"][]) {
-    for (const status of Object.keys(candidateStatusPresentation) as DiscoveryMapMarker["status"][]) {
-      const id = discoveryMarkerImageId(kind, status);
-      if (!instance.hasImage(id)) instance.addImage(id, discoveryMarkerImage(kind, status), { pixelRatio: 2 });
-    }
-  }
-  for (const kind of mapMarkerKinds) {
-    for (const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>) {
-      const id = mapMarkerImageId(kind, lifecycle);
-      if (!instance.hasImage(id)) instance.addImage(id, markerImage(kind, lifecycle), { pixelRatio: 2 });
-    }
-  }
+  installMarkerImages(instance);
+  // Artwork decodes asynchronously; redraw the plates once it is available.
+  if (!placeArtworkLoaded()) void loadPlaceArtwork().then(() => { if (instance.style) installMarkerImages(instance, true); }, () => undefined);
   instance.addSource("rockdev-profile", { type: "geojson", data: emptyProfile() });
   instance.addLayer({
     id: "rockdev-profile", type: "line", source: "rockdev-profile",
@@ -515,6 +520,12 @@ function addInteractiveLayers(
     clusterRadius: 30,
     clusterProperties: { selectedCount: ["+", ["case", ["get", "selected"], 1, 0]] },
   });
+  instance.addSource("rockdev-detector-areas", { type: "geojson",
+    data: detectorAreaFootprintsGeoJson(detectorCandidates, selectedDetectorCandidateId, showDetectorCandidates) });
+  instance.addLayer({ id: "rockdev-detector-area-fill", type: "fill", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
+    paint: { "fill-color": ["get", "color"], "fill-opacity": ["case", ["get", "selected"], 0.22, 0.1] } });
+  instance.addLayer({ id: "rockdev-detector-area-line", type: "line", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
+    paint: { "line-color": ["get", "color"], "line-width": ["case", ["get", "selected"], 3, 1.6], "line-dasharray": [3, 2] } });
   instance.addLayer({
     id: "rockdev-detector-clusters", type: "circle", source: "rockdev-detector-candidates",
     filter: ["has", "point_count"],
@@ -1444,6 +1455,8 @@ export function PlaceMap({
       selectedDetectorCandidateId,
       showDetectorCandidates,
     ));
+    setMapSourceData(instance.getSource("rockdev-detector-areas") as GeoJSONSource | undefined,
+      detectorAreaFootprintsGeoJson(detectorCandidates, selectedDetectorCandidateId, showDetectorCandidates));
   }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, showDetectorCandidates, active]);
 
   useEffect(() => {

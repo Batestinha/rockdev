@@ -1,5 +1,6 @@
 import {AccessibleTag} from './AccessibleTag.js';
 import {useLanguage} from './language.js';
+import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
 import type { RockdevPlaceBrowseEntry, RockdevPlacePageResponse, RockdevPlaceV4 } from "@topomare/rockdev-contracts";
 import { Alert, Button, Empty, Space, Spin, Tag, Tree, Typography, type TreeDataNode } from "antd";
@@ -49,7 +50,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
       const result:TreeDataNode[]=(branch?.places??[]).flatMap(place=>{
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>
-          <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><Typography.Text strong>{place.name}</Typography.Text>
+          <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><Typography.Text strong>{place.name}</Typography.Text>
           <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</AccessibleTag>
         </Space>,...(place.hasChildren?{children:nodes(place.placeId,depth+1)}:{})}];
       });

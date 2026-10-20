@@ -3,24 +3,29 @@ import type {
   RockdevPlaceLifecycle,
   RockdevPlaceV4,
 } from "@topomare/rockdev-contracts";
+import {candidateArtwork,placeArtwork,placeProspect,type PlaceArtworkKey} from "./place-artwork.js";
 
+/** One filter per presented object type: every direct candidate is a
+ * boulder, candidate search areas are filtered by type, and search areas
+ * people drew themselves are separate from candidate areas. */
 export const mapVectorKinds = [
   "BOULDER",
-  "LOW_CLIFF",
-  "CLIFF_TO_APRON",
-  "CLIMBING_FEATURE",
-  "SCOUTING_AREA",
+  "COMPLEX_CLUSTER",
+  "ROCKFALL_RECEIVING",
+  "EXPOSED_BEDROCK",
+  "MANUAL_SEARCH_AREA",
   "SECTOR",
   "AREA",
   "REGION",
-] as const;
+] as const satisfies readonly (PlaceArtworkKey | "SECTOR" | "AREA" | "REGION")[];
 export type MapVectorKind = (typeof mapVectorKinds)[number];
 
-// Present one control per current concept while retaining every stored kind.
 export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
-  {id:'BOULDER',label:'Boulders',kinds:['BOULDER','LOW_CLIFF']},
-  {id:'CLIMBING_FEATURE',label:'Climbing-feature candidates',kinds:['CLIMBING_FEATURE']},
-  {id:'SCOUTING_AREA',label:'Scouting areas',kinds:['SCOUTING_AREA','CLIFF_TO_APRON']},
+  {id:'BOULDER',label:'Boulders',kinds:['BOULDER']},
+  {id:'COMPLEX_CLUSTER',label:'Rock clusters',kinds:['COMPLEX_CLUSTER']},
+  {id:'ROCKFALL_RECEIVING',label:'Rockfall receiving areas',kinds:['ROCKFALL_RECEIVING']},
+  {id:'EXPOSED_BEDROCK',label:'Exposed bedrock',kinds:['EXPOSED_BEDROCK']},
+  {id:'MANUAL_SEARCH_AREA',label:'Search areas · created by hand',kinds:['MANUAL_SEARCH_AREA']},
   {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
   {id:'AREA',label:'Area',kinds:['AREA']},
   {id:'REGION',label:'Region',kinds:['REGION']},
@@ -46,9 +51,8 @@ export type MapVectorStage = (typeof mapVectorStages)[number];
 export const defaultMapVectorStages:readonly MapVectorStage[]=mapVectorStages.filter(stage=>stage!=="BUSTED");
 
 export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
-  if (place.kind === "BOULDER") return place.featureKind;
-  if (place.kind === "SEARCH_AREA") return "CLIFF_TO_APRON";
-  return place.kind;
+  if (place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR") return place.kind;
+  return placeArtwork({kind:place.kind,prospect:placeProspect(place)}) ?? "BOULDER";
 }
 
 export function filterMapPlaces(
@@ -69,9 +73,8 @@ export function filterMapCandidates(
   kinds: readonly MapVectorKind[],
   stages: readonly MapVectorStage[],
 ): DiscoveryMapMarker[] {
-  const candidateKinds = new Set(kinds.filter((kind): kind is DiscoveryMapMarker["candidateKind"] =>
-    kind === "BOULDER" || kind === "LOW_CLIFF" || kind === "CLIFF_TO_APRON" || kind === "CLIMBING_FEATURE" || kind === "SCOUTING_AREA"));
+  const selectedKinds = new Set<string>(kinds);
   const selectedStages = new Set<DiscoveryMapMarker["status"]>(stages);
   return candidates.filter((candidate) =>
-    candidateKinds.has(candidate.candidateKind) && selectedStages.has(candidate.status));
+    selectedKinds.has(candidateArtwork(candidate)) && selectedStages.has(candidate.status));
 }

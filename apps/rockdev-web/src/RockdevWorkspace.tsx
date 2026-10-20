@@ -219,6 +219,8 @@ import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPrefer
 import {useLanguage} from './language.js';
 import {filterMapCandidates,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
+import { SearchAreaProspectSummary } from "./SearchAreaProspectSummary.js";
+import { placeProspect } from "./place-artwork.js";
 import {
   isValidDraftMarkerCoordinate,
   mapViewportNeedsUpdate,
@@ -1038,8 +1040,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setDetectorLoading(false);
       return;
     }
-    const candidateKinds=visibleVectorKinds.filter((kind):kind is DiscoveryMapMarker["candidateKind"]=>
-      kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="CLIFF_TO_APRON"||kind==="CLIMBING_FEATURE"||kind==="SCOUTING_AREA");
+    // Candidate types are filtered client-side; the map read is not narrowed by kind.
+    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="MANUAL_SEARCH_AREA");
     if(candidateKinds.length===0||visibleVectorStages.length===0) {
       setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;
@@ -1060,7 +1062,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         north: viewport.north,
 
         minimumScore: detectorMinimumScore,
-        ...(candidateKinds.length===1 ? {kind:candidateKinds[0]} : {}),
         ...(visibleVectorStages.length===1 ? {status:visibleVectorStages[0]} : {}),
         includeExcluded:detectorExcluded,
         ...(scannerRevisions?{scannerRevisions,...(scannerHistory?.currentRevision?{currentRevision:scannerHistory.currentRevision}:{})}:{}),
@@ -2542,6 +2543,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
           <PlaceDetailContent>
             <PlaceBreadcrumb ancestors={selectedAncestry} current={selectedPlace.name} onSelect={selectMapPlace}/>
+            {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)}/>:null}
             {selectedPlace.kind!=='BOULDER'?<PlaceChildList children={visibleSelectedChildren} onSelect={selectMapPlace}
               onHighlight={place=>setHighlightedHit(place?placeMapHit(place):undefined)}/>:null}
             <SectionNavigation label={t('Place sections')} active={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)} items={[

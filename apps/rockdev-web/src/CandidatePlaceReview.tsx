@@ -2,7 +2,7 @@ import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Input,Select,Space,Typography} from 'antd';
 import type {DiscoveryCandidate,DiscoveryPlaceReviewRequest,RockdevPlaceV4,RockdevPlaceLifecycle} from '@topomare/rockdev-contracts';
-import {candidatePresentation,lifecyclePresentation} from './presentation-registry.js';
+import {candidateDisplay,lifecyclePresentation} from './presentation-registry.js';
 import {PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
 import {candidatePhotoKey,pendingPhotos} from './photo-upload-queue.js';
 import {RockdevMediaPanel} from './DeferredMediaPanel.js';
@@ -17,7 +17,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const retry=useRef<{signature:string;request:DiscoveryPlaceReviewRequest}|undefined>(undefined);
   useEffect(()=>{setStage('POTENTIAL_UNVISITED');setError(undefined);setSavedPlace(undefined);retry.current=undefined;
-    setName(`${candidatePresentation[candidate.candidateKind].observedLabel} · ${candidate.location.coordinates[1].toFixed(5)}, ${candidate.location.coordinates[0].toFixed(5)}`);
+    setName(`${candidate.origin?.label??candidateDisplay(candidate).label} · ${candidate.location.coordinates[1].toFixed(5)}, ${candidate.location.coordinates[0].toFixed(5)}`);
   },[candidate.objectId]);
   const savedId=candidate.reviewedPlaceId??draft.placeId;
   if(savedId)return <section aria-label={t("Saved development place")} className="candidate-place-review">

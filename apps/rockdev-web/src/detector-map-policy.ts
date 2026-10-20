@@ -1,6 +1,6 @@
 import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
-import { candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
-import { discoveryMarkerImageId } from "./discovery-marker.js";
+import { candidateDisplay, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
+import { candidateMarkerImageId } from "./discovery-marker.js";
 
 export type CurrentDetectorCandidateMapItem = DiscoveryMapMarker;
 
@@ -30,10 +30,12 @@ export function detectorCandidatesGeoJson(
       properties: {
         id: candidate.candidateId,
         candidateKind: candidate.candidateKind,
+        artwork: candidateDisplay(candidate).artwork,
+        pipeline: candidate.pipeline ?? "LIDAR_SCANNER",
         status: candidate.status,
-        color: candidatePresentation[candidate.candidateKind].color,
+        color: candidateDisplay(candidate).color,
         reviewColor: candidateStatusPresentation[candidate.status].color,
-        iconId: discoveryMarkerImageId(candidate.candidateKind, candidate.status),
+        iconId: candidateMarkerImageId(candidate),
         score: candidate.score,
         modalities: candidate.modalities.join(" · "),
         geologicalDecision: candidate.geologicalDecision,
@@ -41,4 +43,13 @@ export function detectorCandidatesGeoJson(
       },
     })) : [],
   };
+}
+
+/** Area candidates draw their own outline, holes included, once zoomed in to about z15. */
+export const AREA_FOOTPRINT_MIN_ZOOM = 15;
+export function detectorAreaFootprintsGeoJson(candidates: readonly DiscoveryMapMarker[], selectedCandidateId?: string, visible = true): GeoJSON.FeatureCollection {
+  return { type: "FeatureCollection", features: visible ? candidates.filter(isCurrentDetectorCandidate).flatMap(candidate => candidate.footprint ? [{
+    type: "Feature" as const, id: candidate.candidateId, geometry: candidate.footprint,
+    properties: { id: candidate.candidateId, color: candidateDisplay(candidate).color, selected: candidate.candidateId === selectedCandidateId },
+  }] : []) : [] };
 }

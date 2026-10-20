@@ -49,13 +49,17 @@ try{
     await page.getByRole('button',{name:'Remove grade evidence'}).click();await page.getByText('100% ungraded',{exact:true}).waitFor();
     assert.equal(await page.getByText('Highest known SAC: T4',{exact:true}).count(),0);
     await page.getByRole('button',{name:'Load terrain with a gap'}).click();await page.getByText('Ascent/descent unknown',{exact:true}).waitFor();
-    assert.deepEqual(await page.evaluate(()=>window.rockdevSymbolRegression()),{retainedFeature:true,retainedArea:true,savedFeature:true,savedArea:true,distinctConcepts:true});
+    assert.deepEqual(await page.evaluate(()=>window.rockdevSymbolRegression()),{artworkLoaded:true,directCandidatesAreBoulders:true,retainedRockfall:true,
+      savedBoulder:true,savedArea:true,manualArea:true,distinctConcepts:true});
     const symbols=page.getByLabel('Current map symbols');
-    assert.deepEqual(await symbols.locator('[data-symbol="LOW_CLIFF"] path').evaluateAll(paths=>paths.map(p=>[p.getAttribute('d'),p.getAttribute('fill')])),
-      await symbols.locator('[data-symbol="CLIMBING_FEATURE"] path').evaluateAll(paths=>paths.map(p=>[p.getAttribute('d'),p.getAttribute('fill')])));
+    const markup=selector=>symbols.locator(`[data-symbol="${selector}"] svg`).evaluate(svg=>svg.innerHTML.replace(/_r_[0-9a-z]+_|[:«]r[0-9a-z]+[:»]/gu,'id'));
+    assert.equal(await markup('LOW_CLIFF'),await markup('CLIMBING_FEATURE'));
+    assert.equal(await markup('CLIFF_TO_APRON'),await markup('ROCKFALL_RECEIVING'));
+    assert.notEqual(await markup('COMPLEX_CLUSTER'),await markup('EXPOSED_BEDROCK'));
+    assert.equal(await symbols.locator('[data-symbol] image').evaluateAll(images=>images.every(image=>image.getBBox().width>0)),true);
     await symbols.getByText('Map & layers',{exact:true}).click();
-    assert.match(await symbols.innerText(),/Climbing-feature candidates/);assert.match(await symbols.innerText(),/Scouting areas/);
-    assert.doesNotMatch(await symbols.innerText(),/short cliff|rockfall|earlier scanner/i);
+    for(const label of [/Boulders\n/,/Rock clusters/,/Rockfall receiving areas/,/Exposed bedrock/,/Search areas · created by hand/])assert.match(await symbols.innerText(),label);
+    assert.doesNotMatch(await symbols.innerText(),/short cliff|earlier scanner/i);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     if(process.env.ROCKDEV_FRONTEND_SCREENSHOT_DIRECTORY)await page.screenshot({path:path.join(process.env.ROCKDEV_FRONTEND_SCREENSHOT_DIRECTORY,`approaches-${theme}-${viewport.width}.png`),fullPage:true});
     await page.close();console.info(JSON.stringify({viewport,theme,passed:true}));

@@ -4,7 +4,7 @@ import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Button,Checkbox,Slider,Switch,Typography} from 'antd';
 import type {DiscoveryCoverageMode,DiscoveryMapMarker,MapLayerDescriptor} from '@topomare/rockdev-contracts';
 import {PlaceSymbol} from './PlaceSymbol.js';
-import {DiscoveryCandidateSymbol} from './DiscoveryCandidateSymbol.js';
+import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {scanStages} from './discovery-progress.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
 import {mapVectorKinds,mapVectorKindGroups,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
@@ -32,7 +32,7 @@ export interface MapLegendControls {
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
   zoom:number;rasters:ReactNode;datasets:ReactNode;
 }
-function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<DiscoveryCandidateSymbol kind={kind}/>;}
+function vectorSymbol(kind:MapVectorKind){return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} lifecycle="DEVELOPMENT_STARTED"/>:<PlaceArtworkSymbol artwork={kind}/>;}
 export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,credits,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
   trails?:boolean;pois?:boolean;outdoor?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
   rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;credits?:ReactNode;containerColors?:ContainerBoundaryColors;
@@ -80,7 +80,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
         <Typography.Text type="secondary">{t('Which places and candidates appear is set in Filters.')}</Typography.Text>
       </>:<>
         {places||candidates?<section><Typography.Text strong>{t('Rock features')}</Typography.Text>
-          <p>{t('Shape and main colour identify the object. The small badge shows its review or lifecycle stage.')}</p>
+          <p>{t('The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.')}</p>
           {mapVectorKindGroups.filter(group=>group.kinds.some(kind=>selectedKinds.includes(kind))).map(group=><span className="legend-row" key={group.id}>{vectorSymbol(group.id)}{t(group.label)}</span>)}
           {(candidates?Object.values(candidateStatusPresentation):Object.values(lifecyclePresentation)).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}
           <MapBehaviorKey/></section>:null}

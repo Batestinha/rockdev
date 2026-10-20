@@ -331,18 +331,18 @@ try {
   if (!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
     await click('.rockdev-map-legend > summary');
   const symbols = await facts();
-  assert.equal(new Set(symbols.rendered.map(f => f.iconId)).size, 3);
-  assert.equal(new Set(symbols.rendered.map(f => f.color)).size, 3);
+  // Both direct kinds share the boulder artwork; the scouting area has its own.
+  assert.equal(new Set(symbols.rendered.map(f => f.iconId)).size, 2);
+  assert.equal(new Set(symbols.rendered.map(f => f.color)).size, 2);
   assert.equal(new Set(symbols.rendered.map(f => f.reviewColor)).size, 1);
   await click('.rockdev-map-legend details > summary');
   const legendGroups=await evaluate(`(() => {const root=document.querySelector('.rockdev-map-legend');
     return [...root.querySelectorAll('[role="group"]')].map(e=>({label:e.getAttribute('aria-label'),text:e.textContent}));})()`);
   assert.equal(legendGroups.length,2);
-  assert.equal(legendGroups[0].label,'Direct boulder detection');
-  assert(legendGroups[0].text.includes('Boulder candidate')&&legendGroups[0].text.includes('Short cliff · gentle base'));
-  assert(!legendGroups[0].text.includes('Rockfall from adjacent cliff'));
-  assert.equal(legendGroups[1].label,'Plausible location to find boulders');
-  assert(legendGroups[1].text.includes('Rockfall from adjacent cliff')&&!legendGroups[1].text.includes('Boulder candidate'));
+  assert.equal(legendGroups[0].label,'Boulder candidates');
+  assert(legendGroups[0].text.includes('Boulder')&&!legendGroups[0].text.includes('Rock cluster'));
+  assert.equal(legendGroups[1].label,'Search-area candidates');
+  assert(['Rock cluster','Rockfall receiving area','Exposed bedrock'].every(label=>legendGroups[1].text.includes(label)));
   await click('nav[aria-label="Side panel sections"] button:first-child');
   await eventually(() => evaluate("[...document.querySelectorAll('.ant-collapse-header')].some(e=>e.textContent.includes('Map sources & provider health'))"));
   await evaluate("[...document.querySelectorAll('.ant-collapse-header')].find(e=>e.textContent.includes('Map sources & provider health')).click()");

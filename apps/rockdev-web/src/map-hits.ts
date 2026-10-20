@@ -1,6 +1,6 @@
 import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
 import {outdoorPoiCategory,outdoorPoiIcon,isViaFerrata} from '@topomare/rockdev-contracts';
-import {candidatePresentation,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
+import {candidateDisplay,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 export type MapHitKind='AUTHORED_TRAIL'|'AUTHORITY_ROUTE'|'PLACE'|'CANDIDATE'|'ROAD'|'TRAIL'|'POI'|'APPROACH'|'PARKING'|'SCAN_CELL'|'BUILDING';
 /** marker: the hit came from a tapped symbol (place, candidate or parking marker), not a line, area or basemap feature. */
@@ -26,7 +26,7 @@ export function placeMapHit(place:RockdevPlaceV4,activate?:()=>void,parentName?:
     stage:lifecyclePresentation[place.lifecycle].label,...(parentName?{context:parentName}:{}),geometry,...(activate?{activate}:{})};
 }
 export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void):MapHit {
-  return {key:'candidate:'+candidate.candidateId,kind:'CANDIDATE',id:candidate.candidateId,name:candidatePresentation[candidate.candidateKind].label,
+  return {key:'candidate:'+candidate.candidateId,kind:'CANDIDATE',id:candidate.candidateId,name:candidateDisplay(candidate).label,
     objectType:candidate.candidateKind,stage:candidateStatusPresentation[candidate.status].label,context:'Discovery',geometry:candidate.location,
     ...(activate?{activate}:{})};
 }

@@ -1,6 +1,7 @@
 import {portuguesePaths} from './language-pt-paths.js';
 import {portugueseModernization} from './language-pt-modernization.js';
 import {portugueseScannerUi} from './language-pt-scanner-ui.js';
+import {portugueseCandidatePipelines} from './language-pt-candidate-pipelines.js';
 import {portugueseSpatialScanner} from './language-pt-spatial-scanner.js';
 import {portugueseMapUpdates} from './language-pt-map-updates.js';
 import { publishPreferences } from "./workspace-preferences.js";
@@ -50,6 +51,7 @@ const portuguese: Record<string, string> = {
   ...portugueseDiscovery,
   ...portugueseSpatialScanner,
   ...portugueseScannerUi,
+  ...portugueseCandidatePipelines,
   "Approach effort and exposure": "Esforço e exposição da aproximação",
   "Estimated ascent/descent": "Subida/descida estimadas",
   "Calculating elevation…": "A calcular o desnível…",

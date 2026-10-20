@@ -27,14 +27,17 @@ export async function loadLearningEvidence(signal?:AbortSignal) {
 export async function loadScannerHistory(signal?:AbortSignal){
   return DiscoveryScannerHistorySchema.parse(await discoveryJson('/v5/rockdev/detector/status?detail=scanner-revisions',signal?{signal}:undefined));
 }
+export const AREA_FOOTPRINT_MAX_SPAN_DEGREES=.04;
 export async function loadDetectorCandidates(input:{west:number;south:number;east:number;north:number;kind?:DiscoveryKind;
-  scannerRevisions?:string[];currentRevision?:string;minimumScore?:number;status?:DiscoveryMapMarker["status"];includeExcluded?:boolean},signal?:AbortSignal,
+  scannerRevisions?:string[];currentRevision?:string;minimumScore?:number;status?:DiscoveryMapMarker["status"];includeExcluded?:boolean;footprints?:boolean},signal?:AbortSignal,
   onPage?:(page:{candidates:DiscoveryMapMarker[];truncated:boolean})=>void) {
   const candidates=new Map<string,DiscoveryMapMarker>();let cursor:string|undefined,truncated=false;
   const seenCursors=new Set<string>();
   while(candidates.size<5000) {
     signal?.throwIfAborted();const query=new URLSearchParams({west:String(input.west),south:String(input.south),east:String(input.east),north:String(input.north),
-      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'9'});
+      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'10'});
+    // Area outlines are drawn from about zoom 15, so only small viewports request them.
+    if(input.footprints??input.east-input.west<=AREA_FOOTPRINT_MAX_SPAN_DEGREES)query.set('geometry','footprint');
     if(cursor)query.set("cursor",cursor);if(input.kind)query.set("kind",input.kind);if(input.status)query.set("status",input.status);
     if(input.scannerRevisions)query.set('scannerRevisions',input.scannerRevisions.length?input.scannerRevisions.join(','):'none');
     if(input.currentRevision)query.set('currentRevision',input.currentRevision);
@@ -73,7 +76,7 @@ export async function loadDetectorCandidateSnapshot(input:Parameters<typeof load
   }
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=9`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=10`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {

@@ -18,44 +18,48 @@ describe("map vector filters",()=>{
   });
   const places=[
     place("short-advanced","BOULDER","DEVELOPMENT_ADVANCED","LOW_CLIFF"),
-    place("short-early","BOULDER","DEVELOPMENT_STARTED","LOW_CLIFF"),
     place("sector-early","SECTOR","DEVELOPMENT_STARTED"),
     place("sector-advanced","SECTOR","DEVELOPMENT_ADVANCED"),
-    place("rockfall","SEARCH_AREA","DEVELOPMENT_STARTED"),
+    {...place("drawn","SEARCH_AREA","POTENTIAL_UNVISITED"),prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}} as unknown as RockdevPlaceV4,
+    {...place("bedrock","SEARCH_AREA","POTENTIAL_UNVISITED"),prospect:{origin:"CANDIDATE",areaType:"EXPOSED_BEDROCK",foundBoulders:2}} as unknown as RockdevPlaceV4,
+    place("untyped","SEARCH_AREA","POTENTIAL_UNVISITED"),
   ];
 
   it("combines saved object type and lifecycle independently",()=>{
-    expect(filterMapPlaces(places,["LOW_CLIFF"],["DEVELOPMENT_ADVANCED"]).map(item=>item.placeId)).toEqual(["short-advanced"]);
+    expect(filterMapPlaces(places,["BOULDER"],["DEVELOPMENT_ADVANCED"]).map(item=>item.placeId)).toEqual(["short-advanced"]);
     expect(filterMapPlaces(places,["SECTOR"],["DEVELOPMENT_STARTED"]).map(item=>item.placeId)).toEqual(["sector-early"]);
   });
 
-  it("treats saved search places as rockfall areas",()=>{
-    expect(placeVectorKind(places[4]!)).toBe("CLIFF_TO_APRON");
-    expect(filterMapPlaces(places,["CLIFF_TO_APRON"],["DEVELOPMENT_STARTED"]).map(item=>item.placeId)).toEqual(["rockfall"]);
+  it("separates search areas people drew from candidate areas of each type",()=>{
+    expect(places.slice(3).map(placeVectorKind)).toEqual(["MANUAL_SEARCH_AREA","EXPOSED_BEDROCK","MANUAL_SEARCH_AREA"]);
+    expect(filterMapPlaces(places,["EXPOSED_BEDROCK"],["POTENTIAL_UNVISITED"]).map(item=>item.placeId)).toEqual(["bedrock"]);
+    expect(filterMapPlaces(places,["MANUAL_SEARCH_AREA"],["POTENTIAL_UNVISITED"]).map(item=>item.placeId)).toEqual(["drawn","untyped"]);
   });
 
-  it("applies the same object and stage controls to candidates",()=>{
+  it("presents every direct candidate as a boulder and areas by type",()=>{
     const candidates=[
       candidate("boulder","BOULDER","UNREVIEWED"),
       candidate("short","LOW_CLIFF","DEVELOPMENT_ADVANCED"),
+      candidate("feature","CLIMBING_FEATURE","UNREVIEWED"),
       candidate("rockfall","CLIFF_TO_APRON","UNREVIEWED"),
+      {...candidate("cluster","SCOUTING_AREA","UNREVIEWED"),areaType:"COMPLEX_CLUSTER"} as DiscoveryMapMarker,
     ];
-    expect(filterMapCandidates(candidates,["LOW_CLIFF"],["DEVELOPMENT_ADVANCED"]).map(item=>item.candidateId)).toEqual(["short"]);
-    expect(filterMapCandidates(candidates,["CLIFF_TO_APRON"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["rockfall"]);
+    expect(filterMapCandidates(candidates,["BOULDER"],mapVectorStages).map(item=>item.candidateId)).toEqual(["boulder","short","feature"]);
+    expect(filterMapCandidates(candidates,["ROCKFALL_RECEIVING"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["rockfall"]);
+    expect(filterMapCandidates(candidates,["COMPLEX_CLUSTER"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["cluster"]);
+    expect(filterMapCandidates(candidates,["MANUAL_SEARCH_AREA"],mapVectorStages)).toEqual([]);
   });
 });
 
 import {mapVectorKindGroups,toggleMapVectorGroup,candidateMatchesRecordKind} from '../src/map-vector-filter.js';
 describe('current scanner object controls',()=>{
-  it('groups stored kinds without losing historical results or duplicating a filter',()=>{
+  it('offers one control per presented type without duplicating a filter',()=>{
     expect(mapVectorKindGroups.flatMap(group=>group.kinds).sort()).toEqual([...mapVectorKinds].sort());
     const boulders=mapVectorKindGroups.find(group=>group.id==='BOULDER')!;
-    const enabled=toggleMapVectorGroup(['SECTOR','LOW_CLIFF'],boulders.kinds,true);
-    expect(enabled).toEqual(['SECTOR','LOW_CLIFF','BOULDER']);
+    const enabled=toggleMapVectorGroup(['SECTOR'],boulders.kinds,true);
+    expect(enabled).toEqual(['SECTOR','BOULDER']);
     expect(toggleMapVectorGroup(enabled,boulders.kinds,false)).toEqual(['SECTOR']);
-    const areas=mapVectorKindGroups.find(group=>group.id==='SCOUTING_AREA')!;
-    const candidates=[candidate('old','CLIFF_TO_APRON','UNREVIEWED'),candidate('new','SCOUTING_AREA','UNREVIEWED')];
-    expect(filterMapCandidates(candidates,toggleMapVectorGroup([],areas.kinds,true),defaultMapVectorStages)).toHaveLength(2);
+    expect(mapVectorKindGroups.map(group=>group.id)).toContain('MANUAL_SEARCH_AREA');
   });
   it('finds current and earlier prospects through the same record workflow',()=>{
     for(const kind of ['BOULDER','LOW_CLIFF','CLIMBING_FEATURE'] as const)expect(candidateMatchesRecordKind(kind,'BOULDER')).toBe(true);

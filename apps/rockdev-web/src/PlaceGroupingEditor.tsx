@@ -4,6 +4,7 @@ import {Alert,Button,Checkbox,Input,Modal,Select,Space,Typography} from 'antd';
 import {RockdevPlaceGroupingResponseSchema,type RockdevPlaceV4} from '@topomare/rockdev-contracts';
 import {discoveryPost} from './detector-review-api.js';
 import {loadGroupingPlaces} from './place-api.js';
+import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from './PlaceSymbol.js';
 
 export function PlaceGroupingEditor({place,online,onChanged}:{place:RockdevPlaceV4;online:boolean;onChanged:()=>void}) {
@@ -40,7 +41,7 @@ export function PlaceGroupingEditor({place,online,onChanged}:{place:RockdevPlace
           options={[{value:'MEMBERS',label:t("Move, split or merge physical objects")},{value:'PARENT',label:t("Change this group’s parent")}]}/>:null}
         {!parentMode?<><Typography.Text>{t("Select objects to move. Select all to merge into another sector; select some to split into a new sector.")}</Typography.Text>
           <Checkbox.Group value={selected} onChange={values=>setSelected(values as string[])} style={{display:'flex',flexDirection:'column',gap:8}}>
-            {members.map(p=><Checkbox value={p.placeId} key={p.placeId} disabled={p.source!=='DIRECT'}><Space><PlaceSymbol kind={p.kind} lifecycle={p.lifecycle} {...(p.kind==='BOULDER'?{featureKind:p.featureKind}:{})}/>{p.name}{p.source!=='DIRECT' ? t(" · Managed in field project") : ''}</Space></Checkbox>)}
+            {members.map(p=><Checkbox value={p.placeId} key={p.placeId} disabled={p.source!=='DIRECT'}><Space><PlaceSymbol kind={p.kind} lifecycle={p.lifecycle} prospect={placeProspect(p)} {...(p.kind==='BOULDER'?{featureKind:p.featureKind}:{})}/>{p.name}{p.source!=='DIRECT' ? t(" · Managed in field project") : ''}</Space></Checkbox>)}
           </Checkbox.Group></>:null}
         <Select aria-label={t("Target group")} style={{width:'100%'}} showSearch optionFilterProp="label" value={target} onChange={setTarget}
           options={[{value:'STANDALONE',label:t("Standalone")},...(!parentMode?[{value:'NEW',label:t("New sector (split selected objects)")}]:[]),...targets.map(p=>({value:p.placeId,label:`${p.kind.toLowerCase()} · ${p.name}`}))]}/>

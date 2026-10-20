@@ -9,7 +9,8 @@ import {type DiscoveryCandidate,type DiscoveryLearningEvidenceV1,type DiscoveryS
 import { Alert, Button, Collapse, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import {loadDetectorStatus,loadLearningEvidence} from "./detector-review-api.js";
-import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
+import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
+import { CandidateOriginSummary } from "./CandidateOriginSummary.js";
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
 export function DiscoveryStatusSummary({status,evidence:suppliedEvidence}:{status:DiscoveryStatus;evidence?:DiscoveryLearningEvidenceV1}) {
@@ -50,11 +51,12 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
     {candidate?<>
       <Typography.Text strong>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label)}</Typography.Text>
       <Typography.Text type="secondary">{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description)}</Typography.Text>
-      <Space wrap><AccessibleTag color={candidatePresentation[candidate.candidateKind].color}>{t(candidatePresentation[candidate.candidateKind].label)}</AccessibleTag>
+      <Space wrap><AccessibleTag color={candidateDisplay(candidate).color}>{t(candidateDisplay(candidate).label)}</AccessibleTag>
         <AccessibleTag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</AccessibleTag>
-        {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
+        {candidate.modalities.map(m=><Tag key={m}>{m==="LIDAR" ? t("LiDAR") : m==="EXTERNAL" ? t("Imported record") : t("Imagery")}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
-      {!candidate.detectionEvidence? <Alert type="info" message={t('Earlier scanner result')} description={t('This result retains the earlier scanner interpretation. It is not evidence that any of the six new detectors has been qualified.')}/>:null}
+      {candidate.origin?<CandidateOriginSummary origin={candidate.origin}/>:null}
+      {!candidate.detectionEvidence&&!candidate.origin? <Alert type="info" message={t('Earlier scanner result')} description={t('This result retains the earlier scanner interpretation. It is not evidence that any of the six new detectors has been qualified.')}/>:null}
       {candidate.detectionEvidence?<Alert type={candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'info':'success'}
         message={t(candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'Environment prospect':'Observed climbing geometry')}
         description={<Space direction="vertical"><span>{candidate.detectionEvidence.detectors.map(d=>t(detectorLabels[d])).join(' · ')}</span>
@@ -68,16 +70,20 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
       {candidate.scanFreshness==='STALE'?<Alert type="info" message={t("Previous scan result — this area has not been fully reassessed.")}/>:null}
       {candidate.scanFreshness==='NOT_REDETECTED'&&candidate.reviewedPlaceId?<Alert type="info" message={t("Not detected in the latest scan. Your place and review history are preserved.")}/>:null}
       {candidate.scanFreshness==='POLICY_EXCLUDED'?<Alert type="info" message={t("Excluded by the latest verified scanning rules. Historical evidence is preserved.")}/>:null}
-      {candidate.rockfallFeedback?<Typography.Paragraph>{t("{value1} boulders created within {value2} m since this area was predicted.{value3}", {value1: candidate.rockfallFeedback.boulderCount, value2: candidate.rockfallFeedback.radiusMetres, value3: candidate.rockfallFeedback.boulderCount>0 ? t(" Positive search feedback adds {value1} to its ranking.", {value1: candidate.rockfallFeedback.scoreContribution.toFixed(2)}) : t(" No finds yet; the area remains untested.")})}</Typography.Paragraph>:null}
+      {candidate.areaFeedback?<Typography.Paragraph>{candidate.areaFeedback.geometryBasis==='FOOTPRINT'
+        ?t("{value1} boulders found inside this area since it was proposed.",{value1:candidate.areaFeedback.boulderCount})
+        :t("{value1} boulders created within {value2} m since this area was predicted.",{value1:candidate.areaFeedback.boulderCount,value2:candidate.areaFeedback.radiusMetres??0})}
+        {candidate.areaFeedback.boulderCount>0?t(" Positive search feedback adds {value1} to its ranking.",{value1:candidate.areaFeedback.scoreContribution.toFixed(2)}):t(" No finds yet; the area remains untested.")}</Typography.Paragraph>
+      :candidate.rockfallFeedback?<Typography.Paragraph>{t("{value1} boulders created within {value2} m since this area was predicted.{value3}", {value1: candidate.rockfallFeedback.boulderCount, value2: candidate.rockfallFeedback.radiusMetres, value3: candidate.rockfallFeedback.boulderCount>0 ? t(" Positive search feedback adds {value1} to its ranking.", {value1: candidate.rockfallFeedback.scoreContribution.toFixed(2)}) : t(" No finds yet; the area remains untested.")})}</Typography.Paragraph>:null}
       <Space wrap><Button onClick={()=>onInspect?.(candidate.location.coordinates)}>{t("Locate on map")}</Button>
 </Space>
-      <table className="discovery-metrics"><tbody>
+      {candidate.metrics?<table className="discovery-metrics"><tbody>
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Source cliff height") : t("Exposed height")}</th><td>{metric(candidate.metrics.heightMetres," m")} · {candidate.metrics.heightUncertaintyMetres===null ? t("uncertainty unverified") : t("±{value1} m", {value1: candidate.metrics.heightUncertaintyMetres.toFixed(1)})}</td></tr>
         <tr><th>{t("Face slope")}</th><td>{metric(candidate.metrics.faceSlopeDegrees,"°")}</td></tr>
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Apron slope") : t("Base slope")}</th><td>{t("{value1} mean · {value2} p90", {value1: metric(candidate.metrics.baseMeanSlopeDegrees,"°"), value2: metric(candidate.metrics.baseP90SlopeDegrees,"°")})}</td></tr>
         <tr><th>{candidate.candidateKind==="CLIFF_TO_APRON" ? t("Apron step") : t("Base step")}</th><td>{metric(candidate.metrics.baseMaxStepMetres," m")}</td></tr>
-      </tbody></table>
-      {candidate.detectionEvidence?<Typography.Text type="secondary">{t(candidate.detectionEvidence.scope==='AREA'?'Individual boulders and their heights remain unverified in this scouting area.':'Visible geometry generates this candidate; unresolved faces or landings remain unknown.')}</Typography.Text>:<details><summary>{t('Earlier scanner height rules')}</summary><Typography.Paragraph>{t(candidate.candidateKind==='CLIFF_TO_APRON'?'This earlier result used a source cliff over 20 m as a rockfall lead. That source height is not a boulder height, and a receiving area still needs its own evidence.':'This earlier result used a 2–10 m exposed-height filter. The new detectors evaluate height without this fixed boulder or cliff classification.')}</Typography.Paragraph></details>}
+      </tbody></table>:null}
+      {candidate.origin?null:candidate.detectionEvidence?<Typography.Text type="secondary">{t(candidate.detectionEvidence.scope==='AREA'?'Individual boulders and their heights remain unverified in this scouting area.':'Visible geometry generates this candidate; unresolved faces or landings remain unknown.')}</Typography.Text>:<details><summary>{t('Earlier scanner height rules')}</summary><Typography.Paragraph>{t(candidate.candidateKind==='CLIFF_TO_APRON'?'This earlier result used a source cliff over 20 m as a rockfall lead. That source height is not a boulder height, and a receiving area still needs its own evidence.':'This earlier result used a 2–10 m exposed-height filter. The new detectors evaluate height without this fixed boulder or cliff classification.')}</Typography.Paragraph></details>}
 
       {candidate.measurementStatus?<Typography.Paragraph type="secondary">
         {t(candidate.measurementStatus.height==='LOWER_BOUND'?'Height is a lower bound from the observed face; the cliff may extend farther.':'Height is an estimate from local point relief.')}<br/>

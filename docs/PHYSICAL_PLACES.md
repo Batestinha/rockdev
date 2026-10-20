@@ -2,17 +2,21 @@
 
 ## Current presentation
 
-The current UI distinguishes climbing-feature candidates, boulders, and scouting
-areas. Retained `LOW_CLIFF` records use the current feature symbol; retained
-`CLIFF_TO_APRON` records and saved search areas use the scouting-area symbol.
-MapLibre, Google 3D, Cesium and side panels share those shapes and colours. Their
-badges still identify machine proposals and human lifecycle stages.
+Markers use the illustrated artwork in `apps/rockdev-web/src/assets/place-artwork/`, drawn on a
+white plate whose ring colour identifies the type. MapLibre, Google 3D, Cesium and side panels
+share one drawing module (`place-artwork.ts`) and its SVG twin. The corner badge still shows the
+machine or human review stage.
 
-New manual physical-place proposals use Boulder. The normal legend and creation
-controls no longer offer a short-cliff category. Search generates “Potential
-climbing feature” and “Potential scouting area” for the corresponding current
-and retained candidate types. Saved names and immutable scanner classifications
-remain unchanged; historical review panels identify their earlier scanner rules.
+| Marker | Used for |
+| --- | --- |
+| Boulder | Every direct candidate, whichever pipeline proposed it (scanner boulders, climbing features and retained short cliffs, espeleoPT caves, OSM stones, rocks and cave entrances), and every saved boulder |
+| Rock cluster | Search-area candidates from the complex-clusters detector, and saved areas reviewed from them |
+| Rockfall receiving area | Receiving-terrain candidates, retained `CLIFF_TO_APRON` proposals and saved areas reviewed from them |
+| Exposed bedrock | Weathered-bedrock detector areas and OSM `natural=bare_rock`, and saved areas reviewed from them |
+| Boulder under a magnifying glass | A search area someone drew by hand. It is not a candidate and has its own legend entry and filter |
+
+From about zoom 15, area candidates also draw their footprint with exclusion holes. Boulders
+created inside a search area raise its ranking; see [candidate pipelines](CANDIDATE_PIPELINES.md).
 
 The material below records the earlier field-v4 rollout, including its retired
 short-cliff controls and grouping rules. It is historical release evidence, not

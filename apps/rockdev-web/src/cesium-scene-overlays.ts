@@ -9,10 +9,11 @@ import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,H
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
-import {markerImage,lifecyclePresentation,candidatePresentation,candidateStatusPresentation,
+import {markerImage,lifecyclePresentation,candidateDisplay,candidateStatusPresentation,placeMarkerKey,
   candidateClusterColor,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
-import {discoveryMarkerImage} from './discovery-marker.js';
-import {isCurrentDetectorCandidate} from './detector-map-policy.js';
+import {candidateMarkerImageId,discoveryMarkerImage} from './discovery-marker.js';
+import {artworkRevision} from './place-artwork.js';
+import {AREA_FOOTPRINT_MIN_ZOOM,isCurrentDetectorCandidate} from './detector-map-policy.js';
 import {googleMarkerClusterIndex,googleMarkerClusters,googleClusterLeafIds} from './google-map-clusters.js';
 import {GoogleClusterIdentity} from './google-cluster-identity.js';
 import {mapPlacePriority,isHumanMapPlace} from './map-place-priority.js';
@@ -155,9 +156,9 @@ export class CesiumSceneOverlays {
       const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion);
       for(const node of nodes){
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place)continue;
-        const kind=place.kind==='BOULDER'?place.featureKind:place.kind,key='place:'+place.placeId,active=selected.has(place.placeId);
+        const kind=placeMarkerKey(place),key='place:'+place.placeId,active=selected.has(place.placeId);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-          this.image(kind+place.lifecycle,()=>markerImage(kind,place.lifecycle)),active?44:36,props.namesEnabled??true);
+          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),active?44:36,props.namesEnabled??true);
         this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[markerHit(placeMapHit(place)!)],run:()=>{
           const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
           const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
@@ -182,8 +183,11 @@ export class CesiumSceneOverlays {
             ids:group.members,coordinate:item.coordinate,zoom:index.getClusterExpansionZoom(item.clusterId)})});
         }else{
           const candidate=byId.get(item.id)!;const id='candidate:'+candidate.candidateId,active=candidate.candidateId===props.selectedDetectorCandidateId;
-          this.marker(source,id,candidate.location.coordinates,candidatePresentation[candidate.candidateKind].label+' · '+candidateStatusPresentation[candidate.status].label,
-            this.image(candidate.candidateKind+candidate.status,()=>discoveryMarkerImage(candidate.candidateKind,candidate.status)),active?44:36);
+          const display=candidateDisplay(candidate);
+          if(candidate.footprint&&view.zoom>=AREA_FOOTPRINT_MIN_ZOOM)this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
+            display.color,active?.22:.1,active?3:1.6,display.color,undefined,true);
+          this.marker(source,id,candidate.location.coordinates,display.label+' · '+candidateStatusPresentation[candidate.status].label,
+            this.image(candidateMarkerImageId(candidate)+artworkRevision(),()=>discoveryMarkerImage(display.artwork,candidate.status)),active?44:36);
           this.actions.set(id,{priority:active?100:1,hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
         }
       }
@@ -193,9 +197,9 @@ export class CesiumSceneOverlays {
         children.forEach((child,i)=>{
           const angle=-Math.PI/2+i*2*Math.PI/children.length,center=props.fanNode!.point,
             coordinate:[number,number]=[center[0]+Math.cos(angle)*radius*scale,center[1]-Math.sin(angle)*radius*scale*Math.cos(center[1]*Math.PI/180)],
-            key='fan:'+child.placeId,place=places.get(child.placeId),kind=place?.kind==='BOULDER'?place.featureKind:child.kind,
+            key='fan:'+child.placeId,place=places.get(child.placeId),kind=placeMarkerKey(place??{kind:child.kind}),
             lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
-          this.marker(source,key,coordinate,child.name,this.image(kind+lifecycle,()=>markerImage(kind,lifecycle)),36,true);
+          this.marker(source,key,coordinate,child.name,this.image(kind+lifecycle+artworkRevision(),()=>markerImage(kind,lifecycle)),36,true);
           this.line(source,key+':line',[child.point,coordinate],'#102a43',2);
           this.actions.set(key,{priority:600,hits:()=>place?[markerHit(placeMapHit(place)!)]:[],run:()=>props.onSelect(child.placeId)});
         });

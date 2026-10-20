@@ -1,5 +1,6 @@
-import { discoveryMarkerImage } from "./discovery-marker.js";
+import { candidateArtwork, drawStageBadge, placeArtwork, placeArtworkKeys, placeArtworkPresentation, placeMarkerImage, type PlaceArtworkKey } from "./place-artwork.js";
 import type {
+  DiscoveryMapMarker,
   RockdevPlaceKind,
   RockdevPlaceLifecycle,
   RockdevTrailAccessClass,
@@ -20,29 +21,37 @@ export const placeKindPresentation: Record<RockdevPlaceKind, { label: string; ba
   AREA: { label: "Area", badge: "A" },
   SECTOR: { label: "Sector", badge: "S" },
   BOULDER: { label: "Boulder", badge: "B" },
-  SEARCH_AREA: { label: "Scouting area", badge: "⌕" },
+  SEARCH_AREA: { label: "Search area", badge: "⌕" },
 };
 
+// Every direct candidate is presented as a boulder, whichever pipeline or
+// earlier scanner proposed it. Search areas are presented by their type.
 export const candidatePresentation = {
-  CLIMBING_FEATURE: {label:"Climbing feature",observedLabel:"Boulder",color:"#1766b4",group:"DIRECT"},
-  SCOUTING_AREA: {label:"Bouldering scouting area",observedLabel:"Scouting area",color:"#007b82",group:"LOCATION"},
-  BOULDER: { label: "Boulder candidate · earlier scanner", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
-  CLIFF_TO_APRON: { label: "Rockfall prospect · earlier scanner", observedLabel: "Scouting area", color: "#007b82", group: "LOCATION" },
-  LOW_CLIFF: { label: "Climbing feature · earlier scanner", observedLabel: "Boulder", color: "#1766b4", group: "DIRECT" },
+  CLIMBING_FEATURE: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
+  BOULDER: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
+  LOW_CLIFF: { label: "Boulder", observedLabel: "Boulder", color: placeArtworkPresentation.BOULDER.ring, group: "DIRECT" },
+  SCOUTING_AREA: { label: "Search area", observedLabel: "Search area", color: placeArtworkPresentation.COMPLEX_CLUSTER.ring, group: "LOCATION" },
+  CLIFF_TO_APRON: { label: "Rockfall receiving area", observedLabel: "Rockfall receiving area", color: placeArtworkPresentation.ROCKFALL_RECEIVING.ring, group: "LOCATION" },
 } as const;
+
+/** Label and colour of the artwork a candidate is drawn with. */
+export function candidateDisplay(candidate: Pick<DiscoveryMapMarker, "candidateKind" | "areaType">) {
+  const artwork = candidateArtwork(candidate), presentation = placeArtworkPresentation[artwork];
+  return { artwork, label: presentation.label, color: presentation.ring };
+}
 
 export const candidateGroupPresentation = {
   DIRECT: {
-    label: "Climbing-feature candidates",
-    description: "Observed geometry suggests a climbing opportunity. Height, faces and landings are evaluated separately; unresolved measurements remain unknown.",
-    kinds: ["CLIMBING_FEATURE"],
+    label: "Boulder candidates",
+    description: "A possible boulder or climbing feature, proposed by the scanner or by an imported cave or map record. Height, faces and landings still need review.",
+    artworks: ["BOULDER"],
   },
   LOCATION: {
-    label: "Bouldering scouting areas",
-    description: "Rock clusters or rock-forming environments suggest an area to explore. Individual boulders, their positions and climbing suitability still need field review.",
-    kinds: ["SCOUTING_AREA"],
+    label: "Search-area candidates",
+    description: "Terrain where boulders are likely: rock clusters, rockfall receiving slopes or exposed bedrock. Individual boulders still need field review.",
+    artworks: ["COMPLEX_CLUSTER", "ROCKFALL_RECEIVING", "EXPOSED_BEDROCK"],
   },
-} as const;
+} as const satisfies Record<string, { label: string; description: string; artworks: readonly PlaceArtworkKey[] }>;
 
 export const candidateStatusPresentation = {
   UNREVIEWED: { label: "Potential · Machine", color: "#faad14", glyph: "?" },
@@ -66,20 +75,24 @@ export const trailPresentation: Record<RockdevTrailClass, {
 export const restrictedAccess = new Set<RockdevTrailAccessClass>(["PRIVATE", "PROHIBITED"]);
 export const RESTRICTED_TRAIL_CASING = "#9d1c1c";
 
-export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", "BOULDER", "LOW_CLIFF", "SEARCH_AREA"] as const;
+/** Saved places draw containers as lettered circles and physical places and
+ * search areas with their artwork. */
+export type MapMarkerKey = "REGION" | "AREA" | "SECTOR" | PlaceArtworkKey;
+export const mapMarkerKinds = ["REGION", "AREA", "SECTOR", ...placeArtworkKeys] as const satisfies readonly MapMarkerKey[];
 
-export function mapMarkerImageId(
-  kind: RockdevPlaceKind | "LOW_CLIFF",
-  lifecycle: RockdevPlaceLifecycle,
-): string {
+/** The marker a saved place is drawn with. */
+export function placeMarkerKey(place: { kind: RockdevPlaceKind; prospect?: Parameters<typeof placeArtwork>[0]["prospect"] }): MapMarkerKey {
+  return place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" ? place.kind : placeArtwork(place)!;
+}
+
+export function mapMarkerImageId(kind: MapMarkerKey, lifecycle: RockdevPlaceLifecycle): string {
   return `rockdev-marker-${kind}-${lifecycle}`;
 }
 
-export function markerImage(
-  kind: RockdevPlaceKind | "LOW_CLIFF",
-  lifecycle: RockdevPlaceLifecycle,
-): ImageData {
-  if(kind==="BOULDER"||kind==="LOW_CLIFF"||kind==="SEARCH_AREA")return discoveryMarkerImage(kind==="SEARCH_AREA"?"SCOUTING_AREA":"CLIMBING_FEATURE",lifecycle);
+export function markerImage(kind: MapMarkerKey, lifecycle: RockdevPlaceLifecycle): ImageData {
+  const presentation = lifecyclePresentation[lifecycle];
+  const badge = { color: presentation.color, glyph: presentation.glyph, ink: "#ffffff" };
+  if (kind !== "REGION" && kind !== "AREA" && kind !== "SECTOR") return placeMarkerImage(kind, badge);
   const size = 80;
   const canvas = document.createElement("canvas");
   canvas.width = size;
@@ -87,7 +100,6 @@ export function markerImage(
   const context = canvas.getContext("2d", { willReadFrequently: true });
   if (!context) throw new Error("browser cannot create Rockdev marker images");
   context.scale(2,2);
-  const presentation = lifecyclePresentation[lifecycle];
   context.clearRect(0, 0, size, size);
   context.beginPath();
   context.arc(19, 19, 15, 0, Math.PI * 2);
@@ -101,13 +113,7 @@ export function markerImage(
   context.textBaseline = "middle";
   context.font = "bold 13px sans-serif";
   context.fillText(placeKindPresentation[kind].badge, 19, 19);
-  {
-    context.beginPath(); context.arc(33, 32, 6, 0, Math.PI * 2);
-    context.fillStyle = presentation.color; context.fill();
-    context.strokeStyle = "#ffffff"; context.lineWidth = 1; context.stroke();
-    context.fillStyle = "#ffffff"; context.font = "bold 9px sans-serif";
-    context.fillText(presentation.glyph, 33, 32);
-  }
+  drawStageBadge(context, badge);
   const image = context.getImageData(0, 0, size, size);
   // Always return a distinct buffer; MapLibre may retain and mutate its view.
   return new ImageData(new Uint8ClampedArray(image.data), size, size);

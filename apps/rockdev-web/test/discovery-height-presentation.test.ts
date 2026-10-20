@@ -56,26 +56,22 @@ describe("discovery height review presentation",()=>{
     expect(render(candidate(3,[],"LOW_CLIFF"))).toContain("This earlier result used a 2–10 m exposed-height filter");
     expect(render(candidate(21,[],"CLIFF_TO_APRON"))).not.toContain("predictions require an exposed height of 2–10 m");
   });
-  it("groups possible objects separately from plausible search locations in the rendered legend",()=>{
+  it("groups boulder candidates separately from search-area candidates in the rendered legend",()=>{
     const html=renderLocalized(createElement(MapLegend,{candidates:true}));
-    const direct=html.match(/role="group" aria-label="Climbing-feature candidates">([\s\S]*?)<\/div>/)?.[1];
-    const location=html.match(/role="group" aria-label="Bouldering scouting areas">([\s\S]*?)<\/div>/)?.[1];
-    expect(direct).toContain("Climbing feature");
-    expect(direct).not.toContain("earlier scanner");
-    expect(direct).toContain("unresolved measurements remain unknown");
+    const direct=html.match(/role="group" aria-label="Boulder candidates">([\s\S]*?)<\/div>/)?.[1];
+    const location=html.match(/role="group" aria-label="Search-area candidates">([\s\S]*?)<\/div>/)?.[1];
+    expect(direct).toContain("Boulder");
+    expect(direct).toContain("imported cave or map record");
     expect(html).not.toContain("2–10 m");
     expect(html).not.toContain("over 20 m");
-    expect(direct).not.toContain("Rockfall prospect · earlier scanner");
-    expect(location).toContain("Bouldering scouting area");
-    expect(location).not.toContain("earlier scanner");
-    expect(location).toContain("Individual boulders, their positions");
-    expect(location).not.toContain("Boulder candidate · earlier scanner");
-    expect(location).not.toContain("Climbing feature · earlier scanner");
+    for(const label of ["Rock cluster","Rockfall receiving area","Exposed bedrock"])expect(location).toContain(label);
+    expect(location).not.toContain("created by hand");
+    expect(html).toContain("A boulder under a magnifying glass marks a search area someone drew by hand");
   });
   it('explains feature icons and lifecycle badges once when both map layers are visible',()=>{
     const html=renderLocalized(createElement(MapLegend,{candidates:true,places:true}));
     expect(html).toContain('Rock features');
-    expect(html).toContain('Shape and main colour identify the object');
+    expect(html).toContain('The picture and ring colour identify the object');
     expect(html).toContain('Container marker behavior');
     expect(html).toContain('S, A and R identify sectors, areas and regions');
     for(const label of ['Potential · Human','Busted','In development · early','In development · advanced']) {
@@ -84,8 +80,8 @@ describe("discovery height review presentation",()=>{
   });
   it.each(["BOULDER","LOW_CLIFF"] as const)("keeps unreviewed %s detections clearly provisional",kind=>{
     const html=render({...candidate(3,[],kind),status:"UNREVIEWED"});
-    expect(html).toContain("Climbing-feature candidates");
-    expect(html).toContain("Observed geometry suggests a climbing opportunity");
+    expect(html).toContain("Boulder candidates");
+    expect(html).toContain("A possible boulder or climbing feature");
     expect(html).toContain("Potential · Machine");
     expect(html).not.toContain("Rockfall setting is present");
     expect(html).not.toContain("Teach discovery from source evidence");
@@ -97,9 +93,9 @@ describe("discovery height review presentation",()=>{
   });
   it("reviews even a confirmed rockfall setting without asserting an individual boulder is present",()=>{
     const html=render(candidate(22.8,[],"CLIFF_TO_APRON"));
-    expect(html).toContain("Bouldering scouting areas");
-    expect(html).toContain("Rockfall prospect · earlier scanner");
-    expect(html).toContain("Individual boulders, their positions and climbing suitability still need field review");
+    expect(html).toContain("Search-area candidates");
+    expect(html).toContain("Rockfall receiving area");
+    expect(html).toContain("Individual boulders still need field review");
     expect(html).toContain("Source cliff height</th><td>22.8 m");
     expect(html).toContain("source cliff over 20 m");
     expect(html).toContain("Apron slope");

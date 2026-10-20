@@ -13,8 +13,11 @@ import { App } from "./App.js";
 import { LanguageProvider, useLanguage } from "./language.js";
 import { initializeRockdevApplicationUpdates } from "./application-update.js";
 import "./styles.css";
+import { loadPlaceArtwork } from "./place-artwork.js";
 
 initializePreferences();
+// Decode marker artwork early; maps redraw their plates when it arrives.
+void loadPlaceArtwork().catch(() => undefined);
 
 if (import.meta.env.PROD) initializeRockdevApplicationUpdates();
 

@@ -8,16 +8,25 @@ const marker = (candidateKind: DiscoveryMapMarker["candidateKind"], status: Disc
   score: .7, modalities: ["LIDAR", "VISUAL"], geologicalDecision: "NO_VETO",
 });
 describe("discovery candidate map presentation", () => {
-  it("keeps kind color and shape separate from review state and selection", () => {
+  it("keeps artwork and ring colour separate from review state and selection", () => {
     const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("CLIFF_TO_APRON", "BUSTED", 2), marker("LOW_CLIFF", "POTENTIAL_UNVISITED", 3)];
     const collection = detectorCandidatesGeoJson(candidates, candidates[1]!.candidateId);
     expect(collection.features).toHaveLength(3);
-    expect(new Set(collection.features.map(feature => feature.properties?.iconId)).size).toBe(3);
+    expect(collection.features.map(feature => feature.properties?.iconId)).toEqual([
+      "rockdev-discovery-BOULDER-UNREVIEWED","rockdev-discovery-ROCKFALL_RECEIVING-BUSTED","rockdev-discovery-BOULDER-POTENTIAL_UNVISITED"]);
     expect(collection.features.map(feature => feature.properties?.selected)).toEqual([false,true,false]);
-    expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#1766b4","#007b82","#1766b4"]);
+    expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#1766b4","#b5470b","#1766b4"]);
     expect(collection.features.map(feature => feature.properties?.reviewColor)).toEqual(["#faad14","#737373","#1677ff"]);
     expect(collection.features[0]!.properties).toMatchObject({score:.7,modalities:"LIDAR · VISUAL",geologicalDecision:"NO_VETO"});
     expect(detectorCandidatesGeoJson(candidates, undefined, false).features).toEqual([]);
+  });
+  it("draws every direct candidate as a boulder and each area type with its own artwork", () => {
+    const area = (areaType: NonNullable<DiscoveryMapMarker["areaType"]>, index: number) => ({ ...marker("SCOUTING_AREA", "UNREVIEWED", index), areaType });
+    const candidates = [marker("CLIMBING_FEATURE", "UNREVIEWED", 1), { ...marker("BOULDER", "UNREVIEWED", 2), pipeline: "ESPELEO_PT" as const },
+      area("COMPLEX_CLUSTER", 3), area("ROCKFALL_RECEIVING", 4), area("EXPOSED_BEDROCK", 5)];
+    expect(detectorCandidatesGeoJson(candidates).features.map(feature => feature.properties?.artwork))
+      .toEqual(["BOULDER","BOULDER","COMPLEX_CLUSTER","ROCKFALL_RECEIVING","EXPOSED_BEDROCK"]);
+    expect(detectorCandidatesGeoJson(candidates).features[1]!.properties?.pipeline).toBe("ESPELEO_PT");
   });
   it("retains overlapping predictions of different kinds and selects each ID once", () => {
     const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("LOW_CLIFF", "UNREVIEWED", 2)];

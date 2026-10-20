@@ -7,7 +7,8 @@ import {initializePreferences,publishPreferences} from '../src/workspace-prefere
 import {DiscoveryCandidateSymbol} from '../src/DiscoveryCandidateSymbol.js';
 import {MapLegend} from '../src/MapLegend.js';
 import {discoveryMarkerImage} from '../src/discovery-marker.js';
-import {markerImage} from '../src/presentation-registry.js';
+import {markerImage,placeMarkerKey} from '../src/presentation-registry.js';
+import {candidateArtwork,loadPlaceArtwork,placeArtworkLoaded} from '../src/place-artwork.js';
 import {ConfigProvider,theme} from 'antd';
 import '../src/styles.css';
 
@@ -16,12 +17,18 @@ initializePreferences();publishPreferences({language:'en',theme:fixtureTheme});
 declare global {interface Window {rockdevSymbolRegression:()=>Record<string,boolean>}}
 window.rockdevSymbolRegression=()=>{
   const equal=(a:ImageData,b:ImageData)=>a.data.length===b.data.length&&a.data.every((value,index)=>value===b.data[index]);
-  return {retainedFeature:equal(discoveryMarkerImage('LOW_CLIFF','UNREVIEWED'),discoveryMarkerImage('CLIMBING_FEATURE','UNREVIEWED')),
-    retainedArea:equal(discoveryMarkerImage('CLIFF_TO_APRON','UNREVIEWED'),discoveryMarkerImage('SCOUTING_AREA','UNREVIEWED')),
-    savedFeature:equal(markerImage('LOW_CLIFF','DEVELOPMENT_STARTED'),markerImage('BOULDER','DEVELOPMENT_STARTED')),
-    savedArea:equal(markerImage('SEARCH_AREA','DEVELOPMENT_STARTED'),discoveryMarkerImage('SCOUTING_AREA','DEVELOPMENT_STARTED')),
-    distinctConcepts:!equal(discoveryMarkerImage('CLIMBING_FEATURE','UNREVIEWED'),discoveryMarkerImage('SCOUTING_AREA','UNREVIEWED'))};
+  const areas=['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MANUAL_SEARCH_AREA'] as const;
+  return {artworkLoaded:placeArtworkLoaded(),
+    directCandidatesAreBoulders:equal(discoveryMarkerImage(candidateArtwork({candidateKind:'LOW_CLIFF'}),'UNREVIEWED'),discoveryMarkerImage('BOULDER','UNREVIEWED'))
+      &&equal(discoveryMarkerImage(candidateArtwork({candidateKind:'CLIMBING_FEATURE'}),'UNREVIEWED'),discoveryMarkerImage('BOULDER','UNREVIEWED')),
+    retainedRockfall:candidateArtwork({candidateKind:'CLIFF_TO_APRON'})==='ROCKFALL_RECEIVING',
+    savedBoulder:equal(markerImage('BOULDER','DEVELOPMENT_STARTED'),markerImage(placeMarkerKey({kind:'BOULDER'}),'DEVELOPMENT_STARTED')),
+    savedArea:equal(markerImage(placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'CANDIDATE',areaType:'EXPOSED_BEDROCK',foundBoulders:0}}),'POTENTIAL_UNVISITED'),
+      markerImage('EXPOSED_BEDROCK','POTENTIAL_UNVISITED')),
+    manualArea:placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',areaType:null,foundBoulders:0}})==='MANUAL_SEARCH_AREA',
+    distinctConcepts:['BOULDER',...areas].every((a,i,all)=>all.slice(i+1).every(b=>!equal(discoveryMarkerImage(a,'UNREVIEWED'),discoveryMarkerImage(b,'UNREVIEWED'))))};
 };
+await loadPlaceArtwork();
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`,at='2026-10-17T12:00:00Z';
 const coordinate=(x:number):[number,number]=>[(7777*256+x+.5)/(2**14*256)*360-180,
@@ -49,7 +56,9 @@ function Fixture(){
       ({mode:'FREE' as const,coordinates:section.coordinates}))}))}))}>Remove grade evidence</button>
     <section aria-label="Current map symbols" style={{marginTop:24,position:'relative',minHeight:540}}><h2>Map symbols</h2>
       <div style={{display:'flex',gap:16,flexWrap:'wrap'}}>{(['CLIMBING_FEATURE','LOW_CLIFF','SCOUTING_AREA','CLIFF_TO_APRON'] as const).map(kind=>
-        <span data-symbol={kind} key={kind}><DiscoveryCandidateSymbol kind={kind} status="UNREVIEWED"/></span>)}</div>
+        <span data-symbol={kind} key={kind}><DiscoveryCandidateSymbol kind={kind} status="UNREVIEWED"/></span>)}
+        {(['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK'] as const).map(areaType=>
+        <span data-symbol={areaType} key={areaType}><DiscoveryCandidateSymbol kind="SCOUTING_AREA" areaType={areaType} status="UNREVIEWED"/></span>)}</div>
       <MapLegend places candidates/>
     </section>
   </main>;
