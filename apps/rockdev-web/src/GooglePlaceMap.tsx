@@ -29,6 +29,7 @@ import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
 import {orderedContainerFootprints} from './container-footprint-style.js';
 import {GoogleClusterIdentity} from './google-cluster-identity.js';
+import {mapOpportunities,opportunityChoice,opportunityHit,opportunitySelected} from './map-opportunities.js';
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
   googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
@@ -178,11 +179,12 @@ export function GooglePlaceMap(props: Props) {
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
-  const candidatesById=useMemo(()=>new Map(currentCandidates.map(candidate=>[candidate.candidateId,candidate])),[currentCandidates]);
-  const candidateClusterIndex=useMemo(()=>googleMarkerClusterIndex(currentCandidates.map(candidate=>({
-    type:'Feature' as const,geometry:candidate.location,properties:{id:candidate.candidateId,
+  const opportunities=useMemo(()=>mapOpportunities(props.hierarchyPlaces,currentCandidates),[props.hierarchyPlaces,currentCandidates]);
+  const opportunitiesById=useMemo(()=>new Map(opportunities.map(item=>[item.key,item])),[opportunities]);
+  const candidateClusterIndex=useMemo(()=>googleMarkerClusterIndex(opportunities.map(item=>({
+    type:'Feature' as const,geometry:{type:'Point' as const,coordinates:item.coordinate},properties:{id:item.key,
       selected:false} satisfies GoogleClusterPointProperties,
-  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[currentCandidates]);
+  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[opportunities]);
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion]);
   const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
     [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
@@ -642,7 +644,7 @@ export function GooglePlaceMap(props: Props) {
     for(const node of mapNodes){
       if(node.bounds[1][0]<bounds[0]!||node.bounds[0][0]>bounds[2]!||node.bounds[1][1]<bounds[1]!||node.bounds[0][1]>bounds[3]!)continue;
       if(node.kind!=='PLACE')continue;
-      const place=placesById.get(node.placeId);if(!place)continue;
+      const place=placesById.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
       const selected=selectedAncestors.has(place.placeId);
       items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
         hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
@@ -663,19 +665,30 @@ export function GooglePlaceMap(props: Props) {
     const groupsById=new Map(groups.map((group,index)=>[group.result.clusterId,{...group,id:stableIds[index]!}]));
     for(const result of clustered){
       if(result.kind==='cluster'){
-        const group=groupsById.get(result.clusterId)!,selected=group.members.includes(props.selectedDetectorCandidateId??'');
+        const group=groupsById.get(result.clusterId)!,members=group.members.flatMap(id=>{const item=opportunitiesById.get(id);return item?[item]:[];}),
+          selected=members.some(item=>opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId));
         const nextZoom=candidateClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
         items.push({id:group.id,coordinate:result.coordinate,selected,
-          hits:()=>group.members.slice(0,1001).flatMap(id=>{const candidate=candidatesById.get(id);return candidate?[markerHit(candidateMapHit(candidate))]:[];}),
-          title:`${result.count.toLocaleString()} discovery candidates`,
+          hits:()=>members.slice(0,1001).map(opportunityHit),
+          title:t('{count} opportunities',{count:result.count.toLocaleString()}),
           icon:`cluster:candidate:${result.abbreviatedCount}:${size}:${selected}`,
           image:()=>clusterMarkerImage(result.count,result.abbreviatedCount,selected),size,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?110:30,
-          activate:()=>latest.current.onCandidateGroupSelect?.({ids:group.members,
-            coordinate:result.coordinate,zoom:nextZoom})});
+          activate:()=>latest.current.onCandidateGroupSelect?.(opportunityChoice(members,result.coordinate,nextZoom))});
         continue;
       }
-      const candidate=candidatesById.get(result.id);if(!candidate)continue;
+      const opportunity=opportunitiesById.get(result.id);if(!opportunity)continue;
+      if(opportunity.kind==='PLACE'){
+        const place=opportunity.place,selected=place.placeId===props.selectedPlaceId;
+        items.push({id:opportunity.key,coordinate:opportunity.coordinate,selected,hits:()=>[opportunityHit(opportunity)],
+          title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
+          icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
+          image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,
+          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:1,
+          activate:()=>latest.current.onSelect(place.placeId)});
+        continue;
+      }
+      const candidate=opportunity.candidate;
       const selected=candidate.candidateId===props.selectedDetectorCandidateId;
       items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
         hits:()=>[markerHit(candidateMapHit(candidate))],
@@ -764,7 +777,7 @@ export function GooglePlaceMap(props: Props) {
     }
     if(added.length)instance.append(...added);
   },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,t,
-    candidateClusterIndex,candidatesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
+    candidateClusterIndex,opportunitiesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label={t("Google 3D locations map")}
     onPointerDown={touchContext.onPointerDown} onPointerMove={touchContext.onPointerMove}

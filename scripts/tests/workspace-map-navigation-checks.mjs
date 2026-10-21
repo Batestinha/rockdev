@@ -203,6 +203,25 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await filterClick('[aria-label="Show busted search areas"]');
   await eventually(async()=> !(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId));
   await record('search-area-outlines-survive-close-and-respect-kind-and-busted-filters',true);
+  await jump(navigationSearchArea.labelPoint.coordinates,16);
+  const opportunityCluster=count=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===${count})`);
+  await eventually(()=>opportunityCluster(5));await tap(navigationSearchArea.labelPoint.coordinates);
+  await eventually(async()=>await title()==='Choose an object');
+  assert.deepEqual((await categories()).map(c=>c.kind),['PLACE','CANDIDATE']);
+  assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('5 objects at this location')"));
+  await choose(navigationSearchArea.name);await eventually(async()=>await title()===navigationSearchArea.name);
+  await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
+  await filterClick('[aria-label="Show Machine boulders objects"]');await eventually(()=>opportunityCluster(4));
+  await filterClick('[aria-label="Show Machine boulders objects"]');await eventually(()=>opportunityCluster(5));
+  await record('mixed-opportunity-cluster-opens-human-area-and-filters-machine-boulders',true);
+  const layersWereOpen=await evaluate("document.querySelector('.rockdev-map-legend').open");
+  await click('.rockdev-map-key > summary');await eventually(()=>evaluate("document.querySelector('.rockdev-map-key').open"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group')].map(g=>g.getAttribute('aria-label'))"),['Places in development','Opportunities']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group .legend-row > span')].map(g=>g.textContent)"),
+    ['Boulders','Sector','Area','Region','Machine boulders','Rock clusters','Exposed bedrock','Rockfall receiving areas','Search areas · created by hand']);
+  assert.equal(await evaluate("document.querySelectorAll('.map-key-object-group:nth-of-type(2) svg circle[r=\"5.5\"]').length"),10);
+  await click('.rockdev-map-key > summary');if(layersWereOpen)await click('.rockdev-map-legend > summary');
+  await record('legend-groups-development-places-and-opportunities-with-magnifiers',true);
   await jump([-9.09,38.442],18);const beforeCluster=await camera();await tap([-9.09,38.442]);
   await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeCluster);
   assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('objects at this location')"));

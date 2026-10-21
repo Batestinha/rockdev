@@ -20,7 +20,7 @@ export function detectorCandidatesGeoJson(
   candidates: DiscoveryMapMarker[],
   selectedCandidateId?: string,
   visible = true,
-): GeoJSON.FeatureCollection {
+): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return {
     type: "FeatureCollection",
     features: visible ? candidates.filter(isCurrentDetectorCandidate).map((candidate) => ({

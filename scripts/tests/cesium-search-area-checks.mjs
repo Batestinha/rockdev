@@ -23,6 +23,28 @@ export async function checkCesiumSearchAreas({evaluate,until,click}){
   await click(-9.1497,38.7511);await until("cesiumFixture.events.some(e=>e.kind==='place'&&e.data[0]==='saved-area')");
   await evaluate("cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place],containerFootprints:[]})");
   await until("!cesiumFixture.entities().getById('footprint:saved-area:0')");
+  await evaluate(`window.mixedArea={...cesiumFixture.place,placeId:'mixed-area',name:'Hand-drawn opportunity',kind:'SEARCH_AREA',
+    lifecycle:'POTENTIAL_UNVISITED',labelPoint:{type:'Point',coordinates:[-9.1495,38.751]},footprint:clusteredArea};
+    window.mixedCandidates=[{candidateKind:'BOULDER'},{candidateKind:'SCOUTING_AREA',areaType:'COMPLEX_CLUSTER'},
+      {candidateKind:'SCOUTING_AREA',areaType:'EXPOSED_BEDROCK'},{candidateKind:'CLIFF_TO_APRON'}].map((type,i)=>({
+        ...type,candidateId:'mixed-'+i,status:'UNREVIEWED',score:.9,modalities:[],location:{type:'Point',coordinates:[-9.1495,38.751]}}));
+    cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place,mixedArea],detectorCandidates:mixedCandidates,showDetectorCandidates:true,
+      onMapHits:collection=>cesiumFixture.events.push({kind:'mixed-hits',data:collection})});cesiumFixture.resetEvents()`);
+  await until("cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-group:')&&e.name==='5 opportunities')");
+  assert.equal(await evaluate("!!cesiumFixture.entities().getById('place:mixed-area')"),false,'A search area cannot appear both alone and in a cluster');
+  assert.equal(await evaluate("!!cesiumFixture.entities().getById('place:'+cesiumFixture.place.placeId)"),true,'Development places stay separate');
+  await until("cesiumFixture.drill(-9.1495,38.751).some(id=>typeof id==='string'&&id.startsWith('candidate-group:'))");
+  await click(-9.1495,38.751);await until("cesiumFixture.events.some(e=>e.kind==='mixed-hits'&&e.data.hits.length===5)");
+  assert.deepEqual(await evaluate("cesiumFixture.events.find(e=>e.kind==='mixed-hits').data.hits.map(h=>h.key).sort()"),
+    ['candidate:mixed-0','candidate:mixed-1','candidate:mixed-2','candidate:mixed-3','place:mixed-area']);
+  await evaluate("cesiumFixture.change({showDetectorCandidates:false});cesiumFixture.resetEvents()");
+  await until("!!cesiumFixture.entities().getById('place:mixed-area')&&!cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-group:'))");
+  await until("cesiumFixture.drill(-9.1495,38.751).includes('place:mixed-area')");
+  await click(-9.1495,38.751);await until("cesiumFixture.events.some(e=>e.kind==='mixed-hits'&&e.data.hits.some(h=>h.key==='place:mixed-area'))");
+  await evaluate("cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place],onMapHits:undefined})");
+  await until("!cesiumFixture.entities().getById('place:mixed-area')");
   return ['clustered search-area polygons remain separate','polygon holes stay unfilled',
-    'native area picking selects the candidate','unselected saved areas draw and select','hiding areas removes their polygons'];
+    'native area picking selects the candidate','unselected saved areas draw and select','hiding areas removes their polygons',
+    'native mixed cluster contains all five opportunity types and keeps development places separate',
+    'native cluster picking returns both record types and filtering retains the saved area'];
 }

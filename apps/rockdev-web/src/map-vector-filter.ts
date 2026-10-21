@@ -10,6 +10,7 @@ import {candidateArtwork,placeArtwork,placeProspect,type PlaceArtworkKey} from "
  * people drew themselves are separate from candidate areas. */
 export const mapVectorKinds = [
   "BOULDER",
+  "MACHINE_BOULDER",
   "COMPLEX_CLUSTER",
   "ROCKFALL_RECEIVING",
   "EXPOSED_BEDROCK",
@@ -22,13 +23,20 @@ export type MapVectorKind = (typeof mapVectorKinds)[number];
 
 export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
   {id:'BOULDER',label:'Boulders',kinds:['BOULDER']},
-  {id:'COMPLEX_CLUSTER',label:'Rock clusters',kinds:['COMPLEX_CLUSTER']},
-  {id:'ROCKFALL_RECEIVING',label:'Rockfall receiving areas',kinds:['ROCKFALL_RECEIVING']},
-  {id:'EXPOSED_BEDROCK',label:'Exposed bedrock',kinds:['EXPOSED_BEDROCK']},
-  {id:'MANUAL_SEARCH_AREA',label:'Search areas · created by hand',kinds:['MANUAL_SEARCH_AREA']},
   {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
   {id:'AREA',label:'Area',kinds:['AREA']},
   {id:'REGION',label:'Region',kinds:['REGION']},
+  {id:'MACHINE_BOULDER',label:'Machine boulders',kinds:['MACHINE_BOULDER']},
+  {id:'COMPLEX_CLUSTER',label:'Rock clusters',kinds:['COMPLEX_CLUSTER']},
+  {id:'EXPOSED_BEDROCK',label:'Exposed bedrock',kinds:['EXPOSED_BEDROCK']},
+  {id:'ROCKFALL_RECEIVING',label:'Rockfall receiving areas',kinds:['ROCKFALL_RECEIVING']},
+  {id:'MANUAL_SEARCH_AREA',label:'Search areas · created by hand',kinds:['MANUAL_SEARCH_AREA']},
+];
+export const mapVectorSections:readonly {title:string;description:string;kinds:readonly MapVectorKind[]}[]=[
+  {title:'Places in development',description:'Boulders being explored and developed, and the sectors, areas and regions that organise them.',
+    kinds:['BOULDER','SECTOR','AREA','REGION']},
+  {title:'Opportunities',description:'Possible boulders and places to search, marked by people or suggested by machine sources.',
+    kinds:['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','MANUAL_SEARCH_AREA']},
 ];
 export function toggleMapVectorGroup(selected:readonly MapVectorKind[],members:readonly MapVectorKind[],enabled:boolean):MapVectorKind[]{
   return enabled?[...new Set([...selected,...members])]:selected.filter(kind=>!members.includes(kind));
@@ -89,6 +97,6 @@ export function filterMapCandidates(
     const artwork = candidateArtwork(candidate);
     if (!selectedKinds.has(artwork)) return false;
     if (selectedStages.has(candidate.status)) return true;
-    return bustedSearchAreas && candidate.status === "BUSTED" && artwork !== "BOULDER";
+    return bustedSearchAreas && candidate.status === "BUSTED" && artwork !== "MACHINE_BOULDER";
   });
 }

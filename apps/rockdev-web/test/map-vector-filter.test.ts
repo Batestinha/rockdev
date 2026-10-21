@@ -59,7 +59,9 @@ describe("map vector filters",()=>{
       candidate("rockfall","CLIFF_TO_APRON","UNREVIEWED"),
       {...candidate("cluster","SCOUTING_AREA","UNREVIEWED"),areaType:"COMPLEX_CLUSTER"} as DiscoveryMapMarker,
     ];
-    expect(filterMapCandidates(candidates,["BOULDER"],mapVectorStages).map(item=>item.candidateId)).toEqual(["boulder","short","feature"]);
+    expect(filterMapCandidates(candidates,["MACHINE_BOULDER"],mapVectorStages).map(item=>item.candidateId)).toEqual(["boulder","short","feature"]);
+    expect(filterMapCandidates(candidates,["BOULDER"],mapVectorStages)).toEqual([]);
+    expect(filterMapPlaces(places,["MACHINE_BOULDER"],mapVectorStages)).toEqual([]);
     expect(filterMapCandidates(candidates,["ROCKFALL_RECEIVING"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["rockfall"]);
     expect(filterMapCandidates(candidates,["COMPLEX_CLUSTER"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["cluster"]);
     expect(filterMapCandidates(candidates,["MANUAL_SEARCH_AREA"],mapVectorStages)).toEqual([]);

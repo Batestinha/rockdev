@@ -46,7 +46,7 @@ export async function checkSearchAreaOverlays({evaluate,eventually}){
     viewFixture.setCandidates(true);viewFixture.setCandidateData(areaCandidates);`);
   const polygons=()=>evaluate(`document.querySelectorAll('test-google-polygon[aria-label]').length`);
   await eventually(async()=>await polygons()===2);
-  assert(await evaluate(`!!document.querySelector('test-google-3d-marker[title="2 discovery candidates"]')`),
+  assert(await evaluate(`!!document.querySelector('test-google-3d-marker[title="2 opportunities"]')`),
     'Candidate markers cluster while their polygons stay separate');
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('test-google-polygon[aria-label]')].map(p=>p.innerPaths.length)`),[1,1]);
   await evaluate(`window.changedArea={...areaCandidates[0],footprint:{type:'Polygon',coordinates:

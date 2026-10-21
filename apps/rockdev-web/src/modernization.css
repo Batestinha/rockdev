@@ -304,6 +304,8 @@ button,input,select,textarea { font:inherit; }
 .map-key-section { display:grid; gap:4px; }
 .map-key-section + .map-key-section { padding-top:10px; border-top:1px solid var(--rd-border); }
 .map-key-section .ant-typography { margin-bottom:2px; }
+.map-key-object-group { display:grid; gap:4px; padding-block:8px; }
+.map-key-object-group + .map-key-object-group { border-top:1px solid var(--rd-border); }
 .map-key-section .legend-row { display:flex; align-items:center; gap:8px; }
 .map-key-section .legend-row > svg,.map-key-section .legend-row > .legend-symbol { flex-shrink:0; }
 .map-key-ramp-swatch { display:inline-block; width:22px; height:12px; border-radius:2px; flex-shrink:0; }

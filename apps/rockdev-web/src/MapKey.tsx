@@ -1,7 +1,7 @@
 import {Typography} from 'antd';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,type MapLayerDescriptor} from '@topomare/rockdev-contracts';
 import {useEffect,useRef,type ReactNode} from 'react';
-import {MapVectorSymbol} from './MapVectorSymbol.js';
+import {MapObjectKey} from './MapObjectKey.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
 import {OfficialRouteSwatch} from './OfficialRoutesLegend.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
@@ -25,7 +25,6 @@ const sacDefinitions:Record<number,string>={
   5:'Often pathless; easy climbing passages and real exposure.',
   6:'Mostly pathless; climbing up to grade II and very exposed.',
 };
-const kindSymbol=(kind:MapVectorKind)=><MapVectorSymbol kind={kind}/>;
 const line=(color:string,dash?:string,width=3)=><svg width="34" height="12" viewBox="0 0 34 12" aria-hidden="true"><path d="M0 6H34" stroke={color} strokeWidth={width} {...(dash?{strokeDasharray:dash}:{})}/></svg>;
 
 /** The map legend: read-only, and built only from what the map currently shows. */
@@ -41,7 +40,7 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
   const sections=[
     (content.places||content.candidates)&&groups.length?section('Rockdev objects',<>
       <Typography.Paragraph type="secondary">{t('The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.')}</Typography.Paragraph>
-      {groups.map(group=>row(kindSymbol(group.id),t(group.label),group.id))}
+      <MapObjectKey kinds={content.kinds} places={content.places} candidates={content.candidates}/>
       {(content.candidates?Object.entries(candidateStatusPresentation).filter(([stage])=>content.stages.includes(stage as MapVectorStage)):Object.entries(lifecyclePresentation))
         .map(([key,item])=>row(<span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>,t(item.label),key))}
       <MapBehaviorKey/></>):null,

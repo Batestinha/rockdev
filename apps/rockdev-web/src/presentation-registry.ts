@@ -44,7 +44,7 @@ export const candidateGroupPresentation = {
   DIRECT: {
     label: "Boulder candidates",
     description: "A possible boulder or climbing feature, proposed by the scanner or by an imported cave or map record. Height, faces and landings still need review.",
-    artworks: ["BOULDER"],
+    artworks: ["MACHINE_BOULDER"],
   },
   LOCATION: {
     label: "Search-area candidates",

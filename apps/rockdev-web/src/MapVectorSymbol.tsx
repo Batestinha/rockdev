@@ -16,7 +16,7 @@ export const humanPotentialBadge={color:human.color,glyph:human.glyph,ink:'#ffff
  */
 export function legendArtworkBadge(artwork:PlaceArtworkKey){
   if(artwork==='MANUAL_SEARCH_AREA')return humanPotentialBadge;
-  return artwork==='COMPLEX_CLUSTER'||artwork==='ROCKFALL_RECEIVING'||artwork==='EXPOSED_BEDROCK'?machineCandidateBadge:undefined;
+  return artwork==='BOULDER'?undefined:machineCandidateBadge;
 }
 
 /** Legend and filter symbol for one map vector kind. */

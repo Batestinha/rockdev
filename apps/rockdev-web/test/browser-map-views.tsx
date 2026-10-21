@@ -9,6 +9,11 @@ import {hierarchyContext} from '../src/map-hierarchy-context.js';
 import {useGoogle3DConfiguration} from '../src/google-3d-runtime-api.js';
 import {WorkspacePanel} from '../src/WorkspacePanel.js';
 import {DiscoveryCandidateChoices,type DiscoveryCandidateChoice} from '../src/DiscoveryCandidateChoices.js';
+import {MapHitChooser} from '../src/MapHitChooser.js';
+import {preferMarkerHits,type MapHitCollection,type MapHit} from '../src/map-hits.js';
+import {MapKey} from '../src/MapKey.js';
+import {mapVectorKinds,mapVectorStages} from '../src/map-vector-filter.js';
+import {placeMarkerImage,placeArtworkLoaded,placeArtworkPresentation,markerGeometry,MARKER_IMAGE_SCALE} from '../src/place-artwork.js';
 import { LanguageProvider } from "../src/language.js";
 import { initializePreferences } from "../src/workspace-preferences.js";
 import { googleRange, type MapViewMode } from "../src/map-view-policy.js";
@@ -17,6 +22,23 @@ import {buildMapNodesV1} from '@topomare/rockdev-contracts';
 import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
 const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [], googleFrameImages:new WeakSet() };
+const noHighlight=()=>undefined;
+fixture.magnifierPixels=()=>{
+  if(!placeArtworkLoaded())return undefined;
+  const {cx,cy,r}=markerGeometry.magnifier;
+  const keys=['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','MANUAL_SEARCH_AREA'] as const;
+  return keys.map(key=>{
+    const magnified=placeMarkerImage(key);const presentation=placeArtworkPresentation[key];
+    // Compare the same decoded artwork with and without its overlay, isolating
+    // the actual canvas pixels used by all three renderers.
+    presentation.magnifier=false;let plain:ImageData;try{plain=placeMarkerImage(key);}finally{presentation.magnifier=true;}
+    let changed=0;for(let y=Math.floor((cy-r-2)*MARKER_IMAGE_SCALE);y<(cy+r+2)*MARKER_IMAGE_SCALE;y++)
+      for(let x=Math.floor((cx-r-2)*MARKER_IMAGE_SCALE);x<(cx+r+2)*MARKER_IMAGE_SCALE;x++){
+        const offset=(y*magnified.width+x)*4;if(magnified.data.slice(offset,offset+4).some((v,i)=>v!==plain.data[offset+i]))changed++;
+      }
+    return {key,changed};
+  });
+};
 fixture.resetMarkerWork=()=>fixture.markerWork={connected:0,disconnected:0,positionWrites:0,graphicsChanges:0,appends:0};
 fixture.resetMarkerWork();
 initializePreferences({language:"en"});
@@ -140,8 +162,11 @@ function Harness() {
   const [candidateKind, setCandidateKind] = useState<string>();
   const [candidateData,setCandidateData]=useState(candidateItems);
   const [candidateGroup,setCandidateGroup]=useState<DiscoveryCandidateChoice>();
+  const [collectHits,setCollectHits]=useState(false),[hits,setHits]=useState<MapHitCollection>();
+  const [legendVisible,setLegendVisible]=useState(false);
   const [candidateGroupExplore,setCandidateGroupExplore]=useState<{coordinate:[number,number];zoom:number;revision:number}>();
   const selectCandidate=(id:string)=>{setSelectedCandidate(id);setSelected(undefined);setCandidateGroup(undefined);};
+  const selectHit=(hit:MapHit)=>{setHits(undefined);if(hit.kind==='PLACE'){setSelected(hit.id);setSelectedCandidate(undefined);}else if(hit.kind==='CANDIDATE')selectCandidate(hit.id);};
   const selectNode=(node:any)=>{if(node.kind==='PLACE'){setSelected(node.placeId);setSelectedNode(undefined);
     if(node.nextExpansionZoom!==null)setExploreNode({node,revision:Date.now()});
   }else setSelectedNode(node);};
@@ -160,7 +185,7 @@ function Harness() {
   const changeMode=(next:MapViewMode)=>{if(next==='GOOGLE_3D'&&failure){setFailure(undefined);setGoogleAttempt(value=>value+1);}setMode(next);};
   Object.assign(fixture, { setMode:changeMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
     setSelected,setSelectedCandidate,setSelectedFootprint,setSelectedNode,setAreaContext,sector,sectorBoulders,selectedNode,
-    setCandidateData,candidateItems,candidate,googleAdmission,unavailableReason,
+    setCandidateData,candidateItems,candidate,googleAdmission,unavailableReason,setCollectHits,setHits,hits,setLegendVisible,
     namedHierarchy:[{...sector,placeId:'test-region',name:'Test region',kind:'REGION'},
       {...sector,placeId:'test-area',name:'Test area',kind:'AREA',parentPlaceId:'test-region'},
       {...sector,parentPlaceId:'test-area'},...sectorBoulders],
@@ -177,6 +202,7 @@ function Harness() {
     labelsEnabled={labels} onLoading={loading => { fixture.loading = loading; }}
     onFailure={(_provider,message) => { setFailure(message); setMode("DGT_2D"); }}
     hierarchyPlaces={places} selectedPlaceId={selected} selectedFootprint={selectedFootprint} containerFootprints={containerFootprints}
+    {...(collectHits?{onMapHits:(collection:MapHitCollection)=>setHits(preferMarkerHits(collection))}:{})}
     {...(selectedNode?{selectedNodeKey:selectedNode.key,selectedNodePlaceIds:selectedNode.children.map((child:any)=>child.placeId)}:{})}
     {...(exploreNode?{exploreNode}:{})} {...(selectedNode?.kind==='COUNT_GROUP'?{fanNode:selectedNode}:{})} onNodeSelect={selectNode}
     onCandidateGroupSelect={setCandidateGroup} {...(candidateGroupExplore?{candidateGroupExplore}:{})}
@@ -190,8 +216,15 @@ function Harness() {
     onDetectorCandidateSelect={selectCandidate}
     onViewportChange={viewport => { fixture.reports.push({ mode: effectiveMode, viewport }); }}/>:null}</div>
     <aside id="workspace-context" style={{position:'absolute',right:0,top:0,width:320,maxHeight:'95vh',overflow:'auto',zIndex:10,background:'#173126'}}/>
-    <WorkspacePanel title="Nearby discovery candidates" open={!!candidateGroup} onClose={()=>setCandidateGroup(undefined)}>
+    {legendVisible?<MapKey open onOpenChange={setLegendVisible} content={{places:true,candidates:true,kinds:mapVectorKinds,stages:mapVectorStages,
+      approaches:false,osmTrails:false,rockdevTrails:false,roads:false,viaFerratas:false,officialRoutes:false,outdoor:false,pois:false,rasters:[],scanCoverage:false}}/>:null}
+    <WorkspacePanel title="Choose an object" open={!!hits} onClose={()=>setHits(undefined)}>
+      {hits?<MapHitChooser collection={hits} onSelect={selectHit} onHighlight={noHighlight}
+        onZoom={()=>setCandidateGroupExplore({coordinate:hits.coordinate!,zoom:hits.zoom??21,revision:Date.now()})}/>:null}
+    </WorkspacePanel>
+    <WorkspacePanel title="Opportunities" open={!!candidateGroup} onClose={()=>setCandidateGroup(undefined)}>
       {candidateGroup?<DiscoveryCandidateChoices choice={candidateGroup} candidates={visibleCandidates as any}
+        places={places} onSelectPlace={id=>{setSelected(id);setCandidateGroup(undefined);}}
         onZoom={(coordinate,zoom)=>setCandidateGroupExplore({coordinate,zoom,revision:Date.now()})} onSelect={selectCandidate}/>:null}
     </WorkspacePanel></>;
 }

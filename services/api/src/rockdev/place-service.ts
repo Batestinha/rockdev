@@ -684,10 +684,9 @@ export class RockdevPlaceService {
     }
   }
 
-  /** The national overview needs only the named roots. Avoid walking every
-   * descendant while the Region level is the inclusive visible hierarchy.
-   * Busted search areas are optional roots: they stay out until the caller asks. */
-  async rootRegionViewport(actorUserId:string,raw:unknown,bustedSearchAreas=false):Promise<RockdevPlaceFeedResponse> {
+  /** Read named regions without walking every descendant. The map also needs
+   * search areas at overview zooms so their opportunity markers can cluster. */
+  async rootRegionViewport(actorUserId:string,raw:unknown,searchAreas=false):Promise<RockdevPlaceFeedResponse> {
     const input=RockdevPlaceViewportQuerySchema.parse(raw);
     await this.requirePermission(actorUserId,"rockdev.view");
     const canCurate=(await this.access.check({userId:actorUserId,applicationKey:"rockdev",permissionKey:"rockdev.curate"})).allowed;
@@ -696,12 +695,12 @@ export class RockdevPlaceService {
         AND ($6::boolean OR place.lifecycle<>'ARCHIVED')
         AND (
           (place.kind='REGION' AND ($7::boolean OR place.lifecycle<>'BUSTED'))
-          OR ($8::boolean AND place.kind='SEARCH_AREA' AND place.lifecycle='BUSTED')
+          OR ($8::boolean AND place.kind='SEARCH_AREA' AND ($7::boolean OR place.lifecycle<>'BUSTED'))
         )
         AND ST_Intersects(place.footprint,ST_MakeEnvelope($1,$2,$3,$4,4326))
       ORDER BY CASE WHEN place.kind='REGION' THEN 0 ELSE 1 END, place.name, place.id LIMIT $5`,
       [input.west,input.south,input.east,input.north,input.limit+1,
-        input.includeArchived,input.includeBusted===true,bustedSearchAreas]);
+        input.includeArchived,input.includeBusted===true,searchAreas]);
     return RockdevPlaceFeedResponseSchema.parse({schemaVersion:5,contract:"topomare.rockdev.places.v5",
       places:result.rows.slice(0,input.limit).map(row=>this.containerRecord(row,actorUserId,canCurate)),
       truncated:result.rows.length>input.limit});

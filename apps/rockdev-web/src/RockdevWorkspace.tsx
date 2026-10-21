@@ -1052,7 +1052,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     // Candidate types are filtered client-side; the map read is not narrowed by kind.
-    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="MANUAL_SEARCH_AREA");
+    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="MANUAL_SEARCH_AREA");
     if(candidateKinds.length===0||visibleVectorStages.length===0) {
       setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;
@@ -1257,7 +1257,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectedPlaceId,selectMapHit,navigateMapSelection]);
   const selectCandidateGroup=useCallback((choice:DiscoveryCandidateChoice)=>{
     const ids=new Set(choice.ids),candidates=detectorCandidates.filter(candidate=>ids.has(candidate.candidateId));
-    if(candidates.length)selectMapHits(collectMapHits(candidates.map(candidate=>candidateMapHit(candidate)),{
+    const placeIds=new Set(choice.placeIds),places=mapHitPlaces.current.filter(place=>placeIds.has(place.placeId));
+    const hits=[...candidates.map(candidate=>candidateMapHit(candidate)),...places.flatMap(place=>{const hit=placeMapHit(place);return hit?[hit]:[];})];
+    if(hits.length)selectMapHits(collectMapHits(hits,{
       coordinate:choice.coordinate,...(choice.zoom!==undefined?{zoom:choice.zoom}:{})}));
   },[selectMapHits,detectorCandidates]);
   const selectMapNode=useCallback((node:MapNodeV1)=>{

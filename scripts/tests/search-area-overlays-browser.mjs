@@ -6,6 +6,7 @@ import {chromium} from 'playwright-core';
 import {createServer} from 'vite';
 import react from '@vitejs/plugin-react';
 import {checkSearchAreaOverlays} from './search-area-overlay-checks.mjs';
+import {checkOpportunityClusters} from './opportunity-cluster-checks.mjs';
 
 const scratch=await mkdtemp(join(tmpdir(),'rockdev-area-overlays-'));
 console.log(JSON.stringify({ownedScratch:scratch,removalCondition:'runner finally'}));
@@ -44,6 +45,7 @@ try{
   await eventually(()=>evaluate('viewFixture.sdkLoads===1'));await evaluate('viewFixture.resolveSdk()');
   await eventually(()=>evaluate('viewFixture.creations===1&&!viewFixture.loading'));
   const checks=await checkSearchAreaOverlays({evaluate,eventually});
+  checks.push(...await checkOpportunityClusters({page,evaluate,eventually,screenshot:process.env.ROCKDEV_LEGEND_SCREENSHOT}));
   assert.equal(starts,1,'View handoffs reuse the admitted map');assert.deepEqual(errors,[]);assert.deepEqual(external,[]);
   console.log(JSON.stringify({passed:true,checks,googleStarts:starts,externalRequests:0}));
 }catch(error){

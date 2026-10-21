@@ -1,4 +1,11 @@
 export const portugueseMapUpdates:Record<string,string>={
+  'Places in development':'Locais em desenvolvimento',
+  'Boulders being explored and developed, and the sectors, areas and regions that organise them.':'Blocos em exploração e desenvolvimento, e os setores, áreas e regiões que os organizam.',
+  'Opportunities':'Oportunidades','Machine boulders':'Blocos sugeridos por máquinas',
+  'Possible boulders and places to search, marked by people or suggested by machine sources.':'Possíveis blocos e locais para procurar, assinalados por pessoas ou sugeridos por fontes automáticas.',
+  'Magnifying glasses mark opportunities. Nearby opportunities share a numbered cluster; zoom in to see individual markers.':'As lupas assinalam oportunidades. As oportunidades próximas agrupam-se num marcador numerado; aproxime o mapa para ver os marcadores individuais.',
+  'A grey ring identifies a search area drawn by hand. The badge shows its review stage.':'Um anel cinzento identifica uma área de pesquisa desenhada à mão. O emblema indica a fase de revisão.',
+  '{count} opportunities':'{count} oportunidades',
   'Rockdev trails':'Trilhos Rockdev','Show Rockdev trails':'Mostrar trilhos Rockdev','Browse Rockdev trails':'Explorar trilhos Rockdev',
   'Draw trail':'Desenhar trilho','Drawn in Rockdev':'Desenhado no Rockdev','Trail name':'Nome do trilho','Trail difficulty':'Dificuldade do trilho','Trail notes':'Notas do trilho',
   'Drawn in Rockdev · colour indicates difficulty':'Desenhado no Rockdev · a cor indica a dificuldade',

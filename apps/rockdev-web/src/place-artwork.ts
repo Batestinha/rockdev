@@ -12,24 +12,25 @@ const boulderUrl=artworkUrl(boulderSvg),rockClusterUrl=artworkUrl(rockClusterSvg
 
 /**
  * One marker artwork per presented type. Every direct candidate, from any
- * pipeline, is a boulder. Candidate search areas show their own terrain, and
- * search areas people drew themselves are a boulder under a magnifying glass.
+ * pipeline, is a boulder. A magnifying glass identifies every opportunity;
+ * saved development boulders keep their plain artwork.
  */
-export type PlaceArtworkKey='BOULDER'|DiscoveryAreaType|'MANUAL_SEARCH_AREA';
-export const placeArtworkKeys=['BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MANUAL_SEARCH_AREA'] as const satisfies readonly PlaceArtworkKey[];
+export type PlaceArtworkKey='BOULDER'|'MACHINE_BOULDER'|DiscoveryAreaType|'MANUAL_SEARCH_AREA';
+export const placeArtworkKeys=['BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MANUAL_SEARCH_AREA'] as const satisfies readonly PlaceArtworkKey[];
 
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean}>={
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},
-  COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,magnifier:false},
-  ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,magnifier:false},
-  EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,magnifier:false},
+  MACHINE_BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:true},
+  COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,magnifier:true},
+  ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,magnifier:true},
+  EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,magnifier:true},
   MANUAL_SEARCH_AREA:{label:'Search area · created by hand',ring:'#475569',url:boulderUrl,magnifier:true},
 };
 
 const AREA_KINDS=new Set<string>(['SCOUTING_AREA','CLIFF_TO_APRON']);
 /** Candidate areas without a recorded detector predate area types; they show as clusters. */
 export function candidateArtwork(candidate:{candidateKind:DiscoveryMapMarker['candidateKind'];areaType?:DiscoveryAreaType|undefined}):PlaceArtworkKey {
-  if(!AREA_KINDS.has(candidate.candidateKind))return 'BOULDER';
+  if(!AREA_KINDS.has(candidate.candidateKind))return 'MACHINE_BOULDER';
   return candidate.areaType??(candidate.candidateKind==='CLIFF_TO_APRON'?'ROCKFALL_RECEIVING':'COMPLEX_CLUSTER');
 }
 /** Saved search areas carry their prospect on the current place contract. */

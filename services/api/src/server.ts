@@ -1499,7 +1499,7 @@ export function createServer(input: {
           query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
         const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
           includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
-        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput,viewportInput.includeBusted):
+        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput,true):
           await places.viewport(actor.topomareUserId,viewportInput,true);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,

@@ -1,5 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
 import {createMapLibreHitDispatcher,mapLibreHits,type MapLibreHitContext} from '../src/maplibre-map-hits.js';
+import {preferMarkerHits} from '../src/map-hits.js';
 import type {RockdevPlaceV4,DiscoveryMapMarker} from '@topomare/rockdev-contracts';
 
 const point={type:'Point' as const,coordinates:[-9,38]};
@@ -11,6 +12,18 @@ const feature=(source:string,layer:string,properties:Record<string,unknown>,geom
 const map=(features:unknown[],leaves:unknown[]=[])=>({queryRenderedFeatures:vi.fn(()=>features),getSource:()=>({getClusterLeaves:vi.fn(async()=>leaves)}),
   unproject:()=>({lng:-9,lat:38}),getZoom:()=>14,flyTo:vi.fn(),fitBounds:vi.fn()});
 describe('MapLibre native typed hit collection',()=>{
+  it('opens mixed opportunity clusters without losing saved areas when machine suggestions are hidden',async()=>{
+    const searchArea={...place,placeId:'same-id',kind:'SEARCH_AREA'} as RockdevPlaceV4;
+    const native=map([feature('rockdev-selected-footprint','footprints',{placeId:'same-id'},footprint),feature('rockdev-detector-candidates','cluster',{cluster_id:7})],
+      [{properties:{id:'same-id',placeId:'same-id'}},{properties:{id:'same-id'}}]);
+    let latest={...context,places:[searchArea],candidates:[candidate('same-id')],footprints:[{place:searchArea as never,active:false,interactive:true}]};
+    expect(preferMarkerHits(await mapLibreHits(native as never,{x:0,y:0},()=>latest)).hits.map(h=>h.key).sort()).toEqual(['candidate:same-id','place:same-id']);
+    const pending=mapLibreHits(native as never,{x:0,y:0},()=>latest);
+    latest={...latest,candidatesVisible:false};
+    expect((await pending).hits.map(h=>h.key)).toEqual(['place:same-id']);
+    const filtered=mapLibreHits(native as never,{x:0,y:0},()=>latest);latest={...latest,places:[]};
+    expect((await filtered).hits).toEqual([]);
+  });
   it('combines cross-type hits, deduplicates symbols/outlines/casings, and never moves the camera',async()=>{
     const native=map([feature('rockdev-places','rockdev-places',{id:'sector'}),
       feature('rockdev-selected-footprint','footprints',{placeId:'sector'},footprint),

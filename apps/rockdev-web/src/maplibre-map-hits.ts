@@ -15,9 +15,9 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
   const features=map.queryRenderedFeatures([[point.x-3,point.y-3],[point.x+3,point.y+3]] as [PointLike,PointLike]);
   const coordinate=map.unproject([point.x,point.y]),zoom=Math.min(22,Math.ceil(map.getZoom())+2);
   const current=()=>typeof reader==='function'?reader():reader;
-  const clusters=[...new Set(current().candidatesVisible?features.slice(0,2000).flatMap(feature=>
-    feature.source==='rockdev-detector-candidates'&&typeof feature.properties?.cluster_id==='number'?[feature.properties.cluster_id as number]:[]):[])];
-  const collect=(leaves:readonly string[],partial:boolean)=>{
+  const clusters=[...new Set(features.slice(0,2000).flatMap(feature=>
+    feature.source==='rockdev-detector-candidates'&&typeof feature.properties?.cluster_id==='number'?[feature.properties.cluster_id as number]:[]))];
+  const collect=(leaves:readonly {id:string;placeId?:string}[],partial:boolean)=>{
   const context=current();
   const places=new Map(context.places.map(place=>[place.placeId,place])),candidates=new Map(context.candidates.map(c=>[c.candidateId,c]));
   const access=new Map(context.access?accessMapHits(context.access).map(hit=>[hit.key,hit]):[]);
@@ -33,6 +33,9 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
       if(feature.source==='rockdev-selected-footprint'&&!context.footprints?.some(item=>item.place.placeId===placeId&&item.interactive))continue;
       const place=places.get(placeId),hit=place&&placeMapHit(place,undefined,place.parentPlaceId?places.get(place.parentPlaceId)?.name:undefined);
       if(hit)hits.push(feature.source==='rockdev-selected-footprint'?hit:markerHit(hit));
+    }else if(feature.source==='rockdev-detector-candidates'&&typeof p.placeId==='string'){
+      const place=places.get(p.placeId),hit=place?.kind==='SEARCH_AREA'&&placeMapHit(place);
+      if(hit)hits.push(markerHit(hit));
     }else if((feature.source==='rockdev-detector-candidates'||feature.source==='rockdev-detector-areas')&&context.candidatesVisible){
       if(typeof p.cluster_id==='number')continue;
       const candidate=candidates.get(id);if(candidate)hits.push(markerHit(candidateMapHit(candidate)));
@@ -53,16 +56,20 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
     else if(layer.endsWith('poi-icons')||layer.endsWith('poi-labels'))hits.push(osmMapHit('POI',id,feature.geometry,p));
     else if(layer.endsWith('buildings-3d'))hits.push(osmMapHit('BUILDING',id,feature.geometry,p));
   }
-  if(context.candidatesVisible)for(const id of leaves){const candidate=candidates.get(id);if(candidate)hits.push(markerHit(candidateMapHit(candidate)));}
+  for(const {id,placeId} of leaves){
+    if(placeId){const place=places.get(placeId),hit=place?.kind==='SEARCH_AREA'&&placeMapHit(place);if(hit)hits.push(markerHit(hit));}
+    else if(context.candidatesVisible){const candidate=candidates.get(id);if(candidate)hits.push(markerHit(candidateMapHit(candidate)));}
+  }
   return collectMapHits(hits,{truncated:partial||features.length>2000||clusters.length>8,coordinate:[coordinate.lng,coordinate.lat],zoom});
   };
   if(!clusters.length)return collect([],false);
   const source=map.getSource('rockdev-detector-candidates') as GeoJSONSource|undefined;
   return (async()=>{
-  const members:string[]=[];let truncated=false;
+  const members:{id:string;placeId?:string}[]=[];let truncated=false;
   for(const id of clusters.slice(0,8)){
     try{const leaves=await source?.getClusterLeaves(id,MAXIMUM_MAP_HITS+1,0)??[];truncated||=leaves.length>MAXIMUM_MAP_HITS;
-      for(const leaf of leaves.slice(0,MAXIMUM_MAP_HITS))members.push(String(leaf.properties?.id));
+      for(const leaf of leaves.slice(0,MAXIMUM_MAP_HITS))members.push({id:String(leaf.properties?.id),
+        ...(typeof leaf.properties?.placeId==='string'?{placeId:leaf.properties.placeId}:{})});
     }catch{truncated=true;} // A replaced cluster index must not discard unrelated hits.
   }
   return collect(members,truncated);
