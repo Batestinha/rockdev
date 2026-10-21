@@ -28,7 +28,7 @@ export function sourceCavePhotoUrl(candidateId: string, photo: { role: string; i
 }
 
 /** The winning marker plus every other current import on the same object. */
-export function candidateSources(candidate: { candidateId: string; origin?: CandidateOrigin; sources?: readonly { candidateId: string; origin: CandidateOrigin }[] }) {
+export function candidateSources(candidate: { candidateId: string; origin?: CandidateOrigin | undefined; sources?: readonly { candidateId: string; origin: CandidateOrigin }[] | undefined }) {
   return candidate.sources?.length ? [...candidate.sources] : candidate.origin ? [{ candidateId: candidate.candidateId, origin: candidate.origin }] : [];
 }
 

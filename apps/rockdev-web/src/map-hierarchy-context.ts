@@ -13,10 +13,12 @@ export interface MapContainerFootprint {
 export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:string|undefined,
   eligibleIds:ReadonlySet<string>):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[]}{
   const expansion=mapHierarchyExpansion(places,selectedId);
-  if(!expansion)return {expansion,footprints:[]};
-  const opened=new Set(expansion.openContainerIds),active=expansion.openContainerIds.at(-1);
+  const opened=new Set(expansion?.openContainerIds),active=expansion?.openContainerIds.at(-1);
   const footprints=places.filter((place):place is ContainerPlace=>place.kind!=='BOULDER'&&
-    (place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId)))
+    // Search areas are map features in their own right, even with details closed.
+    // Other containers supply context only while a hierarchy branch is open.
+    (place.kind==='SEARCH_AREA'?(eligibleIds.has(place.placeId)||opened.has(place.placeId)):
+      !!expansion&&(place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId))))
     .map(place=>({place,active:place.placeId===active,
       // Ancestors are navigation context, not another hit under every child.
       interactive:eligibleIds.has(place.placeId)&&!opened.has(place.placeId)}));

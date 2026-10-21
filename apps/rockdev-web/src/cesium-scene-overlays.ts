@@ -173,9 +173,16 @@ export class CesiumSceneOverlays {
       const clustered=googleMarkerClusters(index,[view.west,view.south,view.east,view.north],view.zoom);
       const groups=clustered.filter(c=>c.kind==='cluster').map(result=>({result,members:googleClusterLeafIds(index,result.clusterId)}));
       const stableIds=this.clusters.reconcile(groups),groupById=new Map(groups.map((g,i)=>[g.result.clusterId,{...g,id:stableIds[i]!}]));
-      let selectedAreaDrawn=false;
       const areaAction=(candidate:typeof candidates[number],active:boolean):Action=>({priority:active?100:1,
         hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
+      // Cluster point markers independently of their area geometry, as in 2D and Google 3D.
+      for(const candidate of candidates){
+        const active=candidate.candidateId===props.selectedDetectorCandidateId;
+        if(!candidate.footprint||!detectorAreaVisible(active,view.zoom))continue;
+        const display=candidateDisplay(candidate);
+        this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
+          display.color,active?.22:.1,active?3:1.6,display.color,areaAction(candidate,active),true);
+      }
       for(const item of clustered){
         if(item.kind==='cluster'){
           const group=groupById.get(item.clusterId)!,active=group.members.includes(props.selectedDetectorCandidateId??'');
@@ -187,21 +194,10 @@ export class CesiumSceneOverlays {
         }else{
           const candidate=byId.get(item.id)!;const id='candidate:'+candidate.candidateId,active=candidate.candidateId===props.selectedDetectorCandidateId;
           const display=candidateDisplay(candidate);
-          if(candidate.footprint&&detectorAreaVisible(active,view.zoom)){
-            this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
-              display.color,active?.22:.1,active?3:1.6,display.color,areaAction(candidate,active),true);
-            if(active)selectedAreaDrawn=true;
-          }
           this.marker(source,id,candidate.location.coordinates,display.label+' · '+candidateStatusPresentation[candidate.status].label,
             this.image(candidateMarkerImageId(candidate)+artworkRevision(),()=>discoveryMarkerImage(display.artwork,candidate.status)),markerDisplaySize(view.zoom,active));
           this.actions.set(id,{priority:active?100:1,hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
         }
-      }
-      const opened=props.selectedDetectorCandidateId?byId.get(props.selectedDetectorCandidateId):undefined;
-      if(opened?.footprint&&!selectedAreaDrawn){
-        const display=candidateDisplay(opened);
-        this.area(source,'candidate-area:'+opened.candidateId,opened.footprint,
-          display.color,.22,3,display.color,areaAction(opened,true),true);
       }
       if(props.fanNode?.kind==='COUNT_GROUP'){
         const children=props.fanNode.children.slice(0,32),radius=Math.min(110,Math.max(48,children.length*12));

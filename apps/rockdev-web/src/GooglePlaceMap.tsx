@@ -485,8 +485,13 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.scanningCells,props.geologyOutline,props.coverageMode,props.coverageOpacity,revision]);
 
   const areaPolygons=useRef<HTMLElement[]>([]);
-  const areaCandidates=currentCandidates.filter(candidate=>candidate.footprint&&
-    detectorAreaVisible(candidate.candidateId===props.selectedDetectorCandidateId,zoom));
+  const showAreaFootprints=detectorAreaVisible(false,zoom);
+  const areaCandidates=useMemo(()=>currentCandidates.filter(candidate=>candidate.footprint&&
+    (candidate.candidateId===props.selectedDetectorCandidateId||showAreaFootprints)),
+    [currentCandidates,props.selectedDetectorCandidateId,showAreaFootprints]);
+  // Geometry and hit details can change under the same ID. Identical snapshots
+  // and camera motion must still retain the existing SDK polygons.
+  const areaSignature=useMemo(()=>JSON.stringify(areaCandidates),[areaCandidates]);
   useEffect(()=>{
     for(const polygon of areaPolygons.current)polygon.remove();areaPolygons.current=[];
     const instance=map.current,sdk=library.current;
@@ -505,7 +510,7 @@ export function GooglePlaceMap(props: Props) {
       instance.append(polygon.element);areaPolygons.current.push(polygon.element);
     }
     return()=>{for(const polygon of areaPolygons.current)polygon.remove();areaPolygons.current=[];};
-  },[props.active,areaCandidates.map(candidate=>`${candidate.candidateId}:${candidate.footprint?'1':'0'}`).join(','),props.selectedDetectorCandidateId,revision]);
+  },[props.active,areaSignature,props.selectedDetectorCandidateId,revision]);
   useEffect(()=>{
     for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
     const instance=map.current,sdk=library.current;

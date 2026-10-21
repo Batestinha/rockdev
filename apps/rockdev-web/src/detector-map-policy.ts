@@ -55,11 +55,11 @@ export function detectorAreaVisible(selected: boolean, zoom: number): boolean {
 }
 
 /** The opened detail carries the polygon the viewport page omits until the view is narrow. */
-export function withSelectedCandidateFootprint<T extends { candidateId: string; footprint?: GeoJSON.Polygon }>(
-  candidates: readonly T[],
+export function withSelectedCandidateFootprint<T extends { candidateId: string; footprint?: GeoJSON.Polygon | undefined }>(
+  candidates: T[],
   selectedId: string | undefined,
-  selected: { candidateId: string; footprint?: GeoJSON.Polygon } | undefined,
-): readonly T[] {
+  selected: { candidateId: string; footprint?: GeoJSON.Polygon | undefined } | undefined,
+): T[] {
   if (!selectedId || selected?.candidateId !== selectedId || !selected.footprint) return candidates;
   const index = candidates.findIndex(candidate => candidate.candidateId === selectedId);
   if (index < 0) return [...candidates, selected as T];

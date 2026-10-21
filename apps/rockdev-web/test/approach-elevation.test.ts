@@ -53,7 +53,7 @@ describe('automatic approach elevation from immutable terrain tiles',()=>{
     expect(approachElevationSource({...catalog,sources:[{...dem,rights:{...dem.rights,analysisAllowed:false}}]} as RockdevMapCatalog,[coordinate(70)])).toBeUndefined();
     expect(approachElevationSource({...catalog,sources:[dem]} as RockdevMapCatalog,[at,[0,0]])).toBeUndefined();
     expect(approachElevationSource({...catalog,sources:[dem]} as RockdevMapCatalog,[coordinate(70)])?.sourceId).toBe(dem.sourceId);
-    expect(approachElevationSource({...catalog,schemaVersion:6,sources:[dem]} as RockdevMapCatalog,[coordinate(70)])?.sourceId).toBe(dem.sourceId);
+    expect(approachElevationSource({...catalog,schemaVersion:6,contract:'topomare.rockdev.map-catalog.v6',navigationEnabled:false,navigationDatasets:[],sources:[dem]} as RockdevMapCatalog,[coordinate(70)])?.sourceId).toBe(dem.sourceId);
   });
   it('withholds totals when the path crosses a footprint hole even if both endpoints and the tile are valid',async()=>{
     const ring=(west:number,east:number)=>[coordinate(west,80),coordinate(east,80),coordinate(east,120),coordinate(west,120),coordinate(west,80)];

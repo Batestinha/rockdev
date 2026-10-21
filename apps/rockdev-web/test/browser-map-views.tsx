@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 import maplibregl from "maplibre-gl";
 import { WorkspaceMap } from "../src/WorkspaceMap.js";
 import {MapLayerControl} from '../src/MapLayerControl.js';
+import {hierarchyContext} from '../src/map-hierarchy-context.js';
 import {useGoogle3DConfiguration} from '../src/google-3d-runtime-api.js';
 import {WorkspacePanel} from '../src/WorkspacePanel.js';
 import {DiscoveryCandidateChoices,type DiscoveryCandidateChoice} from '../src/DiscoveryCandidateChoices.js';
@@ -132,6 +133,9 @@ function Harness() {
   const [selected, setSelected] = useState<string>(), [selectedCandidate, setSelectedCandidate] = useState<string>();
   const [places, setPlaces] = useState<any[]>([place]), [candidates, setCandidates] = useState(true);
   const [selectedFootprint,setSelectedFootprint]=useState<any>();
+  const [areaContext,setAreaContext]=useState(false);
+  const containerFootprints=useMemo(()=>areaContext?hierarchyContext(places,selected,new Set(places.map(place=>place.placeId))).footprints:undefined,
+    [areaContext,places,selected]);
   const [selectedNode,setSelectedNode]=useState<any>(),[exploreNode,setExploreNode]=useState<any>();
   const [candidateKind, setCandidateKind] = useState<string>();
   const [candidateData,setCandidateData]=useState(candidateItems);
@@ -155,23 +159,24 @@ function Harness() {
   useEffect(()=>{if(unavailableReason)setMode('DGT_2D');},[unavailableReason]);
   const changeMode=(next:MapViewMode)=>{if(next==='GOOGLE_3D'&&failure){setFailure(undefined);setGoogleAttempt(value=>value+1);}setMode(next);};
   Object.assign(fixture, { setMode:changeMode, setActive, setMounted, setLabels, setCandidates, setCandidateKind, setEditing, setPlaces,
-    setSelected,setSelectedCandidate,setSelectedFootprint,setSelectedNode,sector,sectorBoulders,selectedNode,
+    setSelected,setSelectedCandidate,setSelectedFootprint,setSelectedNode,setAreaContext,sector,sectorBoulders,selectedNode,
     setCandidateData,candidateItems,candidate,googleAdmission,unavailableReason,
     namedHierarchy:[{...sector,placeId:'test-region',name:'Test region',kind:'REGION'},
       {...sector,placeId:'test-area',name:'Test area',kind:'AREA',parentPlaceId:'test-region'},
       {...sector,parentPlaceId:'test-area'},...sectorBoulders],
-    setGoogleZoom:(zoom:number)=>{const map=fixture.maps.at(-1);map.range=googleRange({center:[map.center.lng,map.center.lat],zoom,bearing:0,pitch:0},document.querySelector('.google-place-map')!.clientHeight);},
+    setGoogleZoom:(zoom:number)=>{const map=fixture.maps.at(-1);map.dispatchEvent(new WheelEvent('wheel'));
+      map.range=googleRange({center:[map.center.lng,map.center.lat],zoom,bearing:0,pitch:0},map.clientHeight||document.querySelector('.google-place-map')!.clientHeight);},
     nodeAtZoom:(zoom:number)=>buildMapNodesV1(places,zoom).find(node=>node.kind==='PLACE'&&node.placeId===sector.placeId),
     exploreSector:()=>setExploreNode({node:buildMapNodesV1(places,16)[0],revision:Date.now()}),
     exploreSelectedNode:()=>selectedNode&&setExploreNode({node:selectedNode,revision:Date.now()}),
     setTrails,setPois,setCoverageVisible,setCoverageStale,selectedScan,mode: effectiveMode, active, selected, selectedCandidate, failure, place });
   return <><div style={{position:'fixed',left:40,top:0,zIndex:20,background:'#173126'}}><MapLayerControl viewMode={effectiveMode}
     onViewModeChange={changeMode} {...(unavailableReason?{threeDUnavailableReason:unavailableReason}:{})}/></div>
-    <div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} googleSelectionRevision={configured?configuration.selectionRevision:undefined} googleAttempt={googleAttempt}
-    onGoogleAdmissionChange={setGoogleAdmission}
-    googleLabelsEnabled={labels} onGoogleLoading={loading => { fixture.loading = loading; }}
-    onGoogleFailure={message => { setFailure(message); setMode("DGT_2D"); }}
-    hierarchyPlaces={places} selectedPlaceId={selected} selectedFootprint={selectedFootprint}
+    <div hidden={!active}>{mounted ? <WorkspaceMap viewMode={effectiveMode} active={active} googleSelectionRevision={configured?configuration.selectionRevision:undefined} retryRevision={googleAttempt}
+    onAdmissionChange={(provider,admitted)=>{if(provider==='google-maps')setGoogleAdmission(admitted?`${configuration.selectionRevision}:${googleAttempt}`:undefined);}}
+    labelsEnabled={labels} onLoading={loading => { fixture.loading = loading; }}
+    onFailure={(_provider,message) => { setFailure(message); setMode("DGT_2D"); }}
+    hierarchyPlaces={places} selectedPlaceId={selected} selectedFootprint={selectedFootprint} containerFootprints={containerFootprints}
     {...(selectedNode?{selectedNodeKey:selectedNode.key,selectedNodePlaceIds:selectedNode.children.map((child:any)=>child.placeId)}:{})}
     {...(exploreNode?{exploreNode}:{})} {...(selectedNode?.kind==='COUNT_GROUP'?{fanNode:selectedNode}:{})} onNodeSelect={selectNode}
     onCandidateGroupSelect={setCandidateGroup} {...(candidateGroupExplore?{candidateGroupExplore}:{})}

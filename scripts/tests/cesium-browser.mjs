@@ -6,6 +6,7 @@ import {deflateSync} from 'node:zlib';
 import {createServer} from 'vite';
 import {chromium,firefox} from 'playwright-core';
 import {cesiumFixture} from './cesium-fixture.mjs';
+import {checkCesiumSearchAreas} from './cesium-search-area-checks.mjs';
 import {cesiumCityFixture} from './cesium-city-fixture.mjs';
 import {measureMapPan,measureMapRotation,assertNavigationBudget,preserveMapView} from './browser-map-pan.mjs';
 import {stableMapPixels,nativeRestorationDifference,assertNativeRestoration} from './browser-map-pixels.mjs';
@@ -124,6 +125,13 @@ try{
   assert.equal(await evaluate('crossOriginIsolated'),true,'Preserve Drawpile cross-origin isolation');
   assert.match(await page.locator('.cesium-widget-credits').innerText(),/Synthetic Google tile attribution/u);
   await until('cesiumFixture.tilesets[0].tilesLoaded');
+  if(process.env.CESIUM_AREA_OVERLAYS_ONLY==='1'){
+    const checks=await checkCesiumSearchAreas({evaluate,until,click:async(lng,lat)=>{
+      const point=await evaluate(`cesiumFixture.project(${lng},${lat})`);assert(point);await page.mouse.click(point.x,point.y);
+    }});
+    assert.deepEqual(failures,[]);assert.deepEqual(external,[]);assert.deepEqual(failedAssets,[]);assert.equal(starts,1);
+    console.log(JSON.stringify({passed:true,scope:'search-area-overlays',checks,externalRequests:0}));
+  }else{
   if(!dense){
   const nativeFacade=await evaluate('cesiumFixture.facadePixel()');
   assert(nativeFacade&&nativeFacade[0]>nativeFacade[1]*2&&nativeFacade[2]>nativeFacade[1]*2,
@@ -245,6 +253,7 @@ try{
   assert.ok(await page.locator('.cesium-edit-handle').count()<5,'Thousands of candidates must not become DOM markers');
   await evaluate("cesiumFixture.change({selectedDetectorCandidateId:'candidate-0'})");
   await until(`cesiumFixture.entities().getById(${JSON.stringify(clusterId)})?.billboard`);
+  await checkCesiumSearchAreas({evaluate,until,click});
   await evaluate("cesiumFixture.change({showDetectorCandidates:false,selectedDetectorCandidateId:undefined,mapCatalog:{schemaVersion:4,catalogVersion:'fixture',sources:cesiumFixture.osmSources},overlaySourceIds:['portugal-trails'],poisEnabled:true});cesiumFixture.labels(true)");
   await until("cesiumFixture.osmEntities()?.values.some(e=>e.name==='Fixture viewpoint')");
   await until("cesiumFixture.osmEntities().values.some(e=>e.label?.text?.getValue()==='Fixture village')");
@@ -386,7 +395,8 @@ try{
     ['owned multi-tile city','two refinement levels','high-ground startup','real tile unloading','1800 OSM entities and retained identity','45 and 15 degree navigation','prefetched root without browser HTTP or readmission']:[
     'lazy 3D admission','real GLB rendering','native oblique facade texture and restoration','bounded glyph surface queries with collisions retained','bounded exact collision GPU readbacks','attribution','depth-backed picking','place selection','marker drafting',
     'coordinate editing','inspection','context menu','retained numeric elevation/profile','real raster draping/revision',
-    'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters',
+    'approach drag and repeated keyboard edits','coverage holes and selection','5000 GPU candidates and stable clusters','clustered search-area polygons, holes and native selection',
     'OSM trails, labels, categories and attribution','scan rectangle + modifiers','hidden suspension','camera/draft handoff',
     'mobile long press','sustained real-pointer panning and rotation without GPU hover picks','no external services','cross-origin isolation']}));
+  }
 }finally{await browser?.close();await server?.close();await rm(scratch,{recursive:true,force:true});}

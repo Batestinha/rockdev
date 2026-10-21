@@ -18,7 +18,12 @@ const other={...navigationBoulder,placeId:'30000000-0000-4000-8000-000000000008'
   location:{type:'Point',coordinates:[-9.0898,38.442]}};
 export const navigationNeighborBoulder={...other,placeId:'30000000-0000-4000-8000-000000000009',name:'Neighbor boulder',parentPlaceId:navigationOtherSector.placeId,
   location:{type:'Point',coordinates:[-9.0866,38.4408]}};
-const all=[navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,navigationSector,navigationOtherSector,navigationBoulder,other,navigationNeighborBoulder];
+export const navigationSearchArea={...container(25,'SEARCH_AREA','Navigation search area',null,
+  box(-9.131,38.439,-9.129,38.441),[-9.13,38.44],13),lifecycle:'POTENTIAL_UNVISITED'};
+export const navigationBustedArea={...container(26,'SEARCH_AREA','Busted search area',null,
+  box(-9.127,38.439,-9.125,38.441),[-9.126,38.44],13),lifecycle:'BUSTED'};
+const all=[navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,navigationSector,navigationOtherSector,navigationBoulder,other,navigationNeighborBoulder,
+  navigationSearchArea,navigationBustedArea];
 const candidates=candidatePage.candidates.map((c,i)=>({...c,location:{type:'Point',coordinates:[-9.09+i*.000002,38.442]}}));
 const overlap={...candidatePage.candidates[0],candidateId:'10000000-0000-4000-8000-000000000008',location:navigationBoulder.location};
 export async function navigationRequestFixture(requestId,request,fulfill){

@@ -72,6 +72,8 @@ try{
   const plan=JSON.parse(await readFile(join(output,'scanning-plan','proof.json'),'utf8'));
   assert(plan.checks.length>0);assert.deepEqual(plan.errors,[]);reports.push({path:join(output,'scanning-plan','proof.json'),
     scope:'Legacy scanning-plan component compatibility only; current manual-selection UI is covered by workspace regressions and phone checks.',checks:plan.checks});
+  await run(['scripts/tests/search-area-overlays-browser.mjs']);
+  await run(['scripts/tests/cesium-browser.mjs'],{...environment,CESIUM_AREA_OVERLAYS_ONLY:'1'});
   passed=failures.length===0;
 }finally{
   for(const path of ownedStatic)await rm(path,{recursive:true,force:true});
