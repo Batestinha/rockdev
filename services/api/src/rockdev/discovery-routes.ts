@@ -49,11 +49,36 @@ const Id=z.object({id:UuidSchema}).strict();
  * candidates require contract 10; scanner candidates drop the new fields. */
 function scannerCompatibleCandidate(candidate:DiscoveryCandidate) {
   if((candidate.pipeline??'LIDAR_SCANNER')!=='LIDAR_SCANNER'||!candidate.metrics||candidate.evidence.some(e=>e.jobId===null&&e.candidateId===candidate.candidateId))return undefined;
-  const {pipeline:_p,areaType:_a,origin:_o,areaFeedback:_f,...scanner}=candidate;
+  const {pipeline:_p,areaType:_a,origin:_o,areaFeedback:_f,sources:_s,...scanner}=candidate;
   return {...scanner,metrics:candidate.metrics,modalities:candidate.modalities.filter(m=>m!=='EXTERNAL'),
     evidence:candidate.evidence.filter(e=>e.jobId!==null).map(({pipeline:_e,...e})=>e)};
 }
 const Modality=z.literal("LIDAR");
+
+/** The row's own origin, including a pipeline that lost the map-marker election. */
+async function importedOrigin(pool:DatabasePool,id:string) {
+  const row=(await pool.query<{origin:unknown}>("SELECT payload->'origin' origin FROM rockdev.discovery_candidates WHERE id=$1",[id])).rows[0];
+  if(!row)return {missing:true as const};
+  const origin=CandidateOriginSchema.safeParse(row.origin);
+  return {missing:false as const,origin:origin.success?origin.data:undefined};
+}
+async function readImportedSourceRecord(pool:DatabasePool,reply:FastifyReply,id:string) {
+  const row=await importedOrigin(pool,id);
+  if(row.missing)return reply.code(404).send({error:'candidate_missing'});
+  if(!row.origin?.recordUrl)return CandidateSourceRecordSchema.parse({fields:[]});
+  try{return await readEspeleoPtCaveRecord(row.origin.recordUrl);}
+  catch{return CandidateSourceRecordSchema.parse({fields:[]});}
+}
+/** Photographs stay on this response. Review never copies them into boulder media. */
+async function sendImportedSourcePhoto(pool:DatabasePool,reply:FastifyReply,id:string,photo:{role:'entrance'|'gallery';id:string}) {
+  const row=await importedOrigin(pool,id);
+  if(row.missing||!row.origin?.recordUrl)return reply.code(404).send({error:'source_photo_missing'});
+  try{
+    const body=await readEspeleoPtCavePhoto(row.origin.recordUrl,photo);
+    if(!body)return reply.code(404).send({error:'source_photo_missing'});
+    return reply.type(body.type).header('cache-control','private, max-age=3600').header('content-length',String(body.body.byteLength)).send(body.body);
+  }catch{return reply.code(502).send({error:'source_photo_unavailable'});}
+}
 
 export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;places:RockdevPlaceService;
   authorize:Authorize;domainError:(error:unknown,reply:FastifyReply)=>FastifyReply;
@@ -224,15 +249,32 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     return {...compatible,candidates:compatible.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
   }));
   route("get","/v6/rockdev/detector/candidates/:id","rockdev.view",async(request,reply)=>{
-    const query=z.union([
-      z.object({detail:z.literal('point-excerpt'),sha256:Sha256Schema}).strict(),
-      z.object({includeFeedback:z.enum(['true','false']).optional(),detailContract:z.enum(['8','9','10']).optional()}).strict(),
-    ]).parse(request.query);
+    // Platform's catalogue does not register the source-record or source-photo
+    // paths, so the browser reads both through this authorized candidate route.
+    const asked=z.object({
+      detail:z.enum(['point-excerpt','source-record','source-photo']).optional(),
+      sha256:Sha256Schema.optional(),
+      role:z.enum(['entrance','gallery']).optional(),
+      photoId:z.string().regex(/^\d{1,9}$/u).optional(),
+      includeFeedback:z.enum(['true','false']).optional(),
+      detailContract:z.enum(['8','9','10','11']).optional(),
+    }).strict().parse(request.query);
+    const id=Id.parse(request.params).id;
+    if(asked.detail==='source-record'){
+      reply.header('cache-control','private, no-store');
+      return readImportedSourceRecord(pool,reply,id);
+    }
+    if(asked.detail==='source-photo'){
+      const photo=z.object({role:z.enum(['entrance','gallery']),photoId:z.string().regex(/^\d{1,9}$/u)}).strict().parse({role:asked.role,photoId:asked.photoId});
+      return sendImportedSourcePhoto(pool,reply,id,{role:photo.role,id:photo.photoId});
+    }
     reply.header('cache-control','private, no-store');
-    if('detail' in query)return service.pointExcerpt(Id.parse(request.params).id,query.sha256);
-    const current=await service.candidate(Id.parse(request.params).id,['8','9','10'].includes(query.detailContract??''));
+    if(asked.detail==='point-excerpt')return service.pointExcerpt(id,Sha256Schema.parse(asked.sha256));
+    const query=asked;
+    const current=await service.candidate(id,['8','9','10','11'].includes(query.detailContract??''));
     if(!current)return reply.code(404).send({error:'candidate_missing'});
-    if(query.detailContract==='10')return current;
+    if(query.detailContract==='11')return current;
+    if(query.detailContract==='10'){const {sources:_sources,...published}=current;return published;}
     const candidate=scannerCompatibleCandidate(current);
     if(!candidate)return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:10});
     if(query.detailContract==='9')return candidate;
@@ -254,24 +296,12 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   });
   route('get','/v6/rockdev/detector/candidates/:id/source-record','rockdev.view',async(request,reply)=>{
     reply.header('cache-control','private, no-store');
-    const row=(await pool.query<{origin:unknown}>('SELECT payload->\'origin\' origin FROM rockdev.discovery_candidates WHERE id=$1',[Id.parse(request.params).id])).rows[0];
-    if(!row)return reply.code(404).send({error:'candidate_missing'});
-    const origin=CandidateOriginSchema.safeParse(row.origin);
-    if(!origin.success||!origin.data.recordUrl)return CandidateSourceRecordSchema.parse({fields:[]});
-    try{return await readEspeleoPtCaveRecord(origin.data.recordUrl);}
-    catch{return CandidateSourceRecordSchema.parse({fields:[]});}
+    return readImportedSourceRecord(pool,reply,Id.parse(request.params).id);
   });
   // Source-record photographs stay on this response. Reviewing the candidate does not copy them into boulder media.
   route('get','/v6/rockdev/detector/candidates/:id/source-photo/:role/:photoId','rockdev.view',async(request,reply)=>{
     const params=z.object({id:UuidSchema,role:z.enum(['entrance','gallery']),photoId:z.string().regex(/^\d{1,9}$/u)}).strict().parse(request.params);
-    const row=(await pool.query<{origin:unknown}>('SELECT payload->\'origin\' origin FROM rockdev.discovery_candidates WHERE id=$1',[params.id])).rows[0];
-    const origin=CandidateOriginSchema.safeParse(row?.origin);
-    if(!row||!origin.success||!origin.data.recordUrl)return reply.code(404).send({error:'source_photo_missing'});
-    try{
-      const photo=await readEspeleoPtCavePhoto(origin.data.recordUrl,{role:params.role,id:params.photoId});
-      if(!photo)return reply.code(404).send({error:'source_photo_missing'});
-      return reply.type(photo.type).header('cache-control','private, max-age=3600').header('content-length',String(photo.body.byteLength)).send(photo.body);
-    }catch{return reply.code(502).send({error:'source_photo_unavailable'});}
+    return sendImportedSourcePhoto(pool,reply,params.id,{role:params.role,id:params.photoId});
   });
   route('get','/v7/rockdev/detector/candidates/:id/point-excerpt','rockdev.view',async(request,reply)=>{
     const query=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);

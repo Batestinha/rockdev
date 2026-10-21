@@ -21,6 +21,17 @@ function storedFields(origin: CandidateOrigin): CandidateSourceRecord["fields"] 
   });
 }
 
+/** Registered candidate read. The dedicated photo path is not in Platform's catalogue. */
+export function sourceCavePhotoUrl(candidateId: string, photo: { role: string; id: string }) {
+  const query = new URLSearchParams({ detail: "source-photo", role: photo.role, photoId: photo.id });
+  return `/api/v6/rockdev/detector/candidates/${encodeURIComponent(candidateId)}?${query}`;
+}
+
+/** The winning marker plus every other current import on the same object. */
+export function candidateSources(candidate: { candidateId: string; origin?: CandidateOrigin; sources?: readonly { candidateId: string; origin: CandidateOrigin }[] }) {
+  return candidate.sources?.length ? [...candidate.sources] : candidate.origin ? [{ candidateId: candidate.candidateId, origin: candidate.origin }] : [];
+}
+
 /** Cave photographs copied from a source record. They are not Rockdev boulder photos and never enter the place media count. */
 export function SourceCavePhotos({ candidateId, photos }: { candidateId: string; photos: readonly CandidateSourceRecord["photos"][number][] }) {
   const { t } = useLanguage();
@@ -28,7 +39,7 @@ export function SourceCavePhotos({ candidateId, photos }: { candidateId: string;
   return <>
     <Typography.Text type="secondary">{t("These cave photographs come from the source record. They do not count as Rockdev boulder photos.")}</Typography.Text>
     {photos.map(photo => <figure className="candidate-source-photo" key={`${photo.role}:${photo.id}`}>
-      <img alt={photo.caption} src={`/api/v6/rockdev/detector/candidates/${encodeURIComponent(candidateId)}/source-photo/${photo.role}/${photo.id}`}/>
+      <img alt={photo.caption} src={sourceCavePhotoUrl(candidateId, photo)}/>
       <figcaption><Typography.Text>{photo.caption}</Typography.Text>{photo.author ? <Typography.Text type="secondary"> · {photo.author}</Typography.Text> : null}</figcaption>
     </figure>)}
   </>;
@@ -43,7 +54,7 @@ export function CandidateOriginSummary({ origin, candidateId, online = false }: 
     if (!online || !candidateId || origin.pipeline !== "ESPELEO_PT" || !origin.recordUrl) return;
     const controller = new AbortController();
     setReading(true);
-    void discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(candidateId)}/source-record`, { signal: controller.signal })
+    void discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(candidateId)}?detail=source-record`, { signal: controller.signal })
       .then(value => { if (!controller.signal.aborted) setSource(CandidateSourceRecordSchema.parse(value)); })
       .catch(() => { if (!controller.signal.aborted) setSource({ fields: [], photos: [] }); })
       .finally(() => { if (!controller.signal.aborted) setReading(false); });

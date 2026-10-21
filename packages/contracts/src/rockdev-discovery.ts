@@ -221,6 +221,10 @@ export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
     pipeline: CandidatePipelineSchema.optional(), engine: z.string(), sourceId: z.string(), sourceSha256: Sha256Schema, score: z.number().min(0).max(1),
     createdAt: IsoDateTimeSchema,
   }).strict()).max(100),
+  /** Current import records for this object. The map marker is one winner; these keep the other pipelines. */
+  sources: z.array(z.object({
+    candidateId: UuidSchema, origin: CandidateOriginSchema,
+  }).strict()).max(4).optional(),
   observationRevision: z.number().int().nonnegative(), createdAt: IsoDateTimeSchema,
 }).strict();
 export type DiscoveryCandidate = z.infer<typeof DiscoveryCandidateSchema>;

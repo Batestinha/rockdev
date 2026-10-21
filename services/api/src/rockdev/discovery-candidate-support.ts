@@ -2,6 +2,17 @@ import {CandidateOriginSchema,CandidatePipelineSchema,DiscoveryAreaTypeSchema,ty
 import type {PoolClient} from 'pg';
 import {discoveryArtificialExclusions,discoveryGeology} from './discovery-geology-service.js';
 
+/** One current record per pipeline. A later import must not erase an earlier cave record. */
+export function candidateImportSources(rows:readonly {id:string;origin:unknown}[]) {
+  const seen=new Set<string>();
+  return rows.flatMap(row=>{
+    const origin=CandidateOriginSchema.safeParse(row.origin);
+    if(!origin.success||seen.has(origin.data.pipeline))return [];
+    seen.add(origin.data.pipeline);
+    return [{candidateId:row.id,origin:origin.data}];
+  });
+}
+
 /** Pipeline, search-area type and imported-record origin projected by the candidate readers. */
 export function candidateProvenance(payload:Record<string,unknown>) {
   const pipeline=CandidatePipelineSchema.safeParse(payload.pipeline),areaType=DiscoveryAreaTypeSchema.safeParse(payload.areaType);

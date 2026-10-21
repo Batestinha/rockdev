@@ -23,7 +23,7 @@ import {
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid } from "./discovery-support.js";
-import {assessDiscoveryCandidate,candidateProvenance,matchDiscoveryObject,scannerAreaType} from "./discovery-candidate-support.js";
+import {assessDiscoveryCandidate,candidateImportSources,candidateProvenance,matchDiscoveryObject,scannerAreaType} from "./discovery-candidate-support.js";
 import {scanningCellPreparations,scanningLock,captureScanPolicyInputs,policyMaskForCell} from './scanning-plan-service.js';
 import {pendingPolygonReplacements,queuePolygonReplacements,polygonCandidateExclusions} from './discovery-polygon-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
@@ -594,6 +594,11 @@ export class DiscoveryService {
       WHERE requested.id=$1 AND c.id=requested.id`,[id])).rows[0];
     if(!row)return;
     const evidence=(await client.query<CandidateRow>(`SELECT * FROM rockdev.discovery_candidates WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,[row.object_id])).rows;
+    // The winning row is one pipeline. Other current imports stay on the same object.
+    const imports=(await client.query<{id:string;origin:unknown}>(`SELECT c.id,c.payload->'origin' origin
+      FROM rockdev.discovery_import_evidence_read(ARRAY[$1::uuid]) c
+      ORDER BY (c.pipeline='ESPELEO_PT') DESC,c.pipeline,c.id`,[row.object_id])).rows;
+    const sources=candidateImportSources(imports);
     const areaFeedback=row.payload.areaType?(await client.query<{feedback:Record<string,number|string>|null}>('SELECT rockdev.discovery_area_feedback($1) feedback',[row.object_id])).rows[0]?.feedback??undefined:undefined;
     const rockfallFeedback=row.kind==='CLIFF_TO_APRON'&&areaFeedback?{radiusMetres:areaFeedback.radiusMetres,boulderCount:areaFeedback.boulderCount,scoreContribution:areaFeedback.scoreContribution}:undefined;
     const point=pointCloud&&row.engine==='POINT_CLOUD_V1'?(await client.query<{excerpt:unknown;omission:'CELL_BYTE_LIMIT'|'INSUFFICIENT_POINTS'|null}>(`SELECT
@@ -611,6 +616,7 @@ export class DiscoveryService {
       footprint:row.footprint,base:row.payload.base??null,sourceFace:row.payload.sourceFace??null,metrics:row.payload.metrics??null,
       reasonCodes:row.payload.reasonCodes,reviewFlags:row.payload.reviewFlags,geology:row.geology,geologicalGate:row.geological_gate,
       excluded:row.excluded,exclusionReasons:row.kind==="LOW_CLIFF"&&!["GEOMETRY","POINT_CLOUD_V1"].includes(row.engine)?[...row.exclusion_reasons as string[],"SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED"]:row.exclusion_reasons,observationRevision:row.revision??0,createdAt:row.created_at.toISOString(),
+      ...(sources.length?{sources}:{}),
       evidence:evidence.map(e=>({candidateId:e.id,jobId:e.job_id,modality:e.modality,pipeline:e.pipeline,engine:e.engine,sourceId:e.source_id,sourceSha256:e.source_sha256,score:e.score,createdAt:e.created_at.toISOString()}))});
     });
   }
