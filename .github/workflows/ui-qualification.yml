@@ -146,6 +146,10 @@ jobs:
           node scripts/ui-qualification/with-database.mjs "$RUNNER_TEMP/rockdev-ui-database" \
             scripts/ui-qualification/fix-regressions.mjs "$RUNNER_TEMP/rockdev-ui-build" \
             "$GITHUB_WORKSPACE/ui-qualification-evidence/integration"
+      - name: Production startup with available and denied browser storage
+        env:
+          ROCKDEV_PRODUCTION_BUILD: ${{ runner.temp }}/rockdev-ui-build
+        run: npm run test:startup-storage-browser
       - name: Real service-worker update and retained work
         run: node apps/rockdev-web/test/application-update-browser.mjs
       - name: Protected offline permit, photo and replacement journeys

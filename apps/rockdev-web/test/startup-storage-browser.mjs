@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
-import {chromium,firefox} from 'playwright-core';
+import {chromium,firefox,webkit} from 'playwright-core';
 
 const root=resolve(process.env.ROCKDEV_PRODUCTION_BUILD??'apps/rockdev-web/dist');
 const engine=process.env.ROCKDEV_TEST_BROWSER??'chromium';
-assert(['chromium','firefox'].includes(engine));
+assert(['chromium','firefox','webkit'].includes(engine));
 const headers={'Cache-Control':'no-store','Cross-Origin-Opener-Policy':'same-origin',
   'Cross-Origin-Embedder-Policy':'require-corp','Cross-Origin-Resource-Policy':'same-origin'};
 const mime={'.html':'text/html','.js':'application/javascript','.css':'text/css','.json':'application/json',
@@ -36,7 +36,7 @@ await new Promise(done=>server.listen(0,'127.0.0.1',done));
 const base='http://127.0.0.1:'+server.address().port;
 let browser;
 try{
-  browser=await {chromium,firefox}[engine].launch({headless:true,
+  browser=await {chromium,firefox,webkit}[engine].launch({headless:true,
     ...(process.env.ROCKDEV_BROWSER_EXECUTABLE?{executablePath:process.env.ROCKDEV_BROWSER_EXECUTABLE}:{})});
   for(const mode of ['available','property-denied','methods-denied']){
     const context=await browser.newContext({serviceWorkers:'block'});
@@ -55,8 +55,13 @@ try{
       await page.getByText('Startup fixture',{exact:true}).waitFor();
       await page.getByText('map data request failed (502)',{exact:true}).waitFor();
       await page.locator('.workspace-top-bar').waitFor();
+      // Finish bootstrap reads before testing a fresh document. Interrupting
+      // them mid-response can produce WebKit teardown access-control errors.
+      await page.waitForLoadState('networkidle');
+      assert.deepEqual(errors,[],engine+' '+mode+' initial load');
       await page.reload({waitUntil:'domcontentloaded'});
       await page.getByText('map data request failed (502)',{exact:true}).waitFor();
+      await page.waitForLoadState('networkidle');
       if(mode==='available')assert.equal(await page.evaluate(()=>localStorage.getItem('startup-retained-preference')),'preserve');
       assert.deepEqual(errors,[],engine+' '+mode);
       console.log(JSON.stringify({browser:engine,mode,passed:true,checks:['workspace rendered','reload rendered','no page errors']}));
