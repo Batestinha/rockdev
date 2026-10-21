@@ -76,6 +76,10 @@
     {
       "path": "problem-line-colors.patch",
       "sha256": "9d4c41efdd6a1aa09c90d56245b3a41046736741269b48f9702d88bbeb7434b9"
+    },
+    {
+      "path": "stable-route-numbers.patch",
+      "sha256": "68c79ecc8a5b06d63778eb52cd4a62b0c5fcaaf338c39fa163f48cbbec6320b6"
     }
   ],
   "ownership": "ROCKDEV",
@@ -101,6 +105,7 @@
     "retained-native-scoped-layout",
     "contributor-selected-route-colors",
     "saved-problem-line-colors",
+    "stable-route-numbers",
     "scoped-eraser-sizes-footprint-and-clear"
   ]
 }
