@@ -7,12 +7,13 @@ import {loadThematicFeatures,initialThematicStatuses,type ThematicLoadResult} fr
 import {updateThematicDisplay,visibleThematicFeatures} from './thematic-display.js';
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
 import {availableMapOverlays} from './map-overlay-policy.js';
+import {browserLocalStorage} from './browser-storage.js';
 import {THEMATIC_STORAGE_KEY as storageKey,THEMATIC_FILTER_KEY,readThematicStates,readCategoryFilters,filterThematicFeatures,selectedCategories,thematicStack} from './thematic-preferences.js';
 export function useThematicLayers(online:boolean,active:boolean,viewport:OsmViewport|undefined,admin=false,picking=false,options?:{threeD?:boolean;rockTypes:{selection:readonly string[];setSelection:(value:string[])=>void}}){
-  const [onlineLayers,setLayers]=useState<OverlayLayerV2[]>([]),[states,setStates]=useState<OverlayLayerState[]>(()=>readThematicStates(localStorage,options?.threeD));
+  const [onlineLayers,setLayers]=useState<OverlayLayerV2[]>([]),[states,setStates]=useState<OverlayLayerState[]>(()=>readThematicStates(browserLocalStorage(),options?.threeD));
   const offlineGeneration=offlineRockTypeGeneration();
   const layers=useMemo(()=>online?onlineLayers:[offlineRockLayer()].filter((l):l is OverlayLayerV2=>!!l),[online,onlineLayers,offlineGeneration]);
-  const [categoryFilters,setCategoryFilters]=useState(()=>readCategoryFilters(localStorage));
+  const [categoryFilters,setCategoryFilters]=useState(()=>readCategoryFilters(browserLocalStorage()));
   const rockTypes=options?.rockTypes??{selection:DEFAULT_ROCK_TYPE_SELECTION,setSelection:(_value:string[])=>{}};
   const [scanPreviewIds,setScanPreviewIds]=useState<string[]>([]);
   useEffect(()=>{if(!picking)setScanPreviewIds(ids=>ids.length?[]:ids);},[picking]);

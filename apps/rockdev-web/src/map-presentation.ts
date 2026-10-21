@@ -10,8 +10,8 @@ export function applySavedPackBasemap(appearance:MapAppearance,basemap:MapBasema
   // Older packs have no presentation binding and keep the user's preference.
   return !basemap||appearance.twoD.basemap===basemap?appearance:{...appearance,twoD:{...appearance.twoD,basemap}};
 }
-export function readMapAppearance(storage:Pick<Storage,'getItem'>):MapAppearance {
-  let saved:Partial<MapAppearance>={};try{saved=JSON.parse(storage.getItem(MAP_APPEARANCE_KEY)??'null')??{};}catch{/* Optional preferences. */}
+export function readMapAppearance(storage:Pick<Storage,'getItem'>|undefined):MapAppearance {
+  let saved:Partial<MapAppearance>={};try{saved=JSON.parse(storage?.getItem(MAP_APPEARANCE_KEY)??'null')??{};}catch{/* Optional preferences. */}
   return {twoD:{basemap:saved.twoD?.basemap==='PLAIN'?'PLAIN':'TOPOGRAPHIC',approaches:saved.twoD?.approaches!==false},
     threeD:{approaches:saved.threeD?.approaches!==false}};
 }
@@ -49,9 +49,10 @@ export function migrateUnderlays(input:unknown,threeD=false):MapLayerState[]{
   return next;
 }
 export const UNDERLAY_STORAGE_KEYS={twoD:'rockdev-map-underlays-v4',threeD:'rockdev-map-underlays-3d-v3'} as const;
-export function readUnderlays(storage:Pick<Storage,'getItem'|'setItem'>,threeD=false):MapLayerState[]{
+export function readUnderlays(storage:Pick<Storage,'getItem'|'setItem'>|undefined,threeD=false):MapLayerState[]{
   const key=threeD?UNDERLAY_STORAGE_KEYS.threeD:UNDERLAY_STORAGE_KEYS.twoD;
   try{
+    if(!storage)return migrateUnderlays([],threeD);
     const current=storage.getItem(key);if(current!==null)return migrateUnderlays(JSON.parse(current),threeD);
     const oldKeys=threeD?['rockdev-map-underlays-3d-v2','rockdev-map-layers-3d-v1']:['rockdev-map-underlays-v3','rockdev-map-layers-v2','rockdev-map-layers-v1'];
     for(const old of oldKeys){const raw=storage.getItem(old);if(raw===null)continue;

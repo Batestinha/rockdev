@@ -64,6 +64,7 @@ import {filterHierarchyPlaces,hierarchyContext} from './map-hierarchy-context.js
 import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
 import {containerExploreMaximumZoom,placeFootprintBounds} from './place-map-hierarchy.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
+import {browserLocalStorage} from './browser-storage.js';
 
 
 
@@ -510,7 +511,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const outlineRequest=useRef(0);
   const closeMapContext=useCallback(()=>setMapContext(undefined),[]);
   const osm=useOsmLayers();
-  const [mapAppearance,setMapAppearance]=useState(()=>readMapAppearance(localStorage));
+  const [mapAppearance,setMapAppearance]=useState(()=>readMapAppearance(browserLocalStorage()));
   useEffect(()=>{try{localStorage.setItem(MAP_APPEARANCE_KEY,JSON.stringify(mapAppearance));}catch{/* Optional preferences. */}},[mapAppearance]);
   // Keep transparent OSM overlays independent from imagery.
   const displayMapCatalog=useMemo(()=>mapCatalog?workspaceDisplayCatalog(mapCatalog):undefined,[mapCatalog]);
