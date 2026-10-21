@@ -55,26 +55,40 @@ export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
   return placeArtwork({kind:place.kind,prospect:placeProspect(place)}) ?? "BOULDER";
 }
 
+/** Busted places stay off the map unless their stage is selected. Search areas
+ * can be shown on their own: they are only ever Potential or Busted, so hiding
+ * every busted place would leave no way back to a dismissed search area. */
 export function filterMapPlaces(
   places: readonly RockdevPlaceV4[],
   kinds: readonly MapVectorKind[],
   stages: readonly MapVectorStage[],
+  options?: { bustedSearchAreas?: boolean },
 ): RockdevPlaceV4[] {
   const selectedKinds = new Set(kinds);
   const selectedStages = new Set<RockdevPlaceLifecycle>(
     stages.filter((stage): stage is RockdevPlaceLifecycle => stage !== "UNREVIEWED"),
   );
-  return places.filter((place) =>
-    selectedKinds.has(placeVectorKind(place)) && selectedStages.has(place.lifecycle));
+  const bustedSearchAreas = options?.bustedSearchAreas === true;
+  return places.filter((place) => {
+    if (!selectedKinds.has(placeVectorKind(place))) return false;
+    if (selectedStages.has(place.lifecycle)) return true;
+    return bustedSearchAreas && place.kind === "SEARCH_AREA" && place.lifecycle === "BUSTED";
+  });
 }
 
 export function filterMapCandidates(
   candidates: readonly DiscoveryMapMarker[],
   kinds: readonly MapVectorKind[],
   stages: readonly MapVectorStage[],
+  options?: { bustedSearchAreas?: boolean },
 ): DiscoveryMapMarker[] {
   const selectedKinds = new Set<string>(kinds);
   const selectedStages = new Set<DiscoveryMapMarker["status"]>(stages);
-  return candidates.filter((candidate) =>
-    selectedKinds.has(candidateArtwork(candidate)) && selectedStages.has(candidate.status));
+  const bustedSearchAreas = options?.bustedSearchAreas === true;
+  return candidates.filter((candidate) => {
+    const artwork = candidateArtwork(candidate);
+    if (!selectedKinds.has(artwork)) return false;
+    if (selectedStages.has(candidate.status)) return true;
+    return bustedSearchAreas && candidate.status === "BUSTED" && artwork !== "BOULDER";
+  });
 }

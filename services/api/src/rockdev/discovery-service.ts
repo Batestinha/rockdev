@@ -556,11 +556,12 @@ export class DiscoveryService {
           OR pipeline<>'LIDAR_SCANNER' AND import_snapshot_id IN (SELECT DISTINCT ON(a.pipeline) a.snapshot_id FROM rockdev.candidate_import_activations a
             JOIN rockdev.candidate_pipelines p ON p.key=a.pipeline AND p.enabled ORDER BY a.pipeline,a.id DESC))
         AND location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
+        AND ($7::text IS NULL OR discovery_candidates.kind=$7)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_removals removed WHERE removed.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
-      ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1])).rows;
+      ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1,q.kind??null])).rows;
     const examined=batch.slice(0,q.limit),ids=examined.map(r=>r.id);
     const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>}>(`
       SELECT c.id,c.object_id,c.kind,ST_AsGeoJSON(c.location)::jsonb location,c.score,c.presence,c.modalities,

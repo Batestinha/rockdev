@@ -86,6 +86,13 @@ describe('MapLibre native typed hit collection',()=>{
     release([{properties:{id:'a'}}]);await new Promise(resolve=>setTimeout(resolve,0));
     expect(deliver).toHaveBeenCalledTimes(1);
   });
+  it('selects an area candidate from its footprint, and ignores that fill when candidates are hidden',async()=>{
+    const native=map([feature('rockdev-detector-areas','rockdev-detector-area-selected-fill',{id:'area-1'},footprint)]);
+    const visible=await mapLibreHits(native as never,{x:0,y:0},{...context,candidates:[candidate('area-1')]});
+    expect(visible.hits.map(hit=>hit.key)).toEqual(['candidate:area-1']);
+    const hidden=await mapLibreHits(native as never,{x:0,y:0},{...context,candidates:[candidate('area-1')],candidatesVisible:false});
+    expect(hidden.hits).toEqual([]);
+  });
   it('drops removed parking extras while a cluster is loading',async()=>{
     const native=map([feature('rockdev-detector-candidates','cluster',{cluster_id:7})],[{properties:{id:'a'}}]);
     const removed={key:'parking:p',kind:'PARKING' as const,id:'p',name:'Old parking',objectType:'Parking',geometry:point};

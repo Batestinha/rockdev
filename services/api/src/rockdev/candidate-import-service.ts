@@ -13,9 +13,14 @@ const RECORD_MOVE_METRES=50;
 const MAX_DIRECT_AREA_SQUARE_METRES=100_000;
 const MAX_AREA_SQUARE_METRES=2_000_000;
 
-/** Records written per staging transaction. Each batch commits on its own and never blocks place editing. */
+/** Records written per staging transaction. Each batch commits on its own. */
 const STAGING_BATCH=200;
+/** Places requeued per transaction. A national footprint join must not stay open. */
+const REQUEUE_BATCH=200;
 const importLock=(pipeline:ImportedCandidatePipeline)=>`SELECT pg_advisory_xact_lock(hashtextextended('rockdev:candidate-import:${pipeline}',0))`;
+/** Serializes requeues with each other. This is not the physical-place lock. */
+const requeueLock="SELECT pg_advisory_lock(hashtextextended('rockdev:candidate-requeue',0))";
+const requeueUnlock="SELECT pg_advisory_unlock(hashtextextended('rockdev:candidate-requeue',0))";
 
 export type CandidateImportResult={snapshotId:string;created:boolean;resumed:boolean;candidates:number;newObjects:number;excluded:number;
   skipped:number;skippedRecords:string[]};
@@ -25,14 +30,15 @@ export type CandidateImportResult={snapshotId:string;created:boolean;resumed:boo
  *
  * Staging writes the snapshot in short batches under a per-pipeline lock. Staged
  * candidates stay invisible, because readers only see a pipeline's activated
- * snapshot, so staging never takes the physical-place lock that place creation
- * and editing share. An interrupted import resumes from its committed batches.
- * Activation is one short transaction under that lock: it makes the snapshot
- * current and queues the places its footprints cover for matching, as a
- * completed scan does. Re-publishing the same source bytes is idempotent.
+ * snapshot. Activation commits one row that makes the snapshot current.
+ * Covered places are then queued in short batches. None of this takes
+ * rockdev:physical-place-groups, so place creation and editing are not blocked.
+ * A place created during the import queues itself. An interrupted import
+ * resumes from its committed batches. Re-publishing the same source bytes is
+ * idempotent, and a resumed activation queues any places the first attempt missed.
  */
 export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknown,records:Iterable<unknown>|AsyncIterable<unknown>,
-  actor:string|null=null,options:{batchSize?:number;onProgress?:(processed:number,total:number)=>void}={}):Promise<CandidateImportResult> {
+  actor:string|null=null,options:{batchSize?:number;onProgress?:(processed:number,total:number)=>void;onQueued?:()=>void|Promise<void>}={}):Promise<CandidateImportResult> {
   const source=CandidateImportSourceSchema.parse(rawSource),batchSize=options.batchSize??STAGING_BATCH;
   const opened=await discoveryTransaction(pool,async c=>{
     await c.query(importLock(source.pipeline));
@@ -85,14 +91,15 @@ export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknow
     await flush();
     if(processed!==source.recordCount)discoveryFail('candidate_import_count','The source supplied fewer records than it declared');
   }
-  return discoveryTransaction(pool,async c=>{
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+  const result=await discoveryTransaction(pool,async c=>{
+    await c.query(importLock(source.pipeline));
     await activate(c,source.pipeline,snapshotId);
-    await queueCoveredPlaces(c,snapshotId);
     const counts=(await c.query<{candidates:number;excluded:number}>(`SELECT count(*)::int candidates,count(*) FILTER(WHERE excluded)::int excluded
       FROM rockdev.discovery_candidates WHERE import_snapshot_id=$1`,[snapshotId])).rows[0]!;
     return {snapshotId,created:opened.created,resumed:!opened.created&&!opened.activated,...counts,newObjects,skipped,skippedRecords};
   });
+  await queueCoveredPlaces(pool,snapshotId,batchSize,options.onQueued);
+  return result;
 }
 
 /** Publish a snapshot held in memory. Large datasets stream through importCandidateSnapshot instead. */
@@ -106,13 +113,45 @@ async function activate(c:PoolClient,pipeline:ImportedCandidatePipeline,snapshot
   if(current?.snapshot_id!==snapshotId)await c.query('INSERT INTO rockdev.candidate_import_activations(pipeline,snapshot_id) VALUES($1,$2)',[pipeline,snapshotId]);
 }
 
-/** Queue every place a snapshot's footprints cover for matching, as completing a scan does. Callers hold the physical-place lock. */
-async function queueCoveredPlaces(c:PoolClient,snapshotId:string) {
-  await c.query(`INSERT INTO rockdev.discovery_place_match_queue(boulder_id)
-    SELECT DISTINCT b.id FROM rockdev.discovery_candidates c JOIN rockdev.boulders b ON b.location && c.footprint AND ST_Covers(c.footprint,b.location)
-    WHERE c.import_snapshot_id=$1 AND c.kind=b.feature_kind AND b.place_epoch=2 AND b.tombstoned_at IS NULL
-      AND NOT rockdev.product_place_is_quarantined(NULL,b.id)
-    ON CONFLICT(boulder_id) DO UPDATE SET state='QUEUED',updated_at=clock_timestamp()`,[snapshotId]);
+/**
+ * Queue places a snapshot covers, a few hundred footprints at a time.
+ * Each batch commits, so a national join never holds queue-row locks open.
+ * The requeue lock is not the physical-place lock: place edits proceed, and
+ * two imports cannot deadlock each other on the queue.
+ */
+async function queueCoveredPlaces(pool:DatabasePool,snapshotId:string,batchSize:number,onQueued?:()=>void|Promise<void>) {
+  const c=await pool.connect();
+  let locked=false;
+  try {
+    await c.query(requeueLock);locked=true;
+    let after='00000000-0000-0000-0000-000000000000';
+    for(;;){
+      await c.query('BEGIN');
+      try {
+        const page=await c.query<{id:string|null}>(`WITH page AS (
+            SELECT id,footprint,kind FROM rockdev.discovery_candidates
+            WHERE import_snapshot_id=$1 AND id>$2::uuid ORDER BY id LIMIT $3),
+          queued AS (
+            INSERT INTO rockdev.discovery_place_match_queue(boulder_id)
+            SELECT DISTINCT b.id FROM page c JOIN rockdev.boulders b ON b.location && c.footprint AND ST_Covers(c.footprint,b.location)
+            WHERE c.kind=b.feature_kind AND b.place_epoch=2 AND b.tombstoned_at IS NULL
+              AND NOT rockdev.product_place_is_quarantined(NULL,b.id)
+            ON CONFLICT(boulder_id) DO UPDATE SET state='QUEUED',updated_at=clock_timestamp()
+            RETURNING boulder_id)
+          SELECT page.id::text id FROM page
+          WHERE (SELECT count(*) FROM queued)>=0
+          ORDER BY page.id DESC LIMIT 1`,[snapshotId,after,batchSize]);
+        await c.query('COMMIT');
+        const next=page.rows[0]?.id;
+        if(!next)break;
+        after=next;
+        if(onQueued)await onQueued();
+      } catch(error) { await c.query('ROLLBACK').catch(()=>undefined); throw error; }
+    }
+  } finally {
+    if(locked)await c.query(requeueUnlock).catch(()=>undefined);
+    c.release();
+  }
 }
 
 async function publishRecord(c:PoolClient,input:{pipeline:ImportedCandidatePipeline;snapshotId:string;previous:string|null;sourceSha256:string;
@@ -165,16 +204,18 @@ export async function candidatePipelineSettings(db:DiscoveryDatabase) {
 
 export async function updateCandidatePipeline(pool:DatabasePool,actor:string,raw:unknown) {
   const request=CandidatePipelineUpdateSchema.parse(raw);
-  return discoveryTransaction(pool,async c=>{
+  // The settings row commits before the spatial requeue. Readers then see the
+  // new enabled flag while places are queued in short batches, still without
+  // the physical-place lock. A retried save queues any places still missed.
+  const active=await discoveryTransaction(pool,async c=>{
     const result=await c.query(`UPDATE rockdev.candidate_pipelines SET enabled=$3,revision=revision+1,updated_by=$4,updated_at=clock_timestamp()
       WHERE key=$1 AND revision=$2`,[request.key,request.expectedRevision,request.enabled,actor]);
     if(!result.rowCount)discoveryFail('candidate_pipeline_revision','Pipeline settings changed; reload before saving');
-    // Showing or hiding a pipeline changes which footprints places can match.
-    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
-    const active=(await c.query<{snapshot_id:string}>('SELECT snapshot_id FROM rockdev.candidate_import_activations WHERE pipeline=$1 ORDER BY id DESC LIMIT 1',[request.key])).rows[0];
-    if(active)await queueCoveredPlaces(c,active.snapshot_id);
+    const snapshot=(await c.query<{snapshot_id:string}>('SELECT snapshot_id FROM rockdev.candidate_import_activations WHERE pipeline=$1 ORDER BY id DESC LIMIT 1',[request.key])).rows[0];
     await c.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
       VALUES($1,'rockdev.discovery.pipeline.configured','rockdev.discovery',$2,$3)`,[actor,randomUUID(),JSON.stringify(request)]);
-    return candidatePipelineSettings(c);
+    return snapshot?.snapshot_id??null;
   });
+  if(active)await queueCoveredPlaces(pool,active,REQUEUE_BATCH);
+  return candidatePipelineSettings(pool);
 }

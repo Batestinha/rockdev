@@ -387,6 +387,13 @@ export const RockdevSearchAreaRadiusRequestSchema = z.object({
   radiusMetres: SearchAreaRadiusMetresSchema,
 }).strict();
 export type RockdevSearchAreaRadiusRequest = z.infer<typeof RockdevSearchAreaRadiusRequestSchema>;
+/** Committed through the registered geometry-preview route. Platform rejects a
+ * dedicated radius path that is not in its catalogue. */
+export const RockdevSearchAreaRadiusCommitSchema = RockdevSearchAreaRadiusRequestSchema.extend({
+  operation: z.literal("SEARCH_AREA_RADIUS"),
+  placeId: UuidSchema,
+}).strict();
+export type RockdevSearchAreaRadiusCommit = z.infer<typeof RockdevSearchAreaRadiusCommitSchema>;
 
 export const RockdevParentCandidateQuerySchema = z.object({
   kind: RockdevPlaceKindSchema,

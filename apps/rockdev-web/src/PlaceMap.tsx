@@ -63,7 +63,7 @@ import {
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
-import { AREA_FOOTPRINT_MIN_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorCandidatesGeoJson } from "./detector-map-policy.js";
+import { AREA_FOOTPRINT_MIN_ZOOM, AREA_SELECTION_MAX_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorCandidatesGeoJson, detectorSelectionFrameKey, polygonBounds } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
 import { MARKER_IMAGE_CSS_PIXELS, MARKER_SIZE, loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
@@ -177,6 +177,9 @@ export function catalogStyle(
       sources[name] = {
         type: "raster-dem", url: `pmtiles://${source.archiveUrl}`,
         tileSize: source.tileSize, encoding: source.encoding,
+        // The archive's last zoom overzooms. Without it, a zoomed-in topographic
+        // basemap requests missing tiles and the hillshade stays blank.
+        minzoom: source.minimumZoom, maxzoom: source.maximumZoom,
       };
     }
   }
@@ -535,9 +538,17 @@ function addInteractiveLayers(
   instance.addSource("rockdev-detector-areas", { type: "geojson",
     data: detectorAreaFootprintsGeoJson(detectorCandidates, selectedDetectorCandidateId, showDetectorCandidates) });
   instance.addLayer({ id: "rockdev-detector-area-fill", type: "fill", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
-    paint: { "fill-color": ["get", "color"], "fill-opacity": ["case", ["get", "selected"], 0.22, 0.1] } });
+    filter: ["!=", ["get", "selected"], true],
+    paint: { "fill-color": ["get", "color"], "fill-opacity": 0.1 } });
   instance.addLayer({ id: "rockdev-detector-area-line", type: "line", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
-    paint: { "line-color": ["get", "color"], "line-width": ["case", ["get", "selected"], 3, 1.6], "line-dasharray": [3, 2] } });
+    filter: ["!=", ["get", "selected"], true],
+    paint: { "line-color": ["get", "color"], "line-width": 1.6, "line-dasharray": [3, 2] } });
+  instance.addLayer({ id: "rockdev-detector-area-selected-fill", type: "fill", source: "rockdev-detector-areas",
+    filter: ["==", ["get", "selected"], true],
+    paint: { "fill-color": ["get", "color"], "fill-opacity": 0.22 } });
+  instance.addLayer({ id: "rockdev-detector-area-selected-line", type: "line", source: "rockdev-detector-areas",
+    filter: ["==", ["get", "selected"], true],
+    paint: { "line-color": ["get", "color"], "line-width": 3, "line-dasharray": [3, 2] } });
   instance.addLayer({
     id: "rockdev-detector-clusters", type: "circle", source: "rockdev-detector-candidates",
     filter: ["has", "point_count"],
@@ -1477,14 +1488,25 @@ export function PlaceMap({
       return;
     }
     const instance = map.current;
-    if (!instance || !loaded.current || !active || !mapSelectionNeedsCenter(
-      lastCenteredDetectorCandidateRef.current,
-      selectedDetectorCandidateId,
-    )) return;
     const selected = detectorCandidates.find((candidate) =>
       candidate.candidateId === selectedDetectorCandidateId);
+    const frameKey = detectorSelectionFrameKey(selectedDetectorCandidateId, Boolean(selected?.footprint));
+    if (!instance || !loaded.current || !active || !mapSelectionNeedsCenter(
+      lastCenteredDetectorCandidateRef.current,
+      frameKey,
+    )) return;
     if (!selected) return;
-    lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
+    lastCenteredDetectorCandidateRef.current = frameKey;
+    const bounds = selected.footprint ? polygonBounds(selected.footprint) : undefined;
+    if (bounds) {
+      const [[west, south], [east, north]] = bounds;
+      const mobile = window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
+      const padding = mobile
+        ? { left: 24, right: 24, top: 40, bottom: Math.min(mapBottomInset + 24, instance.getCanvas().clientHeight * .45) }
+        : { left: 48, right: Math.min(440, instance.getCanvas().clientWidth * .4), top: 56, bottom: 56 };
+      const camera = instance.cameraForBounds([[west, south], [east, north]], { padding, maxZoom: AREA_SELECTION_MAX_ZOOM });
+      if (camera) { instance.easeTo({ ...camera, duration: 300 }); return; }
+    }
     instance.easeTo({ center: selected.location.coordinates, zoom: Math.max(instance.getZoom(), 16),
       offset:[0,-mapBottomInset/2], duration: 300 });
   }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, active,mapBottomInset]);

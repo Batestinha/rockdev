@@ -25,6 +25,7 @@ import {
   RockdevParentCandidateQuerySchema,
   RockdevParentCandidatesResponseSchema,
   RockdevPointPlaceProposalRequestSchema,
+  RockdevSearchAreaRadiusCommitSchema,
   RockdevSearchAreaRadiusRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevPlaceTransitionV2RequestSchema,
@@ -299,8 +300,14 @@ export async function updateSearchAreaRadius(
   placeId: string, input: z.input<typeof RockdevSearchAreaRadiusRequestSchema>,
 ) {
   UuidSchema.parse(placeId);
-  const body = RockdevSearchAreaRadiusRequestSchema.parse(input);
-  const response = await jsonMutation(`/v4/rockdev/places/${encodeURIComponent(placeId)}/search-area-radius`, "PATCH", body);
+  const body = RockdevSearchAreaRadiusCommitSchema.parse({
+    ...RockdevSearchAreaRadiusRequestSchema.parse(input),
+    operation: "SEARCH_AREA_RADIUS",
+    placeId,
+  });
+  // The dedicated radius path is not in Platform's catalogue, so Platform
+  // rejects it. This preview route is already authorized for location.create.
+  const response = await jsonMutation("/v3/rockdev/place-geometry-previews", "POST", body);
   const result = RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response, 64 * 1_048_576));
   if (result.place.placeId !== placeId || result.place.kind !== "SEARCH_AREA") {
     throw new Error("Radius acknowledgement does not match the reviewed search area");

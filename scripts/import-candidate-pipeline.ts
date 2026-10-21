@@ -1,8 +1,6 @@
 import { createHash } from "node:crypto";
-import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { resolve } from "node:path";
-import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
 import { z } from "zod";
@@ -10,6 +8,7 @@ import type { DatabasePool } from "../services/api/src/database.js";
 import { candidatePipelineSettings, importCandidateSnapshot, publishCandidateImport, updateCandidatePipeline } from "../services/api/src/rockdev/candidate-import-service.js";
 import { ESPELEO_PT_KML_URL, ESPELEO_PT_MAX_BYTES, parseEspeleoPtKml } from "../services/api/src/rockdev/espeleopt-import.js";
 import { osmCandidateRecordStream } from "../services/api/src/rockdev/osm-candidate-import.js";
+import { readTextLines } from "./lib/read-text-lines.js";
 
 const usage = `Usage:
   import-candidate-pipeline status
@@ -60,7 +59,9 @@ async function main() {
       if (!featuresPath || !receiptPath) throw new Error(usage);
       const receipt = OsmReceipt.parse(JSON.parse(await readFile(resolve(receiptPath), "utf8")));
       // Two streaming passes keep memory flat: verify and count, then stage. The file is not held in memory.
-      const lines = () => createInterface({ input: createReadStream(resolve(featuresPath)), crlfDelay: Infinity });
+      // Pull each line. Readline's async iterator buffers 1024 lines, and the failed pass
+      // committed 32,270 of 33,294 records before that short read.
+      const lines = () => readTextLines(resolve(featuresPath));
       const digest = createHash("sha256"), counted = osmCandidateRecordStream((async function* () {
         for await (const line of lines()) { digest.update(`${line}\n`); yield line; }
       })());

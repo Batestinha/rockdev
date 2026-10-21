@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   RockdevPointPlaceProposalRequestSchema,
+  RockdevContainerGeometryPreviewRequestSchema,
+  RockdevSearchAreaRadiusCommitSchema,
   RockdevSearchAreaRadiusRequestSchema,
   SEARCH_AREA_RADIUS_DEFAULT_METRES,
 } from "../src/index.js";
@@ -32,5 +34,21 @@ describe("search area radius", () => {
     expect(RockdevSearchAreaRadiusRequestSchema.safeParse({
       mutationId, expectedAggregateRevision: 1, expectedGeometryRevision: 1, radiusMetres: 25,
     }).success).toBe(true);
+  });
+
+  it("keeps a radius commit distinct from a container geometry preview", () => {
+    const placeId = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d09";
+    const commit = {
+      operation: "SEARCH_AREA_RADIUS" as const, placeId, mutationId,
+      expectedAggregateRevision: 2, expectedGeometryRevision: 3, radiusMetres: 40,
+    };
+    expect(RockdevSearchAreaRadiusCommitSchema.parse(commit)).toEqual(commit);
+    expect(RockdevContainerGeometryPreviewRequestSchema.safeParse(commit).success).toBe(false);
+    expect(RockdevSearchAreaRadiusCommitSchema.safeParse({
+      mutationId, parentPlaceId: placeId, expectedParentAggregateRevision: 1,
+      kind: "AREA", name: "Look here", basis: { mode: "PROVISIONAL", labelPoint: location, footprint: {
+        type: "Polygon", coordinates: [[[-9.1, 38.4], [-9.1, 38.5], [-9.0, 38.5], [-9.1, 38.4]]],
+      } },
+    }).success).toBe(false);
   });
 });

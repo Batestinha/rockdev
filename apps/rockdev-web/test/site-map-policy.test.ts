@@ -27,8 +27,10 @@ describe("MapLibre container ownership", () => {
     expect(PLACE_HIT_LAYER_IDS).not.toContain("rockdev-place-footprints");
   });
 
-  it("makes the visible detector-candidate halo part of its click target", () => {
+  it("makes the visible detector-candidate halo and area fill part of its click target", () => {
     expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).toContain("rockdev-detector-candidate-halo");
+    expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).toContain("rockdev-detector-area-fill");
+    expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).toContain("rockdev-detector-area-selected-fill");
   });
 
   it("allows draft markers outside Arrabida while rejecting invalid world coordinates", () => {

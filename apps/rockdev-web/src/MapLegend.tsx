@@ -20,6 +20,7 @@ export interface MapLegendControls {
   candidatesAvailable:boolean;candidateMessage?:string;onCandidatesRefresh:()=>void;
   vectorKinds:readonly MapVectorKind[];vectorStages:readonly MapVectorStage[];
   onVectorKindsChange:(kinds:MapVectorKind[])=>void;onVectorStagesChange:(stages:MapVectorStage[])=>void;
+  showBustedSearchAreas?:boolean;onShowBustedSearchAreas?:(visible:boolean)=>void;
   archiveFilter?:ReactNode;characteristicFilters?:ReactNode;characteristicFilterCount?:number;
   onCoverageVisible:(visible:boolean)=>void;coverageMode:DiscoveryCoverageMode;onCoverageMode:(mode:DiscoveryCoverageMode)=>void;
   coverageOpacity:number;onCoverageOpacity:(opacity:number)=>void;
@@ -76,6 +77,10 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
           {scanCoverage?<><Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle={t('Scan coverage opacity')} onChange={value=>controls.onCoverageOpacity(value/100)}/>{scanKey}</>:null}
           {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button type="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
         </>,[scanCoverage&&t('Scan coverage')].filter(Boolean).join(', ')||t('None'))}
+        {controls.onShowBustedSearchAreas?<div className="map-tool-toggle">
+          <Typography.Text>{t('Show busted search areas')}</Typography.Text>
+          <Switch aria-label={t('Show busted search areas')} checked={controls.showBustedSearchAreas===true} onChange={controls.onShowBustedSearchAreas}/>
+        </div>:null}
         <Typography.Text type="secondary">{t('Which places and candidates appear is set in Filters.')}</Typography.Text>
       </>:<>
         {places||candidates?<section><Typography.Text strong>{t('Rock features')}</Typography.Text>

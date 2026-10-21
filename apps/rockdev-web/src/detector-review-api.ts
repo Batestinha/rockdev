@@ -75,6 +75,49 @@ export async function loadDetectorCandidateSnapshot(input:Parameters<typeof load
     throw error;
   }
 }
+function mergeDetectorSnapshots(rest?:CandidateMapSnapshot,boulders?:CandidateMapSnapshot):CandidateMapSnapshot|undefined {
+  if(!rest&&!boulders)return;
+  const byId=new Map<string,DiscoveryMapMarker>();
+  for(const candidate of rest?.candidates??[])byId.set(candidate.candidateId,candidate);
+  for(const candidate of boulders?.candidates??[])byId.set(candidate.candidateId,candidate);
+  return {candidates:[...byId.values()],truncated:Boolean(rest?.truncated||boulders?.truncated)};
+}
+/** Area imports share one marker budget. Boulder leads, including OpenStreetMap,
+ * are read on their own so a page of bedrock areas cannot hide them. */
+export async function loadDetectorMapSnapshot(input:Omit<Parameters<typeof loadDetectorCandidates>[0],"kind">,
+  previous:CandidateMapSnapshot,signal:AbortSignal,publish:(snapshot:CandidateMapSnapshot)=>void){
+  let rest:CandidateMapSnapshot|undefined,boulders:CandidateMapSnapshot|undefined,announced=false,last=previous;
+  const deliver=(next:CandidateMapSnapshot)=>{
+    if(signal.aborted)return;
+    if(next.truncated!==last.truncated||JSON.stringify(next.candidates)!==JSON.stringify(last.candidates))publish(next);
+    last=next;
+  };
+  const emit=(interim:boolean)=>{
+    const merged=mergeDetectorSnapshots(rest,boulders);
+    if(!merged||interim&&(previous.candidates.length>0||announced||merged.candidates.length===0))return;
+    if(interim)announced=true;
+    deliver(merged);
+  };
+  const linked=new AbortController();
+  const stop=()=>linked.abort();
+  signal.addEventListener("abort",stop,{once:true});
+  if(signal.aborted)stop();
+  const loads=[
+    loadDetectorCandidates(input,linked.signal,page=>{rest=page;emit(true);}),
+    loadDetectorCandidates({...input,kind:"BOULDER"},linked.signal,page=>{boulders=page;emit(true);}),
+  ];
+  try {
+    await Promise.all(loads);
+    emit(false);
+  } catch(error) {
+    stop();
+    await Promise.allSettled(loads);
+    if(previous.candidates.length===0&&!signal.aborted)emit(false);
+    throw error;
+  } finally {
+    signal.removeEventListener("abort",stop);
+  }
+}
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
   const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=10`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;

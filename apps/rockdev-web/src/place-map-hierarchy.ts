@@ -1,4 +1,4 @@
-import type { RockdevPlaceV4 } from "@topomare/rockdev-contracts";
+import { MAP_PLACE_EXPANSION_ZOOMS, type RockdevPlaceV4 } from "@topomare/rockdev-contracts";
 
 export type ContainerPlace = Extract<RockdevPlaceV4, { kind: "REGION" | "AREA" | "SECTOR" | "SEARCH_AREA" }>;
 
@@ -33,6 +33,12 @@ export function visiblePlaceRepresentatives(
   };
   for (const root of roots) visit(root);
   return visible;
+}
+
+/** Search areas include 25 m circles. The container reveal zoom leaves those a few pixels wide. */
+export function containerExploreMaximumZoom(kind: keyof typeof MAP_PLACE_EXPANSION_ZOOMS): number {
+  if (kind === "SEARCH_AREA") return 18;
+  return Math.min(18, MAP_PLACE_EXPANSION_ZOOMS[kind] + 2);
 }
 
 export function placeFootprintBounds(place: ContainerPlace): [[number, number], [number, number]] {

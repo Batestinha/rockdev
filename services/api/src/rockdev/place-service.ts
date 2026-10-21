@@ -685,18 +685,23 @@ export class RockdevPlaceService {
   }
 
   /** The national overview needs only the named roots. Avoid walking every
-   * descendant while the Region level is the inclusive visible hierarchy. */
-  async rootRegionViewport(actorUserId:string,raw:unknown):Promise<RockdevPlaceFeedResponse> {
+   * descendant while the Region level is the inclusive visible hierarchy.
+   * Busted search areas are optional roots: they stay out until the caller asks. */
+  async rootRegionViewport(actorUserId:string,raw:unknown,bustedSearchAreas=false):Promise<RockdevPlaceFeedResponse> {
     const input=RockdevPlaceViewportQuerySchema.parse(raw);
     await this.requirePermission(actorUserId,"rockdev.view");
     const canCurate=(await this.access.check({userId:actorUserId,applicationKey:"rockdev",permissionKey:"rockdev.curate"})).allowed;
     const result=await this.pool.query<ContainerRow>(`${this.containerSelect()}
-      WHERE place.kind='REGION' AND place.parent_id IS NULL AND place.tombstoned_at IS NULL
+      WHERE place.parent_id IS NULL AND place.tombstoned_at IS NULL
         AND ($6::boolean OR place.lifecycle<>'ARCHIVED')
-        AND ($7::boolean OR place.lifecycle<>'BUSTED')
+        AND (
+          (place.kind='REGION' AND ($7::boolean OR place.lifecycle<>'BUSTED'))
+          OR ($8::boolean AND place.kind='SEARCH_AREA' AND place.lifecycle='BUSTED')
+        )
         AND ST_Intersects(place.footprint,ST_MakeEnvelope($1,$2,$3,$4,4326))
-      ORDER BY place.name,place.id LIMIT $5`,[input.west,input.south,input.east,input.north,input.limit+1,
-        input.includeArchived,input.includeBusted===true]);
+      ORDER BY CASE WHEN place.kind='REGION' THEN 0 ELSE 1 END, place.name, place.id LIMIT $5`,
+      [input.west,input.south,input.east,input.north,input.limit+1,
+        input.includeArchived,input.includeBusted===true,bustedSearchAreas]);
     return RockdevPlaceFeedResponseSchema.parse({schemaVersion:5,contract:"topomare.rockdev.places.v5",
       places:result.rows.slice(0,input.limit).map(row=>this.containerRecord(row,actorUserId,canCurate)),
       truncated:result.rows.length>input.limit});

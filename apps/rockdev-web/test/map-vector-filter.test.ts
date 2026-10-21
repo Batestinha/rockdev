@@ -16,6 +16,21 @@ describe("map vector filters",()=>{
     expect(filterMapPlaces(places,mapVectorKinds,mapVectorStages)).toHaveLength(2);
     expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages)).toHaveLength(2);
   });
+  it("shows busted search areas without revealing other busted places",()=>{
+    const places=[
+      place("kept","SEARCH_AREA","POTENTIAL_UNVISITED"),
+      place("area","SEARCH_AREA","BUSTED"),
+      place("boulder","BOULDER","BUSTED","BOULDER"),
+    ];
+    const candidates=[
+      {...candidate("bedrock","SCOUTING_AREA","BUSTED"),areaType:"EXPOSED_BEDROCK"} as DiscoveryMapMarker,
+      candidate("boulder","BOULDER","BUSTED"),
+    ];
+    expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages).map(item=>item.placeId)).toEqual(["kept"]);
+    expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual(["kept","area"]);
+    expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.candidateId)).toEqual(["bedrock"]);
+    expect(filterMapPlaces(places,["BOULDER"],defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual([]);
+  });
   const places=[
     place("short-advanced","BOULDER","DEVELOPMENT_ADVANCED","LOW_CLIFF"),
     place("sector-early","SECTOR","DEVELOPMENT_STARTED"),

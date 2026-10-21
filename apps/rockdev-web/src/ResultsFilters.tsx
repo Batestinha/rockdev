@@ -1,4 +1,4 @@
-import {Button,Checkbox,Segmented,Select,Space,Tag,Typography} from 'antd';
+import {Button,Checkbox,Segmented,Select,Space,Switch,Tag,Typography} from 'antd';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type CharacteristicFilterQueryV2,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {CharacteristicFilterControl} from './CharacteristicFilterControl.js';
 import {MapVectorSymbol} from './MapVectorSymbol.js';
@@ -13,10 +13,11 @@ export function recordKindLabel(kind:BrowseKind):string{
 }
 const stageLabel=(stage:string)=>stage.toLowerCase().replaceAll('_',' ');
 export interface ResultsFilterState {kind:BrowseKind|undefined;stage:BrowseStage|undefined;characteristics:CharacteristicFilterQueryV2;archive:BrowseArchive;
-  mapKinds:readonly MapVectorKind[];mapStages:readonly MapVectorStage[]}
+  mapKinds:readonly MapVectorKind[];mapStages:readonly MapVectorStage[];showBustedSearchAreas:boolean}
 export interface ResultsFilterActions {onKind:(kind:BrowseKind|undefined)=>void;onStage:(stage:BrowseStage|undefined)=>void;
   onCharacteristics:(value:CharacteristicFilterQueryV2)=>void;onArchive:(archive:BrowseArchive)=>void;
-  onMapKinds:(kinds:MapVectorKind[])=>void;onMapStages:(stages:MapVectorStage[])=>void}
+  onMapKinds:(kinds:MapVectorKind[])=>void;onMapStages:(stages:MapVectorStage[])=>void;
+  onShowBustedSearchAreas:(visible:boolean)=>void}
 const vectorSymbol=(kind:MapVectorKind)=><MapVectorSymbol kind={kind}/>;
 const sameSet=(left:readonly string[],right:readonly string[])=>left.length===right.length&&left.every(value=>right.includes(value));
 
@@ -41,6 +42,11 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
     <section aria-label={t('Shown on the map')}>
       <Typography.Text strong>{t('Shown on the map')}</Typography.Text>
       <Typography.Paragraph type="secondary">{t('Hides object types or stages on the map only. The List is unaffected.')}</Typography.Paragraph>
+      <div className="map-tool-toggle">
+        <Typography.Text>{t('Show busted search areas')}</Typography.Text>
+        <Switch aria-label={t('Show busted search areas')} checked={value.showBustedSearchAreas} onChange={actions.onShowBustedSearchAreas}/>
+      </div>
+      <Typography.Paragraph type="secondary">{t('Busted search areas stay off the map until you turn this on. Other busted places stay hidden.')}</Typography.Paragraph>
       <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>actions.onMapKinds([...mapVectorKinds])}>{t('All')}</Button>
         <Button type="link" size="small" onClick={()=>actions.onMapKinds([])}>{t('None')}</Button></div>
       <div className="legend-vector-filters">{mapVectorKindGroups.map(group=><label className="legend-filter-row" key={group.id}>
@@ -70,6 +76,7 @@ export function AppliedFilterChips({value,actions}:{value:ResultsFilterState;act
     ...(value.archive!=='ACTIVE'?[{key:'archived',label:t(value.archive==='ARCHIVED'?'Archived only':'Including archived'),clear:()=>actions.onArchive('ACTIVE')}]:[]),
     ...(hiddenKinds.length?[{key:'map-kinds',label:t('Map hides {count} object types',{count:hiddenKinds.length}),clear:()=>actions.onMapKinds([...mapVectorKinds])}]:[]),
     ...(stagesChanged?[{key:'map-stages',label:t('Map shows {count} of {total} stages',{count:value.mapStages.length,total:mapVectorStages.length}),clear:()=>actions.onMapStages([...defaultMapVectorStages])}]:[]),
+    ...(value.showBustedSearchAreas?[{key:'busted-search-areas',label:t('Busted search areas'),clear:()=>actions.onShowBustedSearchAreas(false)}]:[]),
   ];
   if(!chips.length)return null;
   return <div className="applied-filter-chips" role="group" aria-label={t('Applied filters')}>

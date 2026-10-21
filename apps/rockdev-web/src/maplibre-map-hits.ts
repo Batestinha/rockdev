@@ -33,7 +33,7 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
       if(feature.source==='rockdev-selected-footprint'&&!context.footprints?.some(item=>item.place.placeId===placeId&&item.interactive))continue;
       const place=places.get(placeId),hit=place&&placeMapHit(place,undefined,place.parentPlaceId?places.get(place.parentPlaceId)?.name:undefined);
       if(hit)hits.push(feature.source==='rockdev-selected-footprint'?hit:markerHit(hit));
-    }else if(feature.source==='rockdev-detector-candidates'&&context.candidatesVisible){
+    }else if((feature.source==='rockdev-detector-candidates'||feature.source==='rockdev-detector-areas')&&context.candidatesVisible){
       if(typeof p.cluster_id==='number')continue;
       const candidate=candidates.get(id);if(candidate)hits.push(markerHit(candidateMapHit(candidate)));
     }else if(feature.source==='rockdev-access-overlay'){

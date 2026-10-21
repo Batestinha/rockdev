@@ -10,6 +10,8 @@ datasets are others. Review, place creation and the map treat them alike.
 | `ESPELEO_PT` | `https://espeleopt.com/data/caves.kml` | Caves and unexplored "Potencial" sites as boulder leads | Disabled |
 | `OSM_FEATURES` | Geofabrik Portugal PBF, `scripts/extract-osm-candidates.py` | `stone`, `rock`, `cave_entrance` as boulder leads; `bare_rock` as exposed-bedrock areas | Disabled |
 
+The Default column is the migration seed. Production currently has `ESPELEO_PT` and `OSM_FEATURES` enabled.
+
 ## Storage
 
 - `rockdev.candidate_pipelines` holds each pipeline's label policy, default score, attribution and enabled flag.
@@ -52,3 +54,19 @@ before enabling that pipeline in production. OSM data is © OpenStreetMap contri
 
 A browser toggle for pipelines needs a Platform integration-catalogue operation; until then the
 operator command is the control.
+
+## Isolation
+
+An import does not take `rockdev:physical-place-groups`. Place creation and editing keep that
+lock. Staging commits a few hundred records at a time under `rockdev:candidate-import:<pipeline>`
+only. Activation writes the current-snapshot row and commits. Covered places are then queued in
+batches of 200 under `rockdev:candidate-requeue`, which serializes imports with each other and
+releases each batch before the next. A place created while that runs queues itself from the
+boulder trigger. Enabling or hiding a pipeline commits the setting first, then uses the same
+short requeue.
+
+The operator job is `docker run` on the existing `rockdev_backend` network. It is not a Compose
+service of project `rockdev` and it is not in `topomare-rockdev.slice`, so a Rockdev reload does
+not wait for it. Container verification also ignores Compose one-off jobs (`com.docker.compose.oneoff=True`)
+that an older launcher still labels as project `rockdev`. Host IO emergency remains a separate
+gate: a busy disk can still delay a release, and the import does not raise that threshold.

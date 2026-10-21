@@ -23,7 +23,7 @@ import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googl
 import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, candidateClusterColor, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
 import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
-import { AREA_FOOTPRINT_MIN_ZOOM, isCurrentDetectorCandidate } from "./detector-map-policy.js";
+import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, polygonBounds } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
@@ -485,7 +485,8 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.scanningCells,props.geologyOutline,props.coverageMode,props.coverageOpacity,revision]);
 
   const areaPolygons=useRef<HTMLElement[]>([]);
-  const areaCandidates=zoom>=AREA_FOOTPRINT_MIN_ZOOM?currentCandidates.filter(candidate=>candidate.footprint):[];
+  const areaCandidates=currentCandidates.filter(candidate=>candidate.footprint&&
+    detectorAreaVisible(candidate.candidateId===props.selectedDetectorCandidateId,zoom));
   useEffect(()=>{
     for(const polygon of areaPolygons.current)polygon.remove();areaPolygons.current=[];
     const instance=map.current,sdk=library.current;
@@ -493,11 +494,18 @@ export function GooglePlaceMap(props: Props) {
     for(const candidate of areaCandidates){
       const color=candidateDisplay(candidate).color,selected=candidate.candidateId===props.selectedDetectorCandidateId;
       const polygon=createGoogleCoveragePolygon(sdk,candidate.footprint!.coordinates,{fillColor:googleCoverageFillColor(color,selected?.22:.1),
-        strokeColor:color,strokeWidth:selected?3:1.6,zIndex:1,interactive:false});
+        strokeColor:color,strokeWidth:selected?3:1.6,zIndex:1});
+      polygon.element.setAttribute('aria-label',candidateDisplay(candidate).label);
+      if(polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
+        event.stopPropagation();
+        const hit=markerHit(candidateMapHit(candidate));
+        if(latest.current.onMapHits)dispatchGoogleHits(event,[hit],candidate.location.coordinates);
+        else latest.current.onDetectorCandidateSelect?.(candidate.candidateId);
+      });
       instance.append(polygon.element);areaPolygons.current.push(polygon.element);
     }
     return()=>{for(const polygon of areaPolygons.current)polygon.remove();areaPolygons.current=[];};
-  },[props.active,areaCandidates.map(candidate=>candidate.candidateId).join(','),props.selectedDetectorCandidateId,revision]);
+  },[props.active,areaCandidates.map(candidate=>`${candidate.candidateId}:${candidate.footprint?'1':'0'}`).join(','),props.selectedDetectorCandidateId,revision]);
   useEffect(()=>{
     for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
     const instance=map.current,sdk=library.current;
@@ -593,7 +601,20 @@ export function GooglePlaceMap(props: Props) {
     if (props.geographicSelection) {
       coordinate = props.geographicSelection.location.coordinates; nextZoom = Math.max(15, nextZoom);
     } else if (props.selectedDetectorCandidateId) {
-      coordinate = props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId)?.location.coordinates;
+      const candidate = props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId);
+      const bounds = candidate?.footprint ? polygonBounds(candidate.footprint) : undefined;
+      if (candidate && bounds) {
+        const height = container.current?.clientHeight || 700;
+        const width = container.current?.clientWidth || 1000;
+        const mobile = window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
+        const usableWidth = Math.max(100, width - (mobile ? 48 : Math.min(440, width * .4) + 48));
+        const usableHeight = Math.max(100, height - (mobile ? Math.min((props.mapBottomInset ?? 0) + 64, height * .45) : 112));
+        const targetZoom = areaFitZoom(bounds, usableWidth, usableHeight, candidate.location.coordinates[1] ?? 0);
+        centered.current = key;
+        moveCamera({ ...camera.current, center: [(bounds[0][0] + bounds[1][0]) / 2, (bounds[0][1] + bounds[1][1]) / 2], zoom: targetZoom });
+        return;
+      }
+      coordinate = candidate?.location.coordinates;
     }
     if (coordinate) { centered.current = key; moveCamera({ ...camera.current, center: coordinate, zoom: nextZoom }); }
     else if (!key) centered.current = undefined;
@@ -762,8 +783,11 @@ function googleMarkerTemplate(document:Document,url:string,size:number):HTMLTemp
 
 function selectionKey(props: Props): string | undefined {
   if (props.geographicSelection) return `geo:${props.geographicSelection.featureId}:${props.geographicLocateRevision}`;
+  if (props.selectedDetectorCandidateId) {
+    const footprint = props.detectorCandidates?.some(item => item.candidateId === props.selectedDetectorCandidateId && item.footprint);
+    return `candidate:${props.selectedDetectorCandidateId}${footprint ? ":footprint" : ""}`;
+  }
   if (props.selectedPlaceId) return `place:${props.selectedPlaceId}`;
-  if (props.selectedDetectorCandidateId) return `candidate:${props.selectedDetectorCandidateId}`;
   return undefined;
 }
 
