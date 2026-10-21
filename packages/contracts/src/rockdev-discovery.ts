@@ -28,12 +28,20 @@ export const CandidateOriginSchema = z.object({
   details: z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()])).refine(v => Object.keys(v).length <= 24),
 }).strict();
 export type CandidateOrigin = z.infer<typeof CandidateOriginSchema>;
-/** Fields copied from a published source record so the panel can show them without leaving Rockdev. */
+/** One published espeleoPT photograph. The bytes are loaded from Rockdev, not by opening the source site. */
+export const CandidateSourcePhotoSchema = z.object({
+  role: z.enum(["entrance", "gallery"]),
+  id: z.string().regex(/^\d{1,9}$/u),
+  caption: z.string().min(1).max(300),
+  author: z.string().min(1).max(200).optional(),
+}).strict();
+/** Fields and photographs copied from a published source record so the panel can show them without leaving Rockdev. */
 export const CandidateSourceRecordSchema = z.object({
   fields: z.array(z.object({
     label: z.string().min(1).max(80),
     value: z.string().min(1).max(2000),
   }).strict()).max(40),
+  photos: z.array(CandidateSourcePhotoSchema).max(24).default([]),
 }).strict();
 export type CandidateSourceRecord = z.infer<typeof CandidateSourceRecordSchema>;
 export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", ...RockdevPlaceLifecycleSchema.options]);

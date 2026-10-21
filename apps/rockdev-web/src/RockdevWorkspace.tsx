@@ -70,7 +70,8 @@ import {RasterLayerPanel} from './RasterLayerPanel.js';
 import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,RockdevPlaceV5Schema,
-  ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
+  SEARCH_AREA_RADIUS_DEFAULT_METRES, SEARCH_AREA_RADIUS_MAX_METRES, SEARCH_AREA_RADIUS_MIN_METRES,
+  SearchAreaRadiusMetresSchema, ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1} from '@topomare/rockdev-contracts';
 import type {
   DiscoveryCandidate,DiscoveryScannerHistory,
@@ -220,6 +221,8 @@ import {useLanguage} from './language.js';
 import {filterMapCandidates,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import { SearchAreaProspectSummary } from "./SearchAreaProspectSummary.js";
+import { SearchAreaRadiusField } from "./SearchAreaRadiusField.js";
+import { searchAreaDraftFootprint } from "./search-area-radius.js";
 import { placeProspect } from "./place-artwork.js";
 import {
   isValidDraftMarkerCoordinate,
@@ -278,6 +281,7 @@ interface CreateFields {
   unlocated?: boolean;
   longitude: number;
   latitude: number;
+  radiusMetres?: number;
 }
 
 interface TransitionFields {
@@ -533,6 +537,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
 
   const [draftMarker, setDraftMarker] = useState<[number, number]>();
+  const [searchRadiusPreview,setSearchRadiusPreview]=useState<number>();
   const [trailFacts, setTrailFacts] = useState<TrailSegmentFacts>();
   const [portablePackRevision, setPortablePackRevision] = useState<string>();
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
@@ -813,6 +818,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const createKind = Form.useWatch("kind", createForm);
   const createLongitude = Form.useWatch("longitude", createForm);
   const createLatitude = Form.useWatch("latitude", createForm);
+  const createRadius = Form.useWatch("radiusMetres", createForm);
   const createUnlocated = Form.useWatch("unlocated", createForm);
   const isUnlocatedCreation=createKind==="BOULDER"&&createUnlocated===true&&offline.online&&createParentContextId!==undefined;
   const createParentPlaceId = Form.useWatch("parentPlaceId", createForm);
@@ -1308,6 +1314,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   mapHitPlaces.current=mapHierarchyPlaces;
   const containerFootprints=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,
     new Set(mapHierarchyPlaces.map(place=>place.placeId))).footprints,[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces]);
+  const searchAreaDraft=useMemo(()=>{
+    if(createOpen&&!createdInline&&!queuedInline&&createKind==="SEARCH_AREA"){
+      const radius=SearchAreaRadiusMetresSchema.safeParse(createRadius);
+      if(radius.success&&Number.isFinite(createLongitude)&&Number.isFinite(createLatitude))
+        return searchAreaDraftFootprint([createLongitude,createLatitude],radius.data);
+    }
+    if(detailsOpen&&selectedPlace?.kind==="SEARCH_AREA"&&searchRadiusPreview!==undefined)
+      return searchAreaDraftFootprint(selectedPlace.labelPoint.coordinates,searchRadiusPreview);
+    return undefined;
+  },[createOpen,createdInline,queuedInline,createKind,createRadius,createLongitude,createLatitude,detailsOpen,selectedPlace,searchRadiusPreview]);
+  const mapContainerFootprints=useMemo(()=>searchAreaDraft?[...containerFootprints,searchAreaDraft]:containerFootprints,[containerFootprints,searchAreaDraft]);
   // Server ancestry when loaded; otherwise the loaded hierarchy (offline, or before the detail request returns).
   // The server chain is kept only while it belongs to the selected place: until the next detail arrives it still
   // describes the previous selection, which made Escape re-select the place just navigated to.
@@ -1503,9 +1520,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         setActionStatus("Geotagged Boulder saved in your offline queue. Its original coordinates will sync on reconnect.");
         return;
       }
+      if (values.kind === "SEARCH_AREA" && !SearchAreaRadiusMetresSchema.safeParse(values.radiusMetres).success) {
+        throw new Error("Choose a radius from 5 to 500 metres.");
+      }
       const result = offline.online
-        ? (values.kind === "REGION" || values.kind === "SEARCH_AREA")
-          ? await createPointProposal({ ...common, kind: values.kind })
+        ? values.kind === "SEARCH_AREA"
+          ? await createPointProposal({
+            ...common,
+            kind: "SEARCH_AREA",
+            radiusMetres: SearchAreaRadiusMetresSchema.parse(values.radiusMetres),
+          })
+          : values.kind === "REGION"
+          ? await createPointProposal({ ...common, kind: "REGION" })
           : values.kind === "BOULDER"
             ? isUnlocatedCreation ? await createBoulder({mutationId:createMutationId,name:placeName,
               parentPlaceId:selectedParent?.placeId??null,expectedParentAggregateRevision:selectedParent?.aggregateRevision??null,featureKind:values.featureKind??"BOULDER",
@@ -1644,6 +1670,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     createForm.setFieldsValue({
       kind: allowedKind,
       featureKind:"BOULDER",
+      radiusMetres: SEARCH_AREA_RADIUS_DEFAULT_METRES,
       ...(parent&&offline.online ? { parentPlaceId: parent.placeId } : {}),
       ...(coordinate ? {
         longitude: Number(coordinate[0].toFixed(6)),
@@ -2050,7 +2077,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onRequireMapLibre={reason=>{setCesiumError(reason);setViewMode('DGT_2D');}}
                   hierarchyPlaces={mapHierarchyPlaces}
                   onMapHits={selectMapHits} {...(highlightedHit?{highlightedHit}:{})}
-                  {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={containerFootprints}
+                  {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={mapContainerFootprints}
                   {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={visibleDetectorCandidates}
@@ -2394,6 +2421,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   <Form.Item name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
                   </Form.Item>
+                  {createKind==="SEARCH_AREA"?<Form.Item name="radiusMetres" label={t("Radius (m)")} initialValue={SEARCH_AREA_RADIUS_DEFAULT_METRES}
+                    extra={t("Circle around the marked point. From 5 to 500 m.")}
+                    rules={[{required:true,type:"number",min:SEARCH_AREA_RADIUS_MIN_METRES,max:SEARCH_AREA_RADIUS_MAX_METRES}]}>
+                    <InputNumber className="coordinate-input" min={SEARCH_AREA_RADIUS_MIN_METRES} max={SEARCH_AREA_RADIUS_MAX_METRES} step={1} precision={0}/>
+                  </Form.Item>:null}
                 </div>
                 {createKind !== "REGION"&&offline.online ? (
                   <Form.Item name="parentPlaceId" label={t("Group (optional)")}>
@@ -2582,6 +2614,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 <Typography.Text>{t('Coordinates')}: {selectedPlace.kind==='BOULDER'
                   ?selectedPlace.location?`${selectedPlace.location.coordinates[1].toFixed(6)}, ${selectedPlace.location.coordinates[0].toFixed(6)}`:t('Not positioned')
                   :`${selectedPlace.labelPoint.coordinates[1].toFixed(6)}, ${selectedPlace.labelPoint.coordinates[0].toFixed(6)}`}</Typography.Text>
+                {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaRadiusField place={selectedPlace} online={offline.online}
+                  canEdit={bootstrap?.capabilities.canCreate===true} onPreview={setSearchRadiusPreview}
+                  onSaved={place=>{setSelectedPlaceRecord(place);setSearchRadiusPreview(undefined);
+                    setActionStatus("Search area radius updated.");refreshPlaces();}}/>:null}
                 <Typography.Text type="secondary">{t('Updated')} {new Date(selectedPlace.updatedAt).toLocaleString(dateLocale)}</Typography.Text>
                 {selectedPlace.kind==='BOULDER'&&selectedPlace.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap',marginBottom:0}}>{selectedPlace.notes}</Typography.Paragraph>:null}
                 {selectedPlace.kind!=='BOULDER'&&selectedPlace.groupCounts?<Typography.Text>{t('{value1} of {value2} eligible objects advanced',

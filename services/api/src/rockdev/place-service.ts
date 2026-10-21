@@ -26,6 +26,12 @@ import {
   RockdevPlaceMutationResponseSchema,
   RockdevParentCandidatesResponseSchema,
   RockdevPointPlaceProposalRequestSchema,
+  RockdevSearchAreaRadiusRequestSchema,
+  SEARCH_AREA_RADIUS_DEFAULT_METRES,
+  SEARCH_AREA_CIRCLE_SPAN_RATIO,
+  SEARCH_AREA_CIRCLE_AREA_RATIO_MIN,
+  SEARCH_AREA_CIRCLE_AREA_RATIO_MAX,
+  SearchAreaRadiusMetresSchema,
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevRegionCreateV2RequestSchema,
@@ -146,6 +152,7 @@ type PlacePermission =
   | "rockdev.curate"
   | "rockdev.admin";
 
+/** Retired Region, Area and Sector point proposals. Search areas use their own radius. */
 const POINT_PROPOSAL_RADIUS_METRES = 5;
 async function markHumanActor(client:PoolClient,actorId:string) {
   await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actorId]);
@@ -1114,17 +1121,27 @@ export class RockdevPlaceService {
 
   private async createPointRegion(
     actorUserId: string,
-    input: Extract<RockdevPointPlaceProposalRequest, { kind: "REGION" | "SEARCH_AREA" }>,
+    input: {
+      kind: "REGION" | "SEARCH_AREA";
+      mutationId: string;
+      name: string;
+      location: { type: "Point"; coordinates: [number, number] };
+      radiusMetres?: number;
+    },
     transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED", nativeFootprint?:unknown,
   ): Promise<RockdevPlaceMutationResponse> {
     // Keep the existing immutable action binding so accepted point requests still replay.
     const request = { kind:input.kind, mutationId: input.mutationId, name: input.name, location: input.location };
+    const radiusMetres = input.kind === "SEARCH_AREA"
+      ? SearchAreaRadiusMetresSchema.parse(input.radiusMetres ?? SEARCH_AREA_RADIUS_DEFAULT_METRES)
+      : POINT_PROPOSAL_RADIUS_METRES;
     await this.requirePermission(actorUserId, "rockdev.location.create");
     const canCurate = await this.mayCurate(actorUserId);
     const basis = {
       kind: "MARKER_PROPOSAL",
       request,
-      ...(nativeFootprint?{scannerProspectFootprint:nativeFootprint}:{footprintRadiusMetres:POINT_PROPOSAL_RADIUS_METRES}),
+      // A saved candidate polygon is the footprint. The radius applies only to a point circle.
+      ...(nativeFootprint?{scannerProspectFootprint:nativeFootprint}:{footprintRadiusMetres:radiusMetres}),
       ...(initialLifecycle!=="POTENTIAL_UNVISITED"?{initialLifecycle}:{}),
     };
     const requestSha256 = this.digest(basis);
@@ -1171,7 +1188,7 @@ export class RockdevPlaceService {
         request.name,
         request.location.coordinates[0],
         request.location.coordinates[1],
-        POINT_PROPOSAL_RADIUS_METRES,
+        radiusMetres,
         actorUserId, initialLifecycle, request.kind,nativeFootprint?JSON.stringify(nativeFootprint):null,
       ]);
       const row = inserted.rows[0];
@@ -1204,6 +1221,104 @@ export class RockdevPlaceService {
       throw error;
     } finally {
       if(!transaction)client.release();
+    }
+  }
+
+  async updateSearchAreaRadius(
+    actorUserId: string,
+    placeId: string,
+    input: unknown,
+  ): Promise<RockdevPlaceMutationResponse> {
+    const request = RockdevSearchAreaRadiusRequestSchema.parse(input);
+    await this.requirePermission(actorUserId, "rockdev.location.create");
+    const canCurate = await this.mayCurate(actorUserId);
+    const requestSha256 = this.digest({ placeId, request });
+    const client = await this.pool.connect();
+    try {
+      await client.query("BEGIN");
+      await markHumanActor(client, actorUserId);
+      await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
+      const replay = await this.actionReplay(client, actorUserId, request.mutationId);
+      if (replay) {
+        if (replay.requestSha256 !== requestSha256) {
+          throw new RockdevPlaceError("idempotency_conflict", "mutation ID already changed a different search area radius");
+        }
+        await client.query("COMMIT");
+        return RockdevPlaceMutationResponseSchema.parse({ place: replay.response, replayed: true });
+      }
+      await this.waitForFieldEditors(client, placeId);
+      const before = await this.lockContainer(client, placeId);
+      if (before.kind !== "SEARCH_AREA") {
+        throw new RockdevPlaceError("invalid_place_kind", "Only a search area has an editable radius");
+      }
+      if (Number(before.aggregate_revision) !== request.expectedAggregateRevision ||
+          Number(before.geometry_revision) !== request.expectedGeometryRevision) {
+        throw new RockdevPlaceError("revision_conflict", "This search area changed before the radius was saved.");
+      }
+      const shape = await client.query<{ holes: number; area_m: number; min_m: number; max_m: number; points: number }>(`
+        SELECT ST_NumInteriorRings(footprint)::int AS holes,
+          ST_Area(footprint::geography) AS area_m,
+          ST_NPoints(ST_ExteriorRing(footprint))::int AS points,
+          (SELECT min(ST_Distance(label_point::geography, dumped.geom::geography))
+            FROM ST_DumpPoints(ST_ExteriorRing(footprint)) AS dumped) AS min_m,
+          (SELECT max(ST_Distance(label_point::geography, dumped.geom::geography))
+            FROM ST_DumpPoints(ST_ExteriorRing(footprint)) AS dumped) AS max_m
+        FROM rockdev.development_place_containers WHERE id = $1
+      `, [placeId]);
+      const measured = shape.rows[0];
+      const holes = Number(measured?.holes);
+      const points = Number(measured?.points);
+      const minMetres = Number(measured?.min_m);
+      const maxMetres = Number(measured?.max_m);
+      const radius = (minMetres + maxMetres) / 2;
+      const expectedArea = Math.PI * radius * radius;
+      const area = Number(measured?.area_m);
+      // Squares share equidistant corners, so area and vertex count keep a mapped outline intact.
+      if (!measured || holes !== 0 || points < 9 || !(minMetres > 0) ||
+          maxMetres / minMetres > SEARCH_AREA_CIRCLE_SPAN_RATIO ||
+          area < expectedArea * SEARCH_AREA_CIRCLE_AREA_RATIO_MIN ||
+          area > expectedArea * SEARCH_AREA_CIRCLE_AREA_RATIO_MAX) {
+        throw new RockdevPlaceError("invalid_geometry", "This search area keeps its mapped outline.");
+      }
+      await client.query(`
+        UPDATE rockdev.development_place_containers
+        SET footprint = ST_Buffer(label_point::geography, $2::double precision)::geometry(Polygon,4326),
+            aggregate_revision = aggregate_revision + 1,
+            geometry_revision = geometry_revision + 1
+        WHERE id = $1 AND kind = 'SEARCH_AREA'
+      `, [placeId, request.radiusMetres]);
+      const basis = {
+        kind: "SEARCH_AREA_RADIUS",
+        radiusMetres: request.radiusMetres,
+        previousAggregateRevision: request.expectedAggregateRevision,
+        previousGeometryRevision: request.expectedGeometryRevision,
+      };
+      await client.query(`
+        INSERT INTO rockdev.place_geometry_revisions (
+          id, place_id, geometry_revision, label_point, footprint, footprint_mode,
+          basis, basis_sha256, actor_user_id
+        )
+        SELECT $1, id, geometry_revision, label_point, footprint, footprint_mode, $3::jsonb, $4, $5
+        FROM rockdev.development_place_containers WHERE id = $2
+      `, [randomUUID(), placeId, JSON.stringify(basis), this.digest(basis), actorUserId]);
+      const place = this.containerRecord(await this.loadContainer(client, placeId), actorUserId, canCurate);
+      const actionId = randomUUID(), occurredAt = new Date().toISOString();
+      await client.query(`
+        INSERT INTO rockdev.place_actions (
+          id, mutation_id, action_kind, target_place_id, actor_user_id,
+          request_sha256, response_snapshot, previous_aggregate_revision,
+          aggregate_revision, occurred_at
+        ) VALUES ($1,$2,'GEOMETRY_CONFIRMED',$3,$4,$5,$6::jsonb,$7,$8,$9)
+      `, [actionId, request.mutationId, placeId, actorUserId, requestSha256,
+        JSON.stringify(place), request.expectedAggregateRevision,
+        request.expectedAggregateRevision + 1, occurredAt]);
+      await client.query("COMMIT");
+      return RockdevPlaceMutationResponseSchema.parse({ place, replayed: false });
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      throw error;
+    } finally {
+      client.release();
     }
   }
 

@@ -41,4 +41,16 @@ export const portugueseCandidatePipelines:Record<string,string>={
   'Open the source record':'Abrir o registo de origem',
   'Imported records are leads, not measured geometry. Confirm the rock and its access in the field.':
     'Os registos importados são pistas, não geometria medida. Confirme a rocha e o acesso no terreno.',
+  'These cave photographs come from the source record. They do not count as Rockdev boulder photos.':
+    'Estas fotografias da gruta vêm do registo de origem. Não contam como fotografias de bloco do Rockdev.',
+  'Radius (m)': 'Raio (m)',
+  'Circle around the marked point. From 5 to 500 m.': 'Círculo em volta do ponto marcado. De 5 a 500 m.',
+  'Save radius': 'Guardar raio',
+  'Search area radius updated.': 'Raio da área de prospeção atualizado.',
+  'Choose a radius from 5 to 500 metres.': 'Escolha um raio de 5 a 500 metros.',
+  'This search area keeps its mapped outline.': 'Esta área de prospeção mantém o contorno mapeado.',
+  'This search area changed before the radius was saved.': 'Esta área de prospeção mudou antes de o raio ser guardado.',
+  'Could not update the search area radius.': 'Não foi possível atualizar o raio da área de prospeção.',
+  'Wait for active field editors to finish before changing this place':
+    'Aguarde que os editores no terreno terminem antes de alterar este local.',
 };

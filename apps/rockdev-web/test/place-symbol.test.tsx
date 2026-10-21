@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { MapVectorSymbol } from "../src/MapVectorSymbol.js";
 import { PlaceSymbol } from "../src/PlaceSymbol.js";
 
 describe("search area symbols", () => {
@@ -26,5 +27,13 @@ describe("container place symbols", () => {
     expect(early).toContain('fill="#d46b08"');expect(early).toContain('>◆</text>');
     expect(advanced).toContain(`>${letter}</text>`);
     expect(advanced).toContain('fill="#237804"');expect(advanced).toContain('>★</text>');
+  });
+  it("draws sector, area and region legend symbols as plain letters", () => {
+    for (const [kind, letter] of [["SECTOR", "S"], ["AREA", "A"], ["REGION", "R"]] as const) {
+      const html=renderToStaticMarkup(createElement(MapVectorSymbol,{kind}));
+      expect(html).toContain(`>${letter}</text>`);
+      expect(html).not.toContain("◆");
+      expect(html).not.toContain("#d46b08");
+    }
   });
 });

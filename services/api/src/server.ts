@@ -92,6 +92,7 @@ import {
   RockdevPlaceViewportQuerySchema,
   RockdevParentCandidateQuerySchema,
   RockdevPointPlaceProposalRequestSchema,
+  RockdevSearchAreaRadiusRequestSchema,
   RockdevFieldProjectionRetryRequestSchema,
   RockdevPlacePromotionV2RequestSchema,
   RockdevPlacePromotionV5RequestSchema,
@@ -1655,6 +1656,22 @@ export function createServer(input: {
           RockdevBoulderPositionRequestSchema.parse(request.body),
         );
         return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.patch(`/v4/rockdev/places/:placeId/search-area-radius`, async (request, reply) =>
+    authorized(request, reply, "rockdev.location.create", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        const result = await places.updateSearchAreaRadius(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevSearchAreaRadiusRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 

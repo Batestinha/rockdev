@@ -29,7 +29,7 @@ import { discoveryGeologyReference, importDiscoveryGeologySnapshot } from "./dis
 import { NationalRawAssetsService } from "./national-raw-assets-service.js";
 import {discoveryScanCoverage,discoveryProgress} from './discovery-progress-service.js';
 import { discoveryFail,discoveryTransaction } from "./discovery-support.js";
-import { readEspeleoPtCaveRecord } from "./espeleopt-page.js";
+import { readEspeleoPtCavePhoto, readEspeleoPtCaveRecord } from "./espeleopt-page.js";
 
 import {controlDiscoveryScans,requestManualDiscoveryScans} from "./discovery-scan-controls.js";
 import {resolvePrioritySelection,previewPrioritySelection} from './discovery-selection-service.js';
@@ -258,8 +258,20 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     if(!row)return reply.code(404).send({error:'candidate_missing'});
     const origin=CandidateOriginSchema.safeParse(row.origin);
     if(!origin.success||!origin.data.recordUrl)return CandidateSourceRecordSchema.parse({fields:[]});
-    try{return CandidateSourceRecordSchema.parse({fields:await readEspeleoPtCaveRecord(origin.data.recordUrl)});}
+    try{return await readEspeleoPtCaveRecord(origin.data.recordUrl);}
     catch{return CandidateSourceRecordSchema.parse({fields:[]});}
+  });
+  // Source-record photographs stay on this response. Reviewing the candidate does not copy them into boulder media.
+  route('get','/v6/rockdev/detector/candidates/:id/source-photo/:role/:photoId','rockdev.view',async(request,reply)=>{
+    const params=z.object({id:UuidSchema,role:z.enum(['entrance','gallery']),photoId:z.string().regex(/^\d{1,9}$/u)}).strict().parse(request.params);
+    const row=(await pool.query<{origin:unknown}>('SELECT payload->\'origin\' origin FROM rockdev.discovery_candidates WHERE id=$1',[params.id])).rows[0];
+    const origin=CandidateOriginSchema.safeParse(row?.origin);
+    if(!row||!origin.success||!origin.data.recordUrl)return reply.code(404).send({error:'source_photo_missing'});
+    try{
+      const photo=await readEspeleoPtCavePhoto(origin.data.recordUrl,{role:params.role,id:params.photoId});
+      if(!photo)return reply.code(404).send({error:'source_photo_missing'});
+      return reply.type(photo.type).header('cache-control','private, max-age=3600').header('content-length',String(photo.body.byteLength)).send(photo.body);
+    }catch{return reply.code(502).send({error:'source_photo_unavailable'});}
   });
   route('get','/v7/rockdev/detector/candidates/:id/point-excerpt','rockdev.view',async(request,reply)=>{
     const query=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
