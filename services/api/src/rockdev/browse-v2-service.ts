@@ -199,6 +199,29 @@ export class RockdevBrowseV2Service{
       :query.sort==="GRADE_ASC"
         ?"(CASE WHEN n.grade IS NULL THEN 1 ELSE 0 END,coalesce(n.grade,''),n.sort_path,n.node_id) > (CASE WHEN anchor.grade IS NULL THEN 1 ELSE 0 END,coalesce(anchor.grade,''),anchor.sort_path,anchor.node_id)"
         :"(n.sort_path,n.node_id)>(anchor.sort_path,anchor.node_id)";
+    // Saved rows never evaluate the national discovery read, even with a generic query plan.
+    const includeCandidates=query.records!=="PLACES"&&!mapPlaceIds&&query.archive!=="ARCHIVED"&&
+      (!query.stage||query.stage==="UNREVIEWED")&&!query.characteristicFilters.length&&
+      (!query.kind||["CANDIDATE","BOULDER","LOW_CLIFF","CLIFF_TO_APRON"].includes(query.kind));
+    const candidateNodes=includeCandidates?`        UNION ALL
+        SELECT 'candidate:'||candidate.object_id,'branch:candidates','CANDIDATE',candidate.name,
+          jsonb_build_array(jsonb_build_object('nodeId','branch:candidates','name','Candidate review','kind','BRANCH'),
+            jsonb_build_object('nodeId','candidate:'||candidate.object_id,'name',candidate.name,'kind','CANDIDATE')),
+          ARRAY['~ Candidate review',candidate.name,candidate.object_id::text],NULL::uuid,candidate.id,NULL::uuid,NULL::uuid,NULL::uuid,
+          'UNREVIEWED','ACTIVE',candidate.created_at,NULL::text,NULL::text,NULL::text,candidate.kind,ARRAY[]::uuid[],NULL::uuid,NULL::uuid,'[]'::jsonb,false
+        FROM (SELECT DISTINCT ON(effective.object_id) effective.object_id,effective.id,effective.kind,effective.created_at,
+          rockdev.discovery_candidate_display_name(effective.kind,effective.payload) name
+          FROM rockdev.discovery_effective_candidate_read(ARRAY(
+            SELECT DISTINCT raw.object_id FROM rockdev.discovery_candidates raw
+            WHERE $11<>'PLACES' AND ($2::text IS NULL OR $2 IN ('CANDIDATE','BOULDER','LOW_CLIFF','CLIFF_TO_APRON'))
+              AND $7::jsonb='[]'::jsonb AND $8::uuid[] IS NULL AND $4<>'ARCHIVED' AND ($3::text IS NULL OR $3='UNREVIEWED')
+              AND ($1::text='' OR EXISTS(SELECT 1 FROM unnest(ARRAY['Potential boulder','Potential rock cluster','Potential rockfall receiving area',
+                'Potential exposed bedrock','Potential scouting area']) name WHERE strpos(rockdev.normalize_search_text(name),rockdev.normalize_search_text($1))>0))
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
+              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)
+          )) effective WHERE NOT effective.excluded
+          ORDER BY effective.object_id,effective.created_at DESC,effective.id DESC) candidate`:"";
     const client=await this.pool.connect();
     let result:{rows:Row[]};
     try {
@@ -215,7 +238,7 @@ export class RockdevBrowseV2Service{
             'nodeId','branch:ungrouped','name','Ungrouped','kind','BRANCH')) END ||
             jsonb_build_array(jsonb_build_object('nodeId','place:'||place.id,'name',place.name,'kind',place.kind)) path,
           CASE WHEN place.kind='REGION' THEN ARRAY[place.name]::text[] ELSE ARRAY['~ Ungrouped',place.name]::text[] END sort_path
-        FROM rockdev.development_place_containers place WHERE place.parent_id IS NULL AND place.tombstoned_at IS NULL
+        FROM rockdev.development_place_containers place WHERE $11<>'CANDIDATES' AND place.parent_id IS NULL AND place.tombstoned_at IS NULL
           AND ($10::boolean OR place.lifecycle<>'BUSTED')
           AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
         UNION ALL
@@ -236,7 +259,7 @@ export class RockdevBrowseV2Service{
             jsonb_build_array(jsonb_build_object('nodeId','place:'||boulder.id,'name',boulder.name,'kind','BOULDER')) path,
           coalesce(parent.sort_path,ARRAY['~ Ungrouped']::text[])||boulder.name sort_path
         FROM rockdev.boulders boulder LEFT JOIN containers parent ON parent.id=boulder.parent_place_id
-        WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND
+        WHERE $11<>'CANDIDATES' AND boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND
           ($10::boolean OR boulder.standalone_lifecycle<>'BUSTED') AND
           (boulder.parent_place_id IS NULL OR parent.id IS NOT NULL)
           AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
@@ -303,24 +326,7 @@ export class RockdevBrowseV2Service{
           AND photo.publication_state='ACTIVE'
         JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
-        UNION ALL
-        SELECT 'candidate:'||candidate.object_id,'branch:candidates','CANDIDATE',candidate.name,
-          jsonb_build_array(jsonb_build_object('nodeId','branch:candidates','name','Candidate review','kind','BRANCH'),
-            jsonb_build_object('nodeId','candidate:'||candidate.object_id,'name',candidate.name,'kind','CANDIDATE')),
-          ARRAY['~ Candidate review',candidate.name,candidate.object_id::text],NULL::uuid,candidate.id,NULL::uuid,NULL::uuid,NULL::uuid,
-          'UNREVIEWED','ACTIVE',candidate.created_at,NULL::text,NULL::text,NULL::text,candidate.kind,ARRAY[]::uuid[],NULL::uuid,NULL::uuid,'[]'::jsonb,false
-        FROM (SELECT DISTINCT ON(effective.object_id) effective.object_id,effective.id,effective.kind,effective.created_at,
-          rockdev.discovery_candidate_display_name(effective.kind,effective.payload) name
-          FROM rockdev.discovery_effective_candidate_read(ARRAY(
-            SELECT DISTINCT raw.object_id FROM rockdev.discovery_candidates raw
-            WHERE $8::uuid[] IS NULL AND $4<>'ARCHIVED' AND ($3::text IS NULL OR $3='UNREVIEWED')
-              AND ($1::text='' OR EXISTS(SELECT 1 FROM unnest(ARRAY['Potential boulder','Potential rock cluster','Potential rockfall receiving area',
-                'Potential exposed bedrock','Potential scouting area']) name WHERE strpos(rockdev.normalize_search_text(name),rockdev.normalize_search_text($1))>0))
-              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
-              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
-              AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)
-          )) effective WHERE NOT effective.excluded
-          ORDER BY effective.object_id,effective.created_at DESC,effective.id DESC) candidate
+        ${candidateNodes}
       ), cursor_node AS MATERIALIZED (
         SELECT node_id,sort_path,grade,last_edited_at FROM nodes WHERE node_id=$9::text
       ), filtered AS (
@@ -377,7 +383,7 @@ export class RockdevBrowseV2Service{
       FROM filtered n ORDER BY ${order} OFFSET $6 LIMIT $5
     `,[query.q,query.kind??null,query.stage??null,query.archive,query.limit+1,position.offset,
       JSON.stringify(descriptors(query.characteristicFilters)),mapPlaceIds??null,position.after,
-      shouldIncludeBusted(query.includeBusted,query.stage)]);
+      shouldIncludeBusted(query.includeBusted,query.stage),query.records??"ALL"]);
       await client.query('COMMIT');
     } catch(error) {
       await client.query('ROLLBACK').catch(()=>undefined);

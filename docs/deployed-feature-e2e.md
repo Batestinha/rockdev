@@ -25,9 +25,13 @@ the existing `real-api.mjs` gate:
 | Viewer access | The editor is absent and a direct mutation is rejected without changing geometry. |
 | Imported candidate contracts | Co-located OSM/espeleoPT records share one marker, current details retain both sources, and earlier clients cannot silently read the expanded contract. Area footprints are included when requested. |
 | Source records and photographs | A nonwinning cave source still supplies its published fields, rendered photos and attribution through the authorized candidate URL. Unlisted photos are rejected without an upstream fetch. |
+| Larger source image viewer | Keyboard activation opens the image; zoom, next image, attribution and Escape work. |
 | Review a cave into a place | Browser review persists a boulder through reload, keeps both source records, does not copy external photographs into protected media, and does not create scanner training examples. |
 | Source outage | Stored imported details and review controls remain usable when the external source fails. |
 | Review a mapped area as Busted | Review retains the imported polygon, the radius editor cannot replace it with a circle, and the busted-area filter requests hidden areas explicitly. |
+| Manage a discovery source | Upload GeoJSON, stage a preview, explicitly activate, filter opportunities by source, open LiDAR scanning, and disable the source through registered APIs. |
+| Read-only source access | Viewer accounts can read sources; administrative controls are absent and direct changes are denied. |
+| Independent List loading | Saved rows render while the real HTTP proxy holds the discovery request, then opportunities finish loading when released. |
 
 The focused runner also includes the corrected Activity journey: a paused
 queue appears under Needs attention, Open Discovery navigates without changing

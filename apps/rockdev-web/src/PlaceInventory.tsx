@@ -117,13 +117,22 @@ export function PlaceInventory(props:Props){
   const {online,query,kind,stage,includeBusted=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
   const filtering=Boolean(query.trim()||kind||stage||characteristicFilters.length||archive!=="ACTIVE");
-  const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
-    const page=await loadUnifiedBrowse({mode:mode.toUpperCase(),q:query,kind,stage,includeBusted,archive,
+  const loadRecords=useCallback(async(records:"PLACES"|"CANDIDATES",cursor:string|undefined,signal:AbortSignal)=>{
+    const page=await loadUnifiedBrowse({records,mode:mode.toUpperCase(),q:query,kind,stage,includeBusted,archive,
       sort:sort==="last-edit"?"LAST_EDIT_DESC":sort==="grade"?"GRADE_ASC":"PATH_ASC",
       characteristicFilters,limit:100,...(cursor?{cursor}:{})},signal);
     return {items:page.nodes,nextCursor:page.nextCursor};
   },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters]);
-  const {items:onlineRows,error,next,loading,loadMore,retry}=useBrowsePage(load,online,props.active??true,refreshVersion);
+  const loadPlaces=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("PLACES",cursor,signal),[loadRecords]);
+  const loadCandidates=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("CANDIDATES",cursor,signal),[loadRecords]);
+  const places=useBrowsePage(loadPlaces,online,props.active??true,refreshVersion);
+  const candidates=useBrowsePage(loadCandidates,online,props.active??true,refreshVersion);
+  const onlineRows=useMemo(()=>places.items||candidates.items?[...(places.items??[]),...(candidates.items??[])].sort((a,b)=>{
+    if(sort==='last-edit')return b.lastEditedAt.localeCompare(a.lastEditedAt)||a.nodeId.localeCompare(b.nodeId);
+    if(sort==='grade'&&a.grade!==b.grade)return a.grade===null?1:b.grade===null?-1:a.grade.localeCompare(b.grade);
+    return a.path.map(p=>p.kind==='BRANCH'?'~ '+p.name:p.name).join('/').localeCompare(b.path.map(p=>p.kind==='BRANCH'?'~ '+p.name:p.name).join('/'))||a.nodeId.localeCompare(b.nodeId);
+  }):undefined,[places.items,candidates.items,sort]);
+  const {error,next,loading,loadMore,retry}=places;
   const offlineRows=useMemo(()=>!online&&!unavailable?offlineBrowseNodes(props):[],[props,online,unavailable]);
   const rows=online?onlineRows:offlineRows;
   const tree=useMemo(()=>browseTreeFromMatches(rows??[]),[rows]);
@@ -143,8 +152,11 @@ export function PlaceInventory(props:Props){
     {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}
     {error?<Alert type="error" message={t("List unavailable")} description={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
+    {candidates.loading?<Typography.Paragraph role="status" type="secondary">{t('Loading unreviewed opportunities…')}</Typography.Paragraph>:null}
+    {candidates.error?<Alert type="warning" message={t('Opportunities unavailable')} description={tm(candidates.error)}
+      action={<Button onClick={candidates.retry}>{t('Retry opportunities')}</Button>}/>:null}
     {loading&&!rows?<Skeleton active/>:null}
-    {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
+    {rows?.length===0&&!loading&&!candidates.loading?<Empty description={t("No matching records")}/>:null}
     {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}
       onLoadMore={loadMore} canLoadMore={!!next} isSelected={isSelected} filtering={filtering}/>):null}
     {mode==="flat"?<><div className="place-inventory-mobile-cards">
@@ -176,7 +188,8 @@ export function PlaceInventory(props:Props){
           }}>{t("Open")}</Button><Button size="small" onClick={()=>props.onShowMap(node.mapPlaceId!)}>{t("Show on map")}</Button></Space>
           :node.candidateId?<Button size="small" onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null},
       ]}/></>:null}
-    {next?<Button loading={loading} onClick={loadMore}>{t("Load more results")}</Button>:null}
+    <Space wrap>{next?<Button loading={loading} onClick={loadMore}>{t("Load more results")}</Button>:null}
+      {candidates.next?<Button loading={candidates.loading} onClick={candidates.loadMore}>{t('Load more opportunities')}</Button>:null}</Space>
     </div>
   </section>;
 }

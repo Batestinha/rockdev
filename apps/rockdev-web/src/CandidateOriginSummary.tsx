@@ -1,4 +1,4 @@
-import { Alert, Space, Typography } from "antd";
+import { Alert, Image, Space, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { CandidateSourceRecordSchema, type CandidateOrigin, type CandidateSourceRecord } from "@topomare/rockdev-contracts";
 import { discoveryJson } from "./detector-review-api.js";
@@ -35,13 +35,23 @@ export function candidateSources(candidate: { candidateId: string; origin?: Cand
 /** Cave photographs copied from a source record. They are not Rockdev boulder photos and never enter the place media count. */
 export function SourceCavePhotos({ candidateId, photos }: { candidateId: string; photos: readonly CandidateSourceRecord["photos"][number][] }) {
   const { t } = useLanguage();
+  const [current, setCurrent] = useState(0);
+  const [visible, setVisible] = useState(false);
   if (!photos.length) return null;
   return <>
     <Typography.Text type="secondary">{t("These cave photographs come from the source record. They do not count as Rockdev boulder photos.")}</Typography.Text>
-    {photos.map(photo => <figure className="candidate-source-photo" key={`${photo.role}:${photo.id}`}>
-      <img alt={photo.caption} src={sourceCavePhotoUrl(candidateId, photo)}/>
+    <Image.PreviewGroup items={photos.map(photo => ({ src: sourceCavePhotoUrl(candidateId, photo), alt: photo.caption }))}
+      preview={{ visible, current, onChange: setCurrent, onVisibleChange: setVisible,
+        countRender: (index, total) => <span>{index} / {total} · {photos[index - 1]?.caption}{photos[index - 1]?.author ? ` · ${photos[index - 1]!.author}` : ''}</span> }}>
+    {photos.map((photo, index) => <figure className="candidate-source-photo" key={`${photo.role}:${photo.id}`}>
+      <button type="button" className="candidate-source-photo-open" aria-label={t('Enlarge source image: {caption}', { caption: photo.caption })}
+        onClick={() => { setCurrent(index); setVisible(true); }}>
+        <img loading="lazy" alt={photo.caption} src={sourceCavePhotoUrl(candidateId, photo)}/>
+        <span>{t('Enlarge image')}</span>
+      </button>
       <figcaption><Typography.Text>{photo.caption}</Typography.Text>{photo.author ? <Typography.Text type="secondary"> · {photo.author}</Typography.Text> : null}</figcaption>
     </figure>)}
+    </Image.PreviewGroup>
   </>;
 }
 
@@ -62,7 +72,7 @@ export function CandidateOriginSummary({ origin, candidateId, online = false }: 
   }, [candidateId, online, origin.pipeline, origin.recordUrl]);
   const fields = source && source.fields.length ? source.fields : storedFields(origin);
   const photos = online && candidateId ? source?.photos ?? [] : [];
-  return <Alert type="info" message={t(pipelineLabels[origin.pipeline])} description={<Space direction="vertical">
+  return <Alert type="info" message={t(pipelineLabels[origin.pipeline]??'Imported dataset')} description={<Space direction="vertical">
     <Typography.Text strong>{origin.label}</Typography.Text>
     {candidateId ? <SourceCavePhotos candidateId={candidateId} photos={photos}/> : null}
     {fields.map(field => <div key={`${field.label}:${field.value}`}><Typography.Text type="secondary">{t(field.label)}</Typography.Text> {field.value}</div>)}

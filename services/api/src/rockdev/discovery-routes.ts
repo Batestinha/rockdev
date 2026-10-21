@@ -1,3 +1,4 @@
+import {savedOpportunitySources,discoverySources,configureDiscoverySource,toggleDiscoverySource,requestDiscoveryImport,commandDiscoveryImport} from './discovery-source-service.js';
 import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
 import {datasetRefreshStatus,requestDatasetCheck} from './dataset-refresh-service.js';
 import {LandContextService,LandOverlayDetailError,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
@@ -104,6 +105,13 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       try{return await handler(request,reply,actor);}catch(error){return domainError(error,reply);}
     }));
   };
+  route('post','/v1/rockdev/discovery/opportunity-sources','rockdev.view',async r=>savedOpportunitySources(pool,r.body));
+  route('get','/v1/rockdev/discovery/sources','rockdev.view',async()=>discoverySources(pool));
+  route('post','/v1/rockdev/discovery/sources','rockdev.admin',async(r,_reply,a)=>configureDiscoverySource(pool,a.topomareUserId,r.body));
+  route('post','/v1/rockdev/discovery/sources/:key/enabled','rockdev.admin',async(r,_reply,a)=>toggleDiscoverySource(pool,a.topomareUserId,(r.params as {key:string}).key,r.body));
+  route('post','/v1/rockdev/discovery/sources/:key/imports','rockdev.admin',async(r,_reply,a)=>requestDiscoveryImport(pool,a.topomareUserId,(r.params as {key:string}).key,r.body),34*1024**2);
+  route('post','/v1/rockdev/discovery/imports/:id/activate','rockdev.admin',async(r,_reply,a)=>commandDiscoveryImport(pool,a.topomareUserId,Id.parse(r.params).id,'activate',r.body));
+  route('post','/v1/rockdev/discovery/imports/:id/retry','rockdev.admin',async(r,_reply,a)=>commandDiscoveryImport(pool,a.topomareUserId,Id.parse(r.params).id,'retry',r.body));
   route('get','/v1/rockdev/scanning-plan','rockdev.view',async request=>{
     const query=z.object({previewRevision:z.coerce.number().int().positive().optional(),manualDetails:z.enum(['true','editable']).optional()}).strict().parse(request.query);
     // Old deployed browsers validate this response strictly. Keep the v1 wire
@@ -239,8 +247,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,async signal=>{
     // Negotiate the expanded response on the existing independently authorized
     // read operation, just as place details negotiate their detail contract.
-    const {detailContract,geometry,...query}=z.object({detailContract:z.enum(['8','9','10']).optional(),geometry:z.literal('footprint').optional()}).passthrough().parse(request.query);
-    const page=await service.map(query,signal,{footprints:detailContract==='10'&&geometry==='footprint'});if(detailContract==='10')return page;
+    const {detailContract,geometry,...query}=z.object({detailContract:z.enum(['8','9','10','11']).optional(),geometry:z.literal('footprint').optional()}).passthrough().parse(request.query);
+    const full=await service.map(query,signal,{footprints:['10','11'].includes(detailContract??'')&&geometry==='footprint'});if(detailContract==='11')return full;
+    const page={...full,candidates:full.candidates.filter(c=>!c.pipeline?.startsWith('CUSTOM_')&&c.areaType!=='UNCLASSIFIED').map(({sourceSummaries:_sources,...c})=>c)};
+    if(detailContract==='10')return page;
     const scanner={...page,candidates:page.candidates.filter(c=>(c.pipeline??'LIDAR_SCANNER')==='LIDAR_SCANNER')
       .map(({pipeline:_p,areaType:_a,origin:_o,footprint:_f,...c})=>({...c,modalities:c.modalities.filter(m=>m!=='EXTERNAL')}))};
     if(detailContract==='9')return scanner;
@@ -257,7 +267,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       role:z.enum(['entrance','gallery']).optional(),
       photoId:z.string().regex(/^\d{1,9}$/u).optional(),
       includeFeedback:z.enum(['true','false']).optional(),
-      detailContract:z.enum(['8','9','10','11']).optional(),
+      detailContract:z.enum(['8','9','10','11','12']).optional(),
     }).strict().parse(request.query);
     const id=Id.parse(request.params).id;
     if(asked.detail==='source-record'){
@@ -271,8 +281,12 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     reply.header('cache-control','private, no-store');
     if(asked.detail==='point-excerpt')return service.pointExcerpt(id,Sha256Schema.parse(asked.sha256));
     const query=asked;
-    const current=await service.candidate(id,['8','9','10','11'].includes(query.detailContract??''));
+    const current=await service.candidate(id,['8','9','10','11','12'].includes(query.detailContract??''));
     if(!current)return reply.code(404).send({error:'candidate_missing'});
+    if(query.detailContract==='12')return current;
+    if(current.pipeline?.startsWith('CUSTOM_')||current.areaType==='UNCLASSIFIED')return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:12});
+    if(current.sources)current.sources=current.sources.filter(s=>!s.origin.pipeline.startsWith('CUSTOM_'));
+    current.evidence=current.evidence.filter(e=>!e.pipeline?.startsWith('CUSTOM_'));
     if(query.detailContract==='11')return current;
     if(query.detailContract==='10'){const {sources:_sources,...published}=current;return published;}
     const candidate=scannerCompatibleCandidate(current);

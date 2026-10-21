@@ -1,3 +1,8 @@
+import {DiscoverySourcesPanel} from './DiscoverySourcesPanel.js';
+import {DiscoveryOpportunities} from './DiscoveryOpportunities.js';
+import {useDiscoverySources,useSavedOpportunitySources} from './use-discovery-sources.js';
+import {candidateSourceKeys,placeSourceKeys,matchesOpportunitySource,orderedOpportunities} from './discovery-opportunities.js';
+import './discovery-sources.css';
 import {AccessibleTag} from './AccessibleTag.js';
 import {SectionNavigation} from './SectionNavigation.js';
 import {WorkspaceNavigation,type TaskDestination} from './WorkspaceNavigation.js';
@@ -337,7 +342,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const {t,dateLocale,tm,language}=useLanguage();
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
   const discoveryNavigation=useDiscoveryNavigation();
-  const [discoveryCandidatePage,setDiscoveryCandidatePage]=useState(1);
+  const [opportunitySources,setOpportunitySources]=useState<string[]>(()=>new URL(window.location.href).searchParams.get('discoverySources')?.split(',').filter(Boolean)??[]);
+  const changeOpportunitySources=(keys:string[])=>{setOpportunitySources(keys);const url=new URL(window.location.href);
+    if(keys.length)url.searchParams.set('discoverySources',keys.join(','));else url.searchParams.delete('discoverySources');window.history.replaceState(window.history.state,'',url);};
+  useEffect(()=>{const pop=()=>setOpportunitySources(new URL(window.location.href).searchParams.get('discoverySources')?.split(',').filter(Boolean)??[]);
+    window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
+  const lidarOnly=opportunitySources.length===1&&opportunitySources[0]==='LIDAR_SCANNER';
+
   // One task surface at a time sits above exploration: Offline, My work or Preferences.
   const [taskPanel,setTaskPanel]=useState<TaskPanel|undefined>(()=>taskPanelFor(initialLocation().panel));
   const offlinePanelOpen=taskPanel!==undefined;
@@ -549,7 +560,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const scannerHistoryRevision=useRef<string|null|undefined>(undefined);
   const [scannerHistoryError,setScannerHistoryError]=useState<string>();
   const [scannerRevisions,setScannerRevisions]=useState<string[]>();
-  const changeScannerRevisions=(ids:string[]|undefined)=>{setScannerRevisions(ids);setDetectorCandidates([]);setDiscoveryCandidatePage(1);};
+  const changeScannerRevisions=(ids:string[]|undefined)=>{setScannerRevisions(ids);setDetectorCandidates([]);};
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
   const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...defaultMapVectorStages]);
@@ -614,6 +625,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [coverageOpacity,setCoverageOpacity]=useState(1);
   const discoveryStatusActive=active&&workspace==='discovery'&&['overview','activity'].includes(discoveryNavigation.view);
   const discoveryProgress=useDiscoveryProgress(offline.online,discoveryStatusActive,viewport,scanCoverageVisible||discoveryStatusActive,active&&(mainView==='map'||discoveryStatusActive));
+  const discoverySources=useDiscoverySources(offline.online,active&&workspace==='discovery');
+  const sourceSnapshotSignature=discoverySources.value?.sources.map(s=>s.key+':'+s.revision+':'+(s.activeSnapshot?.id??'')).join('|');
+  const previousSourceSnapshot=useRef<string|undefined>(undefined);
+  useEffect(()=>{if(sourceSnapshotSignature&&previousSourceSnapshot.current&&sourceSnapshotSignature!==previousSourceSnapshot.current){setDetectorReloadVersion(v=>v+1);setReloadVersion(v=>v+1);}
+    previousSourceSnapshot.current=sourceSnapshotSignature;},[sourceSnapshotSignature]);
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
@@ -1072,10 +1088,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         east: viewport.east,
         north: viewport.north,
 
-        minimumScore: detectorMinimumScore,
+        minimumScore: lidarOnly?detectorMinimumScore:0,
         ...(visibleVectorStages.length===1 ? {status:visibleVectorStages[0]} : {}),
-        includeExcluded:detectorExcluded,
-        ...(scannerRevisions?{scannerRevisions,...(scannerHistory?.currentRevision?{currentRevision:scannerHistory.currentRevision}:{})}:{}),
+        includeExcluded:lidarOnly&&detectorExcluded,
+        ...(lidarOnly&&scannerRevisions?{scannerRevisions,...(scannerHistory?.currentRevision?{currentRevision:scannerHistory.currentRevision}:{})}:{}),
       }, detectorSnapshot.current, controller.signal, (page)=>{
         if(!controller.signal.aborted)startTransition(()=>{setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);});
       }).then(() => {
@@ -1096,7 +1112,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [
     active, view,
     visibleVectorKinds, visibleVectorStages, detectorExcluded,
-    detectorMinimumScore, scannerRevisions,scannerHistory?.currentRevision,
+    detectorMinimumScore, lidarOnly, scannerRevisions,scannerHistory?.currentRevision,
     detectorReloadVersion,
     reloadVersion,
     offline.online,
@@ -1313,18 +1329,20 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);
   const hierarchyExpansion=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,new Set()).expansion,
     [contextPlaces,hierarchyContextOpen,selectedPlaceId]);
+  const savedOpportunitySources=useSavedOpportunitySources(contextPlaces,offline.online,reloadVersion);
   const mapHierarchyPlaces=useMemo(()=>filterHierarchyPlaces(contextPlaces,{kinds:visibleVectorKinds,stages:visibleVectorStages,
     query,...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),
     characteristics:characteristicFilters,remoteMatchedIds:new Set(filteredPlaces.map(place=>place.placeId)),
     bustedSearchAreas:showBustedSearchAreas,
-    ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}),
-    [contextPlaces,visibleVectorKinds,visibleVectorStages,query,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas]);
+    ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}).filter(place=>place.kind!=='SEARCH_AREA'||matchesOpportunitySource(placeSourceKeys(place,savedOpportunitySources.sources),opportunitySources)),
+    [contextPlaces,visibleVectorKinds,visibleVectorStages,query,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,opportunitySources,savedOpportunitySources.sources]);
   mapHitPlaces.current=mapHierarchyPlaces;
   const containerFootprints=useMemo(()=>{
     const visible=new Set(mapHierarchyPlaces.map(place=>place.placeId));
     // Asking the server for busted search areas also returns other busted roots.
     // Draw those only when the stage filter or the open place includes them.
-    const source=contextPlaces.filter(place=>place.lifecycle!=="BUSTED"||visible.has(place.placeId)||place.placeId===selectedPlaceId);
+    const source=contextPlaces.filter(place=>(place.lifecycle!=="BUSTED"||visible.has(place.placeId)||place.placeId===selectedPlaceId)&&
+      (place.kind!=='SEARCH_AREA'||visible.has(place.placeId)||place.placeId===selectedPlaceId));
     return hierarchyContext(source,hierarchyContextOpen?selectedPlaceId:undefined,visible).footprints;
   },[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces]);
   const searchAreaDraft=useMemo(()=>{
@@ -1374,10 +1392,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
-      candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
+      matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
       (!inventoryLifecycle||candidate.status===inventoryLifecycle)&&
-      (!query||t(candidatePresentation[candidate.candidateKind].label).toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
-        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query,showBustedSearchAreas,t]);
+      (!query||(candidate.origin?.label??t(candidatePresentation[candidate.candidateKind].label)).normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
+        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query,showBustedSearchAreas,t,opportunitySources]);
+  const discoveryOpportunities=useMemo(()=>orderedOpportunities(mapHierarchyPlaces,visibleDetectorCandidates,viewport?[(viewport.west+viewport.east)/2,(viewport.south+viewport.north)/2]:[-8,39]),[mapHierarchyPlaces,visibleDetectorCandidates,viewport]);
   const mapDetectorCandidates=useMemo(()=>withSelectedCandidateFootprint(visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate),
     [visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate]);
   useEffect(()=>{
@@ -2328,12 +2347,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <ScannerDetectorsPanel online={offline.online} canAdmin/></>},
           ]}/></div>:null}
           {workspace==='discovery'?<>
-            <WorkflowHeading title={t('Discovery')} description={t('Review candidates, plan scans and follow their progress.')}/>
+            <WorkflowHeading title={t('Discovery')} description={t('Find places worth exploring through terrain analysis, imported records and areas marked by people. Check each opportunity’s source and evidence, then record what you find.')}/>
             <DiscoveryNavigation view={discoveryNavigation.view} onView={view=>{setSelectingScanCells(false);setPickingObjects(false);setScanDetailsOpen(false);discoveryNavigation.navigate(view);}}/>
-            {discoveryNavigation.view==='overview'?<section className="discovery-overview" aria-label={t('Discovery coverage')}>
-              <Typography.Title level={4}>{t('This map view')}</Typography.Title>
+            {discoveryNavigation.view==='sources'?<DiscoverySourcesPanel value={discoverySources.value} error={discoverySources.error} online={offline.online}
+              canAdmin={bootstrap?.capabilities.canAdmin===true} canMark={creatableKinds.includes("SEARCH_AREA")} onRefresh={discoverySources.refresh}
+              onShow={key=>{changeOpportunitySources([key]);discoveryNavigation.navigate('candidates');}}
+              onScanning={()=>discoveryNavigation.navigate('scans')} onMark={()=>openCreate('SEARCH_AREA')}
+              onChanged={()=>{setDetectorReloadVersion(v=>v+1);setReloadVersion(v=>v+1);}}/>:null}
+            {discoveryNavigation.view==='overview'?<section className="discovery-overview" aria-label={t('LiDAR coverage')}>
+              <Typography.Title level={4}>{t('LiDAR coverage in this view')}</Typography.Title>
               <p role="status">{t('{count} candidates in this view',{count:visibleDetectorCandidates.length.toLocaleString(dateLocale)})}</p>
-              <p>{t(!offline.online?'Offline · last received status':discoveryProgress.coverageUpdating?'Checking coverage…':discoveryProgress.error&&!discoveryProgress.coverage?'Coverage status unavailable. Open Activity to retry.':!discoveryProgress.coverage?.summary||discoveryProgress.coverage.summary.stage==='NO_COVERAGE'?'No survey coverage here':discoveryProgress.coverage.summary.stage==='NOT_SCANNED'?'Not scanned by the current scanner revision. Older results remain available in Scanner history.':discoveryProgress.coverage.summary.stage==='PARTIAL'?'Partial coverage · scan the remaining eligible area':discoveryProgress.coverage.summary.stage==='SKIPPED'?'This area is excluded by the processing rules.':['SCANNED','READY'].includes(discoveryProgress.coverage.summary.stage)?'Coverage available in this view':'Survey processing is in progress.')}</p>
+              <p>{t(!offline.online?'Offline · last received status':discoveryProgress.coverageUpdating?'Checking coverage…':discoveryProgress.error&&!discoveryProgress.coverage?'Coverage status unavailable. Open Activity to retry.':!discoveryProgress.coverage?.summary||discoveryProgress.coverage.summary.stage==='NO_COVERAGE'?'No LiDAR coverage here. Imported and hand-marked opportunities may still be available.':discoveryProgress.coverage.summary.stage==='NOT_SCANNED'?'Not scanned by the current scanner revision. Older results remain available in Scanner history.':discoveryProgress.coverage.summary.stage==='PARTIAL'?'Partial coverage · scan the remaining eligible area':discoveryProgress.coverage.summary.stage==='SKIPPED'?'This area is excluded by the processing rules.':['SCANNED','READY'].includes(discoveryProgress.coverage.summary.stage)?'Coverage available in this view':'Survey processing is in progress.')}</p>
               {discoveryProgress.progress?<p>{t('{running} running · {queued} queued',{running:discoveryProgress.progress.scans.running,queued:discoveryProgress.progress.scans.queued})}</p>:null}
               {discoveryProgress.error?<Alert type="warning" message={t(discoveryProgress.error)}/>:null}
               {discoveryProgress.progress?.problems.length?<Alert type="warning" message={t('Some scans need attention. Open Activity for recovery actions.')}/>:null}
@@ -2510,37 +2534,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </>}
           </WorkspacePanel>:null}
 
-          {workspace==='discovery'&&discoveryNavigation.view==='candidates'?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
-                      <Typography.Text strong>{t("Candidate map filters")}</Typography.Text>
-                      <ScannerRevisionHistory history={scannerHistory} selected={scannerRevisions} onChange={changeScannerRevisions} error={scannerHistoryError} online={offline.online}/>
-                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t("Show excluded candidates")}</Checkbox>
-                      <label className="detector-field-label">
-                        <Typography.Text>{t("Minimum ranking score")}</Typography.Text>
-                        <InputNumber
-                          aria-label={t("Minimum discovery ranking score")}
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          precision={2}
-                          value={detectorMinimumScore}
-                          onChange={(value) => setDetectorMinimumScore(value ?? 0)}
-                        />
-                      </label>
-                      <Typography.Text type="secondary">
-                        {t("{value1} candidates loaded.{value2}", {value1: detectorCandidates.length.toLocaleString(dateLocale), value2: detectorLoading?" Loading more…":""})}
-                      </Typography.Text>
-                      <Typography.Text>{t('{shown} of {loaded} loaded candidates match · minimum rank {score}',{shown:visibleDetectorCandidates.length,loaded:detectorCandidates.length,score:detectorMinimumScore.toFixed(2)})}</Typography.Text>
-                      <Typography.Text>{t('Ranking scores order candidates; they are not probabilities.')}</Typography.Text>
-                      {!offline.online?<Alert type="info" message={t('Connect to refresh candidates.')}/>:null}
-                      {!visibleDetectorCandidates.length?<p>{t(detectorCandidates.length?'No candidates match these filters.':'No candidates in this view.')}</p>:null}
-                      <div className="discovery-candidate-list">{visibleDetectorCandidates.slice((Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))-1)*50,Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))*50).map(candidate=><Button key={candidate.candidateId} block
-                        aria-pressed={selectedDetectorCandidateId===candidate.candidateId} onClick={()=>selectDetectorCandidate(candidate.candidateId)}>
-                        {t(candidatePresentation[candidate.candidateKind].label)} · {t('Rank')} {candidate.score.toFixed(2)}{candidate.measurementStatus&&(candidate.measurementStatus.material==='UNCERTAIN'||candidate.measurementStatus.extent==='PARTIAL')?` · ${t('Uncertain')}`:''}{candidate.superseded?` · ${t('Superseded')}`:candidate.scannerRevision&&!candidate.scannerRevision.current?` · ${t('Older revision')}`:''}
-                      </Button>)}</div>
-                      {visibleDetectorCandidates.length>50?<Pagination simple current={Math.min(discoveryCandidatePage,Math.ceil(visibleDetectorCandidates.length/50))} pageSize={50} total={visibleDetectorCandidates.length} onChange={setDiscoveryCandidatePage}/>:null}
-                      {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}
-                      {detectorError ? <Alert type="warning" showIcon message={tm(detectorError)} /> : null}
-                    </Space></>:null}
+          {workspace==='discovery'&&discoveryNavigation.view==='candidates'?<DiscoveryOpportunities items={discoveryOpportunities}
+            selectedSources={opportunitySources} onSources={changeOpportunitySources} sources={discoverySources.value} placeSources={savedOpportunitySources.sources}
+            onPlace={selectMapPlace} onCandidate={selectDetectorCandidate} loading={detectorLoading} incomplete={detectorTruncated||placeFeed?.truncated===true}
+            error={detectorError??savedOpportunitySources.error??discoverySources.error} online={offline.online}
+            advanced={lidarOnly?<details><summary>{t('Advanced LiDAR options')}</summary>
+              <ScannerRevisionHistory history={scannerHistory} selected={scannerRevisions} onChange={changeScannerRevisions} error={scannerHistoryError} online={offline.online}/>
+              <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t('Show excluded candidates')}</Checkbox>
+              <label>{t('Minimum ranking score')}<InputNumber aria-label={t('Minimum discovery ranking score')} min={0} max={1} step={0.05} value={detectorMinimumScore} onChange={v=>setDetectorMinimumScore(v??0)}/></label>
+              <p>{t('Ranking scores order candidates; they are not probabilities.')}</p>
+            </details>:null}/>:null}
+
         </aside>
       </div>
 

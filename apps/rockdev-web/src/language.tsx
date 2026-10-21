@@ -1,3 +1,4 @@
+import {portugueseDiscoverySources} from './language-pt-discovery-sources.js';
 import {portuguesePaths} from './language-pt-paths.js';
 import {portugueseModernization} from './language-pt-modernization.js';
 import {portugueseScannerUi} from './language-pt-scanner-ui.js';
@@ -52,6 +53,7 @@ const portuguese: Record<string, string> = {
   ...portugueseSpatialScanner,
   ...portugueseScannerUi,
   ...portugueseCandidatePipelines,
+  ...portugueseDiscoverySources,
   "Approach effort and exposure": "Esforço e exposição da aproximação",
   "Estimated ascent/descent": "Subida/descida estimadas",
   "Calculating elevation…": "A calcular o desnível…",

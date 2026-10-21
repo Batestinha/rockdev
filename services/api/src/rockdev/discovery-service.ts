@@ -572,7 +572,9 @@ export class DiscoveryService {
         AND c.id=ANY($8::uuid[]) AND ($9::text IS NULL OR
           'UNREVIEWED'=$9)
       ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))],options.footprints===true]):{rows:[]};
+    const sourceLabels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
     const markers=rows.rows.slice(0,q.limit).map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
+      sourceSummaries:[...new Set([String(r.payload.pipeline??'LIDAR_SCANNER'),...(Array.isArray(r.payload.importPipelines)?r.payload.importPipelines.filter((v):v is string=>typeof v==='string'):[])])].map(key=>({key,label:sourceLabels.get(key)??key})),
       score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.detectionEvidence?{detectionEvidence:r.payload.detectionEvidence}:{}),...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{}),
       ...candidateProvenance(r.payload),...(r.footprint?{footprint:r.footprint}:{})}));
     return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-map.v6",candidates:markers,

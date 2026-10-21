@@ -10,6 +10,16 @@ function row(placeId:string){return {node_id:`place:${placeId}`,parent_node_id:"
   characteristics:[],has_children:false};}
 
 describe("Browse v2 boundary",()=>{
+  it('loads saved rows without evaluating the nationwide discovery query',async()=>{
+    const sql:string[]=[];
+    const client={query:async(text:string)=>{sql.push(text);return {rows:text.includes('WITH RECURSIVE')?[row(id)]:[]};},release:()=>undefined};
+    const service=new RockdevBrowseV2Service({connect:async()=>client} as unknown as DatabasePool);
+    const saved=await service.page({records:'PLACES',characteristicFilters:[]});
+    expect(saved.nodes).toHaveLength(1);
+    expect(sql.join('\n')).not.toContain('discovery_effective_candidate_read');
+    sql.length=0;await service.page({records:'CANDIDATES',characteristicFilters:[]});
+    expect(sql.join('\n')).toContain('discovery_effective_candidate_read');
+  });
   it("returns stable namespaced identities and cursor tied to the filter scope",async()=>{
     const calls:unknown[][]=[];
     const client={query:async(sql:string,values?:unknown[])=>{

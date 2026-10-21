@@ -2,7 +2,10 @@
 // place responses are real; the cave website and harness Platform/raster are synthetic.
 import assert from 'node:assert/strict';
 import {createHash,randomInt,randomUUID} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
+import {readFile,mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {runDiscoveryImport} from '../../services/api/src/rockdev/discovery-import-worker.ts';
 import {candidatePipelineSettings,publishCandidateImport,updateCandidatePipeline} from '../../services/api/src/rockdev/candidate-import-service.ts';
 
 export const deployedFeatureSteps=[
@@ -15,9 +18,12 @@ export const deployedFeatureSteps=[
   'imported-cave-review-retains-evidence-without-copying-photos',
   'imported-source-failure-keeps-stored-details',
   'imported-area-keeps-outline-and-busted-filter',
+  'discovery-source-upload-preview-activate-and-filter',
+  'discovery-source-viewer-cannot-administer',
+  'list-shows-saved-rows-while-opportunities-are-pending',
 ];
 
-export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,engine,width,requests,step,navigate,reload,activate,eventual,setRole,holdPlaceDetails}) {
+export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,engine,width,requests,step,navigate,reload,activate,eventual,setRole,holdPlaceDetails,holdCandidateBrowse}) {
   const selected=process.env.UI_QUAL_STEPS?.split(',');
   if(selected&&!deployedFeatureSteps.some(name=>selected.includes(name)))return;
   const request=async(path,body)=>page.evaluate(async({path,body})=>{
@@ -225,6 +231,17 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
       for(const src of await photos.evaluateAll(images=>images.map(img=>img.src))){const u=new URL(src);
         assert.equal(u.origin,base);assert.equal(u.pathname,candidatePath(cave.id));assert.equal(u.searchParams.get('detail'),'source-photo');}
       await page.getByText('Fixture photographer',{exact:false}).waitFor();
+      // Source images keep attribution while opening a full-size, keyboard-accessible gallery.
+      await page.getByRole('button',{name:'Enlarge source image: Synthetic entrance',exact:true}).focus();
+      await page.keyboard.press('Enter');
+      await page.locator('.ant-image-preview-img').waitFor();
+      await eventual(async()=>await page.locator('.ant-image-preview-img').evaluate(img=>img.complete&&img.naturalWidth>0));
+      await page.locator('.ant-image-preview-operations-operation-zoomIn').click();
+      await page.locator('.ant-image-preview-switch-right').click();
+      await page.locator('.ant-image-preview-progress').getByText('Fixture photographer',{exact:false}).waitFor();
+      await page.keyboard.press('Escape');
+      await page.locator('.ant-image-preview-wrap').waitFor({state:'hidden'});
+
       await page.getByText('These cave photographs come from the source record. They do not count as Rockdev boulder photos.',{exact:true}).waitFor();
       assert(upstreamRequests.includes(caveUrl));
       const forbiddenPhoto=await request(candidatePath(cave.id)+'?detail=source-photo&role=gallery&photoId=999999999');
@@ -287,4 +304,66 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     });
     assert.deepEqual(unexpectedUpstreams,[]);
   }finally{globalThis.fetch=nativeFetch;setRole('admin');}
+  let sourceKey;
+  const sourceName=`Survey ${engine} ${width}`;
+  const sourceUrl=base+'/?panel=discovery&discoveryView=sources&map=-9.09066,38.44043,17,0';
+  await step(deployedFeatureSteps[9],async()=>{
+    const root=await mkdtemp(join(tmpdir(),'rockdev-source-browser-'));
+    console.log(JSON.stringify({owner:'discovery-source-browser',root,removalCondition:'step finally'}));
+    try{
+      await navigate(sourceUrl);
+      await page.getByRole('button',{name:'Add source',exact:true}).click();
+      await page.getByLabel('Source name',{exact:true}).fill(sourceName);
+      await page.getByLabel('Attribution',{exact:true}).fill('Synthetic survey contributors');
+      const configured=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v1/rockdev/discovery/sources'&&r.request().method()==='POST');
+      await page.getByRole('button',{name:'Save source',exact:true}).click();
+      const created=await configured;assert.equal(created.status(),200);sourceKey=(await created.json()).key;
+      const card=page.getByRole('article',{name:sourceName,exact:true});await card.waitFor();
+      const document={type:'FeatureCollection',features:[{type:'Feature',id:'survey-1',properties:{name:'Synthetic survey opportunity'},
+        geometry:{type:'Point',coordinates:[-9.09066,38.44043]}}]};
+      await card.getByLabel('Opportunity GeoJSON file',{exact:true}).setInputFiles({name:'survey.geojson',mimeType:'application/geo+json',buffer:Buffer.from(JSON.stringify(document))});
+      await card.getByRole('button',{name:'Check file',exact:true}).click();
+      await card.getByText('1 records · 0 invalid',{exact:true}).waitFor();
+      const queued=page.waitForResponse(r=>new URL(r.url()).pathname===`/api/v1/rockdev/discovery/sources/${sourceKey}/imports`&&r.request().method()==='POST');
+      await card.getByRole('button',{name:'Prepare preview',exact:true}).click();
+      const response=await queued;assert.equal(response.status(),200);const jobId=(await response.json()).id;
+      assert.equal((await owner.query('SELECT count(*)::int n FROM rockdev.candidate_import_activations WHERE pipeline=$1',[sourceKey])).rows[0].n,0);
+      await runDiscoveryImport(pool,{root,scripts:resolve('scripts'),jobId,signal:new AbortController().signal});
+      await page.getByRole('region',{name:'Discovery sources',exact:true}).getByRole('button',{name:'Refresh',exact:true}).click();
+      await card.getByText('1 added · 0 changed · 0 removed · 0 unchanged',{exact:true}).waitFor();
+      await card.getByRole('img',{name:'Import location preview'}).waitFor();
+      const activating=page.waitForResponse(r=>new URL(r.url()).pathname===`/api/v1/rockdev/discovery/imports/${jobId}/activate`);
+      await card.getByRole('button',{name:'Activate import',exact:true}).click();assert.equal((await activating).status(),200);
+      await runDiscoveryImport(pool,{root,scripts:resolve('scripts'),jobId,signal:new AbortController().signal});
+      await page.getByRole('region',{name:'Discovery sources',exact:true}).getByRole('button',{name:'Refresh',exact:true}).click();
+      await card.getByText('1 records in the active import',{exact:true}).waitFor();
+      await card.getByRole('button',{name:'Show opportunities',exact:true}).click();
+      await page.getByRole('heading',{name:'Opportunities in this view',exact:true}).waitFor();
+      assert.equal(new URL(page.url()).searchParams.get('discoverySources'),sourceKey);
+      await page.getByRole('button',{name:'LiDAR scanning',exact:true}).click();
+      await page.getByRole('navigation',{name:'LiDAR scanning tasks',exact:true}).waitFor();
+      await page.getByRole('button',{name:'Sources',exact:true}).click();
+      await card.getByRole('button',{name:'Disable source',exact:true}).click();
+      await card.getByRole('button',{name:'Enable source',exact:true}).waitFor();
+      await runDiscoveryImport(pool,{root,scripts:resolve('scripts'),signal:new AbortController().signal});
+    }finally{await rm(root,{recursive:true,force:true});}
+  });
+  await step(deployedFeatureSteps[10],async()=>{
+    setRole('viewer');try{
+      await navigate(sourceUrl);await page.getByRole('region',{name:'Discovery sources',exact:true}).waitFor();
+      assert.equal(await page.getByRole('button',{name:'Add source',exact:true}).count(),0);
+      assert.equal(await page.getByRole('button',{name:'Update now',exact:true}).count(),0);
+      const denied=await request('/api/v1/rockdev/discovery/sources',{requestId:randomUUID(),expectedRevision:0,label:'Denied',attribution:'Fixture',referenceUrl:null});
+      assert.equal(denied.status,403);
+    }finally{setRole('admin');}
+  });
+  await step(deployedFeatureSteps[11],async()=>{
+    const hold=holdCandidateBrowse();
+    try{
+      await navigate(base+'/?view=browse&mode=flat');
+      await eventual(async()=>hold.started&&await page.locator('.place-inventory [data-node-id^="place:"]').count()>0);
+      await page.getByText('Loading unreviewed opportunities…',{exact:true}).waitFor();
+    }finally{hold.release();}
+    await page.getByText('Loading unreviewed opportunities…',{exact:true}).waitFor({state:'hidden'});
+  });
 }

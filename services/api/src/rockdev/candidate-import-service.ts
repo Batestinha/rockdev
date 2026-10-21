@@ -38,7 +38,7 @@ export type CandidateImportResult={snapshotId:string;created:boolean;resumed:boo
  * idempotent, and a resumed activation queues any places the first attempt missed.
  */
 export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknown,records:Iterable<unknown>|AsyncIterable<unknown>,
-  actor:string|null=null,options:{batchSize?:number;onProgress?:(processed:number,total:number)=>void;onQueued?:()=>void|Promise<void>}={}):Promise<CandidateImportResult> {
+  actor:string|null=null,options:{batchSize?:number;onProgress?:(processed:number,total:number)=>void;onQueued?:()=>void|Promise<void>;stageOnly?:boolean;signal?:AbortSignal}={}):Promise<CandidateImportResult> {
   const source=CandidateImportSourceSchema.parse(rawSource),batchSize=options.batchSize??STAGING_BATCH;
   const opened=await discoveryTransaction(pool,async c=>{
     await c.query(importLock(source.pipeline));
@@ -65,6 +65,7 @@ export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknow
   if(!opened.activated){
     let batch:CandidateImportRecord[]=[];
     const flush=async()=>{
+      options.signal?.throwIfAborted();
       if(!batch.length)return;
       const records=batch;batch=[];
       await discoveryTransaction(pool,async c=>{
@@ -82,6 +83,7 @@ export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknow
       options.onProgress?.(processed,source.recordCount);
     };
     for await(const raw of records){
+      options.signal?.throwIfAborted();
       const record=CandidateImportRecordSchema.parse(raw);
       if(keys.has(record.recordKey))discoveryFail('candidate_import_duplicate',`Record key ${record.recordKey} appears twice`);
       keys.add(record.recordKey);processed++;
@@ -93,12 +95,13 @@ export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknow
   }
   const result=await discoveryTransaction(pool,async c=>{
     await c.query(importLock(source.pipeline));
-    await activate(c,source.pipeline,snapshotId);
     const counts=(await c.query<{candidates:number;excluded:number}>(`SELECT count(*)::int candidates,count(*) FILTER(WHERE excluded)::int excluded
       FROM rockdev.discovery_candidates WHERE import_snapshot_id=$1`,[snapshotId])).rows[0]!;
+    await c.query(`INSERT INTO rockdev.discovery_import_staging(snapshot_id,record_count) VALUES($1,$2) ON CONFLICT DO NOTHING`,[snapshotId,counts.candidates]);
+    if(!options.stageOnly)await activateCandidateSnapshot(c,source.pipeline,snapshotId);
     return {snapshotId,created:opened.created,resumed:!opened.created&&!opened.activated,...counts,newObjects,skipped,skippedRecords};
   });
-  await queueCoveredPlaces(pool,snapshotId,batchSize,options.onQueued);
+  if(!options.stageOnly)await queueCoveredPlaces(pool,snapshotId,batchSize,options.onQueued);
   return result;
 }
 
@@ -108,7 +111,7 @@ export async function publishCandidateImport(pool:DatabasePool,raw:unknown,actor
   return importCandidateSnapshot(pool,{...source,recordCount:records.length},records,actor);
 }
 
-async function activate(c:PoolClient,pipeline:ImportedCandidatePipeline,snapshotId:string) {
+export async function activateCandidateSnapshot(c:PoolClient,pipeline:ImportedCandidatePipeline,snapshotId:string) {
   const current=(await c.query<{snapshot_id:string}>('SELECT snapshot_id FROM rockdev.candidate_import_activations WHERE pipeline=$1 ORDER BY id DESC LIMIT 1',[pipeline])).rows[0];
   if(current?.snapshot_id!==snapshotId)await c.query('INSERT INTO rockdev.candidate_import_activations(pipeline,snapshot_id) VALUES($1,$2)',[pipeline,snapshotId]);
 }
@@ -119,7 +122,7 @@ async function activate(c:PoolClient,pipeline:ImportedCandidatePipeline,snapshot
  * The requeue lock is not the physical-place lock: place edits proceed, and
  * two imports cannot deadlock each other on the queue.
  */
-async function queueCoveredPlaces(pool:DatabasePool,snapshotId:string,batchSize:number,onQueued?:()=>void|Promise<void>) {
+export async function queueCoveredPlaces(pool:DatabasePool,snapshotId:string,batchSize:number,onQueued?:()=>void|Promise<void>) {
   const c=await pool.connect();
   let locked=false;
   try {
@@ -157,15 +160,18 @@ async function queueCoveredPlaces(pool:DatabasePool,snapshotId:string,batchSize:
 async function publishRecord(c:PoolClient,input:{pipeline:ImportedCandidatePipeline;snapshotId:string;previous:string|null;sourceSha256:string;
   defaultScore:number;attribution:string;record:CandidateImportRecord}) {
   const {record}=input,kind=record.scope==='AREA'?'SCOUTING_AREA' as const:'BOULDER' as const;
-  const areaType=record.scope==='AREA'?record.areaType:null,point=JSON.stringify(record.location);
-  const shape=(await c.query<{footprint:string;valid:boolean}>(`WITH input AS (SELECT ST_GeomFromGeoJSON($1) p,
+  const areaType=record.scope==='AREA'?record.areaType:null;
+  let point=JSON.stringify(record.location);
+  const shape=(await c.query<{footprint:string;location:string;valid:boolean}>(`WITH input AS (SELECT ST_GeomFromGeoJSON($1) p,
       CASE WHEN $2::text IS NULL THEN ST_Buffer(ST_GeomFromGeoJSON($1)::geography,$3)::geometry ELSE ST_GeomFromGeoJSON($2) END g)
-    SELECT ST_AsGeoJSON(g,8) footprint,ST_IsValid(g) AND NOT ST_IsEmpty(g) AND GeometryType(g)='POLYGON' AND ST_Covers(ST_Buffer(g::geography,1)::geometry,p)
+    SELECT ST_AsGeoJSON(g,8) footprint,ST_AsGeoJSON(CASE WHEN $5 THEN ST_PointOnSurface(g) ELSE p END,8) location,
+      ST_IsValid(g) AND NOT ST_IsEmpty(g) AND GeometryType(g)='POLYGON' AND ST_Covers(ST_Buffer(g::geography,1)::geometry,p)
       AND ST_Area(g::geography) BETWEEN 1 AND $4 valid FROM input`,
     [point,record.footprint?JSON.stringify(record.footprint):null,record.scope==='DIRECT'?record.uncertaintyMetres:1,
-      record.scope==='AREA'?MAX_AREA_SQUARE_METRES:MAX_DIRECT_AREA_SQUARE_METRES])).rows[0]!;
+      record.scope==='AREA'?MAX_AREA_SQUARE_METRES:MAX_DIRECT_AREA_SQUARE_METRES,record.scope==='AREA'])).rows[0]!;
   // One malformed record of a national dataset is reported, not allowed to abort the rest.
   if(!shape.valid)return {skipped:true as const,newObject:false,excluded:false};
+  point=shape.location;
   // A record keeps its physical identity across snapshots unless it moved.
   const kept=input.previous?(await c.query<{object_id:string}>(`SELECT c.object_id FROM rockdev.discovery_candidates c
     WHERE c.import_snapshot_id=$1 AND c.source_record_key=$2 AND ST_DWithin(c.location::geography,ST_GeomFromGeoJSON($3)::geography,$4)`,
@@ -177,7 +183,7 @@ async function publishRecord(c:PoolClient,input:{pipeline:ImportedCandidatePipel
   if(!match)await c.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,$2,ST_GeomFromGeoJSON($3),ST_GeomFromGeoJSON($4))`,
     [objectId,kind,point,shape.footprint]);
   const footprint=JSON.parse(shape.footprint) as unknown;
-  const {geology,exclusions}=await assessDiscoveryCandidate(c,{kind,footprint,location:record.location});
+  const {geology,exclusions}=await assessDiscoveryCandidate(c,{kind,footprint,location:JSON.parse(point)});
   const score=Math.max(0,Math.min(1,input.defaultScore+record.scoreAdjustment+geology.rankingAdjustment));
   const payload={score,metrics:null,base:null,sourceFace:null,reasonCodes:[`IMPORTED:${input.pipeline}`],reviewFlags:[],
     ...(areaType?{areaType}:{}),

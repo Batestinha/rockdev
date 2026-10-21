@@ -1,3 +1,4 @@
+import {DiscoverySourceKeySchema,ImportedPipelineKeySchema,OpportunitySourceSchema} from './discovery-sources.js';
 import {ScannerDetectionEvidenceV1Schema} from './scanner-detectors.js';
 import {ScanPolicyCoverageSchema} from './rockdev-scanning-plan.js';
 import {ImageryOverviewPayloadSchema,ImageryOverviewReceiptSchema} from './rockdev-imagery-overviews.js';
@@ -18,12 +19,12 @@ import {
 
 export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF", "CLIMBING_FEATURE", "SCOUTING_AREA"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
-export const CandidatePipelineSchema = z.enum(["LIDAR_SCANNER", "ESPELEO_PT", "OSM_FEATURES"]);
+export const CandidatePipelineSchema = DiscoverySourceKeySchema;
 export type CandidatePipeline = z.infer<typeof CandidatePipelineSchema>;
 /** Evidence modality of a candidate; imported records are EXTERNAL. */
 export const CandidateModalitySchema = z.enum(["LIDAR", "VISUAL", "EXTERNAL"]);
 export const CandidateOriginSchema = z.object({
-  pipeline: CandidatePipelineSchema.exclude(["LIDAR_SCANNER"]), label: z.string().min(1).max(200),
+  pipeline: ImportedPipelineKeySchema, label: z.string().min(1).max(200),
   recordUrl: z.string().url().max(500).nullable(), attribution: z.string().min(1).max(200),
   details: z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()])).refine(v => Object.keys(v).length <= 24),
 }).strict();
@@ -201,6 +202,7 @@ export const DiscoveryMapMarkerSchema = z.object({
   measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
   status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
   modalities: z.array(CandidateModalitySchema).min(1).max(3), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
+  sourceSummaries:z.array(OpportunitySourceSchema).max(200).optional(),
   pipeline: CandidatePipelineSchema.optional(), areaType: DiscoveryAreaTypeSchema.optional(),
   origin: CandidateOriginSchema.optional(), footprint: RockdevGeoJsonPolygonSchema.optional(),
 }).strict();
@@ -224,7 +226,7 @@ export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
   /** Current import records for this object. The map marker is one winner; these keep the other pipelines. */
   sources: z.array(z.object({
     candidateId: UuidSchema, origin: CandidateOriginSchema,
-  }).strict()).max(4).optional(),
+  }).strict()).max(200).optional(),
   observationRevision: z.number().int().nonnegative(), createdAt: IsoDateTimeSchema,
 }).strict();
 export type DiscoveryCandidate = z.infer<typeof DiscoveryCandidateSchema>;

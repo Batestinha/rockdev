@@ -52,8 +52,31 @@ ROCKDEV_CANDIDATE_IMPORT_DATABASE_URL=… npx tsx scripts/import-candidate-pipel
 espeleoPT states no licence and withholds coordinates of vulnerable caves. Ask its maintainers
 before enabling that pipeline in production. OSM data is © OpenStreetMap contributors (ODbL).
 
-A browser toggle for pipelines needs a Platform integration-catalogue operation; until then the
-operator command is the control.
+Discovery separates **Opportunities**, **Sources**, and **LiDAR scanning**. Opportunities
+combine the loaded map's machine records and saved search areas; source filters match any
+contributor to a fused object. Distance ordering applies only to the loaded viewport.
+Source photographs open in an attributed, keyboard-accessible image viewer.
+
+The Sources panel exposes registered `rockdev.admin` operations for source configuration,
+enable/disable, updates, and explicit activation. Custom sources accept complete GeoJSON
+FeatureCollections (Point or Polygon, including holes; 32 MiB and 200,000 features maximum).
+Stable feature IDs or a mapped ID property are required. An unclassified polygon stays an
+imported search area until reviewed. Built-in source keys remain stable; custom keys use
+`CUSTOM_` followed by 32 hexadecimal characters.
+
+Updates run through the existing resource-admitted dataset-refresh dispatcher. They produce
+a durable preview with added/changed/removed/invalid counts and bounded location samples.
+Only explicit activation changes the current snapshot. Failed jobs can retry; stale previews
+cannot replace a newer snapshot. Disabling a source hides its unreviewed contribution while
+retaining reviewed places and previously activated evidence. Each worker attempt owns and
+removes its exact temporary directory. Raw import inputs, audit and snapshots remain evidence.
+
+Roll out Platform's registered operations, migration `335_discovery_sources.sql`, and the
+Rockdev API/web/operator cohort together. Point the existing dataset-refresh systemd service
+at the corresponding Platform release's dispatcher; preserve admission, holds and leases.
+For rollback, restore the previous signed application releases and dispatcher pointer, leaving
+the additive schema and immutable evidence intact. Back up the migration ledger, pipeline
+settings and prior function definitions before applying the migration.
 
 ## Isolation
 

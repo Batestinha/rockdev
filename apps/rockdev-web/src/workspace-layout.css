@@ -156,6 +156,9 @@ body {
 .candidate-source-photo { margin: 0; }
 .candidate-source-photo img { display: block; width: 100%; max-height: 280px; object-fit: contain; background: #102016; border-radius: 6px; }
 .candidate-source-photo figcaption { margin-top: 4px; }
+.candidate-source-photo-open { display: block; width: 100%; padding: 0; border: 0; border-radius: 6px; color: inherit; background: transparent; cursor: zoom-in; }
+.candidate-source-photo-open:focus-visible { outline: 2px solid #80caff; outline-offset: 3px; }
+.candidate-source-photo-open span { display: block; padding: 4px; text-align: center; text-decoration: underline; }
 .site-detail-stack {
   width: 100%;
 }

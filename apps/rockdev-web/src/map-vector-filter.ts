@@ -14,6 +14,7 @@ export const mapVectorKinds = [
   "COMPLEX_CLUSTER",
   "ROCKFALL_RECEIVING",
   "EXPOSED_BEDROCK",
+  "UNCLASSIFIED",
   "MANUAL_SEARCH_AREA",
   "SECTOR",
   "AREA",
@@ -30,13 +31,14 @@ export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:r
   {id:'COMPLEX_CLUSTER',label:'Rock clusters',kinds:['COMPLEX_CLUSTER']},
   {id:'EXPOSED_BEDROCK',label:'Exposed bedrock',kinds:['EXPOSED_BEDROCK']},
   {id:'ROCKFALL_RECEIVING',label:'Rockfall receiving areas',kinds:['ROCKFALL_RECEIVING']},
+  {id:'UNCLASSIFIED',label:'Imported search areas',kinds:['UNCLASSIFIED']},
   {id:'MANUAL_SEARCH_AREA',label:'Search areas · created by hand',kinds:['MANUAL_SEARCH_AREA']},
 ];
 export const mapVectorSections:readonly {title:string;description:string;kinds:readonly MapVectorKind[]}[]=[
   {title:'Places in development',description:'Boulders being explored and developed, and the sectors, areas and regions that organise them.',
     kinds:['BOULDER','SECTOR','AREA','REGION']},
   {title:'Opportunities',description:'Possible boulders and places to search, marked by people or suggested by machine sources.',
-    kinds:['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','MANUAL_SEARCH_AREA']},
+    kinds:['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','UNCLASSIFIED','MANUAL_SEARCH_AREA']},
 ];
 export function toggleMapVectorGroup(selected:readonly MapVectorKind[],members:readonly MapVectorKind[],enabled:boolean):MapVectorKind[]{
   return enabled?[...new Set([...selected,...members])]:selected.filter(kind=>!members.includes(kind));

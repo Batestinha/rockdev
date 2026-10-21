@@ -62,7 +62,8 @@ try{
     const headers={...isolatedBrowserHeaders,'Access-Control-Allow-Origin':base,'Access-Control-Allow-Credentials':'true'};
     try{
       const path=new URL(req.url,base).pathname;
-      if(isBackgroundPath(path)){
+      const heldCandidates=faults.candidateBrowse&&req.method==='GET'&&path==='/api/v7/rockdev/browse'&&new URL(req.url,base).searchParams.get('records')==='CANDIDATES'?faults.candidateBrowse:undefined;
+      if(isBackgroundPath(path)&&!heldCandidates){
         const id=++backgroundSequence;background.set(id,path);backgroundChanged=Date.now();
         const finished=()=>{if(background.delete(id))backgroundChanged=Date.now();};
         res.once('finish',finished);res.once('close',finished);
@@ -70,6 +71,7 @@ try{
       if(path==='/platform-api/v1/auth/session'){res.writeHead(200,{'content-type':'application/json',...headers});return res.end(JSON.stringify({authenticated:true,user:{id:actorId,displayName:'Isolated UI assessment'}}));}
       if(path.startsWith('/platform-api/')){res.writeHead(503,{'content-type':'application/json',...headers});return res.end('{"error":"synthetic_external_provider_unavailable"}');}
       if(path.startsWith('/api/')){
+        if(heldCandidates){heldCandidates.started=true;await heldCandidates.gate;}
         let data='';for await(const chunk of req)data+=chunk;
         const controller=new AbortController();res.on('close',()=>{if(!res.writableFinished)controller.abort();});
         const upstream=await fetch(apiBase+req.url.slice(4),{method:req.method,headers:{cookie:req.headers.cookie??'session=synthetic-ui',
@@ -126,7 +128,8 @@ try{
       }catch(error){report.steps.push({name,status:'failed',error:error.stack??String(error)});}
       finally{faults.dropNameCommitResponses=false;faults.delayNextFieldRead=0;faults.delayNextLease=0;
         faults.holdNextFieldRead=false;faults.releaseHeldRead?.();faults.releaseHeldRead=undefined;
-        faults.placeDetails?.release();faults.placeDetails=undefined;}
+        faults.placeDetails?.release();faults.placeDetails=undefined;
+        faults.candidateBrowse?.release();faults.candidateBrowse=undefined;}
       if(page){await page.screenshot({path:join(dir,name+'.png')}).catch(()=>{});await writeFile(join(dir,name+'.txt'),await page.locator('body').innerText().catch(()=>''));}
       console.log(JSON.stringify({engine,width,...report.steps.at(-1)}));currentStep=undefined;}
     try{
@@ -205,7 +208,11 @@ try{
       };
       const beginEditing=async()=>{await openName();await activate(page.getByRole('textbox',{name:'Place name',exact:true}));await page.getByText('Editing',{exact:true}).waitFor();};
       await runDeployedFeatureChecks({page,base,owner,pool,actorId,engine,width,requests,step,navigate,reload,activate,eventual,
-        setRole:value=>{role=value;},holdPlaceDetails:placeId=>{
+        setRole:value=>{role=value;},holdCandidateBrowse:()=>{
+          assert(!faults.candidateBrowse);let release;const gate=new Promise(done=>{release=done;});
+          const hold={started:false,gate,release:()=>{release();faults.candidateBrowse=undefined;}};
+          faults.candidateBrowse=hold;return hold;
+        },holdPlaceDetails:placeId=>{
           assert(!faults.placeDetails);let release;const gate=new Promise(done=>{release=done;});
           faults.placeDetails={placeId,gate,release};return ()=>{release();faults.placeDetails=undefined;};
         }});

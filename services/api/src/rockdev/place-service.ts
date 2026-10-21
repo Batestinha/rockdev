@@ -95,7 +95,7 @@ interface ContainerRow {
  * a candidate, the candidate's area type, and the boulders found inside. */
 function prospectColumn(place:string) {
   return `CASE WHEN ${place}.kind='SEARCH_AREA' THEN (SELECT jsonb_build_object('origin',CASE WHEN review.candidate_id IS NULL THEN 'MANUAL' ELSE 'CANDIDATE' END,
-      'areaType',rockdev.discovery_area_type(candidate.kind,candidate.payload),'foundBoulders',coalesce(rockdev.search_area_found_boulders(${place}.id),0))
+      'areaType',nullif(rockdev.discovery_area_type(candidate.kind,candidate.payload),'UNCLASSIFIED'),'foundBoulders',coalesce(rockdev.search_area_found_boulders(${place}.id),0))
     FROM (SELECT 1) one LEFT JOIN rockdev.discovery_place_reviews review ON review.place_id=${place}.id
     LEFT JOIN rockdev.discovery_candidates candidate ON candidate.id=review.candidate_id) END AS prospect`;
 }
@@ -1706,7 +1706,7 @@ export class RockdevPlaceService {
         :await this.createPointRegion(actorUserId,{kind:'SEARCH_AREA',mutationId,name,location},client,request.lifecycle,candidate.kind==='SCOUTING_AREA'?candidate.footprint:undefined);
       result.place.management.deletion={status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']};
       if(result.place.kind==='SEARCH_AREA')result.place.prospect=SearchAreaProspectSchema.parse({origin:'CANDIDATE',
-        areaType:candidate.area_type,foundBoulders:result.place.prospect?.foundBoulders??0});
+        areaType:candidate.area_type==='UNCLASSIFIED'?null:candidate.area_type,foundBoulders:result.place.prospect?.foundBoulders??0});
       await client.query(`INSERT INTO rockdev.discovery_place_reviews(object_id,candidate_id,place_id,place_kind,request_id,request_sha256,actor_user_id,reason,response_snapshot)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[identity.object_id,candidateId,result.place.placeId,result.place.kind,request.requestId,sha,actorUserId,request.reason??"",JSON.stringify(result.place)]);
       if(result.place.kind==='BOULDER')await recordPhysicalStage(client,this.pool,actorUserId,result.place.placeId,request.requestId,identity.object_id);

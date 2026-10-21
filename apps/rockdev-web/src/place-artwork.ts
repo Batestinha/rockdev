@@ -16,7 +16,7 @@ const boulderUrl=artworkUrl(boulderSvg),rockClusterUrl=artworkUrl(rockClusterSvg
  * saved development boulders keep their plain artwork.
  */
 export type PlaceArtworkKey='BOULDER'|'MACHINE_BOULDER'|DiscoveryAreaType|'MANUAL_SEARCH_AREA';
-export const placeArtworkKeys=['BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MANUAL_SEARCH_AREA'] as const satisfies readonly PlaceArtworkKey[];
+export const placeArtworkKeys=['BOULDER','MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED','MANUAL_SEARCH_AREA'] as const satisfies readonly PlaceArtworkKey[];
 
 export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:string;url:string;magnifier:boolean}>={
   BOULDER:{label:'Boulder',ring:'#1766b4',url:boulderUrl,magnifier:false},
@@ -24,6 +24,7 @@ export const placeArtworkPresentation:Record<PlaceArtworkKey,{label:string;ring:
   COMPLEX_CLUSTER:{label:'Rock cluster',ring:'#6b4fbb',url:rockClusterUrl,magnifier:true},
   ROCKFALL_RECEIVING:{label:'Rockfall receiving area',ring:'#b5470b',url:rockfallReceivingUrl,magnifier:true},
   EXPOSED_BEDROCK:{label:'Exposed bedrock',ring:'#2f6f3e',url:weatheredBedrockUrl,magnifier:true},
+  UNCLASSIFIED:{label:'Imported search area',ring:'#475569',url:boulderUrl,magnifier:true},
   MANUAL_SEARCH_AREA:{label:'Search area · created by hand',ring:'#475569',url:boulderUrl,magnifier:true},
 };
 
@@ -39,7 +40,7 @@ export function placeArtwork(place:{kind:RockdevPlaceKind;prospect?:SearchAreaPr
   if(place.kind==='BOULDER')return 'BOULDER';
   if(place.kind!=='SEARCH_AREA')return undefined;
   if(!place.prospect||place.prospect.origin==='MANUAL')return 'MANUAL_SEARCH_AREA';
-  return place.prospect.areaType??'COMPLEX_CLUSTER';
+  return place.prospect.areaType??'UNCLASSIFIED';
 }
 
 /** Marker geometry in a 40×40 box, shared by the canvas images and the SVG twin. */
