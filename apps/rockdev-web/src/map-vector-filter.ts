@@ -23,7 +23,7 @@ export const mapVectorKinds = [
 export type MapVectorKind = (typeof mapVectorKinds)[number];
 
 export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
-  {id:'BOULDER',label:'Boulders',kinds:['BOULDER']},
+  {id:'BOULDER',label:'Boulder',kinds:['BOULDER']},
   {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
   {id:'AREA',label:'Area',kinds:['AREA']},
   {id:'REGION',label:'Region',kinds:['REGION']},
