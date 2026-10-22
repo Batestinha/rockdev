@@ -72,7 +72,7 @@ interface ContainerRow {
   footprint_mode: "AUTOMATIC" | "CURATED" | "PROVISIONAL";
   aggregate_revision: string;
   geometry_revision: string;
-  source_kind: "DIRECT" | "MERGIN";
+  source_kind: "DIRECT" | "MERGIN" | "CATALOG";
   created_by: string | null;
   created_at: Date;
   updated_at: Date;
@@ -103,11 +103,11 @@ interface BoulderRow {
   notes: string | null;
   parent_lifecycle: RockdevPlaceV5["lifecycle"];
   location: string | null;
-  position_source: "MANUAL" | "GPS" | "MERGIN" | "DETECTOR" | null;
+  position_source: "MANUAL" | "GPS" | "MERGIN" | "DETECTOR" | "CATALOG" | null;
   aggregate_revision: string;
   geometry_revision: string;
-  creation_origin: "DIRECT" | "MERGIN" | "DETECTOR";
-  source_kind: "DIRECT" | "MERGIN";
+  creation_origin: "DIRECT" | "MERGIN" | "DETECTOR" | "CATALOG";
+  source_kind: "DIRECT" | "MERGIN" | "CATALOG";
   originating_candidate_id: string | null;
   created_by: string;
   created_at: Date;
@@ -306,7 +306,7 @@ export class RockdevPlaceService {
             WHERE characteristic.container_place_id=place.id AND characteristic.status='ACTIVE' AND characteristic.key='TIDE_DEPENDENT'
               AND ($12::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
                 (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $12)))
-          UNION ALL SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
+          UNION ALL SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin IN('DETECTOR','CATALOG') THEN boulder.creation_origin ELSE boulder.source_kind::text END,
             boulder.parent_place_id,(coalesce(parent.depth,-1)+1)::smallint,CASE WHEN boulder.archived_at IS NOT NULL THEN 'ARCHIVED' ELSE boulder.standalone_lifecycle::text END,boulder.location,boulder.feature_kind,boulder.name
           FROM rockdev.boulders boulder LEFT JOIN visible ON visible.id=boulder.parent_place_id
           LEFT JOIN rockdev.development_place_containers parent ON parent.id=boulder.parent_place_id
@@ -411,7 +411,7 @@ export class RockdevPlaceService {
                   AND ($8::double precision IS NULL OR characteristic.payload ? 'maximumUsableHeightMetres' AND
                     (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $8)))
             UNION ALL
-            SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin='DETECTOR' THEN 'DETECTOR' ELSE boulder.source_kind::text END,
+            SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin IN('DETECTOR','CATALOG') THEN boulder.creation_origin ELSE boulder.source_kind::text END,
               boulder.feature_kind,CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END,
               boulder.parent_place_id,boulder.location,boulder.created_by,boulder.created_at,boulder.last_human_editor_id,boulder.last_human_edit_at
             FROM rockdev.boulders boulder
@@ -2392,6 +2392,7 @@ export class RockdevPlaceService {
   }
 
   private revealZoom(footprintJson: string): number {
+    if(!footprintJson)return 12;
     const polygon = JSON.parse(footprintJson) as { coordinates: [number, number][][] };
     const positions = polygon.coordinates.flat();
     const longitudes = positions.map((position) => position[0]);

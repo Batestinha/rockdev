@@ -44,7 +44,7 @@ export const RockdevPlaceLifecycleSchema = z.enum([
 ]);
 export type RockdevPlaceLifecycle = z.infer<typeof RockdevPlaceLifecycleSchema>;
 
-export const RockdevPlaceSourceSchema = z.enum(["DIRECT", "MERGIN", "DETECTOR"]);
+export const RockdevPlaceSourceSchema = z.enum(["DIRECT", "MERGIN", "DETECTOR", "CATALOG"]);
 export const RockdevFootprintModeSchema = z.enum([
   "AUTOMATIC",
   "CURATED",
@@ -170,7 +170,7 @@ const RockdevBoulderPlaceV2Schema = z.object({
   depth: z.number().int().min(1).max(32),
   location: GeoJsonPointSchema.nullable(),
   geometryRevision: RevisionSchema,
-  positionSource: z.enum(["MANUAL", "GPS", "MERGIN", "DETECTOR"]).nullable(),
+  positionSource: z.enum(["MANUAL", "GPS", "MERGIN", "DETECTOR", "CATALOG"]).nullable(),
   originatingCandidateId: UuidSchema.nullable(),
   notes: PlaceNotesSchema.optional(),
 }).strict().superRefine((place, context) => {
@@ -215,6 +215,7 @@ export const RockdevGroupCountsSchema = z.object({
 export const RockdevPlaceV4Schema = z.union([
   RockdevContainerPlaceV2Schema.innerType().extend({
     kind: z.enum(["REGION", "AREA", "SECTOR", "SEARCH_AREA"]),
+    labelPoint:GeoJsonPointSchema.nullable(),footprint:ExteriorPolygonSchema.nullable(),
     groupCounts: RockdevGroupCountsSchema.optional(),
     groupingMode: z.enum(["AUTOMATIC", "MANUAL"]).optional(),
   }).superRefine((place, context) => {
@@ -239,7 +240,7 @@ export type RockdevPlaceV4 = z.infer<typeof RockdevPlaceV4Schema>;
 export const ROCKDEV_PLACES_V5_CONTRACT = "topomare.rockdev.places.v5" as const;
 export const RockdevPlaceV5Schema = z.union([
   RockdevPlaceV4Schema.options[0].innerType().extend({
-    footprint:RockdevGeoJsonPolygonSchema,
+    footprint:RockdevGeoJsonPolygonSchema.nullable(),
     characteristics: z.array(CharacteristicReadValueSchema).max(32),
     prospect: SearchAreaProspectSchema.optional(),
   }).superRefine((place, context) => {
@@ -247,7 +248,7 @@ export const RockdevPlaceV5Schema = z.union([
     if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
     if ((place.kind === "REGION" || place.kind === "SEARCH_AREA") && place.parentPlaceId !== null) context.addIssue({code:"custom", message:"Regions and search areas have no parent"});
     if ((place.footprintMode === "PROVISIONAL") !== (place.provisionalReason !== undefined)) context.addIssue({code:"custom", message:"provisional footprints require their reason"});
-    if(place.kind!=="SEARCH_AREA"&&place.footprint.coordinates.length!==1)context.addIssue({code:"custom",message:"Only prospect areas may preserve source exclusion holes"});
+    if(place.source!=="CATALOG"&&place.kind!=="SEARCH_AREA"&&place.footprint&&place.footprint.coordinates.length!==1)context.addIssue({code:"custom",message:"Only prospect areas may preserve source exclusion holes"});
     if (place.kind === "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be Potential or Busted"});
     if (place.kind !== "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
   }),
@@ -743,7 +744,7 @@ export const RockdevPromotionPlaceV3Schema = z.discriminatedUnion("kind", [
     aggregateRevision: RevisionSchema,
     geometryRevision: RevisionSchema,
     location: GeoJsonPointSchema.nullable(),
-    positionSource: z.enum(["MANUAL", "GPS", "MERGIN", "DETECTOR"]).nullable(),
+    positionSource: z.enum(["MANUAL", "GPS", "MERGIN", "DETECTOR", "CATALOG"]).nullable(),
   }).strict(),
 ]);
 export type RockdevPromotionPlaceV3 = z.infer<typeof RockdevPromotionPlaceV3Schema>;

@@ -209,7 +209,7 @@ export class CesiumSceneOverlays {
       if(props.scanningOrigin)this.marker(source,'origin',props.scanningOrigin,'Scanning plan expansion center',this.glyph('⌖','#0e7490'),28);
       if(props.draftMarker)this.marker(source,'draft',props.draftMarker,'Draft position',this.glyph('+','#facc15'),32);
       for(const item of orderedContainerFootprints(props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]))){
-        const place=item.place,style=containerFootprintStyle(place.kind,item.active,props.containerColors);
+        const place=item.place;if(!place.footprint)continue;const style=containerFootprintStyle(place.kind,item.active,props.containerColors);
         this.area(source,'footprint:'+place.placeId,place.footprint,style.color,style.opacity,style.width,
           style.color,item.interactive?{priority:1,hits:()=>[placeMapHit(place)!],run:()=>props.onSelect(place.placeId)}:undefined,
           false,{zIndex:style.order,casing:style.casing});

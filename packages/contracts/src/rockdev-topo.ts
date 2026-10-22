@@ -269,6 +269,13 @@ export const RockdevPreviewAuthorizationResponseSchema = z.object({
   expiresAt: IsoDateTimeSchema,
 }).strict();
 
+export const RockdevTopoPresentationSchema=z.object({schemaVersion:z.literal(1),photoId:UuidSchema,documentId:UuidSchema,revisionId:UuidSchema,sha256:Sha256Schema,
+  routes:z.array(z.object({problemId:UuidSchema,number:z.number().int().positive(),color:z.string().regex(/^#[0-9a-f]{6}$/iu),labelDrawn:z.boolean(),name:z.string().nullable(),grade:z.string().nullable()}).strict()).max(1000)}).strict();
+export const RockdevPreviewAuthorizationV2Schema=RockdevPreviewAuthorizationResponseSchema.extend({presentation:RockdevTopoPresentationSchema.optional()}).strict().superRefine((value,ctx)=>{
+  if(value.presentation&&(value.previewKind!=='COMPOSITE'||value.photoId!==value.presentation.photoId||value.revisionId!==value.presentation.revisionId||value.sha256!==value.presentation.sha256))
+    ctx.addIssue({code:'custom',message:'Route legend must describe the authorized composite bytes'});
+});
+
 export const RockdevBrowseModeSchema = z.enum(["FLAT", "TREE"]);
 export const RockdevBrowseSortSchema = z.enum(["PATH_ASC", "LAST_EDIT_DESC", "GRADE_ASC"]);
 export const RockdevBrowseArchiveFilterSchema = z.enum(["ACTIVE", "ARCHIVED", "ALL"]);

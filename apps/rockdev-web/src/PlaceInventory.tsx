@@ -1,6 +1,9 @@
-import {useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from "react";
-import {Alert,Button,Empty,Segmented,Select,Skeleton,Space,Table,Tag,Tooltip,Typography} from "antd";
-import {ChevronDown,ChevronRight,Dot,Images,MapPin} from "lucide-react";
+import {UndrawnProblemDetails} from './UndrawnProblemDetails.js';
+import {useRockdevOffline} from './RockdevOfflineContext.js';
+import {useCallback,useEffect,useMemo,useRef,useState} from "react";
+import {Alert,Button,Space,Typography} from "antd";
+import {ExplorerProvider,ListView,explorerTree,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
+import "@topomare/rockexplorer/styles.css";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,
   type RockdevBrowseNodeV2,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
 import {loadPlaceDetail,loadUnifiedBrowse} from "./place-api.js";
@@ -70,50 +73,24 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
 
 type TreeItem={nodeId:string;name:string;kind:string;matched:boolean;record?:RockdevBrowseNodeV2;children:TreeItem[]};
 export function browseTreeFromMatches(nodes:readonly RockdevBrowseNodeV2[]):TreeItem[]{
-  const byId=new Map<string,TreeItem>(),roots:TreeItem[]=[];
-  for(const node of nodes)for(const [index,part] of node.path.entries()){
-    let item=byId.get(part.nodeId);
-    if(!item){item={nodeId:part.nodeId,name:part.name,kind:part.kind,matched:false,children:[]};byId.set(part.nodeId,item);
-      const parent=index?byId.get(node.path[index-1]!.nodeId):undefined;
-      if(parent)parent.children.push(item);else roots.push(item);
-    }
-    if(part.nodeId===node.nodeId){item.matched=true;item.record=node;}
-  }
-  return roots;
+  const byId=new Map(nodes.map(node=>[node.nodeId,node]));
+  const adapt=(item:ExplorerTreeItem):TreeItem=>({nodeId:item.id,name:item.name,kind:item.kind,matched:Boolean(item.record),
+    ...(item.record?{record:byId.get(item.id)!}:{}),children:item.children.map(adapt)});
+  return explorerTree(nodes.map(node=>explorerInventoryNode(node))).map(adapt);
 }
 
-const hoverTooltips=typeof window!=="undefined"&&window.matchMedia?.("(hover: hover) and (pointer: fine)").matches===true;
-/** Compact row action: an icon with its name, so rows stay on one line on phones. */
-function RowAction({label,icon,onClick}:{label:string;icon:ReactNode;onClick:()=>void}){
-  const button=<Button size="small" type="text" className="browse-row-action" aria-label={label} icon={icon} onClick={onClick}/>;
-  return hoverTooltips?<Tooltip title={label}>{button}</Tooltip>:button;
-}
-function TreeRow({item,onOpen,onMedia,onShowMap,onLoadMore,canLoadMore,draftIds,isSelected,filtering,depth=0}:{item:TreeItem;onOpen:(node:RockdevBrowseNodeV2)=>void;
-  onMedia:(id:string)=>void;onShowMap:(id:string)=>void;onLoadMore:()=>void;canLoadMore:boolean;draftIds?:ReadonlySet<string>|undefined;isSelected:(node:RockdevBrowseNodeV2)=>boolean;filtering:boolean;depth?:number}){
-  const [expanded,setExpanded]=useState(depth<2);
-  const {t,tm}=useLanguage();
-  const hasChildren=item.children.length>0||item.record?.hasChildren;
-  const selected=!!item.record&&isSelected(item.record);
-  return <div className="unified-browse-tree-row" style={{paddingLeft:depth?18:0}} data-selected={selected} data-node-id={item.nodeId}>
-    <div><Button type="text" size="small" aria-label={`${t(expanded?"Collapse":"Expand")} ${item.name}`} disabled={!hasChildren}
-      icon={hasChildren?expanded?<ChevronDown size={16} aria-hidden="true"/>:<ChevronRight size={16} aria-hidden="true"/>:<Dot size={16} aria-hidden="true"/>}
-      onClick={()=>setExpanded(value=>!value)}/>
-      <Button type="link" size="small" aria-current={selected?'true':undefined} disabled={!item.record} onClick={()=>item.record&&onOpen(item.record)}>{item.kind==="BRANCH"?t(item.name):item.name}</Button>
-      {item.kind!=="BRANCH"?<Tag>{t(item.kind.toLowerCase().replaceAll("_"," "))}</Tag>:null}{filtering&&item.matched?<Tag color="green">{t("Match")}</Tag>:null}
-      {item.record?.placeId&&draftIds?.has(item.record.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}
-      {item.record?.grade?<Tag>{item.record.grade}</Tag>:null}
-      {item.record?.archiveState==="ARCHIVED"?<Tag>{t("Archived")}</Tag>:null}
-      <span className="browse-row-actions">
-        {item.record?.mapPlaceId?<RowAction label={t("Show on map")} icon={<MapPin size={16}/>} onClick={()=>onShowMap(item.record!.mapPlaceId!)}/>:null}
-        {item.record?.kind==="BOULDER"?<RowAction label={t("Media and editing")} icon={<Images size={16}/>} onClick={()=>onMedia(item.record!.placeId!)}/>:null}</span></div>
-    {expanded?item.children.map(child=><TreeRow key={child.nodeId} item={child} depth={depth+1} draftIds={draftIds} onOpen={onOpen} onMedia={onMedia} onShowMap={onShowMap}
-      onLoadMore={onLoadMore} canLoadMore={canLoadMore} isSelected={isSelected} filtering={filtering}/>):null}
-    {expanded&&item.record?.hasChildren&&item.children.length===0&&canLoadMore?<Button size="small" onClick={onLoadMore}>{t("Load children")}</Button>:null}
-  </div>;
+export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:ReadonlySet<string>):ExplorerNode {
+  return {id:node.nodeId,parentId:node.parentNodeId,name:node.name,kind:node.kind,
+    path:node.path.map(part=>({id:part.nodeId,name:part.name,kind:part.kind})),updatedAt:node.lastEditedAt,
+    grade:node.grade,description:node.description??undefined,mapTargetId:node.mapPlaceId,
+    mediaTargetId:['BOULDER','PHOTO','PROBLEM'].includes(node.kind)?node.mapPlaceId:null,hasChildren:node.hasChildren,matched:node.matched,
+    badges:[...(node.placeId&&draftIds?.has(node.placeId)?[{label:'Device draft',color:'orange'}]:[]),
+      ...(node.archiveState==='ARCHIVED'?[{label:'Archived'}]:[])]};
 }
 
 export function PlaceInventory(props:Props){
   const {t,dateLocale,tm}=useLanguage();
+  const offline=useRockdevOffline(),[problemId,setProblemId]=useState<string>();
   const {online,query,kind,stage,includeBusted=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
   const filtering=Boolean(query.trim()||kind||stage||characteristicFilters.length||archive!=="ACTIVE");
@@ -125,58 +102,32 @@ export function PlaceInventory(props:Props){
   },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters]);
   const {items:onlineRows,error,next,loading,loadMore,retry}=useBrowsePage(load,online,props.active??true,refreshVersion);
   const offlineRows=useMemo(()=>!online&&!unavailable?offlineBrowseNodes(props):[],[props,online,unavailable]);
-  const rows=online?onlineRows:offlineRows;
-  const tree=useMemo(()=>browseTreeFromMatches(rows??[]),[rows]);
+  const offlineParents=useMemo(()=>new Map((!online&&!unavailable?offlineBrowseNodes({...props,kind:undefined,query:''}):[]).map(node=>[node.placeId,node])),[props,online,unavailable]);
+  const metadataProblems=offline.snapshot?.workspace.schemaVersion===16?offline.snapshot.workspace.undrawnProblems:[];
+  const problemRows:RockdevBrowseNodeV2[]=metadataProblems.filter(p=>!p.archived&&(!kind||kind==='PROBLEM')&&(!query||p.name.toLowerCase().includes(query.toLowerCase()))&&
+    ((p.boulderId??p.containerPlaceId)?offlineParents.has(p.boulderId??p.containerPlaceId):!stage&&!characteristicFilters.length)).map(p=>{
+    const parent=offlineParents.get(p.boulderId??p.containerPlaceId);
+    const path=[...(parent?.path??[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH' as const}]),{nodeId:`problem:${p.problemId}`,name:p.name,kind:'PROBLEM' as const}];
+    return {nodeId:`problem:${p.problemId}`,parentNodeId:path.at(-2)!.nodeId,kind:'PROBLEM',name:p.name,path,placeId:p.boulderId??p.containerPlaceId,candidateId:null,photoId:null,problemId:p.problemId,
+      mapPlaceId:p.boulderId??p.containerPlaceId,stage:parent?.stage??'POTENTIAL_UNVISITED',archiveState:'ACTIVE',lastEditedAt:p.updatedAt,grade:p.grade,description:p.description,characteristics:[],matched:true,hasChildren:false};
+  });
+  const rows=online?onlineRows:[...offlineRows,...(!unavailable?problemRows:[])];
+  const byId=useMemo(()=>new Map((rows??[]).map(node=>[node.nodeId,node])),[rows]);
+  const sharedRows=useMemo(()=>rows?.map(node=>explorerInventoryNode(node,props.draftIds)),[rows,props.draftIds]);
   const isSelected=(node:RockdevBrowseNodeV2)=>Boolean(props.selectedPlaceId&&node.mapPlaceId===props.selectedPlaceId||props.selectedCandidateId&&node.candidateId===props.selectedCandidateId);
   const open=(node:RockdevBrowseNodeV2)=>{
     if(node.candidateId)props.onOpenCandidate(node.candidateId);
     else if(node.mapPlaceId)props.onOpenPlace(node.mapPlaceId);
   };
-  return <section className="place-inventory" hidden={props.active===false} aria-label={t("List places, photos, problems and candidates")}>
-    <div className="place-inventory-heading"><div>
-      {rows?<Typography.Text type="secondary" role="status">{loading?t('Refreshing list…'):t('{count} records loaded',{count:rows.length})}</Typography.Text>:null}</div>
-      <Space wrap><Segmented aria-label={t("List mode")} value={mode} options={[{value:"tree",label:t("Tree")},{value:"flat",label:t("Flat")}]}
-        onChange={value=>props.onMode(value as BrowseMode)}/>
-        <Select aria-label={t("List sort")} value={sort} style={{width:200}} onChange={props.onSort} options={[
-          {value:"path",label:t("Order by place")},{value:"last-edit",label:t("Order by last edit")},{value:"grade",label:t("Order by grade")}]}/></Space></div>
-    <div className="place-inventory-body" aria-busy={loading}>
-    {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
+  return <ExplorerProvider t={t} locale={dateLocale}><ListView nodes={sharedRows} active={props.active} mode={mode} sort={sort}
+    loading={loading} error={error?tm(error):undefined} filtering={filtering}
+    onMode={props.onMode} onSort={props.onSort} onRetry={retry}
+    isSelected={node=>Boolean(byId.get(node.id)&&isSelected(byId.get(node.id)!))}
+    onOpen={node=>{const record=byId.get(node.id);if(record){if(record.kind==='PROBLEM'&&!record.photoId&&record.problemId)setProblemId(record.problemId);else if(["PHOTO","PROBLEM"].includes(record.kind)&&record.mapPlaceId)props.onShowMedia(record.mapPlaceId);else open(record);}}}
+    onShowMap={props.onShowMap} onShowMedia={props.onShowMedia} mediaLabel="Media and editing"
+    {...(next?{onLoadMore:loadMore,onLoadChildren:()=>loadMore()}:{})}
+    columns={[{key:'geology',title:t('Geology'),render:node=>online&&node.mapTargetId?<GeologyCell placeId={node.mapTargetId}/>:"—"}]}
+    notice={!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}
-    {error?<Alert type="error" message={t("List unavailable")} description={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
-    {loading&&!rows?<Skeleton active/>:null}
-    {rows?.length===0&&!loading?<Empty description={t("No matching records")}/>:null}
-    {mode==="tree"?tree.map(item=><TreeRow key={item.nodeId} item={item} draftIds={props.draftIds} onOpen={open} onMedia={props.onShowMedia} onShowMap={props.onShowMap}
-      onLoadMore={loadMore} canLoadMore={!!next} isSelected={isSelected} filtering={filtering}/>):null}
-    {mode==="flat"?<><div className="place-inventory-mobile-cards">
-      {(rows??[]).map(node=><article className="place-inventory-mobile-card" key={node.nodeId} data-selected={isSelected(node)} data-node-id={node.nodeId}>
-        <div className="place-inventory-mobile-card-heading"><Button type="link" aria-current={isSelected(node)?'true':undefined} onClick={()=>open(node)}>{node.name}</Button>
-          <Tag>{t(node.kind.toLowerCase())}</Tag></div>
-        <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.kind==="BRANCH"?t(part.name):part.name).join(" › ")||t("Root")}</Typography.Text>
-        <Space wrap>{node.grade?<Tag>{node.grade}</Tag>:null}
-          {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}
-          {node.archiveState==="ARCHIVED"?<Tag>{t("Archived")}</Tag>:null}</Space>
-        <Typography.Text type="secondary">{new Date(node.lastEditedAt).toLocaleString(dateLocale)}</Typography.Text>
-        <Space wrap>{node.mapPlaceId?<><Button onClick={()=>open(node)}>{t("Open")}</Button>
-          <Button onClick={()=>props.onShowMap(node.mapPlaceId!)}>{t("Show on map")}</Button></>
-          :node.candidateId?<Button onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null}</Space>
-      </article>)}
-    </div><Table<RockdevBrowseNodeV2> className="place-inventory-desktop-table" rowKey="nodeId" size="small" scroll={{x:900}} pagination={false}
-      dataSource={rows??[]} rowClassName={node=>isSelected(node)?'place-inventory-selected':''}
-      onRow={node=>({'data-node-id':node.nodeId,'aria-selected':isSelected(node)})} columns={[
-        {title:t("Record"),render:(_:unknown,node:RockdevBrowseNodeV2)=><Space><Button type="link" aria-current={isSelected(node)?'true':undefined} onClick={()=>open(node)}>{node.name}</Button><Tag>{t(node.kind.toLowerCase())}</Tag>
-          {node.placeId&&props.draftIds?.has(node.placeId)?<Tag color="orange">{t("Device draft")}</Tag>:null}</Space>},
-        {title:t("Place path"),render:(_:unknown,node:RockdevBrowseNodeV2)=>node.path.slice(0,-1).map(part=>part.kind==="BRANCH"?t(part.name):part.name).join(" › ")||t("Root")},
-        {title:t("Grade"),dataIndex:"grade",render:(grade:string|null)=>grade??"—"},
-        {title:t("Geology"),render:(_:unknown,node:RockdevBrowseNodeV2)=>online&&node.mapPlaceId
-          ?<GeologyCell placeId={node.mapPlaceId}/>:"—"},
-        {title:t("Last edit"),dataIndex:"lastEditedAt",render:(date:string)=>new Date(date).toLocaleString(dateLocale)},
-        {title:t("Actions"),render:(_:unknown,node:RockdevBrowseNodeV2)=>node.mapPlaceId?<Space>
-          <Button size="small" onClick={()=>{
-            props.onOpenPlace(node.mapPlaceId!);if(node.kind==="BOULDER"||node.kind==="PHOTO"||node.kind==="PROBLEM")props.onShowMedia(node.mapPlaceId!);
-          }}>{t("Open")}</Button><Button size="small" onClick={()=>props.onShowMap(node.mapPlaceId!)}>{t("Show on map")}</Button></Space>
-          :node.candidateId?<Button size="small" onClick={()=>props.onOpenCandidate(node.candidateId!)}>{t("Review")}</Button>:null},
-      ]}/></>:null}
-    {next?<Button loading={loading} onClick={loadMore}>{t("Load more results")}</Button>:null}
-    </div>
-  </section>;
+  />{problemId?<UndrawnProblemDetails id={problemId} onClose={()=>setProblemId(undefined)}/>:null}</ExplorerProvider>;
 }

@@ -142,7 +142,7 @@ export function GooglePlaceMap(props: Props) {
     for(const {item} of markers.current.values())if(item.hits)targets.push({geometry:{type:'Point',coordinates:item.coordinate},pointRadius:item.size/2,hits:item.hits});
     for(const feature of p.thematicFeatures??[])if(feature.authorityRoute){const hit=authorityRouteHit(feature.authorityRoute,feature.geometry);targets.push({geometry:feature.geometry,hits:()=>[hit]});}
     for(const {hit} of osmElements.current.values())if(hit)targets.push({geometry:hit.geometry,hits:()=>[hit]});
-    for(const footprint of p.containerFootprints??[])if(footprint.interactive)targets.push({geometry:footprint.place.footprint,hits:()=>[placeMapHit(footprint.place)!]});
+    for(const footprint of p.containerFootprints??[])if(footprint.interactive&&footprint.place.footprint)targets.push({geometry:footprint.place.footprint,hits:()=>[placeMapHit(footprint.place)!]});
     for(const hit of coverageHits.current)targets.push({geometry:hit.geometry,hits:()=>[hit]});
     for(const feature of p.thematicFeatures??[])if(feature.authoredTrail){const hit=authoredTrailHit(feature.authoredTrail,feature.geometry);targets.push({geometry:feature.geometry,hits:()=>[hit]});}
     if(p.accessOverlay)for(const hit of accessMapHits(p.accessOverlay))targets.push({geometry:hit.geometry,hits:()=>[hit]});
@@ -504,11 +504,12 @@ export function GooglePlaceMap(props: Props) {
     if(!instance||!sdk||!props.active)return;
     const footprints=props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]);
     for(const {place,active,interactive} of orderedContainerFootprints(footprints)){
+      if(!place.footprint)continue;
       const {polygon,casing}=createGoogleContainerPolygons(sdk,place.footprint.coordinates,place.kind,active,props.containerColors);
       if(casing){instance.append(casing.element);selectedPolygons.current.push(casing.element);}
       polygon.element.setAttribute('aria-label',`${place.name} footprint`);
       if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
-        event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[markerHit(placeMapHit(place)!)],place.labelPoint.coordinates as [number,number]);
+        event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[markerHit(placeMapHit(place)!)],(place.labelPoint?.coordinates??place.footprint?.coordinates[0]?.[0]) as [number,number]);
         else latest.current.onSelect(place.placeId);});
       instance.append(polygon.element);selectedPolygons.current.push(polygon.element);
     }
@@ -542,7 +543,7 @@ export function GooglePlaceMap(props: Props) {
     const overlay=props.accessOverlay;if(!props.active||!map.current||!overlay||(props.accessFitRevision??0)<=0||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
     const coordinates=[...overlay.parkings.map(value=>value.coordinate),...overlay.lines.flatMap(value=>value.coordinates)];
-    if(props.selectedFootprint)coordinates.push(...props.selectedFootprint.footprint.coordinates.flat() as [number,number][]);if(!coordinates.length)return;
+    if(props.selectedFootprint?.footprint)coordinates.push(...props.selectedFootprint.footprint.coordinates.flat() as [number,number][]);if(!coordinates.length)return;
     const west=Math.min(...coordinates.map(value=>value[0])),east=Math.max(...coordinates.map(value=>value[0])),
       south=Math.min(...coordinates.map(value=>value[1])),north=Math.max(...coordinates.map(value=>value[1])),
       span=Math.max(east-west,(north-south)/Math.max(.2,Math.cos((south+north)/2*Math.PI/180)),1e-5),zoom=Math.max(3,Math.min(18,Math.log2(360/span)-1.5));

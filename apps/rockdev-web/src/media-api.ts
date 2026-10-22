@@ -1,3 +1,4 @@
+import {RockdevPreviewAuthorizationV2Schema} from '@topomare/rockdev-contracts';
 import {
   CharacteristicPatchResponseSchema,
   RockdevDrawingExportJobStatusSchema,
@@ -93,10 +94,10 @@ export async function loadPlaceMediaV5(placeId:string,signal?:AbortSignal,input:
 }
 
 export async function authorizeTopoPreview(photoId: string, signal?: AbortSignal) {
-  const response = await apiRequest(`/v6/rockdev/photos/${encodeURIComponent(photoId)}/preview-authorization`,
+  const response = await apiRequest(`/v7/rockdev/photos/${encodeURIComponent(photoId)}/preview-authorization`,
     signal ? { signal } : {});
   if (!response.ok) throw await responseError(response);
-  return RockdevPreviewAuthorizationResponseSchema.parse(await response.json());
+  return RockdevPreviewAuthorizationV2Schema.parse(await response.json());
 }
 
 export async function startTopoV2(photoId: string) {

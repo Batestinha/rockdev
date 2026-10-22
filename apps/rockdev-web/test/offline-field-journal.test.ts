@@ -23,9 +23,9 @@ const entry:RockdevOfflineQueueEntry={batch:{schemaVersion:9,contract:"topomare.
   submissionState:"NEVER_ATTEMPTED",attempts:0,earlierAttemptsUnknown:false};
 
 describe("account field journal previews",()=>{
-  it("recovers the compared position or stage with a new baseline and refuses a later concurrent change",()=>{
+  it.each([12,13,14,15,16])("recovers position or stage from workspace v%s and refuses a later concurrent change",(schemaVersion)=>{
     const latest={...place,aggregateRevision:4,geometryRevision:3};
-    const workspace={schemaVersion:12,placeHierarchy:{places:[latest]},fieldProblems:[],drawingBases:[]} as unknown as RockdevOfflineWorkspace;
+    const workspace={schemaVersion,placeHierarchy:{places:[latest]},fieldProblems:[],drawingBases:[]} as unknown as RockdevOfflineWorkspace;
     for(const original of operations.slice(1)){
       const receipt={operationId:original.operationId,status:"STALE" as const,aggregateRevision:4,geometryRevision:3};
       const recovered=recoverOfflineStructuralDraft(original,receipt,workspace);

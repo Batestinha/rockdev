@@ -148,7 +148,7 @@ export function mapItemSelectionCoordinate(
   if (place) {
     return place.kind === "BOULDER"
       ? place.location?.coordinates
-      : place.labelPoint.coordinates;
+      : place.labelPoint?.coordinates;
   }
   return undefined;
 }

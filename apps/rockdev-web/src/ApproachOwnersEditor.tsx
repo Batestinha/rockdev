@@ -1,3 +1,4 @@
+import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
@@ -17,7 +18,7 @@ type Path=z.infer<typeof ApproachPathInputV3Schema>;
 type Context=z.infer<typeof ApproachOwnerContextV3Schema>;
 const ownerKey=(owner:Owner)=>`${owner.sectorId}:${owner.pathId}`;
 
-export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15;
+export function SectorPicker({online,workspace,excluded,onChange}:{online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15|RockdevOfflineWorkspaceManifestV16;
   excluded:string[];onChange:(id:string,label:string)=>void}) {
   const {t,tm}=useLanguage();
   const [q,setQuery]=useState(''),[choices,setChoices]=useState<Choice[]>([]),[cursor,setCursor]=useState<string|null>(null),
@@ -47,7 +48,7 @@ export function SectorPicker({online,workspace,excluded,onChange}:{online:boolea
 }
 
 export function ApproachOwnersEditor({open,approach,contexts,online,workspace,catalog,network,radius,onRadiusSave,onSubmit,onClose}:{
-  open:boolean;approach:ApproachRecordV3;contexts:Context[];online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15;
+  open:boolean;approach:ApproachRecordV3;contexts:Context[];online:boolean;workspace?:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15|RockdevOfflineWorkspaceManifestV16;
   catalog?:RockdevMapCatalog;network:z.infer<typeof ApproachNetworkBindingSchema>|null;radius:number;
   onRadiusSave:(radius:number)=>Promise<void>;onSubmit:(operation:RockdevOfflineApproachOperationV11)=>Promise<unknown>;onClose:()=>void;
 }) {
@@ -59,8 +60,8 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const [sectorBoundary,setSectorBoundary]=useState<{name:string;footprint:GeoJSON.Polygon}>();
   useEffect(()=>{setSectorBoundary(undefined);if(!sector)return;let cancelled=false;
-    if(online)void loadPlaceDetail(sector).then(({place})=>{if(!cancelled&&place.kind==='SECTOR')setSectorBoundary({name:place.name,footprint:place.footprint});}).catch(e=>setError(String(e)));
-    else{const place=workspace?.placeHierarchy.places.find(p=>p.placeId===sector);if(place?.kind==='SECTOR')setSectorBoundary({name:place.name,footprint:place.footprint});}
+    if(online)void loadPlaceDetail(sector).then(({place})=>{if(!cancelled&&place.kind==='SECTOR'&&place.footprint)setSectorBoundary({name:place.name,footprint:place.footprint});}).catch(e=>setError(String(e)));
+    else{const place=workspace?.placeHierarchy.places.find(p=>p.placeId===sector);if(place?.kind==='SECTOR'&&place.footprint)setSectorBoundary({name:place.name,footprint:place.footprint});}
     return()=>{cancelled=true;};
   },[sector,online,workspace]);
   const label=(id:string)=>labels[id]??workspace?.placeHierarchy.places.find(place=>place.placeId===id)?.name??`Sector ${id.slice(0,8)}`;

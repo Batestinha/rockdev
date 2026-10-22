@@ -1,4 +1,7 @@
 import { createHash } from "node:crypto";
+import {mkdtemp,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import { describe, expect, it, vi } from "vitest";
 import { DrawingRevisionCheckpointSchema,drawpileContributionLayerName } from "@topomare/rockdev-contracts";
 import {
@@ -39,6 +42,34 @@ const result = {
 };
 
 describe("drawing revision crash and replay boundaries", () => {
+  it('retains the verified route numbering with the exact PNG publication receipt',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'rockexplorer-producer-test-'));
+    try{
+      await writeFile(join(root,'preview.png'),png);
+      const line={problemId:'118fd3dd-7f55-7c33-b2c7-66c6f7f14d20',stableCode:'R000001',semanticLayerId:'218fd3dd-7f55-7c33-b2c7-66c6f7f14d20',drawpileLayerId:'257',metadataRevision:4};
+      const revision={...request,activeLines:[line],retainedLines:[{...line,active:true}]};
+      const {requestedAt:_,...identity}=revision;
+      const checkpoint=DrawingRevisionCheckpointSchema.parse({...identity,checkpointNonce:'b'.repeat(64),
+        recordingFileName:`.topomare-export-${request.drawpileSessionUlid}-${'b'.repeat(64)}.dprec`,recordingByteSize:1024,
+        recordingSha256:'c'.repeat(64),policyBindingSha256:'d'.repeat(64),resetStartId:1,firstHistoryPosition:0,historyPosition:10,
+        sealedAt:'2026-09-21T12:00:01.000Z',linePresentations:[{problemId:line.problemId,layerName:'R000001 R000001'}],
+        provisionEvidence:{sessionAlias:'topo-0000000000000000001',photoLayerId:1,backgroundBlobSha256:'e'.repeat(64),backgroundPixelSha256:'f'.repeat(64),adminDescriptionSha256:'a'.repeat(64),bootstrapContractSha256:'b'.repeat(64)},
+        verification:{durableSynchronized:true,editingFrozen:false,exactActiveLineMapping:true}});
+      const presentation={schemaVersion:3,policy:'PROBLEM_COLOR_NUMBERED_ROUTES_V1',palette:['#ff00e3'],defaultColor:'#ff00e3',
+        routes:[{lineId:line.problemId,number:7,labelColor:'#ff00e3',labelDrawn:true}]};
+      const save=vi.fn(),releaseRevision=vi.fn();
+      const producer=new DrawingRevisionProducerService({checkpointRevision:vi.fn().mockResolvedValue(checkpoint),releaseRevision},
+        {verify:vi.fn().mockResolvedValue({artifacts:[{kind:'PNG',object_key:'preview.png',byte_size:png.length,sha256:pngSha256}],
+          bundle:{manifest:{presentation},activeLineMappingVerified:true,activeLinePixelCounts:{[line.problemId]:12},photoLayerBottomVerified:true,
+            routeBrushPolicyVerified:true,manifestSha256:'d'.repeat(64),verificationSignature:'fixture',verifiedAt:result.verifiedAt}})},
+        {publish:vi.fn().mockResolvedValue({objectKey:result.renderedObjectKey,byteSize:png.length})} as never,
+        {load:vi.fn().mockResolvedValue(undefined),save,markReleased:vi.fn()},root);
+      const rendered=await producer.reconcile(revision);
+      expect(rendered.renderedPngSha256).toBe(pngSha256);
+      expect(rendered.verificationResult.presentation).toEqual(presentation);
+      expect(save).toHaveBeenCalledWith(revision,rendered);expect(releaseRevision).toHaveBeenCalledOnce();
+    }finally{await rm(root,{recursive:true,force:true});}
+  });
   it("verifies the layer title returned by the durable checkpoint", async () => {
     const line = { problemId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20",
       stableCode: "R000001", semanticLayerId: "218fd3dd-7f55-7c33-b2c7-66c6f7f14d20",

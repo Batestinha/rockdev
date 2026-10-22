@@ -29,7 +29,7 @@ export async function freezeDiscoveryObjectContexts(client:PoolClient,ids:readon
         // Its earlier merged assessment may predate the current geological map.
         const observed=DiscoveryStoredObservationSchema.parse(row.observation);
         assessment=(await discoveryGeology(client,observed.footprint??row.footprint,observed.kind,
-          observed.method==="PLACE_STAGE"?undefined:await verifiedObservationGeology(client,row.actor_user_id,observed))).assessment;
+          (observed.method==="PLACE_STAGE"||observed.method==="CATALOG_SOURCE")?undefined:await verifiedObservationGeology(client,row.actor_user_id,observed))).assessment;
       }
       result[row.object_id]=[...new Set(assessment?.contexts.map(context=>context.kind)??[])];
     }

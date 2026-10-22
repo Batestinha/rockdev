@@ -407,7 +407,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     focused.current.geometry=props.geometryFrame.key;fitCamera(props.geometryFrame.coordinates);
   },[props.geometryFrame?.key,props.active,revision]);
   useEffect(()=>{
-    if(!viewer.current||!props.active||!props.selectedFootprint||!(props.footprintFocusRevision??0)||focused.current.footprint===props.footprintFocusRevision)return;
+    if(!viewer.current||!props.active||!props.selectedFootprint?.footprint||!(props.footprintFocusRevision??0)||focused.current.footprint===props.footprintFocusRevision)return;
     focused.current.footprint=props.footprintFocusRevision;
     fitCamera(props.selectedFootprint.footprint.coordinates.flat());
   },[props.footprintFocusRevision,props.active,revision]);
@@ -415,7 +415,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     if(!viewer.current||!props.active||!props.accessOverlay||!(props.accessFitRevision??0)||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
     fitCamera([...props.accessOverlay.parkings.map(p=>p.coordinate),
-      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint.coordinates.flat()??[])]);
+      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint?.coordinates.flat()??[])]);
   },[props.accessFitRevision,props.active,revision]);
   const navigate=(delta:number,north=false)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;

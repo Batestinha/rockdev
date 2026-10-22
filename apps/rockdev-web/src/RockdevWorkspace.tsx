@@ -1,3 +1,4 @@
+import {CatalogSourceDetails} from './CatalogSourceDetails.js';
 import {AccessibleTag} from './AccessibleTag.js';
 import {SectionNavigation} from './SectionNavigation.js';
 import {WorkspaceNavigation,type TaskDestination} from './WorkspaceNavigation.js';
@@ -578,7 +579,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const storedOfflineWorkspace=offline.snapshot?.workspace;
   const currentOfflineWorkspace=storedOfflineWorkspace?.schemaVersion===8||storedOfflineWorkspace?.schemaVersion===9||
     (storedOfflineWorkspace?.schemaVersion===11||(storedOfflineWorkspace?.schemaVersion===12||storedOfflineWorkspace?.schemaVersion===13||
-      (storedOfflineWorkspace?.schemaVersion===14||storedOfflineWorkspace?.schemaVersion===15)))
+      (storedOfflineWorkspace?.schemaVersion===14||(storedOfflineWorkspace?.schemaVersion===15||storedOfflineWorkspace?.schemaVersion===16))))
     ? storedOfflineWorkspace:undefined;
   const location=useMapLocation(active&&mainView==='map',offline.actorId);
   const navigation=useNavigation(offline.online,offline.actorId,location.source);
@@ -1274,7 +1275,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     });
   },[offlinePlaces,placeFeed?.places,offline.online,selectMapPlace,mainView]);
   const nearbyDraftPlace = draftMarker ? placeFeed?.places.flatMap((place) => {
-    const coordinate = place.kind === "BOULDER" ? place.location?.coordinates : place.labelPoint.coordinates;
+    const coordinate = place.kind === "BOULDER" ? place.location?.coordinates : place.labelPoint?.coordinates;
     return coordinate ? [{ place, distance: coordinateDistanceMetres(coordinate, draftMarker) }] : [];
   }).filter(({ distance }) => distance <= 250).sort((a, b) => a.distance - b.distance)[0] : undefined;
   const hasSearch=!!query.trim()||!!inventoryLifecycle||!!inventoryKind||characteristicFilters.length>0;
@@ -1334,6 +1335,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
     if(selectedPlace.kind==='BOULDER'){setPendingContainerExploreId(undefined);return;}
     setPendingContainerExploreId(undefined);
+    if(!selectedPlace.footprint){setActionStatus(t('Not positioned'));return;}
     const bounds=placeFootprintBounds(selectedPlace),[[west,south],[east,north]]=bounds;
     const node:MapNodeV1={kind:'PLACE',key:`place:${selectedPlace.placeId}`,placeId:selectedPlace.placeId,
       point:[(west+east)/2,(south+north)/2],bounds,immediateMemberCount:1,
@@ -1637,7 +1639,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setParentCandidates(undefined);
     setParentCandidatesError(undefined);
     const parentCoordinate = parent
-      ? parent.kind === "BOULDER" ? parent.location?.coordinates : parent.labelPoint.coordinates
+      ? parent.kind === "BOULDER" ? parent.location?.coordinates : parent.labelPoint?.coordinates
       : undefined;
     const coordinate = method==='photo'?undefined:pickedCoordinate ?? draftMarker ?? parentCoordinate;
     createForm.resetFields();
@@ -2497,7 +2499,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
       <TrailPanel model={authoredTrails} onClosed={closePanel} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
-        approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||offline.snapshot?.workspace.schemaVersion===15?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);setSelectedSectorAccess(undefined);}}/>}
+        approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||(offline.snapshot?.workspace.schemaVersion===15||offline.snapshot?.workspace.schemaVersion===16)?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);setSelectedSectorAccess(undefined);}}/>}
         view={pathWorkspaceView} onView={setPathWorkspaceView}
         onContribute={record=>{setOsmIntent({key:crypto.randomUUID(),view:'new',paths:{segmentIds:record.sections?.flatMap(s=>s.mode==='FREE'&&s.path&&!s.traversal&&s.backing!=='OSM'&&s.path.classification!=='OFF_PATH'?[s.path.segmentId]:[])??[],...(record.name?{trailName:record.name}:{})}});openTaskPanel('osm');}}
         onOpenContribution={id=>{setOsmIntent({key:crypto.randomUUID(),view:'mine',focus:{kind:'PATH_BUNDLE',id}});openTaskPanel('osm');}}
@@ -2568,7 +2570,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               if(key==='stage')openTransition(selectedPlace);
               if(key==='position'&&selectedPlace.kind==='BOULDER'){if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}
               if(key==='delete'){setDeletePlaceRecord(selectedPlace);setDeleteMutationId(crypto.randomUUID());}
-              if(key==='osm'){const point=selectedPlace.kind==='BOULDER'?selectedPlace.location?.coordinates:selectedPlace.labelPoint.coordinates;
+              if(key==='osm'){const point=selectedPlace.kind==='BOULDER'?selectedPlace.location?.coordinates:selectedPlace.labelPoint?.coordinates;
                 requestWorkspaceOpen({panel:'osm',osmPoint:{...(point?{coordinate:[point[0],point[1]] as [number,number]}:{}),name:selectedPlace.name,subject:{kind:'PLACE',id:selectedPlace.placeId},
                   preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
             }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>}>
@@ -2577,11 +2579,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 <Space wrap>
                   <AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>
                   <Tag>{t(selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>
-                  <Tag>{t(selectedPlace.source==='DIRECT'?'Web entry':selectedPlace.source==='MERGIN'?'Mergin synchronized':'Detector created')}</Tag>
+                  <Tag>{t(selectedPlace.source==='DIRECT'?'Web entry':selectedPlace.source==='MERGIN'?'Mergin synchronized':selectedPlace.source==='CATALOG'?'Catalog source':'Detector created')}</Tag>
                 </Space>
                 <Typography.Text>{t('Coordinates')}: {selectedPlace.kind==='BOULDER'
                   ?selectedPlace.location?`${selectedPlace.location.coordinates[1].toFixed(6)}, ${selectedPlace.location.coordinates[0].toFixed(6)}`:t('Not positioned')
-                  :`${selectedPlace.labelPoint.coordinates[1].toFixed(6)}, ${selectedPlace.labelPoint.coordinates[0].toFixed(6)}`}</Typography.Text>
+                  :selectedPlace.labelPoint?`${selectedPlace.labelPoint.coordinates[1].toFixed(6)}, ${selectedPlace.labelPoint.coordinates[0].toFixed(6)}`:t('Not positioned')}</Typography.Text>
                 <Typography.Text type="secondary">{t('Updated')} {new Date(selectedPlace.updatedAt).toLocaleString(dateLocale)}</Typography.Text>
                 {selectedPlace.kind==='BOULDER'&&selectedPlace.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap',marginBottom:0}}>{selectedPlace.notes}</Typography.Paragraph>:null}
                 {selectedPlace.kind!=='BOULDER'&&selectedPlace.groupCounts?<Typography.Text>{t('{value1} of {value2} eligible objects advanced',
@@ -2589,6 +2591,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               </Space>
             </Card>
             <PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>
+            {selectedPlace.source==='CATALOG'?<CatalogSourceDetails recordId={selectedPlace.placeId} online={offline.online}/>:null}
             <PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={selectDetectorCandidate}/>
             {selectedPlace.kind === "BOULDER" && !selectedPlace.location ? (
               <Alert type="info" showIcon message={t("This Boulder has not been positioned yet. It can still receive protected photos.")} />

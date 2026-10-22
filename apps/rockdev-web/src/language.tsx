@@ -1,4 +1,5 @@
 import {portuguesePaths} from './language-pt-paths.js';
+import {portugueseCatalog} from './language-pt-catalog.js';
 import {portugueseModernization} from './language-pt-modernization.js';
 import {portugueseScannerUi} from './language-pt-scanner-ui.js';
 import {portugueseCandidatePipelines} from './language-pt-candidate-pipelines.js';
@@ -19,6 +20,7 @@ export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  ...portugueseCatalog,
   ...portugueseModernization,
   'Back to list':'Voltar à lista',
   'Back to map':'Voltar ao mapa',

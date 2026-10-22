@@ -22,16 +22,37 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
   };
   const opts={onRequest:authenticate};
   const allowed=()=>input.catalog?.sources.filter(s=>s.rights.viewAllowed&&('archiveUrl' in s||s.sourceId==='ortofotos'))??[];
+  const archiveFor=(source:Extract<NonNullable<typeof input.catalog>['sources'][number],{archiveUrl:string;archiveByteSize:number;archiveSha256:string}>)=>{
+    if(!input.archiveRoot)throw Error('map_archive_unavailable');
+    const file=basename(new URL(source.archiveUrl).pathname);if(!/^[A-Za-z0-9][A-Za-z0-9._-]*\.pmtiles$/u.test(file))throw new Error('invalid_map_archive');
+    let archive=archives.get(source.archiveSha256);
+    if(!archive){const path=join(input.archiveRoot,file),size=source.archiveByteSize,sha=source.archiveSha256;
+      archive=new PMTiles({getKey:()=>sha,getBytes:async(offset,length)=>{
+        if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>8*1024*1024||offset+length>size)throw new Error('invalid_map_range');
+        const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const stat=await h.stat();if(!stat.isFile()||stat.size!==size)throw new Error('map_archive_size_mismatch');
+          const data=Buffer.alloc(length);if((await h.read(data,0,length,offset)).bytesRead!==length)throw new Error('short_map_read');return {data:data.buffer};}finally{await h.close();}
+      }});archives.set(sha,archive);}
+    return archive;
+  };
   input.server.get(base+'/manifest',opts,async(_request,reply)=>{
     if(!input.catalog)return reply.code(503).send({error:'map_provider_unavailable'});
     const geology=await input.layers.lneg.layer();
     return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',
-      revision:input.catalog.catalogVersion,sources:[...allowed().map(s=>({id:s.sourceId,title:s.title,
+      revision:input.catalog.catalogVersion,sources:[...await Promise.all(allowed().map(async s=>{
+        let labelMetadata;
+        if(s.kind.startsWith('VECTOR')&&'archiveUrl' in s&&'archiveSha256' in s&&'archiveByteSize' in s){
+          const raw=await archiveFor(s).getMetadata() as {name?:string;description?:string;vector_layers?:{id:string}[]};
+          let policy=0;try{policy=Number(JSON.parse(raw.description??'{}').labelPolicyVersion??0);}catch{}
+          labelMetadata={name:(raw.name??'').slice(0,200),description:JSON.stringify({labelPolicyVersion:Number.isFinite(policy)?policy:0}),
+            vector_layers:(raw.vector_layers??[]).filter(l=>l.id==='label_points'||l.id==='label_lines').map(l=>({id:l.id}))};
+        }
+        return {id:s.sourceId,title:s.title,...(labelMetadata?{labelMetadata}:{}),
         revision:'archiveSha256' in s?s.archiveSha256:s.sourceVersion,
         kind:s.kind==='RASTER_DEM_PMTILES'?'dem':s.kind.startsWith('VECTOR')?'vector':'raster',role:s.role,
         minzoom:s.minimumZoom,maxzoom:s.maximumZoom,tileSize:'tileSize' in s?s.tileSize:256,
         encoding:'encoding' in s?s.encoding:undefined,sourceLayer:'sourceLayer' in s?s.sourceLayer:undefined,
-        attribution:s.attribution.text,coverage:s.coverage,offlineAllowed:s.rights.offlineAllowed,rights:s.rights})),
+        vectorSchema:'vectorSchema' in s?s.vectorSchema:undefined,outdoorContract:'outdoorContract' in s?s.outdoorContract:undefined,
+        labelSchema:'labelSchema' in s?s.labelSchema:undefined,attribution:s.attribution.text,coverage:s.coverage,offlineAllowed:s.rights.offlineAllowed,rights:s.rights};})),
         ...(geology.availability==='READY'?[{id:'lneg-geological-sheets',title:geology.title,revision:geology.revision,
           kind:'raster',role:'GEOLOGY_OVERLAY',minzoom:geology.minimumZoom,maxzoom:geology.maximumZoom,tileSize:256,
           attribution:geology.provider?.attribution??'© LNEG',coverage:geology.footprint,offlineAllowed:geology.offlineAllowed}]:[])]});
@@ -45,14 +66,7 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
       if(p.z<source.minimumZoom||p.z>source.maximumZoom)return reply.code(204).send();
       if('archiveUrl' in source&&'archiveByteSize' in source&&'archiveSha256' in source){
         if(!input.archiveRoot)return reply.code(503).send({error:'map_archive_unavailable'});
-        const file=basename(new URL(source.archiveUrl).pathname);if(!/^[A-Za-z0-9][A-Za-z0-9._-]*\.pmtiles$/u.test(file))throw new Error('invalid_map_archive');
-        let archive=archives.get(source.archiveSha256);
-        if(!archive){const path=join(input.archiveRoot,file),size=source.archiveByteSize,sha=source.archiveSha256;
-          archive=new PMTiles({getKey:()=>sha,getBytes:async(offset,length)=>{
-            if(!Number.isSafeInteger(offset)||!Number.isSafeInteger(length)||offset<0||length<1||length>8*1024*1024||offset+length>size)throw new Error('invalid_map_range');
-            const h=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW);try{const stat=await h.stat();if(!stat.isFile()||stat.size!==size)throw new Error('map_archive_size_mismatch');
-              const data=Buffer.alloc(length);if((await h.read(data,0,length,offset)).bytesRead!==length)throw new Error('short_map_read');return {data:data.buffer};}finally{await h.close();}
-          }});archives.set(sha,archive);}
+        const archive=archiveFor(source);
         const tile=await archive.getZxy(p.z,p.x,p.y);if(tile)bytes=Buffer.from(tile.data);
         if(source.kind.startsWith('VECTOR'))type='application/x-protobuf';
       }else if(source.sourceId==='ortofotos'&&input.tiles){const tile=await input.tiles.browserTile(source.sourceId,source.sourceVersion,p.z,p.x,p.y);

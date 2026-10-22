@@ -1,0 +1,175 @@
+import {test,after} from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import pg from 'pg';
+import {CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
+import {catalogRecordId} from '../src/rockdev/catalog-import-model.js';
+import {RockdevPhotoService} from '../src/rockdev/photo-service.js';
+import {discoveryDigest} from '../src/rockdev/discovery-support.js';
+import {CollaborationService} from '../src/rockdev/collaboration-service.js';
+import {RockdevBrowseV2Service} from '../src/rockdev/browse-v2-service.js';
+import {RockdevPlaceService} from '../src/rockdev/place-service.js';
+import {applyUseFeedback} from '../src/rockdev/discovery-use-feedback.js';
+import {pointFeedbackPartition} from '../src/rockdev/discovery-point-learning.js';
+import {DiscoveryStoredObservationSchema,SourceSpatialObservationV1Schema,ReviewedFactRevisionV1Schema} from '@topomare/rockdev-contracts';
+const url=process.env.CATALOG_IMPORT_TEST_DATABASE_URL??process.env.ROCKDEV_TEST_DATABASE_URL;
+if(!url||new URL(url).hostname!=='127.0.0.1'||!new URL(url).port||new URL(url).port==='5432'||
+  process.env.ROCKDEV_INTEGRATION_ISOLATED!=='1'&&process.env.CATALOG_IMPORT_TEST_DISPOSABLE!=='1')
+ throw Error('Use an explicitly disposable local PostGIS fixture on a non-production port');
+const owner=new pg.Pool({connectionString:url,max:1});
+await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-catalog-import-test',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),randomUUID()]);
+const pool=new pg.Pool({connectionString:url,max:3,options:'-c role=rockdev_api'});
+const source=randomUUID(),actor=randomUUID(),hash='a'.repeat(64);
+let sequence=Number((await pool.query('SELECT after_sequence FROM rockdev.catalog_import_state')).rows[0].after_sequence),page:any;
+const originalFetch=globalThis.fetch;
+globalThis.fetch=async()=>new Response(JSON.stringify(page),{status:200,headers:{'content-type':'application/json'}});
+const importer=new CatalogSourceImporter(pool,'https://rockdb.example.test/api','fixture-token');
+function fact(subject:string,kind:string,field:string,value:unknown,previous?:any){return ReviewedFactRevisionV1Schema.parse({sourceSubjectId:subject,subjectKind:kind,field,value,
+ observationId:`${subject}:${field}`,revisionId:randomUUID(),revision:previous?previous.revision+1:1,previousRevisionId:previous?.revisionId??null,sourceVersionId:randomUUID(),
+ operation:'upsert',retractionReason:null,visibility:'MEMBERS',uncertain:false,verificationNote:null,
+ derivation:{origin:'SOURCE',recipe:'reviewed-source-v1',scannerDerived:false,inputs:[]},factSha256:hash,
+ citation:{sourceDocumentId:randomUUID(),pageId:randomUUID(),pageNumber:1,sourceText:'Reviewed source fixture',imageUrl:null,locator:{},evidenceSha256:hash},
+ approval:{id:randomUUID(),actorUserId:actor,documentId:randomUUID(),factSha256:hash,evidenceSha256:hash,kind:'fact_decision'}});}
+async function deliver(facts:any[]){
+ page={schemaVersion:1,contract:'catalog.spatial-facts.v1',through:sequence+facts.length,nextAfter:sequence+facts.length,hasMore:false,
+ items:facts.map(f=>({sequence:++sequence,sourceSystem:'CLIMBING_INGEST',sourceId:source,receivedAt:new Date().toISOString(),observationId:f.observationId,revisionId:f.revisionId,unavailable:false,fact:f}))};
+ await importer.receivePage();await importer.materialize();await importer.materialize();
+}
+async function withdraw(observations:any[]){
+ page={schemaVersion:1,contract:'catalog.spatial-facts.v1',through:sequence+observations.length,nextAfter:sequence+observations.length,hasMore:false,
+ items:observations.map(f=>({sequence:++sequence,sourceSystem:'CLIMBING_INGEST',sourceId:source,receivedAt:new Date().toISOString(),observationId:f.observationId,revisionId:randomUUID(),unavailable:true,fact:null}))};
+ await importer.receivePage();await importer.materialize();
+}
+function spatial(subject:string){return SourceSpatialObservationV1Schema.parse({schemaVersion:1,contract:'source.spatial-observation.v1',subject:{sourceSubjectId:subject,kind:'boulder',parentSourceSubjectId:null},role:'subject_position',
+ raw:{basis:'printed_coordinates',coordinateText:'-8.9 38.5',geometryText:null,precisionText:'1m',uncertaintyText:'2m',extentText:null,relativeLocation:null,crs:'EPSG:4326',datum:'WGS84',axisOrder:'longitude_latitude'},
+ normalized:{crs:'EPSG:4326',geometry:{type:'Point',coordinates:[-8.9,38.5]}},sourcePrecision:{value:1,unit:'metre',description:null},
+ positionalUncertainty:{horizontalMetres:2,confidenceLevel:null,method:'source statement'},extent:null,
+ normalization:{recipeVersion:'v1',software:'source',softwareVersion:'1',operation:'identity',grids:[],warnings:[]},
+ unknownReasons:{crs:null,datum:null,axisOrder:null,sourcePrecision:null,positionalUncertainty:null,normalization:null,extent:'No measured boundary'}});}
+after(async()=>{globalThis.fetch=originalFetch;await pool.end();await owner.end();});
+test('source imports retain identity, ordinary edits, offline conflicts and withdrawal without negative labels',async()=>{
+ const name=fact('b1','boulder','name','Imported Boulder'),area=fact('a1','area','name','Unlocated area');
+ await deliver([name,area]);
+ const id=catalogRecordId(source,'b1');
+ let b=(await pool.query('SELECT * FROM rockdev.boulders WHERE id=$1',[id])).rows[0];
+ assert.equal(b.name,'Imported Boulder');assert.equal(b.location,null);assert.equal(b.created_by,null);
+ assert.equal((await pool.query("SELECT count(*)::int n FROM rockdev.discovery_observations WHERE observation->>'placeId'=$1",[id])).rows[0].n,0);
+ const collaboration=new CollaborationService(pool);
+ const mutation={mutationId:randomUUID(),recordKind:'PLACE',recordId:id,fieldKey:'NAME',expectedFieldRevision:1,value:'Local Boulder'};
+ await collaboration.mutateOffline(actor,mutation);
+ assert.equal((await collaboration.mutateOffline(actor,mutation)).replayed,true);
+ const changed=fact('b1','boulder','name','Corrected source',name),description=fact('b1','boulder','description','New source description');
+ await deliver([changed,description]);
+ b=(await pool.query('SELECT * FROM rockdev.boulders WHERE id=$1',[id])).rows[0];
+ assert.equal(b.name,'Local Boulder');assert.equal(b.notes,'New source description');
+ const sourceStatus=await importer.source(id),conflict=sourceStatus!.conflicts[0]!;
+ await assert.rejects(()=>importer.resolve(actor,conflict.id,'INCOMING',discoveryDigest('stale value')),/local value changed/);
+ await importer.resolve(actor,conflict.id,'LOCAL',conflict.expectedLocalSha256);
+ assert.equal((await importer.source(id))!.conflicts.length,0);
+ assert.equal((await pool.query('SELECT field FROM rockdev.catalog_import_conflicts WHERE source_id=$1',[source])).rows[0].field,'name');
+ const p=fact('p1','problem','name',`Problem without a drawing ${source}`),parent=fact('p1','problem','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'later'});
+ await deliver([p,parent]);
+ const pid=catalogRecordId(source,'p1');
+ assert.equal((await pool.query('SELECT boulder_id FROM rockdev.undrawn_problems WHERE id=$1',[pid])).rows[0].boulder_id,null);
+ await collaboration.mutateOffline(actor,{mutationId:randomUUID(),recordKind:'PROBLEM',recordId:pid,fieldKey:'GRADE_VALUE',expectedFieldRevision:1,value:'6A'});
+ await deliver([fact('later','boulder','name','Parent arrives later')]);
+ assert.equal((await pool.query('SELECT boulder_id FROM rockdev.undrawn_problems WHERE id=$1',[pid])).rows[0].boulder_id,catalogRecordId(source,'later'));
+ assert.equal((await owner.query('SELECT place_id FROM rockdev.service_projection_dirty_v6 WHERE record_id=$1',[pid])).rows[0].place_id,catalogRecordId(source,'later'));
+ assert.equal((await collaboration.read({recordKind:'PROBLEM',recordId:pid,fieldKey:'GRADE_VALUE'})).value,'6A');
+ const browse=await new RockdevBrowseV2Service(pool).page({mode:'FLAT',q:`Problem without a drawing ${source}`,kind:'PROBLEM'});
+ assert.equal(browse.nodes[0]?.problemId,pid);assert.equal(browse.nodes[0]?.photoId,null);
+ const photos=new RockdevPhotoService(pool,{check:async()=>({allowed:true})} as never,{
+  authorizeUpload:async()=>({uploadUrl:'https://fixture.invalid/upload',uploadMethod:'PUT',requiredHeaders:{}}),
+  finalizeUpload:async()=>({objectKey:`sha256/aa/${hash}`,sha256:hash,byteSize:2048,mimeType:'image/jpeg',width:100,height:100,canonicalPixelSha256:'b'.repeat(64),pixelDecoderSha256:'c'.repeat(64),verifiedAt:new Date().toISOString()}),
+  authorizeRead:async()=>({url:'https://fixture.invalid/photo',expiresAt:new Date(Date.now()+60000).toISOString()}),
+ });
+ const upload=await photos.createUploadIntent(actor,catalogRecordId(source,'later'),{mutationId:randomUUID(),fileName:'fixture.jpg',byteSize:2048,mimeType:'image/jpeg',sha256:hash,width:100,height:100,capturedAt:new Date().toISOString()});
+ const photo=await photos.completeUpload(actor,upload.uploadId,{}),drawing=await photos.startTopo(actor,photo.photoId,{expectedBackgroundPixelSha256:'b'.repeat(64)});
+ const metadata=(await pool.query('SELECT * FROM rockdev.undrawn_problems WHERE id=$1',[pid])).rows[0];
+ const drawRequest={mutationId:randomUUID(),problemName:metadata.name,description:metadata.description,gradeSystem:'Font',gradeValue:'6A',observedAt:new Date().toISOString(),characteristics:[]};
+ const attach={draft:true,sourceProblemId:pid,expectedSourceRevision:Number(metadata.revision)};
+ assert.equal((await photos.createLine(actor,drawing.drawingDocumentId,drawRequest,attach)).lineId,pid);
+ assert.equal((await photos.createLine(actor,drawing.drawingDocumentId,drawRequest,attach)).replayed,true);
+ assert.equal((await pool.query('SELECT count(*)::int n FROM rockdev.topo_lines WHERE id=$1',[pid])).rows[0].n,1);
+ await deliver([fact('p1','problem','name','Source corrected problem',p)]);
+ assert.equal((await pool.query('SELECT problem_name,grade_value FROM rockdev.topo_lines WHERE id=$1',[pid])).rows[0].problem_name,'Source corrected problem');
+ assert.equal((await pool.query('SELECT grade_value FROM rockdev.topo_lines WHERE id=$1',[pid])).rows[0].grade_value,'6A');
+ const point=fact('located','boulder','spatial_observation',spatial('located'));
+ await deliver([point]);
+ const located=catalogRecordId(source,'located'),observation=(await pool.query("SELECT observation FROM rockdev.discovery_observations WHERE method='CATALOG_SOURCE' AND observation->>'placeId'=$1",[located])).rows[0]?.observation;
+ assert.ok(observation);assert.equal(observation.presence,'PRESENT');DiscoveryStoredObservationSchema.parse(observation);
+ await withdraw([point]);
+ assert.equal((await pool.query('SELECT archived_at FROM rockdev.boulders WHERE id=$1',[located])).rows[0].archived_at!==null,true);
+ assert.equal((await pool.query("SELECT count(*)::int n FROM rockdev.discovery_effective_observations WHERE observation->>'placeId'=$1",[located])).rows[0].n,0);
+ assert.equal((await pool.query("SELECT count(*)::int n FROM rockdev.discovery_observations WHERE presence='ABSENT'")).rows[0].n,0);
+ await withdraw([changed,description]);
+ assert.equal((await pool.query('SELECT archived_at FROM rockdev.boulders WHERE id=$1',[id])).rows[0].archived_at,null);
+ assert.equal((await pool.query('SELECT after_sequence::int n FROM rockdev.catalog_import_state')).rows[0].n,sequence);
+});
+test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
+ const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
+ const start=sequence,through=start+2;
+ const item=(f:any,n:number)=>({sequence:n,sourceSystem:'CLIMBING_INGEST',sourceId:source,receivedAt:new Date().toISOString(),observationId:f.observationId,revisionId:f.revisionId,unavailable:false,fact:f});
+ page={schemaVersion:1,contract:'catalog.spatial-facts.v1',through,nextAfter:++sequence,hasMore:true,items:[item(first,sequence)]};
+ assert.equal(await importer.receivePage(),true);assert.equal(await importer.materialize(),0);
+ assert.equal((await pool.query('SELECT 1 FROM rockdev.boulders WHERE id=$1',[catalogRecordId(source,'paged')])).rowCount,0);
+ page={...page,hasMore:false,items:[]};
+ await assert.rejects(()=>importer.receivePage(),/invalid_cursor/);
+ assert.equal(Number((await pool.query('SELECT after_sequence FROM rockdev.catalog_import_state')).rows[0].after_sequence),sequence);
+ const restarted=new CatalogSourceImporter(pool,'https://rockdb.example.test/api','fixture-token');
+ page={schemaVersion:1,contract:'catalog.spatial-facts.v1',through,nextAfter:++sequence,hasMore:false,items:[item(last,sequence)]};
+ globalThis.fetch=async input=>{const request=new URL(String(input));assert.equal(request.searchParams.get('through'),String(through));assert.equal(request.searchParams.get('after'),String(start+1));return new Response(JSON.stringify(page));};
+ await restarted.receivePage();await restarted.materialize();
+ globalThis.fetch=async()=>new Response(JSON.stringify(page));
+ assert.deepEqual((await pool.query('SELECT name,notes FROM rockdev.boulders WHERE id=$1',[catalogRecordId(source,'paged')])).rows[0],{name:'Before the watermark',notes:'Complete after restart'});
+});
+test('independent imported positives use measured point-cloud features and fixed geographic holdouts',async()=>{
+ const fixture=new pg.Pool({connectionString:url,max:1});
+ try{
+  const scanner=discoveryDigest(randomUUID()),job=randomUUID(),water=randomUUID();
+  await fixture.query(`UPDATE rockdev.geographic_search_snapshots SET active=false WHERE active`);
+  await fixture.query(`INSERT INTO rockdev.geographic_search_snapshots(snapshot_id,source_url,source_sha256,snapshot_at,license,attribution,coverage,entry_count,active)
+   VALUES($1,'https://fixture.invalid/water',$2,clock_timestamp(),'Fixture','Catalog integration fixture','{"state":"READY"}',0,true)`,[water,scanner]);
+  await fixture.query(`INSERT INTO rockdev.discovery_water_snapshots(snapshot_id,source_sha256,receipt,territories)
+   VALUES($1,$2,'{"contract":"topomare.rockdev.osm-geographic-extraction.v6","counts":{"invalidWaterGeometry":0,"waterAreas":0}}',ARRAY['MAINLAND'])`,[water,scanner]);
+  await fixture.query(`INSERT INTO rockdev.dgt_reviewed_mainland_boundaries(id,mutation_id,boundary,source_sha256,request_sha256,reviewed_by,reviewed_at)
+   VALUES($1,$1,ST_Multi(ST_Transform(ST_MakeEnvelope(-110000,-210000,110000,210000,3763),4326)),$2,$2,$3,clock_timestamp())`,[randomUUID(),scanner,actor]);
+  await fixture.query(`INSERT INTO rockdev.discovery_scanner_revisions(id,engine,label,implementation_sha256,first_seen_at,provenance)
+   VALUES($1,'POINT_CLOUD_V1','Catalog integration fixture',$1,clock_timestamp(),'{}')`,[scanner]);
+  await fixture.query(`UPDATE rockdev.discovery_processing_policy SET engine='POINT_CLOUD_V1',activated_at=clock_timestamp(),activation_receipt=$1`,[{scannerRevision:scanner}]);
+  await fixture.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
+   VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,scanner,{terrain:{source:{sourceId:'catalog-integration-fixture',nativeCrs:'EPSG:3763',format:'LAS_LAZ'},cell:{bounds:[-100000,-200000,100000,200000]}},configuration:{engine:'POINT_CLOUD_V1',scannerRevision:scanner}}]);
+  const points=new Map<string,[number,number]>();
+  for(let i=0;points.size<3&&i<200;i++){const x=-100000+(i%20)*10000+1000,y=-200000+Math.floor(i/20)*10000+1000;points.set(pointFeedbackPartition(x,y).partition,[x,y]);}
+  points.set('BUFFER',[-99900,-199000]);
+  const rows:Array<{object:string;point:any;part:string;candidate:string}>=[];
+  for(const [part,[x,y]] of points){
+   const object=randomUUID(),candidate=randomUUID(),subject=`lidar-${part}`;
+   const location=(await fixture.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point($1,$2),3763),4326),15)::jsonb g',[x,y])).rows[0].g;
+   const payload={score:.5,measurementStatus:{contract:'topomare.rockdev.point-measurement-status.v2',height:'ESTIMATED',base:'UNRESOLVED',extent:'RESOLVED',attachment:'UNKNOWN',material:'ROCK_SUPPORTED'},
+    metrics:{prominenceMetres:8,heightMetres:8,faceSlopeDegrees:65,baseMeanSlopeDegrees:3,baseP90SlopeDegrees:4,baseMaxStepMetres:.1},
+    pointEvidence:{surfacePoints:100,facePoints:40,supportedProfiles:10,competingClassFraction:0,multipleReturnFraction:0,medianPlanarity:.5,medianScattering:.05,elongation:1},base:{},geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]};
+   await fixture.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_Buffer(ST_GeomFromGeoJSON($2)::geography,2)::geometry)`,[object,JSON.stringify(location)]);
+   await fixture.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
+    SELECT $1,$2,$3,$1::uuid::text,'BOULDER','LIDAR','POINT_CLOUD_V1','catalog-integration-fixture',$4,location,footprint,.5,$5,false FROM rockdev.discovery_objects WHERE id=$2`,[candidate,object,job,scanner,payload]);
+   const value=spatial(subject);value.normalized!.geometry=location;
+   const point=fact(subject,'boulder','spatial_observation',value);await deliver([point]);
+   rows.push({object,point,part,candidate});
+  }
+  const c=await pool.connect();try{await c.query('BEGIN');await applyUseFeedback(c,{scene(){throw Error('Must not fabricate raster features');}} as never,512);await c.query('COMMIT');}finally{c.release();}
+  for(const row of rows){
+   const example=(await pool.query('SELECT * FROM rockdev.discovery_point_examples WHERE candidate_id=$1',[row.candidate])).rows[0];
+   assert.ok(example,`imported ${row.part} observation contributes point-cloud evidence`);
+   assert.equal(example.object_id,row.object);assert.equal(example.partition,row.part);assert.equal(example.presence,true);
+   assert.equal(example.feature_schema,'point-measurements-v2');assert.equal(example.features.length,10);
+   assert.equal(example.source_sha256,scanner);
+  }
+  const train=rows.find(row=>row.part==='TRAIN')!;await withdraw([train.point]);
+  assert.equal((await pool.query(`SELECT 1 FROM rockdev.discovery_point_examples e JOIN rockdev.discovery_effective_observations o ON o.id=e.observation_id WHERE e.candidate_id=$1`,[train.candidate])).rowCount,0);
+  const derived=fact('scanner-derived','boulder','spatial_observation',spatial('scanner-derived'));derived.derivation.scannerDerived=true;await deliver([derived]);
+  const correction=fact('scanner-derived','boulder','spatial_observation',spatial('scanner-derived'),derived);await deliver([correction]);
+  const derivedId=catalogRecordId(source,'scanner-derived');
+  assert.equal((await pool.query('SELECT scanner_derived FROM rockdev.catalog_source_bindings WHERE record_id=$1',[derivedId])).rows[0].scanner_derived,true);
+  assert.equal((await pool.query("SELECT 1 FROM rockdev.discovery_observations WHERE observation->>'placeId'=$1 AND method='CATALOG_SOURCE'",[derivedId])).rowCount,0);
+ }finally{await fixture.end();}
+});

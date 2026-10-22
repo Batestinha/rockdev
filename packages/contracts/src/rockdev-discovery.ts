@@ -257,6 +257,11 @@ export type DiscoveryObservationRequest = z.infer<typeof DiscoveryObservationReq
 export const DiscoveryStoredObservationSchema = z.union([
   DiscoveryObservationRequestSchema,
   DiscoveryObservationRequestSchema.innerType().extend({
+    method:z.literal('CATALOG_SOURCE'),presence:z.literal('PRESENT'),kind:z.enum(['BOULDER','LOW_CLIFF']),
+    placeId:UuidSchema,sourceId:UuidSchema,sourceSubjectId:z.string().max(240),sourceRevisionId:UuidSchema,
+    citation:z.record(z.unknown()),approval:z.record(z.unknown()),
+  }).strict(),
+  DiscoveryObservationRequestSchema.innerType().extend({
     method: z.literal("PLACE_STAGE"), presence: z.enum(["PRESENT", "ABSENT"]),
     kind: z.enum(["BOULDER", "LOW_CLIFF"]), placeId: UuidSchema,
     lifecycle: RockdevPlaceLifecycleSchema,sourceStageDecisionId:UuidSchema.optional(),

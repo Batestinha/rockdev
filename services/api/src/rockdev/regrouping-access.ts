@@ -73,7 +73,7 @@ export async function captureAccessRegroupSnapshot(client:PoolClient):Promise<Ac
     parkings:[...parkingMap.values()]};
 }
 
-async function recordEvent(client:PoolClient,actor:string,mutationId:string,action:string,input:{
+async function recordEvent(client:PoolClient,actor:string|null,mutationId:string,action:string,input:{
   predecessorSectorId?:string;successorSectorId?:string;approachId?:string;pathId?:string;parkingId?:string;detail:object;
 }){
   const bytes=canonicalJson(input.detail);
@@ -85,7 +85,7 @@ async function recordEvent(client:PoolClient,actor:string,mutationId:string,acti
 
 /** Transfer every access option by actual Boulder movement. Any exception
  * aborts the containing grouping transaction, including the hierarchy edits. */
-export async function transferRegroupedAccess(client:PoolClient,actor:string,mutationId:string,snapshot:AccessRegroupSnapshot|null){
+export async function transferRegroupedAccess(client:PoolClient,actor:string|null,mutationId:string,snapshot:AccessRegroupSnapshot|null){
   if(!snapshot)return;
   const memberIds=[...new Set([...snapshot.sectorMembers.values()].flat())];
   const currentMembers=memberIds.length?(await client.query<{id:string;sector_id:string|null}>(`
@@ -246,7 +246,7 @@ export async function transferRegroupedAccess(client:PoolClient,actor:string,mut
       predecessorSectorId:predecessor,successorSectorId:target.sectorId,parkingId:target.parkingId,
       detail:{reason:'SUCCESSOR_PARKING_LINK_WAS_EXPLICITLY_REMOVED'}});continue;}
     const existed=existingLinks.has(key);
-    if(!existed){await client.query(`INSERT INTO rockdev.access_parking_place_links(parking_id,place_id,linked_by) VALUES($1,$2,$3)`,
+    if(!existed){await client.query(`INSERT INTO rockdev.access_parking_place_links(parking_id,place_id,linked_by${actor===null?',linked_service':''}) VALUES($1,$2,$3${actor===null?",'rockdev.catalog-import'":''})`,
       [target.parkingId,target.sectorId,actor]);existingLinks.add(key);changedParkings.add(target.parkingId);changedSectors.add(target.sectorId);}
     for(const predecessor of target.predecessors)await recordEvent(client,actor,mutationId,existed?'PARKING_UNIONED':'PARKING_INHERITED',{
       predecessorSectorId:predecessor,successorSectorId:target.sectorId,parkingId:target.parkingId,

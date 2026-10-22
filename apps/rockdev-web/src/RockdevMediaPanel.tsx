@@ -1,3 +1,4 @@
+import {ExistingProblemPicker} from './ExistingProblemPicker.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
 import type {
   CharacteristicReadValue,
@@ -66,7 +67,7 @@ function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boul
       {url?<OfflinePhotoMarkup image={{sha256:photo.blobSha256,width:photo.width,height:photo.height}}
         reference={{referenceKind:"PHOTO",photoId:photo.id}} url={url}/>:null}
       <OfflinePhotoReplacementCapture photoId={photo.id} boulderId={boulderId}/>
-      {(offline.snapshot?.workspace.schemaVersion===12||offline.snapshot?.workspace.schemaVersion===13)?offline.snapshot.workspace.fieldProblems.filter(problem=>problem.photoId===photo.id)
+      {(offline.snapshot&&'fieldProblems' in offline.snapshot.workspace)?offline.snapshot.workspace.fieldProblems.filter(problem=>problem.photoId===photo.id)
         .map(problem=><SavedProblemDetails key={problem.problemId} problem={problem}/>):null}
     </Space>
   </Card>;
@@ -405,6 +406,8 @@ export function RockdevMediaPanel({
                   {photo.canAddProblem ?
                     <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => void addProblem(photo.id, photo.drawing)}>{t("Add problem")}</Button> : null}
+                  {photo.canAddProblem?<ExistingProblemPicker boulderId={boulder.id} photoId={photo.id} disabled={busy||photo.drawing?.state==='PENDING_PROVISION'}
+                    onAttached={async id=>{await reload();await launchEditor(id,photo.id);}}/>:null}
                   {photo.hasTopo && photo.drawing?.capabilities.canOpenEditor ?
                     <Button icon={<PenLine size={16} />} disabled={busy} onClick={() => {
                       // Open on the first unfinished problem; the editor's problem list switches between the rest.

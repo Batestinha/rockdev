@@ -1,13 +1,15 @@
 import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
-import {Alert,Button,Image,Skeleton,Typography} from "antd";
+import {Typography} from "antd";
+import {ExplorerProvider,TopoViewer,type TopoPresentation} from '@topomare/rockexplorer';
+import '@topomare/rockexplorer/styles.css';
 import {authorizeTopoPreview} from "./media-api.js";
 
 export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing }: {
   photoId: string; alt: string; revisionId?: string; updating: boolean; lineMissing: boolean;
 }) {
   const {t,tm}=useLanguage();
-  const [image, setImage] = useState<{photoId:string;url:string}>();
+  const [image, setImage] = useState<{photoId:string;url:string;presentation?:TopoPresentation}>();
   const url=image?.photoId===photoId?image.url:undefined;
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
@@ -26,7 +28,7 @@ export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing }:
       timeout=window.setTimeout(failed,45_000);
       pending.onload=()=>{
         window.clearTimeout(timeout);
-        if(!controller.signal.aborted){setImage({photoId,url:authorization.url});setError(undefined);}
+        if(!controller.signal.aborted){setImage({photoId,url:authorization.url,...(authorization.presentation?{presentation:authorization.presentation}:{})});setError(undefined);}
       };
       pending.onerror=()=>{window.clearTimeout(timeout);failed();};
       pending.src=authorization.url;
@@ -39,11 +41,8 @@ export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing }:
     };
   }, [photoId, revisionId, retry]);
   return <div className="topo-preview">
-    {url ? <Image src={url} alt={alt} className="boulder-photo" referrerPolicy="no-referrer"
-      preview={{ mask: "Open large viewer" }} /> : !error ? <Skeleton.Image active /> : null}
-    {error ? <Alert type="warning" message={t("Preview unavailable")} description={tm(error)}
-        action={<Button onClick={() => setRetry(value => value + 1)}>{t("Retry preview")}</Button>} /> : null}
-    {updating ? <Typography.Text type="secondary">{t("Updating preview…")}</Typography.Text> : null}
+    <ExplorerProvider t={t}><TopoViewer url={url} alt={alt} error={error?tm(error):undefined}
+      presentation={image?.photoId===photoId?image.presentation:undefined} pending={updating} onRetry={()=>setRetry(value=>value+1)}/></ExplorerProvider>
     {lineMissing ? <Typography.Text type="secondary">{t("No route line is visible yet. Open topo editor to draw it.")}</Typography.Text> : null}
   </div>;
 }

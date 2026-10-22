@@ -92,11 +92,11 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
   useEffect(()=>{void reload();},[reload]);
 
   const openParking=(parking?:Parking)=>{
-    const placeCoordinate=place.kind==="BOULDER"?place.location?.coordinates:place.labelPoint.coordinates;
+    const placeCoordinate=place.kind==="BOULDER"?place.location?.coordinates:place.labelPoint?.coordinates;
     setEditingParking(parking);parkingForm.setFieldsValue(parking?{name:parking.name,
       longitude:parking.location.coordinates[0],latitude:parking.location.coordinates[1],
       ...(parking.capacity!==undefined?{capacity:parking.capacity}:{}),...(parking.notes!==undefined?{notes:parking.notes}:{})}:
-      {name:"",longitude:placeCoordinate?.[0]??0,latitude:placeCoordinate?.[1]??0});
+      {name:"",...(placeCoordinate?{longitude:placeCoordinate[0],latitude:placeCoordinate[1]}:{})});
     setParkingOpen(true);setError(undefined);
   };
   const saveParking=async()=>{
@@ -116,8 +116,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
 
   const openPoint=(point?:AccessPoint)=>{
     setEditingPoint(point);pointForm.setFieldsValue(point?{name:point.name,longitude:point.location.coordinates[0],
-      latitude:point.location.coordinates[1],...(point.notes!==undefined?{notes:point.notes}:{})}:{name:"",longitude:place.kind!=="BOULDER"?place.labelPoint.coordinates[0]:0,
-      latitude:place.kind!=="BOULDER"?place.labelPoint.coordinates[1]:0});
+      latitude:point.location.coordinates[1],...(point.notes!==undefined?{notes:point.notes}:{})}:{name:"",...(place.kind!=="BOULDER"&&place.labelPoint?{longitude:place.labelPoint.coordinates[0],latitude:place.labelPoint.coordinates[1]}:{})});
     setPointOpen(true);setError(undefined);
   };
   const savePoint=async()=>{

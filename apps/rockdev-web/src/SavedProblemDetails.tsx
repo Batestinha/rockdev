@@ -31,7 +31,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   const save=async()=>{
     const fields=await form.validateFields();
     const workspace=offline.snapshot?.workspace;
-    if((workspace?.schemaVersion!==12&&workspace?.schemaVersion!==13))return;
+    if((!workspace||!("fieldProblems" in workspace)))return;
     const before:Record<string,unknown>={PROBLEM_NAME:problem.name,GRADE_VALUE:problem.gradeValue,
       DESCRIPTION:problem.description,CHARACTERISTIC_LANDING:mutation(problem,"LANDING"),
       CHARACTERISTIC_HIGHBALL:mutation(problem,"HIGHBALL"),CHARACTERISTIC_TIDE_DEPENDENT:mutation(problem,"TIDE_DEPENDENT")};

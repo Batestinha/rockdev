@@ -93,7 +93,6 @@ COPY packages/contracts/package.json packages/contracts/package.json
 COPY packages/map-delivery/package.json packages/map-delivery/package.json
 COPY packages/pixel-decoder/package.json packages/pixel-decoder/package.json
 COPY packages/web-ui/package.json packages/web-ui/package.json
-COPY packages/maps-2d/package.json packages/maps-2d/package.json
 COPY services/api/package.json services/api/package.json
 COPY services/drawpile-command-agent/package.json services/drawpile-command-agent/package.json
 COPY services/drawpile-export-worker/package.json services/drawpile-export-worker/package.json
@@ -104,6 +103,7 @@ COPY services/map-pack-worker/package.json services/map-pack-worker/package.json
 COPY services/terrain-detector-worker/package.json services/terrain-detector-worker/package.json
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
+COPY vendor/rockexplorer vendor/rockexplorer
 RUN npm ci
 COPY packages packages
 COPY services services

@@ -10,12 +10,12 @@ type Group = Child & { grouping_mode:string;kind:Kind;name:string;name_component
 type Edge = { a:string; b:string };
 type ParentContributions=Map<string,Set<string>>;
 
-async function recordGroupGeometry(client:PoolClient,id:string,actor:string,basis:object){
+async function recordGroupGeometry(client:PoolClient,id:string,actor:string|null,basis:object){
   const json=JSON.stringify(basis);
   await client.query(`INSERT INTO rockdev.place_geometry_revisions
-    (id,place_id,geometry_revision,label_point,footprint,footprint_mode,basis,basis_sha256,actor_user_id)
+    (id,place_id,geometry_revision,label_point,footprint,footprint_mode,basis,basis_sha256,actor_user_id,actor_service)
     SELECT gen_random_uuid(),id,geometry_revision,label_point,footprint,footprint_mode,$2::jsonb,
-      rockdev.canonical_json_sha256($2::jsonb),$3 FROM rockdev.development_place_containers WHERE id=$1`,[id,json,actor]);
+      rockdev.canonical_json_sha256($2::jsonb),$3,CASE WHEN $3::uuid IS NULL THEN 'rockdev.catalog-import' END FROM rockdev.development_place_containers WHERE id=$1`,[id,json,actor]);
 }
 
 function components(children:Child[],edges:Edge[]):string[][] {
@@ -40,7 +40,7 @@ export async function readGroupingPolicy(client:Pick<PoolClient,'query'>){
     updatedAt:row.updated_at.toISOString(),updatedBy:row.actor_user_id});
 }
 
-async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationId:string,distances:RockdevGroupingDistancesV1,retainNames:boolean,
+async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,mutationId:string,distances:RockdevGroupingDistancesV1,retainNames:boolean,
   inherited:ParentContributions,flattenedParents:Map<string,string>):Promise<ParentContributions> {
   const childKind=kind==="SECTOR"?"BOULDER":kind==="AREA"?"SECTOR":"AREA";
   const metres=kind==="SECTOR"?distances.sectorMetres:kind==="AREA"?distances.areaMetres:distances.regionMetres;
@@ -50,11 +50,11 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationI
       AND location IS NOT NULL AND standalone_lifecycle<>'BUSTED'
       AND NOT rockdev.product_place_is_quarantined(NULL,id) ORDER BY id LIMIT 10001`:`
     SELECT id,parent_id,created_at FROM rockdev.development_place_containers
-    WHERE kind=$1 AND tombstoned_at IS NULL
+    WHERE kind=$1 AND tombstoned_at IS NULL AND source_kind<>'CATALOG'
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY id LIMIT 10001`,childKind==="BOULDER"?[]:[childKind])).rows;
   if(children.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const groups=(await client.query<Group>(`SELECT id,parent_id,created_at,grouping_mode,kind,name,${retainNames?'name_components':"'{}'::text[] AS name_components"}
-    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL
+    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL AND source_kind<>'CATALOG'
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY created_at,id LIMIT 10001`,[kind])).rows;
   if(groups.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const edges=(await client.query<Edge>(childKind==="BOULDER"?`
@@ -131,22 +131,22 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string,mutationI
   }
   // Existing identities that lose all members are retained as tombstones.
   const retired=(await client.query<{id:string}>(`UPDATE rockdev.development_place_containers p
-    SET tombstoned_at=clock_timestamp(),tombstoned_by=$2,
+    SET tombstoned_at=clock_timestamp(),tombstoned_by=$2,${actor===null?"tombstoned_service='rockdev.catalog-import',":''}
       tombstone_reason=CASE WHEN grouping_mode='MANUAL' THEN 'manual_group_rebuilt'
         ELSE 'automatic_'||lower($1::text)||'_retired' END,aggregate_revision=aggregate_revision+1
-    WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND NOT (p.id=ANY($3::uuid[]))
+    WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND p.source_kind<>'CATALOG' AND NOT (p.id=ANY($3::uuid[]))
       AND NOT EXISTS(SELECT 1 FROM rockdev.boulders b WHERE b.parent_place_id=p.id AND b.tombstoned_at IS NULL AND b.archived_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(NULL,b.id))
       AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers c WHERE c.parent_id=p.id AND c.tombstoned_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(c.id,NULL))
     RETURNING p.id`,[kind,actor,[...retained.values(),...created]])).rows.map(row=>row.id);
-  if(created.length||moves.length||retired.length||nameCompositions.length)await client.query(`INSERT INTO rockdev.place_grouping_events(mutation_id,actor_user_id,kind,detail)
-    VALUES($1,$2,'AUTOMATIC',$3::jsonb)`,[mutationId,actor,JSON.stringify({level:kind,created,retired,moves,nameCompositions,maximumNeighbourMetres:metres})]);
+  if(created.length||moves.length||retired.length||nameCompositions.length)await client.query(`INSERT INTO rockdev.place_grouping_events(mutation_id,actor_user_id,kind,detail${actor===null?',actor_service':''})
+    VALUES($1,$2,'AUTOMATIC',$3::jsonb${actor===null?",'rockdev.catalog-import'":''})`,[mutationId,actor,JSON.stringify({level:kind,created,retired,moves,nameCompositions,maximumNeighbourMetres:metres})]);
   return nextParents;
 }
 
 /** Rebuild all three transitive proximity graphs inside the physical edit transaction. */
-export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutationId:string,previewDistances?:RockdevGroupingDistancesV1):Promise<void>{
+export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,mutationId:string,previewDistances?:RockdevGroupingDistancesV1):Promise<void>{
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
   const accessSnapshot=await captureAccessRegroupSnapshot(client);
   const distances=previewDistances??(await readGroupingPolicy(client)).distances;
@@ -155,10 +155,10 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutati
   // during that bootstrap; normal current-schema writes always retain names.
   const retainNames=(await client.query<{present:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_catalog.pg_attribute
     WHERE attrelid='rockdev.development_place_containers'::regclass AND attname='name_components' AND NOT attisdropped) present`)).rows[0]!.present;
-  const previous=(await client.query<{actor:string|null}>("SELECT current_setting('rockdev.human_actor_id',true) actor")).rows[0]?.actor??"";
-  const previousProjection=(await client.query<{actor:string|null}>(
+  const previous=(await client.query<{actor:string|null|null}>("SELECT current_setting('rockdev.human_actor_id',true) actor")).rows[0]?.actor??"";
+  const previousProjection=(await client.query<{actor:string|null|null}>(
     "SELECT current_setting('rockdev.structural_projection_actor_id',true) actor")).rows[0]?.actor??"";
-  await client.query("SELECT set_config('rockdev.structural_projection_actor_id',$1,true)",[actor]);
+  await client.query("SELECT set_config('rockdev.structural_projection_actor_id',$1,true)",[actor??'']);
   await client.query("SELECT set_config('rockdev.human_actor_id','',true)");
   const nested=(await client.query<{id:string;parent_id:string}>(`UPDATE rockdev.development_place_containers child
     SET parent_id=NULL,depth=0,grouping_mode='AUTOMATIC',aggregate_revision=child.aggregate_revision+1,
@@ -191,7 +191,7 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string,mutati
   await client.query("SELECT set_config('rockdev.structural_projection_actor_id',$1,true)",[previousProjection]);
 }
 
-export async function refreshGroupFootprints(client:PoolClient,actor:string,mutationId:string,only?:Kind):Promise<void>{
+export async function refreshGroupFootprints(client:PoolClient,actor:string|null,mutationId:string,only?:Kind):Promise<void>{
   const kinds:Kind[]=only?[only]:["SECTOR","AREA","REGION"];
   for(const kind of kinds){
     const changed=(await client.query<{id:string}>(kind==="SECTOR"?`WITH hulls AS (

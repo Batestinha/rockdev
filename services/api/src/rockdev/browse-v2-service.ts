@@ -209,7 +209,7 @@ export class RockdevBrowseV2Service{
       result=await client.query<Row>(`
       WITH RECURSIVE containers AS (
         SELECT place.id,place.parent_id,place.kind::text kind,place.name,place.lifecycle::text stage,
-          (place.lifecycle='ARCHIVED') archived_path,
+          (place.lifecycle='ARCHIVED' OR place.catalog_archived_at IS NOT NULL) archived_path,
           place.updated_at,ARRAY[place.id] container_ids,CASE WHEN place.kind='SECTOR' THEN place.id ELSE NULL::uuid END sector_id,
           CASE WHEN place.kind='REGION' THEN '[]'::jsonb ELSE jsonb_build_array(jsonb_build_object(
             'nodeId','branch:ungrouped','name','Ungrouped','kind','BRANCH')) END ||
@@ -220,7 +220,7 @@ export class RockdevBrowseV2Service{
           AND NOT rockdev.product_place_is_quarantined(place.id,NULL)
         UNION ALL
         SELECT child.id,child.parent_id,child.kind::text,child.name,child.lifecycle::text,
-          (parent.archived_path OR child.lifecycle='ARCHIVED'),child.updated_at,
+          (parent.archived_path OR child.lifecycle='ARCHIVED' OR child.catalog_archived_at IS NOT NULL),child.updated_at,
           parent.container_ids||child.id,CASE WHEN child.kind='SECTOR' THEN child.id ELSE parent.sector_id END,
           parent.path||jsonb_build_array(jsonb_build_object('nodeId','place:'||child.id,'name',child.name,'kind',child.kind)),
           parent.sort_path||child.name
@@ -269,7 +269,7 @@ export class RockdevBrowseV2Service{
             FROM rockdev.subject_characteristics value WHERE value.boulder_id=boulder.id AND value.status='ACTIVE'),'[]'::jsonb),
           EXISTS(SELECT 1 FROM rockdev.photo_submissions submission JOIN rockdev.protected_photos photo
             ON photo.submission_id=submission.id AND photo.deleted_at IS NULL AND photo.publication_state='ACTIVE'
-            WHERE submission.boulder_id=boulder.id AND submission.archived_at IS NULL)
+            WHERE submission.boulder_id=boulder.id AND submission.archived_at IS NULL) OR EXISTS(SELECT 1 FROM rockdev.undrawn_problems problem WHERE problem.boulder_id=boulder.id AND problem.drawing_document_id IS NULL)
         FROM boulders boulder
         UNION ALL
         SELECT 'photo:'||photo.id,'place:'||boulder.id,'PHOTO','Photo '||to_char(submission.captured_at,'YYYY-MM-DD'),
@@ -303,6 +303,22 @@ export class RockdevBrowseV2Service{
           AND photo.publication_state='ACTIVE'
         JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
+        UNION ALL
+        SELECT 'problem:'||problem.id,coalesce('place:'||boulder.id,'place:'||container.id,'branch:ungrouped'),
+          'PROBLEM',problem.name,
+          coalesce(boulder.path,container.path,jsonb_build_array(jsonb_build_object('nodeId','branch:ungrouped','name','Ungrouped','kind','BRANCH')))||
+            jsonb_build_array(jsonb_build_object('nodeId','problem:'||problem.id,'name',problem.name,'kind','PROBLEM')),
+          coalesce(boulder.sort_path,container.sort_path,ARRAY['~ Ungrouped']::text[])||problem.name,
+          coalesce(boulder.id,container.id),NULL::uuid,NULL::uuid,problem.id,coalesce(boulder.id,container.id),
+          coalesce(boulder.stage,container.stage,'POTENTIAL_UNVISITED'),
+          CASE WHEN problem.archived_at IS NOT NULL OR coalesce(boulder.archived_path,container.archived_path,false) THEN 'ARCHIVED' ELSE 'ACTIVE' END,
+          problem.updated_at,problem.grade,problem.description,problem.id::text,NULL::text,
+          coalesce(boulder.container_ids,container.container_ids,ARRAY[]::uuid[]),boulder.id,coalesce(boulder.sector_id,container.sector_id),'[]'::jsonb,false
+        FROM rockdev.undrawn_problems problem LEFT JOIN boulders boulder ON boulder.id=problem.boulder_id
+        LEFT JOIN containers container ON container.id=problem.container_place_id
+        WHERE problem.drawing_document_id IS NULL AND (problem.boulder_id IS NULL OR boulder.id IS NOT NULL)
+          AND (problem.container_place_id IS NULL OR container.id IS NOT NULL)
+          AND ($8::uuid[] IS NULL OR coalesce(boulder.id,container.id)=ANY($8::uuid[]))
         UNION ALL
         SELECT 'candidate:'||candidate.object_id,'branch:candidates','CANDIDATE',candidate.name,
           jsonb_build_array(jsonb_build_object('nodeId','branch:candidates','name','Candidate review','kind','BRANCH'),

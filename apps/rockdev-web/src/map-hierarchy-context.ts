@@ -23,10 +23,10 @@ export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:str
   return {expansion,footprints};
 }
 export function containerFootprintGeoJson(footprints:readonly MapContainerFootprint[],colors?:ContainerBoundaryColors):GeoJSON.FeatureCollection {
-  return {type:'FeatureCollection',features:orderedContainerFootprints(footprints).map(({place,active,interactive})=>({
+  return {type:'FeatureCollection',features:orderedContainerFootprints(footprints).flatMap(({place,active,interactive})=>place.footprint?[{
     type:'Feature',id:place.placeId,geometry:place.footprint,
     properties:{placeId:place.placeId,kind:place.kind,active,interactive,...containerFootprintStyle(place.kind,active,colors)},
-  }))};
+  }]:[])};
 }
 
 /** Apply exactly the same filters to loaded context and the ordinary feed.

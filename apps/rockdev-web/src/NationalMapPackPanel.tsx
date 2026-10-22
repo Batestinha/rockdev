@@ -43,7 +43,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
 }) {
   const {t,dateLocale,tm}=useLanguage();
   const offline=useRockdevOffline();
-  const savedSectors=offline.unlocked&&(offline.snapshot?.workspace.schemaVersion===14||offline.snapshot?.workspace.schemaVersion===15)?
+  const savedSectors=offline.unlocked&&(offline.snapshot?.workspace.schemaVersion===14||(offline.snapshot?.workspace.schemaVersion===15||offline.snapshot?.workspace.schemaVersion===16))?
     offline.snapshot.workspace.placeHierarchy.places.filter(p=>p.kind==='SECTOR'):[];
   const inView=(point:readonly number[]|undefined)=>!!viewport&&!!point&&point[0]!>=viewport.west&&point[0]!<=viewport.east&&point[1]!>=viewport.south&&point[1]!<=viewport.north;
   // Approaches default to the saved sectors inside the area; Advanced can change the selection.

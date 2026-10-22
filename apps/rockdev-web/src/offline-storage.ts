@@ -1,3 +1,5 @@
+import {RockdevOfflineWorkspaceManifestV16Schema} from '@topomare/rockdev-contracts';
+import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
 import {PathTrackSchema,type PathTrack} from '@topomare/rockdev-contracts';
 import {RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineSyncBatchV12Schema,RockdevOfflineSyncReceiptV12Schema,type RockdevOfflineWorkspaceManifestV15,type RockdevOfflineSyncReceiptV12} from '@topomare/rockdev-contracts';
@@ -74,18 +76,18 @@ const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> =
   workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
     RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
     RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
-    RockdevOfflineWorkspaceManifestV14Schema,RockdevOfflineWorkspaceManifestV15Schema]),
+    RockdevOfflineWorkspaceManifestV14Schema,RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineWorkspaceManifestV16Schema]),
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
   permit:RockdevOfflinePermitEnrollmentResponseV1Schema.optional(),
   deviceRevokedAt:IsoDateTimeSchema.optional(),
   approachSnapRadiusMetres:z.number().finite().min(1).max(100).optional(),
 }).strict().superRefine((snapshot,context)=>{
-  if((snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14||snapshot.workspace.schemaVersion===15)&&
+  if((snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14||(snapshot.workspace.schemaVersion===15||snapshot.workspace.schemaVersion===16))&&
     snapshot.workspace.snapshot.accountId!==snapshot.identity.id)
     context.addIssue({code:"custom",path:["workspace","snapshot","accountId"],
       message:"This snapshot belongs to another account"});
-  if(snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14||snapshot.workspace.schemaVersion===15){
+  if(snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14||(snapshot.workspace.schemaVersion===15||snapshot.workspace.schemaVersion===16)){
     const {snapshot:binding,...state}=snapshot.workspace;
     if(new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex()!==binding.stateSha256)
       context.addIssue({code:'custom',path:['workspace','snapshot'],message:'Saved workspace integrity check failed'});
@@ -94,7 +96,7 @@ const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> =
 
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
   RockdevOfflineWorkspaceManifestV8|RockdevOfflineWorkspaceManifestV9|RockdevOfflineWorkspaceManifestV11|RockdevOfflineWorkspaceManifestV12|
-  RockdevOfflineWorkspaceManifestV13|RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15;
+  RockdevOfflineWorkspaceManifestV13|RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15|RockdevOfflineWorkspaceManifestV16;
 const StoredFieldBatchV8Schema=RockdevOfflineSyncBatchV8Schema.innerType().extend({
   submissionState:z.literal("NEVER_ATTEMPTED"),objects:z.array(z.never()).length(0),
   sequence:z.number().int().positive().safe(),
@@ -150,7 +152,7 @@ export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch |
 
 function currentOfflineMapMetadata(workspace: Record<string, unknown>): { workspace: Record<string, unknown>; changed: boolean } {
   // Digest-bound snapshots are immutable. Read them without metadata rewrites.
-  if(workspace.schemaVersion===12||workspace.schemaVersion===13||workspace.schemaVersion===14||workspace.schemaVersion===15)return {workspace,changed:false};
+  if(workspace.schemaVersion===12||workspace.schemaVersion===13||workspace.schemaVersion===14||(workspace.schemaVersion===15||workspace.schemaVersion===16))return {workspace,changed:false};
   let next = workspace, changed = false;
   if (workspace.schemaVersion === 6 && workspace.mapCatalog !== null) {
     // Retain old field queues, but require a current catalog/map download.

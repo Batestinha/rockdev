@@ -1,3 +1,4 @@
+import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Descriptions,Modal,Space,Table,Typography} from 'antd';
 import {isRockdevOfflineApproachOperation,type ApproachRecordV3,type RockdevOfflineApproachContextV3,
@@ -14,7 +15,7 @@ function affected(access:RockdevOfflineApproachContextV3,op:RockdevOfflineApproa
   const parking='parkingId' in op?op.parkingId:undefined;return access.approaches.filter(a=>a.parkingId===parking);
 }
 
-function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflineApproachContextV3;op:RockdevOfflineApproachOperationV11;w:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15}){
+function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflineApproachContextV3;op:RockdevOfflineApproachOperationV11;w:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15|RockdevOfflineWorkspaceManifestV16}){
   const {t}=useLanguage(),name=(id:string)=>w.placeHierarchy.places.find(p=>p.placeId===id)?.name??id;
   const records=affected(access,op);
   const parkingId='parkingId' in op?op.parkingId:undefined,endpoint=access.parkings.find(p=>p.parkingId===parkingId);
@@ -47,7 +48,7 @@ function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflin
 
 export function ApproachRecoveryReview({batchId,operationId,onClose}:{batchId:string;operationId:string;onClose:()=>void}){
   const offline=useRockdevOffline(),{t}=useLanguage(),latest=useRef(offline);latest.current=offline;
-  const [frozen,setFrozen]=useState<{w:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15;entries:RockdevOfflineQueueEntry[]}>();
+  const [frozen,setFrozen]=useState<{w:RockdevOfflineWorkspaceManifestV14|RockdevOfflineWorkspaceManifestV15|RockdevOfflineWorkspaceManifestV16;entries:RockdevOfflineQueueEntry[]}>();
   const [loading,setLoading]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState<string>(),[ack,setAck]=useState(false);
   const [selected,setSelected]=useState<string[]>(),generation=useRef(0),ownerKey=(owner:LegacyApproachOwnerSelection)=>`${owner.sectorId}:${owner.pathId}`;
   const load=async()=>{

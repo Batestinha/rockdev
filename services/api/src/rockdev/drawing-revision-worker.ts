@@ -1,3 +1,4 @@
+import {DrawingRenderedPresentationSchema} from '@topomare/rockdev-contracts';
 import { createHash, randomUUID } from "node:crypto";
 import {
   canonicalJson,
@@ -135,7 +136,7 @@ const OutboxPayloadSchema = z.object({
   drawingDocumentId: UuidSchema,
   requestedBy: UuidSchema,
   reason: z.enum(["LAST_HUMAN_EDITOR_LEFT", "METADATA_CHANGED", "LIFECYCLE_CHANGED", "WATCHDOG_RELEASE",
-    "PRESENTATION_UPGRADED","OFFLINE_MARKUP_BASE","OFFLINE_MARKUP_APPLIED"]),
+    "PRESENTATION_UPGRADED","EXPLORER_PRESENTATION_V1","OFFLINE_MARKUP_BASE","OFFLINE_MARKUP_APPLIED"]),
   idempotencyKey: z.string().min(1).max(255),
 }).strict();
 
@@ -358,6 +359,8 @@ export class DrawingRevisionWorker {
     result: DrawingRevisionResult,
   ): Promise<string> {
     const { outbox, requestedBy, request } = prepared;
+    if(OutboxPayloadSchema.parse(outbox.payload).reason==='EXPLORER_PRESENTATION_V1')
+      DrawingRenderedPresentationSchema.parse(result.verificationResult.presentation);
     const metadataRevision = request.retainedLines.reduce((maximum, line) => Math.max(maximum, line.metadataRevision), 1);
     const inserted = (await client.query<{ id: string }>(`
       INSERT INTO rockdev.drawing_revisions(

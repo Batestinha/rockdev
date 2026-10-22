@@ -36,7 +36,7 @@ export function visiblePlaceRepresentatives(
 }
 
 export function placeFootprintBounds(place: ContainerPlace): [[number, number], [number, number]] {
-  const ring = place.footprint.coordinates[0];
+  const ring = place.footprint?.coordinates[0];
   if (!ring?.length) throw new Error("Selected place footprint has no exterior ring");
   const longitudes = ring.map(point => point[0]);
   const latitudes = ring.map(point => point[1]);

@@ -1,0 +1,250 @@
+import {randomUUID} from 'node:crypto';
+import {SpatialFactFeedV1Schema,RockdbApiBaseUrlSchema,type ReviewedFactRevisionV1} from '@topomare/rockdev-contracts';
+import type {PoolClient} from 'pg';
+import type {DatabasePool} from '../database.js';
+import {boundedFactJson} from './reviewed-fact-boundary.js';
+import {discoveryDigest,discoveryTransaction,discoveryUuid} from './discovery-support.js';
+import {catalogSubject,mergeCatalogFields,type CatalogValues,type CatalogRecordKind} from './catalog-import-model.js';
+import {associatePhysicalPlace} from './discovery-place-matching.js';
+import {DiscoveryLearningService} from './discovery-learning-service.js';
+import {refreshDiscoveryContexts} from './discovery-context-service.js';
+import {reconcilePlaceGroups} from './place-grouping.js';
+
+type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string};
+type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
+export class CatalogImportConflictError extends Error {}
+export class CatalogSourceImporter {
+  readonly origin:string;
+  constructor(private readonly pool:DatabasePool,origin:string,private readonly token:string){this.origin=RockdbApiBaseUrlSchema.parse(origin).replace(/\/$/u,'');}
+  /** Commit the cursor with its receipts. Resume the same watermark after interruption. */
+  async receivePage(){
+    const state=(await this.pool.query<{after_sequence:string;through_sequence:string|null}>('SELECT * FROM rockdev.catalog_import_state WHERE singleton')).rows[0]!;
+    const after=Number(state.after_sequence),through=state.through_sequence===null?undefined:Number(state.through_sequence);
+    const query=new URLSearchParams({after:String(after),limit:'25',...(through!==undefined?{through:String(through)}:{})});
+    const feed=SpatialFactFeedV1Schema.parse(await boundedFactJson(await fetch(`${this.origin}/v1/rockdev-projections/source-facts?${query}`,{
+      headers:{authorization:`Bearer ${this.token}`},redirect:'error',signal:AbortSignal.timeout(30000)}),64*1024*1024));
+    if(through!==undefined&&feed.through!==through||feed.nextAfter<after||feed.nextAfter>feed.through||
+      feed.hasMore&&(feed.nextAfter<=after||feed.nextAfter>=feed.through)||!feed.hasMore&&feed.nextAfter!==feed.through||
+      feed.items.some((item,index)=>item.fact&&(item.fact.visibility==='PRIVATE'||item.fact.revisionId!==item.revisionId||item.fact.observationId!==item.observationId)||item.sourceSystem!=='CLIMBING_INGEST'||item.sequence<=after||item.sequence>feed.nextAfter||index>0&&item.sequence<=feed.items[index-1]!.sequence))throw Error('catalog_import_invalid_cursor');
+    return discoveryTransaction(this.pool,async c=>{
+      const current=(await c.query('SELECT * FROM rockdev.catalog_import_state WHERE singleton FOR UPDATE')).rows[0];
+      if(Number(current.after_sequence)!==after||current.through_sequence!==state.through_sequence)return true;
+      for(const item of feed.items){
+        const digest=discoveryDigest(item),old=(await c.query<{source_subject_id:string|null}>('SELECT source_subject_id FROM rockdev.catalog_import_heads WHERE source_id=$1 AND observation_id=$2',[item.sourceId,item.observationId])).rows[0];
+        const inserted=await c.query(`INSERT INTO rockdev.catalog_import_receipts(sequence,source_id,observation_id,revision_id,payload,sha256)
+          VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(sequence) DO NOTHING`,[item.sequence,item.sourceId,item.observationId,item.revisionId,JSON.stringify(item),digest]);
+        if(!inserted.rowCount&&(await c.query('SELECT sha256 FROM rockdev.catalog_import_receipts WHERE sequence=$1',[item.sequence])).rows[0]?.sha256!==digest)throw Error('catalog_import_receipt_mismatch');
+        const subject=item.fact?.sourceSubjectId??old?.source_subject_id??null;
+        await c.query(`INSERT INTO rockdev.catalog_import_heads(source_id,observation_id,source_subject_id,revision_id,sequence,fact,active)
+          VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(source_id,observation_id) DO UPDATE SET source_subject_id=excluded.source_subject_id,
+          revision_id=excluded.revision_id,sequence=excluded.sequence,fact=excluded.fact,active=excluded.active`,
+          [item.sourceId,item.observationId,subject,item.revisionId,item.sequence,item.fact?JSON.stringify(item.fact):null,Boolean(item.fact?.operation==='upsert')]);
+        for(const id of new Set([subject,old?.source_subject_id].filter((id):id is string=>Boolean(id))))await c.query(`INSERT INTO rockdev.catalog_import_queue(source_id,source_subject_id,sequence)
+          VALUES($1,$2,$3) ON CONFLICT(source_id,source_subject_id) DO UPDATE SET sequence=greatest(catalog_import_queue.sequence,excluded.sequence)`,[item.sourceId,id,item.sequence]);
+      }
+      await c.query(`UPDATE rockdev.catalog_import_state SET after_sequence=$1,through_sequence=$2,last_error=NULL,last_success_at=clock_timestamp() WHERE singleton`,[feed.nextAfter,feed.hasMore?feed.through:null]);
+      return feed.hasMore;
+    });
+  }
+  async materialize(limit=32){return discoveryTransaction(this.pool,async c=>{
+    await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:catalog-source-import',0))");
+    await c.query("SELECT set_config('rockdev.actor_service','rockdev.catalog-import',true)");
+    if((await c.query('SELECT through_sequence FROM rockdev.catalog_import_state WHERE singleton FOR UPDATE')).rows[0]?.through_sequence!==null)return 0;
+    const pending=(await c.query<{source_id:string;source_subject_id:string;sequence:string}>(`SELECT * FROM rockdev.catalog_import_queue ORDER BY sequence,source_id,source_subject_id LIMIT $1 FOR UPDATE SKIP LOCKED`,[limit])).rows;
+    let regroup=false;
+    for(const entry of pending){
+      const rows=(await c.query<{sequence:string;fact:ReviewedFactRevisionV1}>(`SELECT sequence,fact FROM rockdev.catalog_import_heads WHERE source_id=$1 AND source_subject_id=$2 AND active ORDER BY sequence`,[entry.source_id,entry.source_subject_id])).rows;
+      const subject=catalogSubject(entry.source_id,entry.source_subject_id,rows.map(row=>({...row,sequence:Number(row.sequence)})));
+      let created=false;
+      let binding=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2 FOR UPDATE',[entry.source_id,entry.source_subject_id])).rows[0];
+      if(!binding&&!subject.withdrawn&&subject.kind){
+        await this.create(c,subject.id,subject.kind,subject.values);created=true;
+        await c.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,baseline,scanner_derived,visibility,sequence,source_parent_subject_id)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[entry.source_id,entry.source_subject_id,subject.id,subject.kind,JSON.stringify(subject.values),subject.scannerDerived,subject.visibility,entry.sequence,subject.sourceParentId]);
+        binding={...entry,record_id:subject.id,record_kind:subject.kind,baseline:subject.values};
+        await c.query(`INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail) VALUES('rockdev.catalog-import','rockdev.catalog.source.created','rockdev.place',$1,$2)`,[subject.id,JSON.stringify({sourceId:entry.source_id,sourceSubjectId:entry.source_subject_id,sequence:entry.sequence,recordKind:subject.kind})]);
+        regroup ||= subject.kind==='BOULDER'&&subject.values.location!==null;
+      }
+      if(!binding&&!subject.withdrawn&&!subject.kind)await c.query(`INSERT INTO rockdev.catalog_import_conflicts
+        (id,source_id,source_subject_id,field,sequence,incoming_value) VALUES($1,$2,$3,'unsupportedSubject',$4,$5) ON CONFLICT DO NOTHING`,
+        [randomUUID(),entry.source_id,entry.source_subject_id,entry.sequence,JSON.stringify(rows.map(r=>r.fact.subjectKind))]);
+      if(created)await c.query(`INSERT INTO rockdev.catalog_import_queue(source_id,source_subject_id,sequence)
+        SELECT source_id,source_subject_id,greatest(sequence,$3) FROM rockdev.catalog_source_bindings
+        WHERE source_id=$1 AND source_parent_subject_id=$2
+        ON CONFLICT(source_id,source_subject_id) DO UPDATE SET sequence=greatest(catalog_import_queue.sequence,excluded.sequence)`,[entry.source_id,entry.source_subject_id,entry.sequence]);
+      if(binding){
+        const current=await this.current(c,binding);
+        if(!current.tombstoned){
+          if(subject.withdrawn){
+            // Local edits, media and child records survive source withdrawal.
+            if(!current.human){await this.archive(c,binding);regroup ||= binding.record_kind==='BOULDER';}
+            await c.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=coalesce(withdrawn_at,clock_timestamp()),sequence=$3,updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,entry.source_subject_id,entry.sequence]);
+          }else{
+            const merged=mergeCatalogFields(binding.baseline,current.values,subject.values);
+            for(const conflict of merged.conflicts)await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,baseline,local_value,incoming_value)
+              VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(source_id,source_subject_id,field,sequence) DO NOTHING`,
+              [randomUUID(),entry.source_id,entry.source_subject_id,conflict.field,entry.sequence,JSON.stringify(conflict.baseline),JSON.stringify(conflict.local),JSON.stringify(conflict.incoming)]);
+            if(subject.kind!==binding.record_kind||subject.conflictingClaims.length)await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,local_value,incoming_value)
+              VALUES($1,$2,$3,'sourceClaims',$4,$5,$6) ON CONFLICT DO NOTHING`,[randomUUID(),entry.source_id,entry.source_subject_id,entry.sequence,JSON.stringify({kind:binding.record_kind}),JSON.stringify({kind:subject.kind,fields:subject.conflictingClaims})]);
+            if(discoveryDigest(current.values)!==discoveryDigest(merged.values)||current.archived){await this.write(c,binding,merged.values);regroup ||= binding.record_kind==='BOULDER';}
+            await c.query(`UPDATE rockdev.catalog_source_bindings SET baseline=$3,scanner_derived=catalog_source_bindings.scanner_derived OR $4,visibility=$5,sequence=$6,source_parent_subject_id=$7,withdrawn_at=NULL,updated_at=clock_timestamp()
+              WHERE source_id=$1 AND source_subject_id=$2`,[entry.source_id,entry.source_subject_id,JSON.stringify(merged.baseline),subject.scannerDerived,subject.visibility,entry.sequence,subject.sourceParentId]);
+            if(binding.record_kind==='PROBLEM'&&subject.sourceParentId){
+              const parent=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,subject.sourceParentId])).rows[0];
+              // Editing metadata does not override its source parent. Attaching
+              // to a real drawing does: that ordinary photo owns the parent now.
+              if(parent&&parent.record_kind!=='PROBLEM')await c.query(`UPDATE rockdev.undrawn_problems
+                SET boulder_id=$2,container_place_id=$3,revision=revision+1,updated_at=clock_timestamp()
+                WHERE id=$1 AND drawing_document_id IS NULL
+                  AND (boulder_id IS DISTINCT FROM $2::uuid OR container_place_id IS DISTINCT FROM $3::uuid)`,
+                [binding.record_id,parent.record_kind==='BOULDER'?parent.record_id:null,parent.record_kind==='BOULDER'?null:parent.record_id]);
+            }
+          }
+          if(binding.record_kind==='BOULDER')await this.evidence(c,binding,subject,Number(entry.sequence));
+        }
+      }
+      await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
+    }
+    if(regroup)await reconcilePlaceGroups(c,null,randomUUID());
+    return pending.length;
+  });}
+  private async create(c:PoolClient,id:string,kind:CatalogRecordKind,v:CatalogValues){
+    if(kind==='BOULDER')await c.query(`INSERT INTO rockdev.boulders(id,site_id,name,notes,created_by,source_kind,place_epoch,location,position_source,
+      aggregate_revision,geometry_revision,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
+      VALUES($1,NULL,$2,$3,NULL,'DIRECT',2,CASE WHEN $4::jsonb IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($4),4326) END,
+       CASE WHEN $4::jsonb IS NULL THEN NULL ELSE 'CATALOG' END,1,1,'CATALOG','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[id,v.name,v.description,v.location?JSON.stringify(v.location):null]);
+    else if(kind==='PROBLEM')await c.query('INSERT INTO rockdev.undrawn_problems(id,name,description,grade) VALUES($1,$2,$3,$4)',[id,v.name,v.description,v.grade]);
+    else await c.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,notes,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
+      VALUES($1,$2,NULL,0,$3,$4,'POTENTIAL_UNVISITED',ST_SetSRID(ST_GeomFromGeoJSON($5),4326),
+       ST_SetSRID(ST_GeomFromGeoJSON($6),4326),'AUTOMATIC','CATALOG',NULL,'AUTOMATIC')`,[id,kind,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
+  }
+  private async current(c:PoolClient,b:Binding):Promise<Native>{
+    if(b.record_kind==='PROBLEM'){
+      const r=(await c.query('SELECT * FROM rockdev.undrawn_problems WHERE id=$1 FOR UPDATE',[b.record_id])).rows[0]!;
+      if(r.drawing_document_id){const line=(await c.query('SELECT * FROM rockdev.topo_lines WHERE id=$1 FOR UPDATE',[b.record_id])).rows[0];
+        return {values:{...b.baseline,name:line.problem_name??r.name,description:line.description??'',grade:line.grade_value},human:true,archived:Boolean(line.archived_at),tombstoned:false};}
+      return {values:{...b.baseline,name:r.name,description:r.description,grade:r.grade},human:Boolean(r.local_edit_at),archived:Boolean(r.archived_at),tombstoned:false};
+    }
+    const boulder=b.record_kind==='BOULDER';
+    const point=boulder?'location':'label_point';
+    const r=(await c.query(`SELECT *,CASE WHEN ${point} IS NULL THEN NULL ELSE jsonb_build_object('type','Point',
+      'coordinates',jsonb_build_array(ST_X(${point}),ST_Y(${point}))) END point ${boulder?'':',ST_AsGeoJSON(footprint,15)::jsonb shape'}
+      FROM rockdev.${boulder?'boulders':'development_place_containers'} WHERE id=$1 FOR UPDATE`,[b.record_id])).rows[0]!;
+    const dependents=boulder?(await c.query(`SELECT EXISTS(SELECT 1 FROM rockdev.photo_submissions WHERE boulder_id=$1) OR EXISTS(SELECT 1 FROM rockdev.undrawn_problems WHERE boulder_id=$1 AND archived_at IS NULL) found`,[b.record_id])).rows[0].found:
+      (await c.query(`SELECT EXISTS(SELECT 1 FROM rockdev.boulders WHERE parent_place_id=$1 AND tombstoned_at IS NULL) OR EXISTS(SELECT 1 FROM rockdev.development_place_containers WHERE parent_id=$1 AND tombstoned_at IS NULL) found`,[b.record_id])).rows[0].found;
+    return {values:{...b.baseline,name:r.name,description:r.notes??'',location:r.point,footprint:boulder?b.baseline.footprint:r.shape},human:Boolean(r.last_human_editor_id||dependents),archived:Boolean(boulder?r.archived_at:r.catalog_archived_at),tombstoned:Boolean(r.tombstoned_at)};
+  }
+  private async write(c:PoolClient,b:Binding,v:CatalogValues){
+    if(b.record_kind==='PROBLEM'){
+      await c.query(`UPDATE rockdev.topo_lines SET problem_name=$2,description=$3,grade_value=$4,
+        grade_system=CASE WHEN $4::text IS NULL THEN NULL ELSE 'Font' END,metadata_revision=metadata_revision+1 WHERE id=$1`,[b.record_id,v.name,v.description,v.grade]);
+      await c.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload) SELECT 'drawing.revision.reconcile',line.drawing_document_id,
+        jsonb_build_object('drawingDocumentId',line.drawing_document_id,'requestedBy',line.created_by,'reason','METADATA_CHANGED',
+          'idempotencyKey','drawing-revision:'||line.drawing_document_id::text||':catalog:'||line.id::text||':'||line.metadata_revision::text)
+        FROM rockdev.topo_lines line WHERE line.id=$1 AND NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
+          WHERE lease.drawing_document_id=line.drawing_document_id AND lease.released_at IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=line.drawing_document_id AND pending.delivered_at IS NULL)`,[b.record_id]);
+      await c.query('UPDATE rockdev.undrawn_problems SET name=$2,description=$3,grade=$4,revision=revision+1,updated_at=clock_timestamp(),archived_at=CASE WHEN local_edit_at IS NULL THEN NULL ELSE archived_at END WHERE id=$1',[b.record_id,v.name,v.description,v.grade]);return;}
+    if(b.record_kind==='BOULDER')await c.query(`UPDATE rockdev.boulders SET name=$2,notes=$3,location=ST_SetSRID(ST_GeomFromGeoJSON($4),4326),
+      position_source=CASE WHEN $4::jsonb IS NULL THEN NULL WHEN ST_AsGeoJSON(location)::jsonb IS NOT DISTINCT FROM $4::jsonb THEN position_source ELSE 'CATALOG' END,
+      geometry_revision=geometry_revision+CASE WHEN ST_AsGeoJSON(location)::jsonb IS DISTINCT FROM $4::jsonb THEN 1 ELSE 0 END,aggregate_revision=aggregate_revision+1,
+      archived_at=CASE WHEN archived_service='rockdev.catalog-import' THEN NULL ELSE archived_at END,
+      archive_reason=CASE WHEN archived_service='rockdev.catalog-import' THEN NULL ELSE archive_reason END,archived_service=NULL WHERE id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null]);
+    else await c.query(`UPDATE rockdev.development_place_containers SET name=$2,notes=$3,label_point=ST_SetSRID(ST_GeomFromGeoJSON($4),4326),footprint=ST_SetSRID(ST_GeomFromGeoJSON($5),4326),
+      geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1,lifecycle=CASE WHEN catalog_archived_at IS NOT NULL THEN 'POTENTIAL_UNVISITED'::rockdev.place_lifecycle ELSE lifecycle END,catalog_archived_at=NULL WHERE id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
+  }
+  private async archive(c:PoolClient,b:Binding){
+    if(b.record_kind==='PROBLEM')await c.query('UPDATE rockdev.undrawn_problems SET archived_at=coalesce(archived_at,clock_timestamp()),revision=revision+1 WHERE id=$1',[b.record_id]);
+    else if(b.record_kind==='BOULDER')await c.query(`UPDATE rockdev.boulders SET archived_at=clock_timestamp(),archived_service='rockdev.catalog-import',archive_reason='Source evidence withdrawn',aggregate_revision=aggregate_revision+1 WHERE id=$1 AND archived_at IS NULL`,[b.record_id]);
+    else await c.query("UPDATE rockdev.development_place_containers SET lifecycle='ARCHIVED',catalog_archived_at=clock_timestamp(),aggregate_revision=aggregate_revision+1 WHERE id=$1 AND catalog_archived_at IS NULL",[b.record_id]);
+  }
+  private async evidence(c:PoolClient,b:Binding,subject:ReturnType<typeof catalogSubject>,sequence:number){
+    const current=(await c.query(`SELECT ST_Equals(location,ST_SetSRID(ST_GeomFromGeoJSON($2),4326)) location_matches,
+      standalone_lifecycle lifecycle,archived_at FROM rockdev.boulders WHERE id=$1`,
+      [b.record_id,subject.evidence?JSON.stringify(subject.evidence.location):null])).rows[0]!;
+    const lineage=(await c.query('SELECT scanner_derived FROM rockdev.catalog_source_bindings WHERE record_id=$1',[b.record_id])).rows[0];
+    const eligible=Boolean(!lineage?.scanner_derived&&subject.evidence&&!subject.withdrawn&&!current.archived_at&&current.lifecycle!=='BUSTED'&&current.location_matches);
+    const withdrawn=await c.query(`INSERT INTO rockdev.catalog_source_observation_withdrawals(observation_id,sequence,reason)
+      SELECT id,$2,'Source observation superseded or withdrawn' FROM rockdev.discovery_observations
+      WHERE method='CATALOG_SOURCE' AND observation->>'placeId'=$1 AND (NOT $3 OR observation->>'sourceRevisionId'<>$4)
+      ON CONFLICT DO NOTHING`,[b.record_id,sequence,eligible,subject.evidence?.revisionId??null]);
+    if(eligible&&subject.evidence){
+      await associatePhysicalPlace(c,b.record_id);
+      let object=(await c.query<{id:string}>(`SELECT object_id id FROM rockdev.discovery_reviewed_objects WHERE place_id=$1 AND place_kind='BOULDER'
+        UNION SELECT object_id FROM rockdev.discovery_boulder_links WHERE boulder_id=$1 UNION SELECT object_id FROM rockdev.discovery_place_matches m WHERE boulder_id=$1 AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_match_retirements r WHERE r.object_id=m.object_id) UNION SELECT id FROM rockdev.discovery_objects WHERE boulder_id=$1 LIMIT 1`,[b.record_id])).rows[0]?.id;
+      if(!object){object=discoveryUuid(`physical-place:${b.record_id}`);await c.query(`INSERT INTO rockdev.discovery_objects(id,boulder_id,initial_kind,location,footprint)
+        SELECT $1,id,feature_kind,location,ST_Buffer(location::geography,2)::geometry FROM rockdev.boulders WHERE id=$2 ON CONFLICT DO NOTHING`,[object,b.record_id]);}
+      await c.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${object}`]);
+      const truth=(await c.query('SELECT method FROM rockdev.discovery_effective_observations WHERE object_id=$1',[object])).rows[0];
+      if(!truth||truth.method==='CATALOG_SOURCE'){
+        const id=discoveryUuid(`catalog-presence:${b.record_id}:${subject.evidence.revisionId}:${object}`);
+        const expectedRevision=Number((await c.query('SELECT coalesce(max(revision),0) revision FROM rockdev.discovery_observations WHERE object_id=$1',[object])).rows[0].revision);
+        const observation={expectedRevision,observedAt:new Date().toISOString(),requestId:id,objectId:object,placeId:b.record_id,method:'CATALOG_SOURCE',presence:'PRESENT',kind:'BOULDER',location:subject.evidence.location,
+          sourceId:b.source_id,sourceSubjectId:b.source_subject_id,sourceRevisionId:subject.evidence.revisionId,citation:subject.evidence.citation,approval:subject.evidence.approval};
+        await c.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_service,request_sha256,observation,presence,method,observed_at)
+          SELECT $1,$2,coalesce(max(revision),0)+1,'rockdev.catalog-import',$3,$4,'PRESENT','CATALOG_SOURCE',clock_timestamp() FROM rockdev.discovery_observations WHERE object_id=$2 ON CONFLICT(id) DO NOTHING`,[id,object,discoveryDigest(observation),JSON.stringify(observation)]);
+        await refreshDiscoveryContexts(c,{objectIds:[object]});
+      }
+    }
+    if(withdrawn.rowCount)await new DiscoveryLearningService(this.pool).invalidateStale(c,'Catalog source evidence changed');
+  }
+  async resolve(actor:string,id:string,choice:'LOCAL'|'INCOMING',expectedLocalSha256:string){
+    return discoveryTransaction(this.pool,async c=>{
+      const conflict=(await c.query(`SELECT conflict.*,binding.record_id,binding.record_kind,binding.baseline source_baseline
+        FROM rockdev.catalog_import_conflicts conflict JOIN rockdev.catalog_source_bindings binding USING(source_id,source_subject_id)
+        WHERE conflict.id=$1 FOR UPDATE OF binding`,[id])).rows[0];
+      if(!conflict)throw new CatalogImportConflictError('Source conflict unavailable');
+      const previous=(await c.query('SELECT choice FROM rockdev.catalog_import_resolutions WHERE conflict_id=$1',[id])).rows[0];
+      if(previous){if(previous.choice!==choice)throw new CatalogImportConflictError('Source conflict was already resolved');return {resolved:true};}
+      const binding:Binding={...conflict,baseline:conflict.source_baseline};
+      const current=await this.current(c,binding),field=conflict.field as keyof CatalogValues;
+      if(!Object.hasOwn(current.values,field)&&choice!=='LOCAL')throw new CatalogImportConflictError('Review this source claim before changing its record type');
+      const value=Object.hasOwn(current.values,field)?current.values[field]:null;
+      if(discoveryDigest(value)!==expectedLocalSha256)throw new CatalogImportConflictError('The local value changed; reload before resolving');
+      if(choice==='INCOMING'){
+        if(discoveryDigest(binding.baseline[field])!==discoveryDigest(conflict.incoming_value))throw new CatalogImportConflictError('The source changed again; review the newest conflict');
+        await c.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actor]);
+        await this.write(c,binding,{...current.values,[field]:conflict.incoming_value});
+        if(binding.record_kind==='PROBLEM')await c.query('UPDATE rockdev.undrawn_problems SET local_edit_at=clock_timestamp(),last_editor_id=$2 WHERE id=$1',[binding.record_id,actor]);
+        if(binding.record_kind==='BOULDER')await reconcilePlaceGroups(c,actor,randomUUID());
+      }
+      await c.query('INSERT INTO rockdev.catalog_import_resolutions(conflict_id,actor_user_id,choice) VALUES($1,$2,$3)',[id,actor,choice]);
+      await c.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
+        VALUES($1,'rockdev.catalog.conflict.resolved','rockdev.place',$2,$3)`,[actor,binding.record_id,JSON.stringify({conflictId:id,choice,field})]);
+      return {resolved:true};
+    });
+  }
+  async source(recordId:string){
+    const c=await this.pool.connect();try{
+      const binding=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE record_id=$1',[recordId])).rows[0];
+      if(!binding)return null;
+      const current=await this.current(c,binding);
+      const conflicts=(await c.query(`SELECT c.* FROM rockdev.catalog_import_conflicts c WHERE source_id=$1 AND source_subject_id=$2
+        AND NOT EXISTS(SELECT 1 FROM rockdev.catalog_import_resolutions r WHERE r.conflict_id=c.id) ORDER BY sequence DESC,id LIMIT 100`,[binding.source_id,binding.source_subject_id])).rows;
+      const claims=(await c.query<{fact:ReviewedFactRevisionV1}>(`SELECT fact FROM rockdev.catalog_import_heads
+        WHERE source_id=$1 AND source_subject_id=$2 AND active ORDER BY sequence DESC LIMIT 100`,[binding.source_id,binding.source_subject_id])).rows.map(row=>({
+          revisionId:row.fact.revisionId,field:row.fact.field,value:row.fact.value,uncertain:row.fact.uncertain,
+          citation:{pageNumber:row.fact.citation.pageNumber,sourceText:row.fact.citation.sourceText?.slice(0,2000)??null},
+        }));
+      return {binding,claims,conflicts:conflicts.map(conflict=>({...conflict,currentValue:current.values[conflict.field as keyof CatalogValues]??null,
+        expectedLocalSha256:discoveryDigest(current.values[conflict.field as keyof CatalogValues]??null)}))};
+    }finally{c.release();}
+  }
+  async tick(){
+    try{
+      for(let n=0;n<8;n++)if(!await this.receivePage())break;
+      const count=await this.materialize();
+      await this.pool.query('UPDATE rockdev.catalog_import_state SET last_error=NULL,last_success_at=clock_timestamp() WHERE singleton');return count;
+    }catch(error){
+      // Do not persist HTTP headers, provider response bodies or credentials.
+      await this.pool.query("UPDATE rockdev.catalog_import_state SET last_error='Source sync failed; inspect the service log and retry' WHERE singleton").catch(()=>undefined);
+      throw error;
+    }
+  }
+}
+export function startCatalogSourceImports(importer:CatalogSourceImporter,onError:(error:unknown)=>void){
+  let pending:Promise<unknown>|undefined,stopped=false;
+  const run=()=>{if(!pending&&!stopped)pending=importer.tick().catch(onError).finally(()=>{pending=undefined;});};
+  const timer=setInterval(run,15000);timer.unref();run();
+  return async()=>{stopped=true;clearInterval(timer);await pending;};
+}

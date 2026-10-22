@@ -55,8 +55,8 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
   const [name,setName]=useState(intent.mode==="EDIT"?intent.place.name:"");
   const [basis,setBasis]=useState<"PROVISIONAL"|"KNOWN_BOULDERS">("KNOWN_BOULDERS");
-  const [vertices,setVertices]=useState<BoundaryCoordinate[]>(intent.mode==="EDIT"?intent.place.footprint.coordinates[0]!.slice(0,-1):[]);
-  const initialPoint=intent.mode==="REGION"?intent.initialPoint:context?.labelPoint.coordinates;
+  const [vertices,setVertices]=useState<BoundaryCoordinate[]>(intent.mode==="EDIT"?(intent.place.footprint?.coordinates[0]?.slice(0,-1)??[]):[]);
+  const initialPoint=intent.mode==="REGION"?intent.initialPoint:context?.labelPoint?.coordinates;
   const [labelFields,setLabelFields]=useState<{longitude:number|null;latitude:number|null}>({longitude:initialPoint?.[0]??null,latitude:initialPoint?.[1]??null});
   const labelPoint=useMemo<BoundaryCoordinate|undefined>(()=>labelFields.longitude!==null&&labelFields.latitude!==null?[labelFields.longitude,labelFields.latitude]:undefined,[labelFields]);
   const setLabelPoint=(point:BoundaryCoordinate)=>setLabelFields({longitude:point[0],latitude:point[1]});
@@ -78,7 +78,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
     ...(selectedVertex!==undefined?{selectedVertex}:{}),
     seeds:seeds.flatMap(seed=>seed.location?[{placeId:seed.placeId,name:seed.name,location:seed.location.coordinates}]:[]),
   }),[vertices,labelPoint,preview,selectedVertex,seeds,intent.mode,basis]);
-  const frame=useMemo(()=>({key:frameKey,coordinates:draft.vertices.length?draft.vertices:context?.footprint.coordinates[0]??(draft.labelPoint?[draft.labelPoint]:[])}),[frameKey,draft,context]);
+  const frame=useMemo(()=>({key:frameKey,coordinates:draft.vertices.length?draft.vertices:context?.footprint?.coordinates[0]??(draft.labelPoint?[draft.labelPoint]:[])}),[frameKey,draft,context]);
   const drawing=!prepared&&(intent.mode!=="CREATE"||basis==="PROVISIONAL");
   const expired=preview!==undefined&&Date.parse(preview.expiresAt)<=Date.now();
   const kind=intent.mode==="REGION"?"Region":intent.mode==="EDIT"?intent.place.kind.toLowerCase():intent.kind.toLowerCase();
@@ -159,7 +159,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
     <Space direction="vertical" size="middle" style={{width:"100%"}}>
       {error?<Alert type="error" message={tm(error)}/>:null}
       {latestPlace&&!prepared?<Button onClick={()=>{
-        setEditBase(latestPlace);setVertices(latestPlace.footprint.coordinates[0]!.slice(0,-1));setLabelPoint(latestPlace.labelPoint.coordinates);
+        setEditBase(latestPlace);setVertices(latestPlace.footprint?.coordinates[0]?.slice(0,-1)??[]);setLabelFields({longitude:latestPlace.labelPoint?.coordinates[0]??null,latitude:latestPlace.labelPoint?.coordinates[1]??null});
         setName(latestPlace.name);setSelectedVertex(undefined);setLatestPlace(undefined);setError(undefined);setFrameKey(value=>value+1);
       }}>{t("Load current boundary and replace this draft")}</Button>:null}
       {intent.mode==="CREATE"?<Typography.Text>{t("Parent: {value1} · {value2}", {value1: intent.parent.name, value2: intent.parent.kind})}</Typography.Text>:null}

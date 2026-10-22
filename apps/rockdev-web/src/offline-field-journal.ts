@@ -19,7 +19,7 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV10,work
   if(operation.kind==="BOULDER_CREATE")return;
   if(operation.kind==="PHOTO_REPLACEMENT_CONFIRM")return;
   if(operation.kind==="PHOTO_REPLACEMENT"){
-    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh this photo's field workspace before replacing it offline");
+    if(!("fieldProblems" in workspace))throw new Error("Refresh this photo's field workspace before replacing it offline");
     const drawing=workspace.drawingBases.find(item=>item.photoId===operation.sourcePhotoId);
     if((drawing?.drawingDocumentId??null)!==(operation.sourceDrawing?.drawingDocumentId??null)||
       drawing&&(drawing.archiveState!=="ACTIVE"||drawing.lifecycleRevision!==operation.sourceDrawing?.lifecycleRevision||
@@ -35,7 +35,7 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV10,work
   if(operation.kind==="TOPO_MARKUP"){
     if(operation.photo.referenceKind==="JOURNAL_PHOTO")return;
     const photoId=operation.photo.photoId;
-    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13)||workspace.drawingBases.some(drawing=>drawing.photoId===photoId&&drawing.archiveState==="ARCHIVED"))
+    if(!("fieldProblems" in workspace)||workspace.drawingBases.some(drawing=>drawing.photoId===photoId&&drawing.archiveState==="ARCHIVED"))
       throw new Error("Refresh this photo's workspace before adding markup offline");
     return;
   }
@@ -46,7 +46,7 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV10,work
       throw new Error("Save this Boulder before attaching photos offline");
     return;
   }
-  if(workspace.schemaVersion!==11&&(workspace.schemaVersion!==12&&workspace.schemaVersion!==13))
+  if(!("fieldRevisions" in workspace))
     throw new Error("Refresh the saved workspace before saving field changes");
   if(operation.kind==="FIELD_PATCH"){
     const saved=workspace.fieldRevisions.find(field=>field.recordKind===operation.recordKind&&
@@ -56,7 +56,7 @@ export function validateOfflineCapture(operation:RockdevOfflineOperationV10,work
     return;
   }
   if(operation.kind==="ARCHIVE_STATE"){
-    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh the saved workspace before changing archive state");
+    if(!("fieldProblems" in workspace))throw new Error("Refresh the saved workspace before changing archive state");
     const target=operation.targetKind==="PROBLEM"?
       workspace.fieldProblems.find(problem=>problem.problemId===operation.targetId):
       workspace.drawingBases.find(drawing=>drawing.drawingDocumentId===operation.targetId);
@@ -79,7 +79,7 @@ export function recoverOfflineStructuralDraft(operation:RockdevOfflineOperationV
     throw new Error("This draft has no stale result to compare");
   const changed=()=>new Error("This record changed again. Compare the current value before retrying the saved draft.");
   if(operation.kind==="ARCHIVE_STATE"){
-    if((workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh this account's field workspace before recovery");
+    if(!("fieldProblems" in workspace))throw new Error("Refresh this account's field workspace before recovery");
     const target=operation.targetKind==="PROBLEM"?workspace.fieldProblems.find(problem=>problem.problemId===operation.targetId):
       workspace.drawingBases.find(drawing=>drawing.drawingDocumentId===operation.targetId);
     if(!target||!receipt.lifecycleRevision||target.lifecycleRevision!==receipt.lifecycleRevision)throw changed();
@@ -88,7 +88,7 @@ export function recoverOfflineStructuralDraft(operation:RockdevOfflineOperationV
   }
   if(operation.kind!=="BOULDER_POSITION"&&operation.kind!=="PLACE_TRANSITION")
     throw new Error("Open this draft online to review its dependencies before recovery");
-  if(workspace.schemaVersion!==11&&(workspace.schemaVersion!==12&&workspace.schemaVersion!==13))throw new Error("Refresh this account's field workspace before recovery");
+  if(workspace.schemaVersion<12)throw new Error("Refresh this account's field workspace before recovery");
   const target=workspace.placeHierarchy.places.find(place=>place.placeId===operation.placeId);
   const current=receipt.currentValue as {aggregateRevision?:number;geometryRevision?:number}|undefined;
   const aggregate=receipt.aggregateRevision??current?.aggregateRevision,geometry=receipt.geometryRevision??current?.geometryRevision;

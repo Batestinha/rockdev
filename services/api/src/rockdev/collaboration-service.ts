@@ -31,7 +31,7 @@ export class CollaborationError extends Error {
 }
 
 type Located = { placeId: string; subject: "CONTAINER_PLACE" | "BOULDER" | "TOPO_LINE";
-  placeKind?:string };
+  placeKind?:string; undrawn?:boolean };
 type LeaseRow = { lease_id: string; actor_user_id: string; expires_at: Date; active:boolean };
 type CommitResponse = {placeId:string;fieldRevision:number;sequence:number;value:unknown;
   replayed:boolean;projection:"PENDING"};
@@ -73,6 +73,13 @@ export class CollaborationService {
         FOR UPDATE OF line`,
       [target.recordId])).rows[0];
       if (problem) return { placeId: problem.boulder_id, subject: "TOPO_LINE" };
+      const undrawn=(await client.query(`SELECT coalesce(boulder_id,container_place_id,id) place_id
+        FROM rockdev.undrawn_problems WHERE id=$1 AND archived_at IS NULL AND drawing_document_id IS NULL FOR UPDATE`,[target.recordId])).rows[0];
+      if(undrawn){
+        if(!['PROBLEM_NAME','GRADE_VALUE','DESCRIPTION'].includes(target.fieldKey))
+          throw new CollaborationError('field_invalid','This problem has no drawing yet');
+        return {placeId:undrawn.place_id,subject:'TOPO_LINE',undrawn:true};
+      }
     }
     throw new CollaborationError("record_not_found", "The active record was not found");
   }
@@ -258,6 +265,10 @@ export class CollaborationService {
       [located.subject,target.recordId,target.fieldKey.slice(15)])).rows[0];
       return row ? { key:target.fieldKey.slice(15),valueSchemaVersion:row.value_schema_version,value:row.payload } : null;
     }
+    if(located.undrawn){
+      const column=({PROBLEM_NAME:'name',GRADE_VALUE:'grade',DESCRIPTION:'description'} as Record<string,string>)[target.fieldKey]!;
+      return (await client.query(`SELECT ${column} value FROM rockdev.undrawn_problems WHERE id=$1`,[target.recordId])).rows[0]?.value;
+    }
     const table = target.recordKind === "PROBLEM" ? "rockdev.topo_lines"
       : located.subject === "BOULDER" ? "rockdev.boulders" : "rockdev.development_place_containers";
     const column = ({ NAME:"name", PROBLEM_NAME:"problem_name", GRADE_VALUE:"grade_value",
@@ -267,6 +278,13 @@ export class CollaborationService {
   }
 
   private async writeValue(client: PoolClient, target: FieldTarget, located: Located, value: unknown, actorId: string) {
+    if(located.undrawn){
+      const column=({PROBLEM_NAME:'name',GRADE_VALUE:'grade',DESCRIPTION:'description'} as Record<string,string>)[target.fieldKey]!;
+      if(target.fieldKey==='PROBLEM_NAME'&&value===null)throw new CollaborationError('field_invalid','A problem needs a name');
+      await client.query(`UPDATE rockdev.undrawn_problems SET ${column}=$2,revision=revision+1,
+        local_edit_at=clock_timestamp(),last_editor_id=$3,updated_at=clock_timestamp() WHERE id=$1`,[target.recordId,value,actorId]);
+      return;
+    }
     if (target.fieldKey.startsWith("CHARACTERISTIC_")) {
       const key = target.fieldKey.slice(15);
       await client.query("DELETE FROM rockdev.subject_characteristics WHERE subject_kind=$1 AND subject_id=$2 AND key=$3",
@@ -319,7 +337,13 @@ export class CollaborationService {
     mutationId:string,fieldRevision:number){
     const subject=located.subject;
     let record:Record<string,unknown>;
-    if(subject==="CONTAINER_PLACE"){
+    if(located.undrawn){
+      record=(await client.query(`SELECT problem.id,problem.id::text stable_code,problem.name problem_name,
+        CASE WHEN problem.grade IS NULL THEN NULL ELSE 'Font' END grade_system,problem.grade grade_value,
+        problem.description,problem.revision metadata_revision,coalesce(boulder.source_feature_id,boulder.id) boulder_source_feature_id,
+        problem.updated_at,(problem.archived_at IS NOT NULL) deleted FROM rockdev.undrawn_problems problem
+        LEFT JOIN rockdev.boulders boulder ON boulder.id=problem.boulder_id WHERE problem.id=$1`,[target.recordId])).rows[0]!;
+    }else if(subject==="CONTAINER_PLACE"){
       record=(await client.query<Record<string,unknown>>(`SELECT place.id,place.kind,place.parent_id,
         coalesce(parent.source_feature_id,parent.id) AS parent_feature_id,place.name,place.lifecycle,
         place.aggregate_revision,place.geometry_revision,place.source_kind,place.source_project_id,place.source_feature_id,
@@ -454,7 +478,8 @@ export class CollaborationService {
       else subject=(await client.query<{container:boolean}>(`
         SELECT EXISTS(SELECT 1 FROM rockdev.development_place_containers WHERE id=$1) AS container`,
       [dirty.record_id])).rows[0]?.container?"CONTAINER_PLACE":"BOULDER";
-      const located:Located={placeId:dirty.place_id,subject};
+      const undrawn=dirty.record_kind==='PROBLEM'&&Boolean((await client.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1 AND drawing_document_id IS NULL',[dirty.record_id])).rowCount);
+      const located:Located={placeId:dirty.place_id,subject,...(undrawn?{undrawn:true}:{})};
       const mutationId=randomUUID();
       const {snapshot,aggregateRevision}=await this.projectionSnapshot(client,target,located,
         dirty.actor_user_id,mutationId,1);
@@ -550,6 +575,10 @@ export class CollaborationService {
         VALUES($1,'rockdev.collaboration.field_committed',$2,$3,$4::jsonb)`,
       [actorId,target.recordKind==="PLACE"?"rockdev.place":"rockdev.problem",target.recordId,JSON.stringify({fieldKey:target.fieldKey,
         before,after:value,fieldRevision,mutationId:request.mutationId,sequence})]);
+      // Unattached metadata is retained locally. Its normal field projection is
+      // queued when it receives a real Boulder parent; never invent a parent.
+      const canProject=!located.undrawn||Boolean((await client.query('SELECT boulder_id FROM rockdev.undrawn_problems WHERE id=$1',[target.recordId])).rows[0]?.boulder_id);
+      if(canProject){
       const {snapshot:projectionSnapshot,projectId,aggregateRevision}=await this.projectionSnapshot(
         client,target,located,actorId,request.mutationId,fieldRevision);
       // pg returns bigint revisions as strings. Normalize before hashing and
@@ -564,7 +593,8 @@ export class CollaborationService {
         createHash("sha256").update(canonicalJson(normalizedProjection)).digest("hex"),
         `rockdev-v6:${request.mutationId}`,
         createHash("sha256").update(serviceProjectionMarkerBytes(normalizedProjection)).digest("hex")]);
-      if(located.subject==="TOPO_LINE"){
+      }
+      if(located.subject==="TOPO_LINE"&&!located.undrawn){
         // A problem metadata edit also advances its Boulder aggregate revision.
         // The field-mutation guard suppresses the structural trigger in this
         // transaction, so retain that parent projection explicitly.
@@ -601,7 +631,7 @@ export class CollaborationService {
           JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
           JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
           JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
-          WHERE submission.boulder_id=$1))`,[placeId]);
+          WHERE submission.boulder_id=$1 UNION SELECT id FROM rockdev.undrawn_problems WHERE boulder_id=$1 OR container_place_id=$1))`,[placeId]);
     const sequence=await this.pool.query<{last_sequence:string}>(
       "SELECT last_sequence FROM rockdev.collaboration_place_sequences WHERE place_id=$1",[placeId]);
     const activity=await this.pool.query<{event_kind:string;field_key:string|null;actor_user_id:string|null;
@@ -624,9 +654,9 @@ export class CollaborationService {
         SELECT revision FROM rockdev.collaboration_field_revisions
         WHERE record_kind=$1 AND record_id=$2 AND field_key=$3`,
       [target.recordKind,target.recordId,target.fieldKey])).rows[0];
-      const aggregateTable=target.recordKind==="PROBLEM"?"rockdev.topo_lines":
+      const aggregateTable=located.undrawn?"rockdev.undrawn_problems":target.recordKind==="PROBLEM"?"rockdev.topo_lines":
         located.subject==="BOULDER"?"rockdev.boulders":"rockdev.development_place_containers";
-      const aggregateColumn=target.recordKind==="PROBLEM"?"metadata_revision":"aggregate_revision";
+      const aggregateColumn=located.undrawn?"revision":target.recordKind==="PROBLEM"?"metadata_revision":"aggregate_revision";
       const aggregate=(await client.query<{revision:string}>(
         `SELECT ${aggregateColumn}::text revision FROM ${aggregateTable} WHERE id=$1`,
       [target.recordId])).rows[0];
