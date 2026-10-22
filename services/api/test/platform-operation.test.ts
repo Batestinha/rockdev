@@ -1,3 +1,6 @@
+import ts from 'typescript';
+import projection from '../src/platform-integration-operations.v1.json' with {type:'json'};
+import {readFileSync} from 'node:fs';
 import { describe, expect, it } from "vitest";
 import { platformOperationId } from "../src/platform-operation.js";
 
@@ -60,4 +63,23 @@ describe("Platform operation projection", () => {
       `/v5/rockdev/places/${placeId}?detailContract=6`,
     )).toBe("rockdev.get.v5.places.by-placeId");
   });
+});
+
+// New protected handlers must enter the cross-application authorization
+// inventory before they can be reached by an authenticated browser.
+it('registers every direct authorized server route',()=>{
+ const file=new URL('../src/server.ts',import.meta.url),source=ts.createSourceFile(file.pathname,readFileSync(file,'utf8'),ts.ScriptTarget.Latest,true);
+ const missing:string[]=[];
+ function walk(node:ts.Node){
+  if(ts.isCallExpression(node)&&ts.isPropertyAccessExpression(node.expression)&&node.expression.expression.getText(source)==='server'&&
+   ['get','post','patch','put','delete'].includes(node.expression.name.text)&&node.arguments[0]&&ts.isStringLiteral(node.arguments[0])){
+   let protectedRoute=false;
+   function check(child:ts.Node){if(ts.isCallExpression(child)&&child.expression.getText(source)==='authorized')protectedRoute=true;ts.forEachChild(child,check);}
+   check(node);
+   const method=node.expression.name.text.toUpperCase(),path=node.arguments[0].text;
+   if(protectedRoute&&!projection.operations.some(o=>o.method===method&&o.routeTemplate===path))missing.push(method+' '+path);
+  }
+  ts.forEachChild(node,walk);
+ }
+ walk(source);expect(missing).toEqual([]);
 });

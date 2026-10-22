@@ -38,7 +38,24 @@ describe.skipIf(!file)('bounded acquisition frontier',()=>{
       expect(await read()).toEqual(actual);
       expect(await new NationalAcquisitionService(pool).pending()).toBe(true);
       await c.query('RESET ROLE');
+      const service=new NationalAcquisitionService(pool),cell=actual[0]!;
+      // A retained cell from a different plan cannot block the selected plan.
+      await c.query("UPDATE rockdev.national_acquisition_cells SET state='DOWNLOAD' WHERE plan_id=$1",[other]);
+      expect(await service.pending()).toBe(true);
+      for(const state of ['PREVIEW','DOWNLOAD']){
+        await c.query('UPDATE rockdev.national_acquisition_cells SET state=$2 WHERE id=$1',[cell.id,state]);
+        expect(await service.pending()).toBe(true);
+      }
+      await c.query("UPDATE rockdev.national_acquisition_cells SET lease_id=gen_random_uuid(),lease_until=clock_timestamp()+interval '1 hour' WHERE id=$1",[cell.id]);
+      expect(await service.pending()).toBe(false);
+      await c.query("UPDATE rockdev.national_acquisition_cells SET lease_id=NULL,lease_until=NULL,retry_after=clock_timestamp()+interval '1 hour' WHERE id=$1",[cell.id]);
+      expect(await service.pending()).toBe(false);
+      await c.query("UPDATE rockdev.national_acquisition_cells SET state='REGISTER',retry_after='epoch' WHERE id=$1",[cell.id]);
+      expect(await service.pending()).toBe(false);
+      await c.query("UPDATE rockdev.national_acquisition_cells SET state='QUEUED' WHERE id=$1",[cell.id]);
+      expect(await service.pending()).toBe(true);
       await c.query("UPDATE rockdev.national_processing_control SET paused=true WHERE territory='MAINLAND'");
+
       expect(await read()).toEqual([]);
       await c.query("UPDATE rockdev.national_processing_control SET paused=false WHERE territory='MAINLAND'");
       await commandScanningSelection(pool,actor,{action:'PAUSE',requestId:randomUUID(),selectionId:selected.id,expectedRevision:selected.revision});

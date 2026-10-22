@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "5c9049896b797a53a247efa7984ebfbbe1c92e3ce6d9dc43545077682c4f2954",
+  "catalogueSha256": "b754798c56f4bd3b9ba27fc3fc8fb34412f5d210e119d310380e20bc018d2d59",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3384,6 +3384,64 @@
       "id": "rockdev.post.v1.discovery.opportunity-sources",
       "method": "POST",
       "routeTemplate": "/v1/rockdev/discovery/opportunity-sources",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.catalog-import.status",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/catalog-import/status",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.problems.by-problemId.metadata",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/problems/:problemId/metadata",
+      "parameterPatterns": {
+        "problemId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.problems.without-drawing",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/problems/without-drawing",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.records.by-recordId.source",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/records/:recordId/source",
+      "parameterPatterns": {
+        "recordId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v7.photos.by-photoId.preview-authorization",
+      "method": "GET",
+      "routeTemplate": "/v7/rockdev/photos/:photoId/preview-authorization",
+      "parameterPatterns": {
+        "photoId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.catalog-import.conflicts.by-conflictId.resolve",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/catalog-import/conflicts/:conflictId/resolve",
+      "parameterPatterns": {
+        "conflictId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.problems.by-problemId.attach-photo",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/problems/:problemId/attach-photo",
+      "parameterPatterns": {
+        "problemId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v18.offline.workspace",
+      "method": "POST",
+      "routeTemplate": "/v18/rockdev/offline/workspace",
       "parameterPatterns": {}
     }
   ]

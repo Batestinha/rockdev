@@ -87,6 +87,20 @@ export class NationalAcquisitionService {
         AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control control WHERE control.territory='MAINLAND' AND control.paused)) pending`)).rows[0]!.pending)return true;
     if(bridge&&(await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j
       WHERE ${needsInputPreparation}) pending`)).rows[0]!.pending)return true;
+    // Selection readiness is a batch property. In manual-only mode, compile
+    // eligible acquisition IDs before looking at queue states; probing every
+    // national cell repeats the same progress aggregation thousands of times.
+    // In-flight registration still blocks new downloads and belongs to the
+    // discovery bridge. Leases, retries, paused selections and native halos
+    // remain governed by the same frontier used by acquisition claims.
+    if(!bridge&&(await db.query<{manual_only:boolean}>('SELECT rockdev.scanning_manual_only() manual_only')).rows[0]?.manual_only){
+      return (await db.query<{pending:boolean}>(`${scanningEligibleAcquisitionIdsCtes}
+        SELECT EXISTS(SELECT 1 FROM eligible_ids eligible JOIN rockdev.national_acquisition_cells cell ON cell.id=eligible.id
+          WHERE cell.retry_after<=clock_timestamp() AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp())
+            AND (cell.state IN ('PREVIEW','DOWNLOAD') OR (cell.state='QUEUED' AND NOT EXISTS (
+              SELECT 1 FROM eligible_ids active_eligible JOIN rockdev.national_acquisition_cells active ON active.id=active_eligible.id
+              WHERE active.state IN ('PREVIEW','DOWNLOAD','REGISTER'))))) pending`)).rows[0]!.pending;
+    }
     const geographicPlan=(await db.query<{plan_id:string|null}>(
       'SELECT plan_id FROM rockdev.discovery_geographic_control WHERE singleton')).rows[0]?.plan_id;
     if(geographicPlan&&!bridge){

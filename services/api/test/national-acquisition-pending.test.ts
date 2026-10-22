@@ -4,6 +4,22 @@ import type {RockdevDgtAcquisitionService} from '../src/rockdev/dgt-acquisition-
 import {NationalAcquisitionService} from '../src/rockdev/national-acquisition-service.js';
 
 describe('national acquisition pending admission',()=>{
+  it('uses the bounded frontier before the national manual probe in manual-only mode',async()=>{
+    const queries:string[]=[];
+    const client={release:vi.fn(),query:vi.fn(async(sql:string)=>{
+      queries.push(sql);
+      if(sql.includes("cell.state='FAILED'"))return {rows:[{pending:false}],rowCount:1};
+      if(sql==='SELECT rockdev.scanning_manual_only() manual_only')return {rows:[{manual_only:true}],rowCount:1};
+      if(sql.includes('WITH automatic_frontier AS MATERIALIZED'))return {rows:[{pending:true}],rowCount:1};
+      return {rows:[],rowCount:0};
+    })};
+    const pool={connect:vi.fn(async()=>client)} as unknown as DatabasePool;
+    await expect(new NationalAcquisitionService(pool).pending()).resolves.toBe(true);
+    expect(queries.some(sql=>sql.includes('scanning_acquisition_allowed'))).toBe(false);
+    expect(queries.some(sql=>sql.includes('discovery_geographic_control'))).toBe(false);
+    expect(client.release).toHaveBeenCalledOnce();
+  });
+
   it('reduces manual-only admission to the eligible frontier before reading queued cells',async()=>{
     const queries:string[]=[];
     const client={release:vi.fn(),query:vi.fn(async(sql:string)=>{
