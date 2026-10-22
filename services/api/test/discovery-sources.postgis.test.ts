@@ -38,6 +38,7 @@ describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>
       expect((await c.query('SELECT count(*)::int n FROM rockdev.candidate_import_activations WHERE pipeline=$1',[source.key])).rows[0].n).toBe(0);
       const staged=(await c.query('SELECT id,object_id,kind FROM rockdev.discovery_candidates WHERE pipeline=$1 ORDER BY kind',[source.key])).rows;
       expect(await new DiscoveryService(pool).candidate(staged[0]!.id)).toBeUndefined();
+      expect((await discoverySources(c)).sources.find(s=>s.key===source.key)?.candidateClasses).toEqual([]);
       const activate={requestId:randomUUID(),expectedRevision:1};
       await commandDiscoveryImport(pool,actor,first.id,'activate',activate);
       expect((await job(first.id)).state).toBe('ACTIVATING');await run();

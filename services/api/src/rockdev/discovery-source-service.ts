@@ -9,20 +9,29 @@ const sha=(value:unknown)=>createHash('sha256').update(JSON.stringify(value)).di
 const iso=(value:Date|string)=>new Date(value).toISOString();
 const job=(r:Record<string,any>)=>({id:r.id,key:r.pipeline,state:r.state,createdAt:iso(r.created_at),updatedAt:iso(r.updated_at),
   processed:r.processed,total:r.total,stage:r.stage,failure:r.failure,snapshotId:r.snapshot_id,preview:r.preview});
+// Probe the class index once per registered source/class; never decode every candidate payload for a legend.
+export const DISCOVERY_SOURCE_CLASSES_SQL = `SELECT p.key pipeline,classes.kind
+  FROM rockdev.candidate_pipelines p
+  CROSS JOIN (VALUES ('MACHINE_BOULDER'),('COMPLEX_CLUSTER'),('ROCKFALL_RECEIVING'),('EXPOSED_BEDROCK'),('UNCLASSIFIED')) classes(kind)
+  LEFT JOIN LATERAL (SELECT snapshot_id FROM rockdev.candidate_import_activations
+    WHERE pipeline=p.key ORDER BY id DESC LIMIT 1) active ON true
+  WHERE p.enabled AND CASE WHEN p.key='LIDAR_SCANNER' THEN EXISTS (
+    SELECT 1 FROM rockdev.discovery_candidates c WHERE c.pipeline=p.key AND NOT c.excluded
+      AND (CASE WHEN c.kind IN ('BOULDER','LOW_CLIFF','CLIMBING_FEATURE') THEN 'MACHINE_BOULDER'
+        ELSE coalesce(rockdev.discovery_area_type(c.kind,c.payload),CASE WHEN c.kind='CLIFF_TO_APRON' THEN 'ROCKFALL_RECEIVING' ELSE 'COMPLEX_CLUSTER' END) END)=classes.kind
+  ) ELSE EXISTS (
+    SELECT 1 FROM rockdev.discovery_candidates c WHERE c.pipeline=p.key AND NOT c.excluded
+      AND c.import_snapshot_id=active.snapshot_id
+      AND (CASE WHEN c.kind IN ('BOULDER','LOW_CLIFF','CLIMBING_FEATURE') THEN 'MACHINE_BOULDER'
+        ELSE coalesce(rockdev.discovery_area_type(c.kind,c.payload),CASE WHEN c.kind='CLIFF_TO_APRON' THEN 'ROCKFALL_RECEIVING' ELSE 'COMPLEX_CLUSTER' END) END)=classes.kind
+  ) END`;
 export async function discoverySources(db:DiscoveryDatabase){
   const sources=(await db.query(`SELECT p.*,s.id snapshot_id,coalesce(staged.record_count,s.feature_count) feature_count,a.activated_at,s.receipt
     FROM rockdev.candidate_pipelines p LEFT JOIN LATERAL(SELECT * FROM rockdev.candidate_import_activations
     WHERE pipeline=p.key ORDER BY id DESC LIMIT 1) a ON true LEFT JOIN rockdev.candidate_import_snapshots s ON s.id=a.snapshot_id
     LEFT JOIN rockdev.discovery_import_staging staged ON staged.snapshot_id=s.id
     ORDER BY p.key='LIDAR_SCANNER' DESC,p.label LIMIT 200`)).rows;
-  const classes=(await db.query(`WITH active AS MATERIALIZED (SELECT DISTINCT ON (pipeline) pipeline,snapshot_id
-      FROM rockdev.candidate_import_activations ORDER BY pipeline,id DESC)
-    SELECT DISTINCT c.pipeline,
-      CASE WHEN c.kind IN ('BOULDER','LOW_CLIFF','CLIMBING_FEATURE') THEN 'MACHINE_BOULDER'
-        ELSE coalesce(rockdev.discovery_area_type(c.kind,c.payload),CASE WHEN c.kind='CLIFF_TO_APRON' THEN 'ROCKFALL_RECEIVING' ELSE 'COMPLEX_CLUSTER' END) END kind
-    FROM rockdev.discovery_candidates c JOIN rockdev.candidate_pipelines p ON p.key=c.pipeline AND p.enabled
-    LEFT JOIN active a ON a.pipeline=c.pipeline
-    WHERE NOT c.excluded AND (c.pipeline='LIDAR_SCANNER' OR c.import_snapshot_id=a.snapshot_id)`)).rows;
+  const classes=(await db.query(DISCOVERY_SOURCE_CLASSES_SQL)).rows;
   const jobs=(await db.query(`SELECT * FROM (SELECT j.*,row_number() OVER(PARTITION BY pipeline ORDER BY created_at DESC,id DESC) n
     FROM rockdev.discovery_import_jobs j) recent WHERE n<=10 ORDER BY created_at DESC`)).rows;
   let remainingFeatures=100;
