@@ -102,7 +102,10 @@ export function PlaceInventory(props:Props){
   },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters]);
   const {items:onlineRows,error,next,loading,loadMore,retry}=useBrowsePage(load,online,props.active??true,refreshVersion);
   const offlineRows=useMemo(()=>!online&&!unavailable?offlineBrowseNodes(props):[],[props,online,unavailable]);
-  const offlineParents=useMemo(()=>new Map((!online&&!unavailable?offlineBrowseNodes({...props,kind:undefined,query:''}):[]).map(node=>[node.placeId,node])),[props,online,unavailable]);
+  const offlineParents=useMemo(()=>{
+    const {kind:_kind,...context}=props;
+    return new Map((!online&&!unavailable?offlineBrowseNodes({...context,query:''}):[]).map(node=>[node.placeId,node]));
+  },[props,online,unavailable]);
   const metadataProblems=offline.snapshot?.workspace.schemaVersion===16?offline.snapshot.workspace.undrawnProblems:[];
   const problemRows:RockdevBrowseNodeV2[]=metadataProblems.filter(p=>!p.archived&&(!kind||kind==='PROBLEM')&&(!query||p.name.toLowerCase().includes(query.toLowerCase()))&&
     ((p.boulderId??p.containerPlaceId)?offlineParents.has(p.boulderId??p.containerPlaceId):!stage&&!characteristicFilters.length)).map(p=>{
