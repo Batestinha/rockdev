@@ -103,6 +103,9 @@ describe.skipIf(!file)("discovery function permission boundaries",()=>{
       await client.query("RESET ROLE");
       await client.query("GRANT EXECUTE ON FUNCTION rockdev.normalize_search_text(text) TO rockdev_mergin_worker");
       await client.query("SET LOCAL ROLE rockdev_mergin_worker");
+      expect((await client.query("SELECT rockdev.active_boulder_problem_count($1) count",[identity])).rows[0].count).toBe(0);
+      await denied(client,"SELECT name FROM rockdev.undrawn_problems");
+      await denied(client,"UPDATE rockdev.undrawn_problems SET archived_at=clock_timestamp() WHERE id=$1",[identity]);
       await client.query(insert,[identity,"Califórnia fixture",actor]);
       await client.query("UPDATE rockdev.boulders SET name=$2,aggregate_revision=aggregate_revision+1 WHERE id=$1",[identity,"Califórnia renamed"]);
       expect((await client.query("SELECT name FROM rockdev.boulders WHERE id=$1",[identity])).rows[0].name).toBe("Califórnia renamed");
