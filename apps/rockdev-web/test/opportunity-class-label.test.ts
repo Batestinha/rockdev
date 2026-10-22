@@ -10,8 +10,8 @@ it('derives class membership from current source metadata, including new and dis
     source('LIDAR_SCANNER','Scanner',['MACHINE_BOULDER','COMPLEX_CLUSTER']),source('CUSTOM_1','Survey 2026',['COMPLEX_CLUSTER']),source('CUSTOM_2','Disabled',['MACHINE_BOULDER'],false)]);
   expect(opportunityClassLabel('MACHINE_BOULDER','Boulder',sources).short).toBe('Boulder · LiDAR, OSM, espeleopt');
   expect(opportunityClassLabel('EXPOSED_BEDROCK','Exposed Bedrock',sources).short).toBe('Exposed Bedrock · OSM');
-  expect(opportunityClassLabel('COMPLEX_CLUSTER','Rock clusters',sources).short).toBe('Rock clusters · LiDAR, Survey 2026');
-  expect(opportunityClassLabel('ROCKFALL_RECEIVING','Rockfall receiving areas',sources).short).toBe('Rockfall receiving areas');
+  expect(opportunityClassLabel('COMPLEX_CLUSTER','Rock cluster',sources).short).toBe('Rock cluster · LiDAR, Survey 2026');
+  expect(opportunityClassLabel('ROCKFALL_RECEIVING','Rockfall receiving area',sources).short).toBe('Rockfall receiving area');
 });
 it('truncates long lists while retaining every source in the full accessible label',()=>{
   const sources=catalogue(Array.from({length:12},(_,i)=>source('CUSTOM_'+i,'Source '+i,['MACHINE_BOULDER'])));
