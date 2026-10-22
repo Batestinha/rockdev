@@ -15,6 +15,7 @@ const POINT_UNCERTAINTY_METRES=10;
 const MAX_DIRECT_AREA_SQUARE_METRES=100_000;
 const BEDROCK_AREA_SQUARE_METRES={minimum:200,maximum:2_000_000};
 const LABELS:Record<string,string>={stone:'Pedra',rock:'Rocha',cave_entrance:'Gruta',bare_rock:'Rocha exposta'};
+export const OSM_CANDIDATE_OUTPUTS={direct:{scope:'DIRECT'},bedrock:{scope:'AREA',areaType:'EXPOSED_BEDROCK'}} as const;
 const KEPT_TAGS=['natural','name','alt_name','ele','height','climbing','sport','rock','geological','description'] as const;
 
 type Point=[number,number];
@@ -58,7 +59,7 @@ function osmCandidateRecord(line:string):CandidateImportRecord|Skip|null {
   if(feature.geometry.type==='Point'){
     if(natural==='bare_rock')return 'tag';
     if(!inPortugal(feature.geometry.coordinates))return 'territory';
-    return CandidateImportRecordSchema.parse({...common,scope:'DIRECT',location:feature.geometry,footprint:null,uncertaintyMetres:POINT_UNCERTAINTY_METRES});
+    return CandidateImportRecordSchema.parse({...common,...OSM_CANDIDATE_OUTPUTS.direct,location:feature.geometry,footprint:null,uncertaintyMetres:POINT_UNCERTAINTY_METRES});
   }
   if(natural==='cave_entrance')return 'tag';
   const polygons=feature.geometry.coordinates as Point[][][];
@@ -68,10 +69,10 @@ function osmCandidateRecord(line:string):CandidateImportRecord|Skip|null {
   const footprint={type:'Polygon',coordinates:polygon};
   if(natural==='bare_rock'){
     if(area<BEDROCK_AREA_SQUARE_METRES.minimum||area>BEDROCK_AREA_SQUARE_METRES.maximum)return 'size';
-    return CandidateImportRecordSchema.parse({...common,scope:'AREA',areaType:'EXPOSED_BEDROCK',location:{type:'Point',coordinates:location},footprint});
+    return CandidateImportRecordSchema.parse({...common,...OSM_CANDIDATE_OUTPUTS.bedrock,location:{type:'Point',coordinates:location},footprint});
   }
   if(area<1||area>MAX_DIRECT_AREA_SQUARE_METRES)return 'size';
-  return CandidateImportRecordSchema.parse({...common,scope:'DIRECT',location:{type:'Point',coordinates:location},footprint,uncertaintyMetres:POINT_UNCERTAINTY_METRES});
+  return CandidateImportRecordSchema.parse({...common,...OSM_CANDIDATE_OUTPUTS.direct,location:{type:'Point',coordinates:location},footprint,uncertaintyMetres:POINT_UNCERTAINTY_METRES});
 }
 
 /**

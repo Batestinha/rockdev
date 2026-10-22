@@ -18,6 +18,39 @@ const document=(name='Imported point')=>({type:'FeatureCollection',features:[
   ]}},
 ]});
 describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>{
+  it('reports detector and importer capabilities with zero candidates, following empty import configuration changes',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'rockdev-source-capabilities-test-'));
+    console.info(JSON.stringify({owner:'discovery-source-capabilities-test',root,removalCondition:'test finally'}));
+    try{await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID();
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates')).rows[0].n).toBe(0);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.current_scanner_detector_activations')).rows[0].n).toBe(0);
+      await c.query("UPDATE rockdev.candidate_pipelines SET enabled=true WHERE key IN ('OSM_FEATURES','ESPELEO_PT')");
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const classes=async(key:string)=>(await discoverySources(c)).sources.find(s=>s.key===key)?.candidateClasses;
+      expect(await classes('LIDAR_SCANNER')).toEqual(['MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK']);
+      expect(await classes('OSM_FEATURES')).toEqual(['MACHINE_BOULDER','EXPOSED_BEDROCK']);
+      expect(await classes('ESPELEO_PT')).toEqual(['MACHINE_BOULDER']);
+      const {key}=await configureDiscoverySource(pool,actor,{requestId:randomUUID(),expectedRevision:0,label:'Empty survey',attribution:'Fixture',referenceUrl:null});
+      expect(await classes(key)).toEqual(['MACHINE_BOULDER','UNCLASSIFIED']);
+      const run=async(jobId:string)=>{
+        await c.query('SET LOCAL ROLE rockdev_operator');
+        await runDiscoveryImport(pool,{root,scripts:resolve('../../scripts'),jobId,signal:new AbortController().signal});
+        await c.query('SET LOCAL ROLE rockdev_api');
+      };
+      for(const areaType of ['COMPLEX_CLUSTER','EXPOSED_BEDROCK']){
+        const {id}=await requestDiscoveryImport(pool,actor,key,{requestId:randomUUID(),expectedRevision:1,fileName:'empty.geojson',
+          document:{type:'FeatureCollection',features:[]},mapping:{areaType}});
+        await run(id);
+        await commandDiscoveryImport(pool,actor,id,'activate',{requestId:randomUUID(),expectedRevision:1});await run(id);
+        expect(await classes(key)).toEqual(['MACHINE_BOULDER',areaType]);
+        expect((await discoverySources(c)).sources.find(s=>s.key===key)?.activeSnapshot?.records).toBe(0);
+      }
+      const toggle=await toggleDiscoverySource(pool,actor,key,{requestId:randomUUID(),expectedRevision:1,enabled:false});await run(toggle.id);
+      expect(await classes(key)).toEqual([]);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates')).rows[0].n).toBe(0);
+    });}finally{await rm(root,{recursive:true,force:true});}
+  },60_000);
   it('stages, previews, explicitly activates, updates and disables a custom source without losing reviewed evidence',async()=>{
     const root=await mkdtemp(join(tmpdir(),'rockdev-source-test-'));
     console.info(JSON.stringify({owner:'discovery-sources-test',root,removalCondition:'test finally'}));
@@ -38,7 +71,7 @@ describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>
       expect((await c.query('SELECT count(*)::int n FROM rockdev.candidate_import_activations WHERE pipeline=$1',[source.key])).rows[0].n).toBe(0);
       const staged=(await c.query('SELECT id,object_id,kind FROM rockdev.discovery_candidates WHERE pipeline=$1 ORDER BY kind',[source.key])).rows;
       expect(await new DiscoveryService(pool).candidate(staged[0]!.id)).toBeUndefined();
-      expect((await discoverySources(c)).sources.find(s=>s.key===source.key)?.candidateClasses).toEqual([]);
+      expect((await discoverySources(c)).sources.find(s=>s.key===source.key)?.candidateClasses).toEqual(['MACHINE_BOULDER','UNCLASSIFIED']);
       const activate={requestId:randomUUID(),expectedRevision:1};
       await commandDiscoveryImport(pool,actor,first.id,'activate',activate);
       expect((await job(first.id)).state).toBe('ACTIVATING');await run();

@@ -3,6 +3,7 @@ import {CandidateImportRecordSchema,type CandidateImportRecord} from '@topomare/
 
 export const ESPELEO_PT_KML_URL='https://espeleopt.com/data/caves.kml';
 export const ESPELEO_PT_MAX_BYTES=16*1024**2;
+export const ESPELEO_PT_CANDIDATE_OUTPUT={scope:'DIRECT'} as const;
 /** Entrance coordinates are published to five decimals and are not measured outlines. */
 const ENTRANCE_UNCERTAINTY_METRES=25;
 /** Unexplored prospects rank below documented caves; a low field rating ranks lower still. */
@@ -46,7 +47,7 @@ export function parseEspeleoPtKml(text:string):{records:CandidateImportRecord[];
       if(potential)details.potential=potential.slice(0,40);
       const visited=field('data_campo');if(visited)details.fieldVisit=visited.slice(0,40);
     }
-    records.push(CandidateImportRecordSchema.parse({scope:'DIRECT',recordKey:`${type}:${id}`,location:{type:'Point',coordinates:point},
+    records.push(CandidateImportRecordSchema.parse({...ESPELEO_PT_CANDIDATE_OUTPUT,recordKey:`${type}:${id}`,location:{type:'Point',coordinates:point},
       footprint:null,uncertaintyMetres:ENTRANCE_UNCERTAINTY_METRES,label:label.slice(0,200),recordUrl,scoreAdjustment,details}));
   }
   const keys=new Set<string>();

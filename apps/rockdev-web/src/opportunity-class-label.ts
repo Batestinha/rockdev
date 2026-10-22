@@ -1,7 +1,7 @@
 import type {DiscoverySources} from '@topomare/rockdev-contracts';
 import type {MapVectorKind} from './map-vector-filter.js';
 // Presentation aliases only. Membership comes from the active source catalogue,
-// including custom sources and whatever classes their current imports produce.
+// including detector capabilities and the configured output classes of imports.
 const shortSource:Record<string,string>={LIDAR_SCANNER:'LiDAR',OSM_FEATURES:'OSM',ESPELEO_PT:'espeleopt'};
 const order=['LIDAR_SCANNER','OSM_FEATURES','ESPELEO_PT'];
 export function opportunityClassLabel(kind:MapVectorKind,label:string,catalog:DiscoverySources|undefined,maximum=48){
