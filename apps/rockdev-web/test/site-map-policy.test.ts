@@ -29,7 +29,7 @@ describe("MapLibre container ownership", () => {
 
   it("makes the visible detector-candidate halo and area fill part of its click target", () => {
     expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).toContain("rockdev-detector-candidate-halo");
-    expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).toContain("rockdev-detector-area-fill");
+    expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).not.toContain("rockdev-detector-area-fill");
     expect(DETECTOR_CANDIDATE_HIT_LAYER_IDS).toContain("rockdev-detector-area-selected-fill");
   });
 

@@ -69,7 +69,7 @@ import {
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
-import { AREA_FOOTPRINT_MIN_ZOOM, AREA_SELECTION_MAX_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorSelectionFrameKey, polygonBounds } from "./detector-map-policy.js";
+import { AREA_SELECTION_MAX_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorSelectionFrameKey, polygonBounds } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
 import { MARKER_IMAGE_CSS_PIXELS, MARKER_SIZE, loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
@@ -250,12 +250,6 @@ function addInteractiveLayers(
   });
   instance.addSource("rockdev-detector-areas", { type: "geojson",
     data: detectorAreaFootprintsGeoJson(detectorCandidates, selectedDetectorCandidateId, showDetectorCandidates) });
-  instance.addLayer({ id: "rockdev-detector-area-fill", type: "fill", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
-    filter: ["!=", ["get", "selected"], true],
-    paint: { "fill-color": ["get", "color"], "fill-opacity": 0.1 } });
-  instance.addLayer({ id: "rockdev-detector-area-line", type: "line", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
-    filter: ["!=", ["get", "selected"], true],
-    paint: { "line-color": ["get", "color"], "line-width": 1.6, "line-dasharray": [3, 2] } });
   instance.addLayer({ id: "rockdev-detector-area-selected-fill", type: "fill", source: "rockdev-detector-areas",
     filter: ["==", ["get", "selected"], true],
     paint: { "fill-color": ["get", "color"], "fill-opacity": 0.22 } });
@@ -495,7 +489,8 @@ export function PlaceMap({
   buildingSelectRef.current = onBuildingSelect;
 
 
-  useMapRenderer({container,map,active,identity:styleIdentity,prepare:()=>{
+  useMapRenderer({container,map,active,identity:styleIdentity,
+    compositionLabels:{loading:t('Loading map…'),delayed:t('The map is taking longer than expected to load.'),retry:t('Retry')},prepare:()=>{
     const terrainActive = terrainActiveRef.current;
     const handoff = cameraRequest && cameraRequest.revision !== handoffRevision.current ? cameraRequest : undefined;
     const initialView = handoff ? {...handoff,pitch:0} : viewState.current;

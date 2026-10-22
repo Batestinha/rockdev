@@ -45,13 +45,12 @@ export function detectorCandidatesGeoJson(
   };
 }
 
-/** Unselected area candidates draw their outline, holes included, once zoomed in to about z15. */
-export const AREA_FOOTPRINT_MIN_ZOOM = 15;
 /** A selected search area or area candidate frames its footprint, capped so a small circle stays readable. */
 export const AREA_SELECTION_MAX_ZOOM = 18;
 
-export function detectorAreaVisible(selected: boolean, zoom: number): boolean {
-  return selected || zoom >= AREA_FOOTPRINT_MIN_ZOOM;
+/** Candidate markers remain discoverable; only the opened candidate shows its area. */
+export function detectorAreaVisible(selected: boolean): boolean {
+  return selected;
 }
 
 /** The opened detail carries the polygon the viewport page omits until the view is narrow. */
@@ -108,7 +107,7 @@ export function areaFitZoom(
 }
 
 export function detectorAreaFootprintsGeoJson(candidates: readonly DiscoveryMapMarker[], selectedCandidateId?: string, visible = true): GeoJSON.FeatureCollection {
-  return { type: "FeatureCollection", features: visible ? candidates.filter(isCurrentDetectorCandidate).flatMap(candidate => candidate.footprint ? [{
+  return { type: "FeatureCollection", features: visible ? candidates.filter(isCurrentDetectorCandidate).flatMap(candidate => candidate.candidateId === selectedCandidateId && candidate.footprint ? [{
     type: "Feature" as const, id: candidate.candidateId, geometry: candidate.footprint,
     properties: { id: candidate.candidateId, color: candidateDisplay(candidate).color, selected: candidate.candidateId === selectedCandidateId },
   }] : []) : [] };

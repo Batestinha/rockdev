@@ -179,7 +179,7 @@ export class CesiumSceneOverlays {
       // Cluster point markers independently of their area geometry, as in 2D and Google 3D.
       for(const candidate of candidates){
         const active=candidate.candidateId===props.selectedDetectorCandidateId;
-        if(!candidate.footprint||!detectorAreaVisible(active,view.zoom))continue;
+        if(!candidate.footprint||!detectorAreaVisible(active))continue;
         const display=candidateDisplay(candidate);
         this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
           display.color,active?.22:.1,active?3:1.6,display.color,areaAction(candidate,active),true);

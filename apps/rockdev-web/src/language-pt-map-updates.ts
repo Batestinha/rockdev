@@ -1,4 +1,7 @@
 export const portugueseMapUpdates:Record<string,string>={
+  'Loading map…':'A carregar o mapa…',
+  'The map is taking longer than expected to load.':'O mapa está a demorar mais do que o previsto a carregar.',
+  'Retry':'Tentar novamente',
   'Exposed Bedrock':'Rocha exposta',
   'Reference sheets in the visible area':'Cartas de referência na área visível',
   'Places in development':'Locais em desenvolvimento',

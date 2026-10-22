@@ -487,10 +487,9 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.scanningCells,props.geologyOutline,props.coverageMode,props.coverageOpacity,revision]);
 
   const areaPolygons=useRef<HTMLElement[]>([]);
-  const showAreaFootprints=detectorAreaVisible(false,zoom);
   const areaCandidates=useMemo(()=>currentCandidates.filter(candidate=>candidate.footprint&&
-    (candidate.candidateId===props.selectedDetectorCandidateId||showAreaFootprints)),
-    [currentCandidates,props.selectedDetectorCandidateId,showAreaFootprints]);
+    detectorAreaVisible(candidate.candidateId===props.selectedDetectorCandidateId)),
+    [currentCandidates,props.selectedDetectorCandidateId]);
   // Geometry and hit details can change under the same ID. Identical snapshots
   // and camera motion must still retain the existing SDK polygons.
   const areaSignature=useMemo(()=>JSON.stringify(areaCandidates),[areaCandidates]);

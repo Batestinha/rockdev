@@ -3,13 +3,16 @@ import {
   AREA_SELECTION_MAX_ZOOM,
   areaFitZoom,
   detectorAreaVisible,
+  detectorAreaFootprintsGeoJson,
+  detectorCandidatesGeoJson,
   detectorSelectionFrameKey,
   polygonBounds,
   withSelectedCandidateFootprint,
 } from "../src/detector-map-policy.js";
 import {containerExploreMaximumZoom} from "../src/place-map-hierarchy.js";
+import type {DiscoveryMapMarker} from '@topomare/rockdev-contracts';
 
-const circle: GeoJSON.Polygon = {type: "Polygon", coordinates: [[[-8.9133, 38.5388], [-8.9127, 38.5388], [-8.9127, 38.5392], [-8.9133, 38.5392], [-8.9133, 38.5388]]]};
+const circle: Extract<NonNullable<DiscoveryMapMarker['footprint']>,{type:'Polygon'}> = {type: "Polygon", coordinates: [[[-8.9133, 38.5388], [-8.9127, 38.5388], [-8.9127, 38.5392], [-8.9133, 38.5392], [-8.9133, 38.5388]]]};
 const wide: GeoJSON.Polygon = {type: "Polygon", coordinates: [[[-9.2, 38.2], [-8.6, 38.2], [-8.6, 38.8], [-9.2, 38.8], [-9.2, 38.2]]]};
 
 describe("area candidate drilldown", () => {
@@ -23,10 +26,18 @@ describe("area candidate drilldown", () => {
     expect(areaFitZoom(polygonBounds(wide)!, 1000, 700, 38.5)).toBeLessThan(14);
   });
 
-  it("keeps unselected area outlines behind the overview gate and shows the opened one", () => {
-    expect(detectorAreaVisible(false, 14)).toBe(false);
-    expect(detectorAreaVisible(false, 15)).toBe(true);
-    expect(detectorAreaVisible(true, 8)).toBe(true);
+  it("only exposes the selected footprint and retains all candidate markers", () => {
+    expect(detectorAreaVisible(false)).toBe(false);
+    expect(detectorAreaVisible(true)).toBe(true);
+    const candidates: DiscoveryMapMarker[]=['one','two'].map(candidateId=>({candidateId,objectId:candidateId,
+      candidateKind:'SCOUTING_AREA',areaType:'EXPOSED_BEDROCK',geologicalDecision:'NO_VETO',
+      status:'UNREVIEWED',score:.9,modalities:[],location:{type:'Point',coordinates:[-9,39]},footprint:circle}));
+    expect(detectorAreaFootprintsGeoJson(candidates).features).toEqual([]);
+    expect(detectorAreaFootprintsGeoJson(candidates,'one').features.map(f=>f.id)).toEqual(['one']);
+    expect(detectorAreaFootprintsGeoJson(candidates,'two').features.map(f=>f.id)).toEqual(['two']);
+    expect(detectorAreaFootprintsGeoJson(candidates,undefined).features).toEqual([]);
+    expect(detectorAreaFootprintsGeoJson(candidates,'one',false).features).toEqual([]);
+    expect(detectorCandidatesGeoJson(candidates,'one').features.map(f=>f.id)).toEqual(['one','two']);
   });
 
   it("attaches the opened footprint and refits when that polygon arrives", () => {

@@ -8,7 +8,6 @@ export const DEFAULT_TERRAIN_ENABLED = false;
 export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
   "rockdev-detector-candidates",
   "rockdev-detector-candidate-halo",
-  "rockdev-detector-area-fill",
   "rockdev-detector-area-selected-fill",
 ] as const;
 export const PLACE_HIT_LAYER_IDS = [

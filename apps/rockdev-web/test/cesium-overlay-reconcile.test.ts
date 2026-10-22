@@ -15,7 +15,7 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
-  it('renders separate area polygons with holes when candidate markers cluster, respecting zoom and visibility',()=>{
+  it('shows only the selected candidate polygon, preserving holes and clustered markers',()=>{
     const {overlays}=setup(),onDetectorCandidateSelect=vi.fn();
     // Artwork rasterization needs a browser canvas; exercise real Cesium entities and clustering here.
     vi.spyOn(overlays as unknown as {image:()=>HTMLCanvasElement},'image').mockReturnValue({} as HTMLCanvasElement);
@@ -30,14 +30,19 @@ describe('incremental OSM entities',()=>{
     try{
       overlays.sync(props as never,view);
       expect(overlays.data.entities.values.filter(e=>e.id.startsWith('candidate-group:'))).toHaveLength(1);
+      expect(overlays.data.entities.values.filter(e=>e.id.startsWith('candidate-area:'))).toHaveLength(0);
       for(const candidate of candidates){
+        overlays.sync({...props,selectedDetectorCandidateId:candidate.candidateId} as never,view);
         const entity=overlays.data.entities.getById('candidate-area:'+candidate.candidateId+':0');
         expect(entity?.polygon?.hierarchy?.getValue(JulianDate.now()).holes).toHaveLength(1);
+        expect(overlays.data.entities.getById('candidate-area:'+(candidate.candidateId==='one'?'two':'one')+':0')).toBeUndefined();
         overlays.action([{id:entity}])?.run();expect(onDetectorCandidateSelect).toHaveBeenLastCalledWith(candidate.candidateId);
       }
       overlays.sync({...props,selectedDetectorCandidateId:'one'} as never,{...view,zoom:14});
       expect(overlays.data.entities.getById('candidate-area:one:0')?.polygon).toBeDefined();
       expect(overlays.data.entities.getById('candidate-area:two:0')).toBeUndefined();
+      overlays.sync(props as never,{...view,zoom:20});
+      expect(overlays.data.entities.values.filter(e=>e.id.startsWith('candidate-area:'))).toHaveLength(0);
       overlays.sync({...props,showDetectorCandidates:false} as never,view);
       expect(overlays.data.entities.values).toHaveLength(0);
     }finally{overlays.destroy();}
