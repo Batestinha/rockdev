@@ -1,3 +1,5 @@
+import {runDiscoveryImport} from '../services/api/src/rockdev/discovery-import-worker.js';
+import type {DatabasePool} from '../services/api/src/database.js';
 import {mkdir,realpath,readFile} from 'node:fs/promises';
 import {isAbsolute,resolve} from 'node:path';
 import pg from 'pg';
@@ -40,7 +42,12 @@ async function main(){
         AND (claim_token=$4 OR claim_until IS NULL OR claim_until<clock_timestamp()) RETURNING version_id`,[plan.versionId,token,id,previousToken])).rows[0];
     if(!row)throw Error('Publication recovery is not owned by this attempt');return {versionId:plan.versionId,token};
   }
+  if(action==='discovery-import')return {processed:await runDiscoveryImport(pool as unknown as DatabasePool,
+    {root:root!,scripts:resolve(import.meta.dirname),signal,jobId:UuidSchema.parse(inputFile)})};
   if(action==='plan'){
+    const queued=(await pool.query(`SELECT id,pipeline FROM rockdev.discovery_import_jobs WHERE state IN ('QUEUED','RUNNING','ACTIVATING')
+      AND (claim_until IS NULL OR claim_until<clock_timestamp()) ORDER BY created_at,id LIMIT 1`)).rows[0];
+    if(queued)return {kind:'discovery-import',key:'discovery-import:'+queued.id,jobId:queued.id,memoryMiB:1536,growthGiB:queued.pipeline==='OSM_FEATURES'?14:1};
     const check=(await pool.query(`SELECT key FROM rockdev.dataset_refresh_schedules WHERE enabled AND next_check_at<=clock_timestamp()
       AND (claim_until IS NULL OR claim_until<clock_timestamp()) ORDER BY next_check_at,key LIMIT 1`)).rows[0];
     if(check)return {kind:'check',key:check.key,stage:'check',...refreshStageResources(check.key,'check')};
@@ -56,7 +63,12 @@ async function main(){
     return land?{kind:'land',key:land.key,stage:'land',memoryMiB:768,growthGiB:land.key==='dgt-cadastro'?48:4}:{kind:'idle'};
   }
   if(action==='defer'){
-    const request=z.object({key:DatasetRefreshKeySchema,reason:z.string().min(1).max(2000)}).strict().parse(await boundedJson(inputFile!,8192));
+    const request=z.object({key:z.union([DatasetRefreshKeySchema,z.string().regex(/^discovery-import:[a-f0-9-]{36}$/u)]),reason:z.string().min(1).max(2000)}).strict().parse(await boundedJson(inputFile!,8192));
+    if(request.key.startsWith('discovery-import:')){
+      await pool.query(`UPDATE rockdev.discovery_import_jobs SET stage='Waiting for resources',failure=$2,updated_at=clock_timestamp()
+        WHERE id=$1 AND state IN ('QUEUED','RUNNING','ACTIVATING') AND (claim_until IS NULL OR claim_until<clock_timestamp())`,
+        [request.key.slice('discovery-import:'.length),request.reason]);return {deferred:true,key:request.key};
+    }
     await pool.query(`UPDATE rockdev.dataset_refresh_schedules SET state='DEFERRED',deferred_reason=$2,next_check_at=clock_timestamp()+interval '15 minutes'
       WHERE key=$1 AND enabled AND next_check_at<=clock_timestamp() AND (claim_until IS NULL OR claim_until<clock_timestamp())`,[request.key,request.reason]);
     await pool.query(`UPDATE rockdev.dataset_refresh_jobs j SET state='DEFERRED',deferred_reason=$2,retry_at=clock_timestamp()+interval '15 minutes'

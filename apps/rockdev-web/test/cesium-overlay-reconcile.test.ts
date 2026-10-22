@@ -15,6 +15,33 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
+  it('renders separate area polygons with holes when candidate markers cluster, respecting zoom and visibility',()=>{
+    const {overlays}=setup(),onDetectorCandidateSelect=vi.fn();
+    // Artwork rasterization needs a browser canvas; exercise real Cesium entities and clustering here.
+    vi.spyOn(overlays as unknown as {image:()=>HTMLCanvasElement},'image').mockReturnValue({} as HTMLCanvasElement);
+    const footprint={type:'Polygon',coordinates:[
+      [[-9.002,38.998],[-8.998,38.998],[-8.998,39.002],[-9.002,39.002],[-9.002,38.998]],
+      [[-9.0002,38.9998],[-9.0002,39.0002],[-8.9998,39.0002],[-8.9998,38.9998],[-9.0002,38.9998]],
+    ]};
+    const candidates=['one','two'].map(candidateId=>({candidateId,candidateKind:'SCOUTING_AREA',areaType:'EXPOSED_BEDROCK',
+      status:'UNREVIEWED',score:.9,modalities:[],location:{type:'Point',coordinates:[-9,39]},footprint}));
+    const props={hierarchyPlaces:[],showDetectorCandidates:true,detectorCandidates:candidates,onDetectorCandidateSelect};
+    const view={west:-9.01,east:-8.99,south:38.99,north:39.01,zoom:16};
+    try{
+      overlays.sync(props as never,view);
+      expect(overlays.data.entities.values.filter(e=>e.id.startsWith('candidate-group:'))).toHaveLength(1);
+      for(const candidate of candidates){
+        const entity=overlays.data.entities.getById('candidate-area:'+candidate.candidateId+':0');
+        expect(entity?.polygon?.hierarchy?.getValue(JulianDate.now()).holes).toHaveLength(1);
+        overlays.action([{id:entity}])?.run();expect(onDetectorCandidateSelect).toHaveBeenLastCalledWith(candidate.candidateId);
+      }
+      overlays.sync({...props,selectedDetectorCandidateId:'one'} as never,{...view,zoom:14});
+      expect(overlays.data.entities.getById('candidate-area:one:0')?.polygon).toBeDefined();
+      expect(overlays.data.entities.getById('candidate-area:two:0')).toBeUndefined();
+      overlays.sync({...props,showDetectorCandidates:false} as never,view);
+      expect(overlays.data.entities.values).toHaveLength(0);
+    }finally{overlays.destroy();}
+  });
   it('shares outdoor difficulty, surface, visibility and full selection attributes',async()=>{
     const {overlays}=setup(),onMapHits=vi.fn();overlays.setInteractionProps({onMapHits} as never);
     const feature:OsmSceneFeature={key:'outdoor-trail',kind:'TRAIL',geometry:{type:'LineString',coordinates:[[-9,39],[-9.001,39.001]]},

@@ -1,4 +1,9 @@
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
+import {DiscoverySourcesPanel} from './DiscoverySourcesPanel.js';
+import {DiscoveryOpportunities} from './DiscoveryOpportunities.js';
+import {useDiscoverySources,useSavedOpportunitySources} from './use-discovery-sources.js';
+import {candidateSourceKeys,placeSourceKeys,matchesOpportunitySource,orderedOpportunities} from './discovery-opportunities.js';
+import './discovery-sources.css';
 import {AccessibleTag} from './AccessibleTag.js';
 import {SectionNavigation} from './SectionNavigation.js';
 import {WorkspaceNavigation,type TaskDestination} from './WorkspaceNavigation.js';
@@ -63,15 +68,17 @@ import {ScanCellSelectionTools} from './ScanCellSelectionTools.js';
 import {useMapHierarchy} from './useMapHierarchy.js';
 import {filterHierarchyPlaces,hierarchyContext} from './map-hierarchy-context.js';
 import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
-import {placeFootprintBounds} from './place-map-hierarchy.js';
+import {containerExploreMaximumZoom,placeFootprintBounds} from './place-map-hierarchy.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
+import {browserLocalStorage} from './browser-storage.js';
 
 
 
 import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,RockdevPlaceV5Schema,
-  ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
+  SEARCH_AREA_RADIUS_DEFAULT_METRES, SEARCH_AREA_RADIUS_MAX_METRES, SEARCH_AREA_RADIUS_MIN_METRES,
+  SearchAreaRadiusMetresSchema, ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
 import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1} from '@topomare/rockdev-contracts';
 import type {
   DiscoveryCandidate,DiscoveryScannerHistory,
@@ -183,7 +190,7 @@ import {TerrainProfileView} from './TerrainProfileView.js';
 import {resolvePlaceCreationName} from './place-creation-name.js';
 import { DetectorReviewPanel } from "./DetectorReviewPanel.js";
 import {ScannerRevisionHistory} from './ScannerRevisionHistory.js';
-import { loadScannerHistory, loadDetectorCandidate, loadDetectorCandidateSnapshot, loadDetectorStatus } from "./detector-review-api.js";
+import { loadScannerHistory, loadDetectorCandidate, loadDetectorMapSnapshot, loadDetectorStatus } from "./detector-review-api.js";
 import {
   createPointProposal,
   createBoulder,
@@ -219,8 +226,11 @@ import {MapBasemapControl} from './MapBasemapControl.js';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences} from './map-control-preferences.js';
 import {useLanguage} from './language.js';
 import {filterMapCandidates,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
+import {withSelectedCandidateFootprint} from "./detector-map-policy.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
 import { SearchAreaProspectSummary } from "./SearchAreaProspectSummary.js";
+import { SearchAreaRadiusField } from "./SearchAreaRadiusField.js";
+import { searchAreaDraftFootprint } from "./search-area-radius.js";
 import { placeProspect } from "./place-artwork.js";
 import {
   isValidDraftMarkerCoordinate,
@@ -279,6 +289,7 @@ interface CreateFields {
   unlocated?: boolean;
   longitude: number;
   latitude: number;
+  radiusMetres?: number;
 }
 
 interface TransitionFields {
@@ -332,7 +343,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const {t,dateLocale,tm,language}=useLanguage();
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
   const discoveryNavigation=useDiscoveryNavigation();
-  const [discoveryCandidatePage,setDiscoveryCandidatePage]=useState(1);
+  const [opportunitySources,setOpportunitySources]=useState<string[]>(()=>new URL(window.location.href).searchParams.get('discoverySources')?.split(',').filter(Boolean)??[]);
+  const changeOpportunitySources=(keys:string[])=>{setOpportunitySources(keys);const url=new URL(window.location.href);
+    if(keys.length)url.searchParams.set('discoverySources',keys.join(','));else url.searchParams.delete('discoverySources');window.history.replaceState(window.history.state,'',url);};
+  useEffect(()=>{const pop=()=>setOpportunitySources(new URL(window.location.href).searchParams.get('discoverySources')?.split(',').filter(Boolean)??[]);
+    window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
+  const lidarOnly=opportunitySources.length===1&&opportunitySources[0]==='LIDAR_SCANNER';
+
   // One task surface at a time sits above exploration: Offline, My work or Preferences.
   const [taskPanel,setTaskPanel]=useState<TaskPanel|undefined>(()=>taskPanelFor(initialLocation().panel));
   const offlinePanelOpen=taskPanel!==undefined;
@@ -506,7 +523,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const outlineRequest=useRef(0);
   const closeMapContext=useCallback(()=>setMapContext(undefined),[]);
   const osm=useOsmLayers();
-  const [mapAppearance,setMapAppearance]=useState(()=>readMapAppearance(localStorage));
+  const [mapAppearance,setMapAppearance]=useState(()=>readMapAppearance(browserLocalStorage()));
   useEffect(()=>{try{localStorage.setItem(MAP_APPEARANCE_KEY,JSON.stringify(mapAppearance));}catch{/* Optional preferences. */}},[mapAppearance]);
   // Keep transparent OSM overlays independent from imagery.
   const displayMapCatalog=useMemo(()=>mapCatalog?workspaceDisplayCatalog(mapCatalog):undefined,[mapCatalog]);
@@ -534,6 +551,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
 
   const [draftMarker, setDraftMarker] = useState<[number, number]>();
+  const [searchRadiusPreview,setSearchRadiusPreview]=useState<number>();
   const [trailFacts, setTrailFacts] = useState<TrailSegmentFacts>();
   const [portablePackRevision, setPortablePackRevision] = useState<string>();
   const [detectorStatus, setDetectorStatus] = useState<DiscoveryStatus>();
@@ -543,11 +561,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const scannerHistoryRevision=useRef<string|null|undefined>(undefined);
   const [scannerHistoryError,setScannerHistoryError]=useState<string>();
   const [scannerRevisions,setScannerRevisions]=useState<string[]>();
-  const changeScannerRevisions=(ids:string[]|undefined)=>{setScannerRevisions(ids);setDetectorCandidates([]);setDiscoveryCandidatePage(1);};
+  const changeScannerRevisions=(ids:string[]|undefined)=>{setScannerRevisions(ids);setDetectorCandidates([]);};
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
   const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...defaultMapVectorStages]);
+  const [showBustedSearchAreas,setShowBustedSearchAreas]=useState(false);
   const includeBusted=visibleVectorStages.includes("BUSTED");
+  const mapIncludeBusted=includeBusted||showBustedSearchAreas;
   const changeVisibleVectorStages=useCallback((stages:MapVectorStage[])=>{
     setVisibleVectorStages(stages);
     setInventoryLifecycle(current=>current==="BUSTED"&&!stages.includes("BUSTED")?undefined:current);
@@ -606,6 +626,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [coverageOpacity,setCoverageOpacity]=useState(1);
   const discoveryStatusActive=active&&workspace==='discovery'&&['overview','activity'].includes(discoveryNavigation.view);
   const discoveryProgress=useDiscoveryProgress(offline.online,discoveryStatusActive,viewport,scanCoverageVisible||discoveryStatusActive,active&&(mainView==='map'||discoveryStatusActive));
+  const discoverySources=useDiscoverySources(offline.online,active&&workspace==='discovery');
+  const sourceSnapshotSignature=discoverySources.value?.sources.map(s=>s.key+':'+s.revision+':'+(s.activeSnapshot?.id??'')).join('|');
+  const previousSourceSnapshot=useRef<string|undefined>(undefined);
+  useEffect(()=>{if(sourceSnapshotSignature&&previousSourceSnapshot.current&&sourceSnapshotSignature!==previousSourceSnapshot.current){setDetectorReloadVersion(v=>v+1);setReloadVersion(v=>v+1);}
+    previousSourceSnapshot.current=sourceSnapshotSignature;},[sourceSnapshotSignature]);
   const [rasterSource,setRasterSource]=useState<string>();
   const [rasterTileError,setRasterTileError]=useState<string>();
   const raster=useMapLayers(offline.online,viewport,rasterSource,mapCatalog);
@@ -814,6 +839,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const createKind = Form.useWatch("kind", createForm);
   const createLongitude = Form.useWatch("longitude", createForm);
   const createLatitude = Form.useWatch("latitude", createForm);
+  const createRadius = Form.useWatch("radiusMetres", createForm);
   const createUnlocated = Form.useWatch("unlocated", createForm);
   const isUnlocatedCreation=createKind==="BOULDER"&&createUnlocated===true&&offline.online&&createParentContextId!==undefined;
   const createParentPlaceId = Form.useWatch("parentPlaceId", createForm);
@@ -919,11 +945,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             if(inventoryKind&&place.kind!==inventoryKind&&
               !(place.kind==="BOULDER"&&"featureKind" in place&&place.featureKind===inventoryKind))return false;
             if(inventoryLifecycle&&place.lifecycle!==inventoryLifecycle)return false;
-            if(!includeBusted&&place.lifecycle==="BUSTED")return false;
+            const bustedSearchArea=showBustedSearchAreas&&place.kind==="SEARCH_AREA"&&place.lifecycle==="BUSTED";
+            if(!includeBusted&&!bustedSearchArea&&place.lifecycle==="BUSTED")return false;
             if(query.trim()&&!place.name.normalize("NFKC").toLowerCase().includes(query.trim().normalize("NFKC").toLowerCase()))return false;
             const path:RockdevPlaceV5[]=[];let current:RockdevPlaceV5|undefined=byId.get(place.placeId);
             while(current&&path.length<33){path.push(current);current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;}
-            if(!includeBusted&&path.some(place=>place.lifecycle==="BUSTED"))return false;
+            if(!includeBusted&&path.some(ancestor=>ancestor.placeId!==place.placeId&&ancestor.lifecycle==="BUSTED"))return false;
             return matchesCharacteristicPath({places:path.map(item=>item.characteristics),problems:[],approaches:[]},characteristicFilters);
           }).map(place=>
           RockdevPlaceV5Schema.parse({...place,
@@ -945,7 +972,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       startTransition(()=>setLoading(true));
-      const request=loadMapNodeViewport({...placeViewport,includeArchived,includeBusted,archive:browseArchive,q:query,
+      const request=loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,q:query,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal);
       void request
@@ -960,7 +987,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   },[active,offline.online,offline.snapshot,offlinePlaces,reloadVersion,viewport,view,includeArchived,browseArchive,
-    query,inventoryKind,inventoryLifecycle,includeBusted,characteristicFilters,unavailableOfflineFilter]);
+    query,inventoryKind,inventoryLifecycle,includeBusted,mapIncludeBusted,showBustedSearchAreas,characteristicFilters,unavailableOfflineFilter]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -1042,7 +1069,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     // Candidate types are filtered client-side; the map read is not narrowed by kind.
-    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="MANUAL_SEARCH_AREA");
+    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="MANUAL_SEARCH_AREA");
     if(candidateKinds.length===0||visibleVectorStages.length===0) {
       setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;
@@ -1056,16 +1083,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     startTransition(()=>{setDetectorLoading(true);setDetectorError(undefined);});
     const timer = window.setTimeout(() => {
-      void loadDetectorCandidateSnapshot({
+      void loadDetectorMapSnapshot({
         west: viewport.west,
         south: viewport.south,
         east: viewport.east,
         north: viewport.north,
 
-        minimumScore: detectorMinimumScore,
+        minimumScore: lidarOnly?detectorMinimumScore:0,
         ...(visibleVectorStages.length===1 ? {status:visibleVectorStages[0]} : {}),
-        includeExcluded:detectorExcluded,
-        ...(scannerRevisions?{scannerRevisions,...(scannerHistory?.currentRevision?{currentRevision:scannerHistory.currentRevision}:{})}:{}),
+        includeExcluded:lidarOnly&&detectorExcluded,
+        ...(lidarOnly&&scannerRevisions?{scannerRevisions,...(scannerHistory?.currentRevision?{currentRevision:scannerHistory.currentRevision}:{})}:{}),
       }, detectorSnapshot.current, controller.signal, (page)=>{
         if(!controller.signal.aborted)startTransition(()=>{setDetectorCandidates(page.candidates);setDetectorTruncated(page.truncated);});
       }).then(() => {
@@ -1086,7 +1113,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [
     active, view,
     visibleVectorKinds, visibleVectorStages, detectorExcluded,
-    detectorMinimumScore, scannerRevisions,scannerHistory?.currentRevision,
+    detectorMinimumScore, lidarOnly, scannerRevisions,scannerHistory?.currentRevision,
     detectorReloadVersion,
     reloadVersion,
     offline.online,
@@ -1247,7 +1274,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectedPlaceId,selectMapHit,navigateMapSelection]);
   const selectCandidateGroup=useCallback((choice:DiscoveryCandidateChoice)=>{
     const ids=new Set(choice.ids),candidates=detectorCandidates.filter(candidate=>ids.has(candidate.candidateId));
-    if(candidates.length)selectMapHits(collectMapHits(candidates.map(candidate=>candidateMapHit(candidate)),{
+    const placeIds=new Set(choice.placeIds),places=mapHitPlaces.current.filter(place=>placeIds.has(place.placeId));
+    const hits=[...candidates.map(candidate=>candidateMapHit(candidate)),...places.flatMap(place=>{const hit=placeMapHit(place);return hit?[hit]:[];})];
+    if(hits.length)selectMapHits(collectMapHits(hits,{
       coordinate:choice.coordinate,...(choice.zoom!==undefined?{zoom:choice.zoom}:{})}));
   },[selectMapHits,detectorCandidates]);
   const selectMapNode=useCallback((node:MapNodeV1)=>{
@@ -1301,14 +1330,33 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);
   const hierarchyExpansion=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,new Set()).expansion,
     [contextPlaces,hierarchyContextOpen,selectedPlaceId]);
+  const savedOpportunitySources=useSavedOpportunitySources(contextPlaces,offline.online,reloadVersion);
   const mapHierarchyPlaces=useMemo(()=>filterHierarchyPlaces(contextPlaces,{kinds:visibleVectorKinds,stages:visibleVectorStages,
     query,...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),
     characteristics:characteristicFilters,remoteMatchedIds:new Set(filteredPlaces.map(place=>place.placeId)),
-    ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}),
-    [contextPlaces,visibleVectorKinds,visibleVectorStages,query,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion]);
+    bustedSearchAreas:showBustedSearchAreas,
+    ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}).filter(place=>place.kind!=='SEARCH_AREA'||matchesOpportunitySource(placeSourceKeys(place,savedOpportunitySources.sources),opportunitySources)),
+    [contextPlaces,visibleVectorKinds,visibleVectorStages,query,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,opportunitySources,savedOpportunitySources.sources]);
   mapHitPlaces.current=mapHierarchyPlaces;
-  const containerFootprints=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,
-    new Set(mapHierarchyPlaces.map(place=>place.placeId))).footprints,[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces]);
+  const containerFootprints=useMemo(()=>{
+    const visible=new Set(mapHierarchyPlaces.map(place=>place.placeId));
+    // Asking the server for busted search areas also returns other busted roots.
+    // Draw those only when the stage filter or the open place includes them.
+    const source=contextPlaces.filter(place=>(place.lifecycle!=="BUSTED"||visible.has(place.placeId)||place.placeId===selectedPlaceId)&&
+      (place.kind!=='SEARCH_AREA'||visible.has(place.placeId)||place.placeId===selectedPlaceId));
+    return hierarchyContext(source,hierarchyContextOpen?selectedPlaceId:undefined,visible).footprints;
+  },[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces]);
+  const searchAreaDraft=useMemo(()=>{
+    if(createOpen&&!createdInline&&!queuedInline&&createKind==="SEARCH_AREA"){
+      const radius=SearchAreaRadiusMetresSchema.safeParse(createRadius);
+      if(radius.success&&Number.isFinite(createLongitude)&&Number.isFinite(createLatitude))
+        return searchAreaDraftFootprint([createLongitude,createLatitude],radius.data);
+    }
+    if(detailsOpen&&selectedPlace?.kind==="SEARCH_AREA"&&selectedPlace.labelPoint&&searchRadiusPreview!==undefined)
+      return searchAreaDraftFootprint(selectedPlace.labelPoint.coordinates,searchRadiusPreview);
+    return undefined;
+  },[createOpen,createdInline,queuedInline,createKind,createRadius,createLongitude,createLatitude,detailsOpen,selectedPlace,searchRadiusPreview]);
+  const mapContainerFootprints=useMemo(()=>searchAreaDraft?[...containerFootprints,searchAreaDraft]:containerFootprints,[containerFootprints,searchAreaDraft]);
   // Server ancestry when loaded; otherwise the loaded hierarchy (offline, or before the detail request returns).
   // The server chain is kept only while it belongs to the selected place: until the next detail arrives it still
   // describes the previous selection, which made Escape re-select the place just navigated to.
@@ -1342,14 +1390,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind])+1};
     // Fit the footprint without stopping at the reveal threshold (that zoomed the map out when a smaller sibling was chosen);
     // two levels past it keeps tiny sectors from filling the screen.
-    setExploreNode({node,revision:Date.now(),fitBounds:true,maximumZoom:Math.min(18,MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind]+2)});
+    setExploreNode({node,revision:Date.now(),fitBounds:true,maximumZoom:containerExploreMaximumZoom(selectedPlace.kind)});
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
-    filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages).filter(candidate=>
-      candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
+    filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
+      matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
       (!inventoryLifecycle||candidate.status===inventoryLifecycle)&&
-      (!query||t(candidatePresentation[candidate.candidateKind].label).toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
-        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query,t]);
+      (!query||(candidate.origin?.label??t(candidatePresentation[candidate.candidateKind].label)).normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
+        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query,showBustedSearchAreas,t,opportunitySources]);
+  const discoveryOpportunities=useMemo(()=>orderedOpportunities(mapHierarchyPlaces,visibleDetectorCandidates,viewport?[(viewport.west+viewport.east)/2,(viewport.south+viewport.north)/2]:[-8,39]),[mapHierarchyPlaces,visibleDetectorCandidates,viewport]);
+  const mapDetectorCandidates=useMemo(()=>withSelectedCandidateFootprint(visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate),
+    [visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate]);
   useEffect(()=>{
     const places=new Map(mapHierarchyPlaces.map(place=>[place.placeId,place]));
     const candidates=new Map(visibleDetectorCandidates.map(candidate=>[candidate.candidateId,candidate]));
@@ -1505,9 +1556,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         setActionStatus("Geotagged Boulder saved in your offline queue. Its original coordinates will sync on reconnect.");
         return;
       }
+      if (values.kind === "SEARCH_AREA" && !SearchAreaRadiusMetresSchema.safeParse(values.radiusMetres).success) {
+        throw new Error("Choose a radius from 5 to 500 metres.");
+      }
       const result = offline.online
-        ? (values.kind === "REGION" || values.kind === "SEARCH_AREA")
-          ? await createPointProposal({ ...common, kind: values.kind })
+        ? values.kind === "SEARCH_AREA"
+          ? await createPointProposal({
+            ...common,
+            kind: "SEARCH_AREA",
+            radiusMetres: SearchAreaRadiusMetresSchema.parse(values.radiusMetres),
+          })
+          : values.kind === "REGION"
+          ? await createPointProposal({ ...common, kind: "REGION" })
           : values.kind === "BOULDER"
             ? isUnlocatedCreation ? await createBoulder({mutationId:createMutationId,name:placeName,
               parentPlaceId:selectedParent?.placeId??null,expectedParentAggregateRevision:selectedParent?.aggregateRevision??null,featureKind:values.featureKind??"BOULDER",
@@ -1646,6 +1706,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     createForm.setFieldsValue({
       kind: allowedKind,
       featureKind:"BOULDER",
+      radiusMetres: SEARCH_AREA_RADIUS_DEFAULT_METRES,
       ...(parent&&offline.online ? { parentPlaceId: parent.placeId } : {}),
       ...(coordinate ? {
         longitude: Number(coordinate[0].toFixed(6)),
@@ -1875,9 +1936,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [menuOpen,setMenuOpen]=useState(false);
   const mobilePropose=addIntents.length?<AddPlaceMenu intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
   const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
-    mapKinds:visibleVectorKinds,mapStages:visibleVectorStages};
+    mapKinds:visibleVectorKinds,mapStages:visibleVectorStages,showBustedSearchAreas};
   const filterActions:ResultsFilterActions={onKind:setInventoryKind,onStage:changeInventoryLifecycle,onCharacteristics:setCharacteristicFilters,
-    onArchive:archive=>{setBrowseArchive(archive);setIncludeArchived(archive!=='ACTIVE');},onMapKinds:setVisibleVectorKinds,onMapStages:changeVisibleVectorStages};
+    onArchive:archive=>{setBrowseArchive(archive);setIncludeArchived(archive!=='ACTIVE');},onMapKinds:setVisibleVectorKinds,onMapStages:changeVisibleVectorStages,
+    onShowBustedSearchAreas:setShowBustedSearchAreas};
   const destination:TaskDestination=taskPanel??(authoredTrails.open?'paths':workspace==='places'?'explore':workspace);
   const [accountTarget,setAccountTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setAccountTarget(document.getElementById('app-shell-mobile-workspace-actions')),[]);
@@ -2052,10 +2114,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onRequireMapLibre={reason=>{setCesiumError(reason);setViewMode('DGT_2D');}}
                   hierarchyPlaces={mapHierarchyPlaces}
                   onMapHits={selectMapHits} {...(highlightedHit?{highlightedHit}:{})}
-                  {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={containerFootprints}
+                  {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={mapContainerFootprints}
                   {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
-                  detectorCandidates={visibleDetectorCandidates}
+                  detectorCandidates={mapDetectorCandidates}
                   {...(discoveryProgress.coverage?{scanCoverage:discoveryProgress.coverage}:{})}
                   showScanCoverage={scanCoverageVisible}
                   scanCoverageStale={discoveryProgress.coverageStale}
@@ -2143,6 +2205,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     candidatesAvailable:offline.online,
                     onCandidatesRefresh:()=>setDetectorReloadVersion(value=>value+1),...(candidateLayerMessage?{candidateMessage:candidateLayerMessage}:{}),
                     vectorKinds:visibleVectorKinds,vectorStages:visibleVectorStages,onVectorKindsChange:setVisibleVectorKinds,onVectorStagesChange:changeVisibleVectorStages,
+                    showBustedSearchAreas,onShowBustedSearchAreas:setShowBustedSearchAreas,
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
                     namesEnabled:osm.layers.names,onNamesEnabled:names=>osm.setLayers(current=>({...current,names})),
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
@@ -2286,12 +2349,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <ScannerDetectorsPanel online={offline.online} canAdmin/></>},
           ]}/></div>:null}
           {workspace==='discovery'?<>
-            <WorkflowHeading title={t('Discovery')} description={t('Review candidates, plan scans and follow their progress.')}/>
+            <WorkflowHeading title={t('Discovery')} description={t('Find places worth exploring through terrain analysis, imported records and areas marked by people. Check each opportunity’s source and evidence, then record what you find.')}/>
             <DiscoveryNavigation view={discoveryNavigation.view} onView={view=>{setSelectingScanCells(false);setPickingObjects(false);setScanDetailsOpen(false);discoveryNavigation.navigate(view);}}/>
-            {discoveryNavigation.view==='overview'?<section className="discovery-overview" aria-label={t('Discovery coverage')}>
-              <Typography.Title level={4}>{t('This map view')}</Typography.Title>
+            {discoveryNavigation.view==='sources'?<DiscoverySourcesPanel value={discoverySources.value} error={discoverySources.error} online={offline.online}
+              canAdmin={bootstrap?.capabilities.canAdmin===true} canMark={creatableKinds.includes("SEARCH_AREA")} onRefresh={discoverySources.refresh}
+              onShow={key=>{changeOpportunitySources([key]);discoveryNavigation.navigate('candidates');}}
+              onScanning={()=>discoveryNavigation.navigate('scans')} onMark={()=>openCreate('SEARCH_AREA')}
+              onChanged={()=>{setDetectorReloadVersion(v=>v+1);setReloadVersion(v=>v+1);}}/>:null}
+            {discoveryNavigation.view==='overview'?<section className="discovery-overview" aria-label={t('LiDAR coverage')}>
+              <Typography.Title level={4}>{t('LiDAR coverage in this view')}</Typography.Title>
               <p role="status">{t('{count} candidates in this view',{count:visibleDetectorCandidates.length.toLocaleString(dateLocale)})}</p>
-              <p>{t(!offline.online?'Offline · last received status':discoveryProgress.coverageUpdating?'Checking coverage…':discoveryProgress.error&&!discoveryProgress.coverage?'Coverage status unavailable. Open Activity to retry.':!discoveryProgress.coverage?.summary||discoveryProgress.coverage.summary.stage==='NO_COVERAGE'?'No survey coverage here':discoveryProgress.coverage.summary.stage==='NOT_SCANNED'?'Not scanned by the current scanner revision. Older results remain available in Scanner history.':discoveryProgress.coverage.summary.stage==='PARTIAL'?'Partial coverage · scan the remaining eligible area':discoveryProgress.coverage.summary.stage==='SKIPPED'?'This area is excluded by the processing rules.':['SCANNED','READY'].includes(discoveryProgress.coverage.summary.stage)?'Coverage available in this view':'Survey processing is in progress.')}</p>
+              <p>{t(!offline.online?'Offline · last received status':discoveryProgress.coverageUpdating?'Checking coverage…':discoveryProgress.error&&!discoveryProgress.coverage?'Coverage status unavailable. Open Activity to retry.':!discoveryProgress.coverage?.summary||discoveryProgress.coverage.summary.stage==='NO_COVERAGE'?'No LiDAR coverage here. Imported and hand-marked opportunities may still be available.':discoveryProgress.coverage.summary.stage==='NOT_SCANNED'?'Not scanned by the current scanner revision. Older results remain available in Scanner history.':discoveryProgress.coverage.summary.stage==='PARTIAL'?'Partial coverage · scan the remaining eligible area':discoveryProgress.coverage.summary.stage==='SKIPPED'?'This area is excluded by the processing rules.':['SCANNED','READY'].includes(discoveryProgress.coverage.summary.stage)?'Coverage available in this view':'Survey processing is in progress.')}</p>
               {discoveryProgress.progress?<p>{t('{running} running · {queued} queued',{running:discoveryProgress.progress.scans.running,queued:discoveryProgress.progress.scans.queued})}</p>:null}
               {discoveryProgress.error?<Alert type="warning" message={t(discoveryProgress.error)}/>:null}
               {discoveryProgress.progress?.problems.length?<Alert type="warning" message={t('Some scans need attention. Open Activity for recovery actions.')}/>:null}
@@ -2396,6 +2464,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   <Form.Item name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
                   </Form.Item>
+                  {createKind==="SEARCH_AREA"?<Form.Item name="radiusMetres" label={t("Radius (m)")} initialValue={SEARCH_AREA_RADIUS_DEFAULT_METRES}
+                    extra={t("Circle around the marked point. From 5 to 500 m.")}
+                    rules={[{required:true,type:"number",min:SEARCH_AREA_RADIUS_MIN_METRES,max:SEARCH_AREA_RADIUS_MAX_METRES}]}>
+                    <InputNumber className="coordinate-input" min={SEARCH_AREA_RADIUS_MIN_METRES} max={SEARCH_AREA_RADIUS_MAX_METRES} step={1} precision={0}/>
+                  </Form.Item>:null}
                 </div>
                 {createKind !== "REGION"&&offline.online ? (
                   <Form.Item name="parentPlaceId" label={t("Group (optional)")}>
@@ -2463,37 +2536,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </>}
           </WorkspacePanel>:null}
 
-          {workspace==='discovery'&&discoveryNavigation.view==='candidates'?<>                    <Space direction="vertical" className="site-detail-stack" size="small">
-                      <Typography.Text strong>{t("Candidate map filters")}</Typography.Text>
-                      <ScannerRevisionHistory history={scannerHistory} selected={scannerRevisions} onChange={changeScannerRevisions} error={scannerHistoryError} online={offline.online}/>
-                      <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t("Show excluded candidates")}</Checkbox>
-                      <label className="detector-field-label">
-                        <Typography.Text>{t("Minimum ranking score")}</Typography.Text>
-                        <InputNumber
-                          aria-label={t("Minimum discovery ranking score")}
-                          min={0}
-                          max={1}
-                          step={0.05}
-                          precision={2}
-                          value={detectorMinimumScore}
-                          onChange={(value) => setDetectorMinimumScore(value ?? 0)}
-                        />
-                      </label>
-                      <Typography.Text type="secondary">
-                        {t("{value1} candidates loaded.{value2}", {value1: detectorCandidates.length.toLocaleString(dateLocale), value2: detectorLoading?" Loading more…":""})}
-                      </Typography.Text>
-                      <Typography.Text>{t('{shown} of {loaded} loaded candidates match · minimum rank {score}',{shown:visibleDetectorCandidates.length,loaded:detectorCandidates.length,score:detectorMinimumScore.toFixed(2)})}</Typography.Text>
-                      <Typography.Text>{t('Ranking scores order candidates; they are not probabilities.')}</Typography.Text>
-                      {!offline.online?<Alert type="info" message={t('Connect to refresh candidates.')}/>:null}
-                      {!visibleDetectorCandidates.length?<p>{t(detectorCandidates.length?'No candidates match these filters.':'No candidates in this view.')}</p>:null}
-                      <div className="discovery-candidate-list">{visibleDetectorCandidates.slice((Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))-1)*50,Math.min(discoveryCandidatePage,Math.max(1,Math.ceil(visibleDetectorCandidates.length/50)))*50).map(candidate=><Button key={candidate.candidateId} block
-                        aria-pressed={selectedDetectorCandidateId===candidate.candidateId} onClick={()=>selectDetectorCandidate(candidate.candidateId)}>
-                        {t(candidatePresentation[candidate.candidateKind].label)} · {t('Rank')} {candidate.score.toFixed(2)}{candidate.measurementStatus&&(candidate.measurementStatus.material==='UNCERTAIN'||candidate.measurementStatus.extent==='PARTIAL')?` · ${t('Uncertain')}`:''}{candidate.superseded?` · ${t('Superseded')}`:candidate.scannerRevision&&!candidate.scannerRevision.current?` · ${t('Older revision')}`:''}
-                      </Button>)}</div>
-                      {visibleDetectorCandidates.length>50?<Pagination simple current={Math.min(discoveryCandidatePage,Math.ceil(visibleDetectorCandidates.length/50))} pageSize={50} total={visibleDetectorCandidates.length} onChange={setDiscoveryCandidatePage}/>:null}
-                      {detectorTruncated?<Alert type="info" message={t("Showing up to 5,000 candidates. Zoom in to see the rest.")}/>:null}
-                      {detectorError ? <Alert type="warning" showIcon message={tm(detectorError)} /> : null}
-                    </Space></>:null}
+          {workspace==='discovery'&&discoveryNavigation.view==='candidates'?<DiscoveryOpportunities items={discoveryOpportunities}
+            selectedSources={opportunitySources} onSources={changeOpportunitySources} sources={discoverySources.value} placeSources={savedOpportunitySources.sources}
+            onPlace={selectMapPlace} onCandidate={selectDetectorCandidate} loading={detectorLoading} incomplete={detectorTruncated||placeFeed?.truncated===true}
+            error={detectorError??savedOpportunitySources.error??discoverySources.error} online={offline.online}
+            advanced={lidarOnly?<details><summary>{t('Advanced LiDAR options')}</summary>
+              <ScannerRevisionHistory history={scannerHistory} selected={scannerRevisions} onChange={changeScannerRevisions} error={scannerHistoryError} online={offline.online}/>
+              <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t('Show excluded candidates')}</Checkbox>
+              <label>{t('Minimum ranking score')}<InputNumber aria-label={t('Minimum discovery ranking score')} min={0} max={1} step={0.05} value={detectorMinimumScore} onChange={v=>setDetectorMinimumScore(v??0)}/></label>
+              <p>{t('Ranking scores order candidates; they are not probabilities.')}</p>
+            </details>:null}/>:null}
+
         </aside>
       </div>
 
@@ -2584,6 +2637,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 <Typography.Text>{t('Coordinates')}: {selectedPlace.kind==='BOULDER'
                   ?selectedPlace.location?`${selectedPlace.location.coordinates[1].toFixed(6)}, ${selectedPlace.location.coordinates[0].toFixed(6)}`:t('Not positioned')
                   :selectedPlace.labelPoint?`${selectedPlace.labelPoint.coordinates[1].toFixed(6)}, ${selectedPlace.labelPoint.coordinates[0].toFixed(6)}`:t('Not positioned')}</Typography.Text>
+                {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaRadiusField place={selectedPlace} online={offline.online}
+                  canEdit={bootstrap?.capabilities.canCreate===true} onPreview={setSearchRadiusPreview}
+                  onSaved={place=>{setSelectedPlaceRecord(place);setSearchRadiusPreview(undefined);
+                    setActionStatus("Search area radius updated.");refreshPlaces();}}/>:null}
                 <Typography.Text type="secondary">{t('Updated')} {new Date(selectedPlace.updatedAt).toLocaleString(dateLocale)}</Typography.Text>
                 {selectedPlace.kind==='BOULDER'&&selectedPlace.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap',marginBottom:0}}>{selectedPlace.notes}</Typography.Paragraph>:null}
                 {selectedPlace.kind!=='BOULDER'&&selectedPlace.groupCounts?<Typography.Text>{t('{value1} of {value2} eligible objects advanced',

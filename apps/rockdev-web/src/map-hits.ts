@@ -10,7 +10,13 @@ export type MapHitCollection={hits:MapHit[];truncated:boolean;coordinate?:[numbe
 export const MAXIMUM_MAP_HITS=1000;
 export function collectMapHits(hits:readonly MapHit[],options:Omit<MapHitCollection,'hits'|'truncated'>&{truncated?:boolean}={}):MapHitCollection {
   const unique=new Map<string,MapHit>();let truncated=!!options.truncated;
-  for(const hit of hits){if(unique.has(hit.key))continue;if(unique.size>=MAXIMUM_MAP_HITS){truncated=true;break;}unique.set(hit.key,hit);}
+  for(const hit of hits){
+    const previous=unique.get(hit.key);
+    // A footprint may be encountered before its clustered marker. Preserve
+    // that marker hit so marker preference does not drop a cluster member.
+    if(previous){if(hit.marker&&!previous.marker)unique.set(hit.key,{...previous,marker:true});continue;}
+    if(unique.size>=MAXIMUM_MAP_HITS){truncated=true;break;}unique.set(hit.key,hit);
+  }
   return {...options,hits:[...unique.values()].sort((a,b)=>a.name.localeCompare(b.name)||a.key.localeCompare(b.key)),truncated};
 }
 export const markerHit=(hit:MapHit):MapHit=>({...hit,marker:true});

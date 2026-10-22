@@ -34,6 +34,7 @@ COPY vendor/drawpile/rockdev-overlay/native-startup-readiness.patch /tmp/rockdev
 COPY vendor/drawpile/rockdev-overlay/native-scoped-layout.patch /tmp/rockdev-native-scoped-layout.patch
 COPY vendor/drawpile/rockdev-overlay/contributor-colors.patch /tmp/rockdev-contributor-colors.patch
 COPY vendor/drawpile/rockdev-overlay/problem-line-colors.patch /tmp/rockdev-problem-line-colors.patch
+COPY vendor/drawpile/rockdev-overlay/stable-route-numbers.patch /tmp/rockdev-stable-route-numbers.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -82,6 +83,9 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-contributor-colors.patch \
     && git apply --check /tmp/rockdev-problem-line-colors.patch \
     && git apply /tmp/rockdev-problem-line-colors.patch \
+    && git apply --check /tmp/rockdev-stable-route-numbers.patch \
+    && git apply /tmp/rockdev-stable-route-numbers.patch \
+    && rm /tmp/rockdev-stable-route-numbers.patch \
     && rm /tmp/rockdev-problem-line-colors.patch \
     && rm /tmp/rockdev-contributor-colors.patch \
     && rm /tmp/rockdev-native-scoped-layout.patch \

@@ -94,13 +94,22 @@ export function PlaceInventory(props:Props){
   const {online,query,kind,stage,includeBusted=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
   const filtering=Boolean(query.trim()||kind||stage||characteristicFilters.length||archive!=="ACTIVE");
-  const load=useCallback(async(cursor:string|undefined,signal:AbortSignal)=>{
-    const page=await loadUnifiedBrowse({mode:mode.toUpperCase(),q:query,kind,stage,includeBusted,archive,
+  const loadRecords=useCallback(async(records:"PLACES"|"CANDIDATES",cursor:string|undefined,signal:AbortSignal)=>{
+    const page=await loadUnifiedBrowse({records,mode:mode.toUpperCase(),q:query,kind,stage,includeBusted,archive,
       sort:sort==="last-edit"?"LAST_EDIT_DESC":sort==="grade"?"GRADE_ASC":"PATH_ASC",
       characteristicFilters,limit:100,...(cursor?{cursor}:{})},signal);
     return {items:page.nodes,nextCursor:page.nextCursor};
   },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters]);
-  const {items:onlineRows,error,next,loading,loadMore,retry}=useBrowsePage(load,online,props.active??true,refreshVersion);
+  const loadPlaces=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("PLACES",cursor,signal),[loadRecords]);
+  const loadCandidates=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("CANDIDATES",cursor,signal),[loadRecords]);
+  const places=useBrowsePage(loadPlaces,online,props.active??true,refreshVersion);
+  const candidates=useBrowsePage(loadCandidates,online,props.active??true,refreshVersion);
+  const onlineRows=useMemo(()=>places.items||candidates.items?[...(places.items??[]),...(candidates.items??[])].sort((a,b)=>{
+    if(sort==='last-edit')return b.lastEditedAt.localeCompare(a.lastEditedAt)||a.nodeId.localeCompare(b.nodeId);
+    if(sort==='grade'&&a.grade!==b.grade)return a.grade===null?1:b.grade===null?-1:a.grade.localeCompare(b.grade);
+    return a.path.map(p=>p.kind==='BRANCH'?'~ '+p.name:p.name).join('/').localeCompare(b.path.map(p=>p.kind==='BRANCH'?'~ '+p.name:p.name).join('/'))||a.nodeId.localeCompare(b.nodeId);
+  }):undefined,[places.items,candidates.items,sort]);
+  const {error,next,loading,loadMore,retry}=places;
   const offlineRows=useMemo(()=>!online&&!unavailable?offlineBrowseNodes(props):[],[props,online,unavailable]);
   const offlineParents=useMemo(()=>{
     const {kind:_kind,...context}=props;
@@ -123,14 +132,18 @@ export function PlaceInventory(props:Props){
     else if(node.mapPlaceId)props.onOpenPlace(node.mapPlaceId);
   };
   return <ExplorerProvider t={t} locale={dateLocale}><ListView nodes={sharedRows} active={props.active} mode={mode} sort={sort}
-    loading={loading} error={error?tm(error):undefined} filtering={filtering}
+    loading={loading||candidates.loading} error={error?tm(error):undefined} filtering={filtering}
     onMode={props.onMode} onSort={props.onSort} onRetry={retry}
     isSelected={node=>Boolean(byId.get(node.id)&&isSelected(byId.get(node.id)!))}
     onOpen={node=>{const record=byId.get(node.id);if(record){if(record.kind==='PROBLEM'&&!record.photoId&&record.problemId)setProblemId(record.problemId);else if(["PHOTO","PROBLEM"].includes(record.kind)&&record.mapPlaceId)props.onShowMedia(record.mapPlaceId);else open(record);}}}
     onShowMap={props.onShowMap} onShowMedia={props.onShowMedia} mediaLabel="Media and editing"
     {...(next?{onLoadMore:loadMore,onLoadChildren:()=>loadMore()}:{})}
     columns={[{key:'geology',title:t('Geology'),render:node=>online&&node.mapTargetId?<GeologyCell placeId={node.mapTargetId}/>:"—"}]}
-    notice={!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
-      t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}
+    footer={candidates.next?<Button loading={candidates.loading} onClick={candidates.loadMore}>{t('Load more opportunities')}</Button>:null}
+    notice={<>{candidates.loading?<Typography.Paragraph role="status" type="secondary">{t('Loading unreviewed opportunities…')}</Typography.Paragraph>:null}
+      {candidates.error?<Alert type="warning" message={t('Opportunities unavailable')} description={tm(candidates.error)}
+        action={<Button onClick={candidates.retry}>{t('Retry opportunities')}</Button>}/>:null}
+      {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
+      t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}</>}
   />{problemId?<UndrawnProblemDetails id={problemId} onClose={()=>setProblemId(undefined)}/>:null}</ExplorerProvider>;
 }

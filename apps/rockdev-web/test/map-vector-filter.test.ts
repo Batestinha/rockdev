@@ -16,6 +16,21 @@ describe("map vector filters",()=>{
     expect(filterMapPlaces(places,mapVectorKinds,mapVectorStages)).toHaveLength(2);
     expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages)).toHaveLength(2);
   });
+  it("shows busted search areas without revealing other busted places",()=>{
+    const places=[
+      place("kept","SEARCH_AREA","POTENTIAL_UNVISITED"),
+      place("area","SEARCH_AREA","BUSTED"),
+      place("boulder","BOULDER","BUSTED","BOULDER"),
+    ];
+    const candidates=[
+      {...candidate("bedrock","SCOUTING_AREA","BUSTED"),areaType:"EXPOSED_BEDROCK"} as DiscoveryMapMarker,
+      candidate("boulder","BOULDER","BUSTED"),
+    ];
+    expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages).map(item=>item.placeId)).toEqual(["kept"]);
+    expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual(["kept","area"]);
+    expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.candidateId)).toEqual(["bedrock"]);
+    expect(filterMapPlaces(places,["BOULDER"],defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual([]);
+  });
   const places=[
     place("short-advanced","BOULDER","DEVELOPMENT_ADVANCED","LOW_CLIFF"),
     place("sector-early","SECTOR","DEVELOPMENT_STARTED"),
@@ -44,7 +59,9 @@ describe("map vector filters",()=>{
       candidate("rockfall","CLIFF_TO_APRON","UNREVIEWED"),
       {...candidate("cluster","SCOUTING_AREA","UNREVIEWED"),areaType:"COMPLEX_CLUSTER"} as DiscoveryMapMarker,
     ];
-    expect(filterMapCandidates(candidates,["BOULDER"],mapVectorStages).map(item=>item.candidateId)).toEqual(["boulder","short","feature"]);
+    expect(filterMapCandidates(candidates,["MACHINE_BOULDER"],mapVectorStages).map(item=>item.candidateId)).toEqual(["boulder","short","feature"]);
+    expect(filterMapCandidates(candidates,["BOULDER"],mapVectorStages)).toEqual([]);
+    expect(filterMapPlaces(places,["MACHINE_BOULDER"],mapVectorStages)).toEqual([]);
     expect(filterMapCandidates(candidates,["ROCKFALL_RECEIVING"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["rockfall"]);
     expect(filterMapCandidates(candidates,["COMPLEX_CLUSTER"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["cluster"]);
     expect(filterMapCandidates(candidates,["MANUAL_SEARCH_AREA"],mapVectorStages)).toEqual([]);

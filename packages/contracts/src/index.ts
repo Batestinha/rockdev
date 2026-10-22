@@ -160,3 +160,6 @@ export * from './path-endpoints.js';
 export * from './approach-metrics.js';
 export * from './osm-edits.js';
 export * from './rockdev-source-workspace.js';
+
+export * from "./discovery-sources.js";
+export * from "./discovery-geojson.js";

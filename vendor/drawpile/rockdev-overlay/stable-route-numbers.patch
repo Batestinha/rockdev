@@ -1,0 +1,269 @@
+diff --git a/src/desktop/mainwindow.cpp b/src/desktop/mainwindow.cpp
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -954,6 +954,12 @@
+ 		QPainter painter(this);
+ 		painter.setRenderHint(QPainter::Antialiasing);
+ 		painter.setTransform(canvasToView);
++		const double canvasPerView = QLineF(QPointF(0, 0), xAxis).length();
++		int inkStride = qRound(canvasPerView * 8.0);
++		if(inkStride < 1) inkStride = 1;
++		if(inkStride > 32) inkStride = 32;
++		struct NumberMark { int number; QColor color; QPointF home; QVector<QPointF> ink; };
++		QVector<NumberMark> numbers;
+ 		for(const auto &entry : m_layers) {
+ 			const int layerId = entry.first, number = entry.second;
+             const QColor lineColor = m_colors.value(layerId,QColor(255,0,227));
+@@ -1005,27 +1011,47 @@
+ 			cached->contents = contents;
+ 			const bool visible = cached->presentation.visible();
+ 			const QColor color = lineColor;
+-			const QPointF routeAnchor = cached->presentation.anchor();
+ 			if(visible) cached->presentation.paint(painter);
+ 			const int cost = cached->presentation.costKiB();
++			if(visible) {
++				QVector<QPointF> ink;
++				cached->presentation.collectInk(ink, inkStride);
++				const QPointF home = cached->presentation.anchor();
++				ink.append(home);
++				NumberMark mark{number, color, canvasToView.map(home), {}};
++				mark.ink.reserve(ink.size());
++				for(const QPointF &point : ink) mark.ink.append(canvasToView.map(point));
++				numbers.append(mark);
++			}
+ 			m_routes.insert(layerId,cached.release(),cost);
+-			if(!visible) continue;
+-			// Number labels use view pixels. Their readability must not depend
+-			// on photo dimensions, aspect ratio, or the current canvas zoom.
+-			painter.save();
+-			painter.resetTransform();
++		}
++		// Number labels use view pixels. Their readability must not depend
++		// on photo dimensions, aspect ratio, or the current canvas zoom.
++		// Lower numbers keep a spot that is still beside their own line.
++		if(!numbers.isEmpty()) {
++			std::sort(numbers.begin(), numbers.end(), [](const NumberMark &left, const NumberMark &right) {
++				return left.number < right.number;
++			});
+ 			QFont font = painter.font(); font.setBold(true); font.setPixelSize(22);
+-			const QPointF anchor = canvasToView.map(routeAnchor);
+-			const QString value = QString::number(number);
+-			const qreal textWidth = QFontMetricsF(font).horizontalAdvance(value);
+-			const qreal labelX = qBound(qreal(2), anchor.x()+7,
+-				qMax(qreal(2),qreal(width())-textWidth-2));
+-			const qreal labelY = qBound(qreal(24), anchor.y(), qMax(qreal(24),qreal(height()-2)));
+-			QPainterPath path; path.addText(QPointF(labelX,labelY),font,value);
+-			const QColor outline = topomare::RoutePresentation::luminance(color.rgb()) > 0.45 ? Qt::black : Qt::white;
+-			painter.setPen(QPen(outline,3.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+-			painter.setBrush(color); painter.drawPath(path);
+-			painter.restore();
++			const QFontMetricsF metrics(font);
++			QVector<QRectF> occupied;
++			for(int index = 0; index < numbers.size(); ++index) {
++				const NumberMark &mark = numbers.at(index);
++				QVector<QPointF> other;
++				for(int peer = 0; peer < numbers.size(); ++peer) if(peer != index) other += numbers.at(peer).ink;
++				const QString value = QString::number(mark.number);
++				const auto placed = topomare::RoutePresentation::placeLabel(
++					mark.home, mark.ink, other, occupied, metrics.horizontalAdvance(value),
++					metrics.ascent(), metrics.descent(), width(), height());
++				occupied.append(placed.bounds);
++				painter.save();
++				painter.resetTransform();
++				QPainterPath path; path.addText(placed.baseline, font, value);
++				const QColor outline = topomare::RoutePresentation::luminance(mark.color.rgb()) > 0.45 ? Qt::black : Qt::white;
++				painter.setPen(QPen(outline,3.5,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
++				painter.setBrush(mark.color); painter.drawPath(path);
++				painter.restore();
++			}
+ 		}
+ 	}
+ 
+diff --git a/src/desktop/topomare/routepresentation.h b/src/desktop/topomare/routepresentation.h
+--- a/src/desktop/topomare/routepresentation.h
++++ b/src/desktop/topomare/routepresentation.h
+@@ -19,6 +19,7 @@
+ public:
+     static constexpr int TileSize = 64;
+     using Identity = QVector<quintptr>;
++    struct LabelPlacement { QPointF baseline; QRectF bounds; };
+     static double luminance(QRgb pixel) {
+         static const std::array<double, 256> channels = [] {
+             std::array<double, 256> values{};
+@@ -52,7 +53,7 @@
+         const std::function<Identity(int,int)> &identities,
+         const std::function<QImage(const QRect &)> &render) {
+         if(m_revision == revision && m_size == size) return 0;
+-        if(m_size != size) m_tiles.clear();
++        if(m_size != size) {m_tiles.clear(); m_homeX = m_homeY = -1;}
+         m_size = size;
+         const int columns = (size.width() + TileSize - 1) / TileSize;
+         const int rows = (size.height() + TileSize - 1) / TileSize;
+@@ -88,13 +89,128 @@
+             else if(tile.lastY == lastY) {sumX += tile.sumX; countX += tile.countX;}
+         }
+         m_visible = countX > 0;
+-        m_anchor = QPointF(countX ? double(sumX)/countX : 0, lastY);
++        // Keep the numeral on the ink where it first appeared. A longer stroke
++        // must not drag it. Erasing or moving that pixel chooses a new one,
++        // on real ink rather than the average of a dashed row.
++        if(!m_visible) {m_homeX = m_homeY = -1; m_anchor = QPointF();}
++        else if(inkAt(m_homeX, m_homeY)) m_anchor = QPointF(m_homeX, m_homeY);
++        else {
++            const QPoint ink = inkOnRow(lastY, double(sumX) / double(countX));
++            m_homeX = ink.x() >= 0 ? ink.x() : int(std::lround(double(sumX) / double(countX)));
++            m_homeY = lastY;
++            m_anchor = QPointF(m_homeX, m_homeY);
++        }
+         m_revision = revision;
+         return rebuilt;
+     }
+     void paint(QPainter &painter) const {for(const Tile &tile : m_tiles) painter.drawImage(tile.rect.topLeft(), tile.overlay);}
+     bool visible() const {return m_visible;}
+     QPointF anchor() const {return m_anchor;}
++    // Sparse ink in canvas pixels. Stride counts inked rows, so a thin stroke
++    // is still sampled when most of a tile is empty.
++    void collectInk(QVector<QPointF> &out, int stride) const {
++        if(stride < 1) stride = 1;
++        for(int attempt = 0; attempt < 6; ++attempt) {
++            out.clear();
++            int seen = 0; bool full = false;
++            for(const Tile &tile : m_tiles) {
++                if(tile.countX <= 0) continue;
++                for(int py = 0; py < tile.mask.height(); ++py) {
++                    const QRgb *line = reinterpret_cast<const QRgb *>(tile.mask.constScanLine(py));
++                    int first = -1, last = -1;
++                    for(int px = 0; px < tile.mask.width(); ++px) if(qAlpha(line[px])) {
++                        if(first < 0) first = px;
++                        last = px;
++                    }
++                    if(first < 0) continue;
++                    if(seen % stride == 0) {
++                        const int mid = (first + last) / 2; int chosen = first, best = std::abs(first - mid);
++                        for(int px = first; px <= last; ++px) if(qAlpha(line[px])) {
++                            const int dist = std::abs(px - mid);
++                            if(dist < best) {best = dist; chosen = px;}
++                        }
++                        out.append(QPointF(tile.rect.x() + chosen, tile.rect.y() + py));
++                        if(out.size() >= 480) {full = true; break;}
++                    }
++                    ++seen;
++                }
++                if(full) break;
++            }
++            if(!full) return;
++            if(stride > 100000) return;
++            stride *= 2;
++        }
++    }
++    // Place one numeral in view pixels. Prefer the anchor where it already
++    // stands. Move only to stay off the other numerals and, when the photo
++    // allows it, closer to this line than to any other line.
++    static LabelPlacement placeLabel(const QPointF &home, const QVector<QPointF> &ownInk,
++        const QVector<QPointF> &otherInk, const QVector<QRectF> &occupied,
++        qreal textWidth, qreal ascent, qreal descent, qreal viewWidth, qreal viewHeight) {
++        const auto boundsFor = [&](const QPointF &baseline) {
++            return QRectF(baseline.x(), baseline.y() - ascent, std::max(qreal(1), textWidth), std::max(qreal(1), ascent + descent));
++        };
++        const auto clampBaseline = [&](const QPointF &baseline) {
++            const qreal maxX = std::max(qreal(2), viewWidth - textWidth - 2);
++            const qreal maxY = std::max(qreal(24), viewHeight - 2);
++            return QPointF(qBound(qreal(2), baseline.x(), maxX), qBound(qreal(24), baseline.y(), maxY));
++        };
++        const auto gap = [](const QRectF &box, const QVector<QPointF> &ink) {
++            qreal best = 1e9;
++            for(const QPointF &point : ink) {
++                const qreal dx = std::max(box.left() - point.x(), std::max(qreal(0), point.x() - box.right()));
++                const qreal dy = std::max(box.top() - point.y(), std::max(qreal(0), point.y() - box.bottom()));
++                best = std::min(best, std::hypot(dx, dy));
++            }
++            return best;
++        };
++        const auto hits = [](const QRectF &box, const QVector<QRectF> &taken) {
++            const QRectF padded = box.adjusted(-4, -4, 4, 4);
++            for(const QRectF &other : taken) if(padded.intersects(other)) return true;
++            return false;
++        };
++        const QVector<QPointF> offsets{
++            QPointF(7, 0), QPointF(-textWidth - 7, 0),
++            QPointF(-textWidth / 2, -(ascent + descent + 6)), QPointF(-textWidth / 2, ascent + 6)};
++        QVector<QPointF> candidates{home};
++        if(!ownInk.isEmpty()) {
++            const int step = std::max(1, int(ownInk.size() / 80));
++            for(int i = 0; i < ownInk.size(); i += step) candidates.append(ownInk[i]);
++            if((ownInk.size() - 1) % step) candidates.append(ownInk.last());
++        }
++        const auto consider = [&](bool requireCloser, LabelPlacement &placed) {
++            bool found = false; qreal bestHome = 0; int bestOffset = 0;
++            for(const QPointF &candidate : candidates) {
++                const qreal homeDist = std::hypot(candidate.x() - home.x(), candidate.y() - home.y());
++                for(int i = 0; i < offsets.size(); ++i) {
++                    const QPointF baseline = clampBaseline(candidate + offsets[i]);
++                    const QRectF box = boundsFor(baseline);
++                    if(hits(box, occupied)) continue;
++                    if(requireCloser && !otherInk.isEmpty() && !(gap(box, otherInk) > gap(box, ownInk) + 4.0)) continue;
++                    if(!found || homeDist < bestHome - 0.5 || (std::abs(homeDist - bestHome) <= 0.5 && i < bestOffset)) {
++                        found = true; bestHome = homeDist; bestOffset = i; placed = LabelPlacement{baseline, box};
++                    }
++                }
++            }
++            return found;
++        };
++        LabelPlacement placed;
++        if(consider(true, placed)) return placed;
++        bool found = false; qreal bestScore = 0;
++        for(const QPointF &candidate : candidates) {
++            const qreal homeDist = std::hypot(candidate.x() - home.x(), candidate.y() - home.y());
++            for(const QPointF &offset : offsets) {
++                const QPointF baseline = clampBaseline(candidate + offset);
++                const QRectF box = boundsFor(baseline);
++                if(hits(box, occupied)) continue;
++                const qreal score = (otherInk.isEmpty() ? 0 : gap(box, otherInk) - gap(box, ownInk)) * 1000.0 - homeDist;
++                if(!found || score > bestScore) {found = true; bestScore = score; placed = LabelPlacement{baseline, box};}
++            }
++        }
++        if(found) return placed;
++        const QPointF baseline = clampBaseline(home + offsets.at(0));
++        return LabelPlacement{baseline, boundsFor(baseline)};
++    }
+     QColor color() const {return QColor(255,0,227);}
+     int costKiB() const {
+         qint64 bytes = sizeof(*this) + m_revision.size()*sizeof(quintptr);
+@@ -102,6 +218,29 @@
+         return int((bytes + 1023)/1024);
+     }
+ private:
++    bool inkAt(int x, int y) const {
++        if(x < 0 || y < 0 || x >= m_size.width() || y >= m_size.height()) return false;
++        const int columns = (m_size.width() + TileSize - 1) / TileSize;
++        const auto tile = m_tiles.constFind((y / TileSize) * columns + (x / TileSize));
++        if(tile == m_tiles.cend()) return false;
++        const int px = x - tile->rect.x(), py = y - tile->rect.y();
++        if(px < 0 || py < 0 || px >= tile->mask.width() || py >= tile->mask.height()) return false;
++        return qAlpha(reinterpret_cast<const QRgb *>(tile->mask.constScanLine(py))[px]) != 0;
++    }
++    QPoint inkOnRow(int y, double average) const {
++        int bestX = -1; double bestDist = 0;
++        for(const Tile &tile : m_tiles) {
++            if(tile.lastY != y || tile.countX <= 0) continue;
++            const int py = y - tile.rect.y();
++            if(py < 0 || py >= tile.mask.height()) continue;
++            const QRgb *line = reinterpret_cast<const QRgb *>(tile.mask.constScanLine(py));
++            for(int px = 0; px < tile.mask.width(); ++px) if(qAlpha(line[px])) {
++                const int x = tile.rect.x() + px; const double dist = std::abs(x - average);
++                if(bestX < 0 || dist < bestDist || (dist == bestDist && x < bestX)) {bestDist = dist; bestX = x;}
++            }
++        }
++        return QPoint(bestX, y);
++    }
+     struct Tile {
+         Identity identity; QRect rect; QImage mask, overlay;
+         int lastY = -1, sumX = 0, countX = 0;
+@@ -109,6 +248,7 @@
+     QMap<int,Tile> m_tiles;
+     Identity m_revision; QSize m_size;
+     QPointF m_anchor; bool m_visible = false;
++    int m_homeX = -1, m_homeY = -1;
+ };
+ }
+ #endif

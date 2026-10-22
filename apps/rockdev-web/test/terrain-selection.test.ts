@@ -55,7 +55,7 @@ const fixtureCatalog = {
   }],
 } as unknown as RockdevMapCatalog;
 
-describe.each([4,5])("two-resolution terrain selection with catalog v%s", (schemaVersion) => {
+describe.each([4,5,6])("two-resolution terrain selection with catalog v%s", (schemaVersion) => {
   const currentCatalog={...fixtureCatalog,schemaVersion} as RockdevMapCatalog;
   it('renders the national flat hillshade at overview zooms without relaxing terrain/analysis guards',()=>{
     const source={...currentCatalog.sources.find(source=>source.sourceId==='arrabida-terrain-render')!,

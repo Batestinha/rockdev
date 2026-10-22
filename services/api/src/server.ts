@@ -94,6 +94,8 @@ import {
   RockdevPlaceViewportQuerySchema,
   RockdevParentCandidateQuerySchema,
   RockdevPointPlaceProposalRequestSchema,
+  RockdevSearchAreaRadiusCommitSchema,
+  RockdevSearchAreaRadiusRequestSchema,
   RockdevFieldProjectionRetryRequestSchema,
   RockdevPlacePromotionV2RequestSchema,
   RockdevPlacePromotionV5RequestSchema,
@@ -1500,7 +1502,7 @@ export function createServer(input: {
           query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
         const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
           includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
-        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput):
+        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput,true):
           await places.viewport(actor.topomareUserId,viewportInput,true);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
@@ -1606,6 +1608,21 @@ export function createServer(input: {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
+        // Platform's catalogue has no search-area-radius operation, so a dedicated
+        // PATCH is rejected before this service runs. This route is already
+        // authorized for rockdev.location.create.
+        const record = request.body;
+        if (record !== null && typeof record === "object" && "operation" in record &&
+          (record as {operation?: unknown}).operation === "SEARCH_AREA_RADIUS") {
+          const body = RockdevSearchAreaRadiusCommitSchema.parse(record);
+          const result = await places.updateSearchAreaRadius(actor.topomareUserId, body.placeId, {
+            mutationId: body.mutationId,
+            expectedAggregateRevision: body.expectedAggregateRevision,
+            expectedGeometryRevision: body.expectedGeometryRevision,
+            radiusMetres: body.radiusMetres,
+          });
+          return reply.code(result.replayed ? 200 : 201).send(result);
+        }
         return reply.code(201).send(await places.previewContainer(
           actor.topomareUserId,
           RockdevContainerGeometryPreviewRequestSchema.parse(request.body),
@@ -1658,6 +1675,22 @@ export function createServer(input: {
           RockdevBoulderPositionRequestSchema.parse(request.body),
         );
         return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.patch(`/v4/rockdev/places/:placeId/search-area-radius`, async (request, reply) =>
+    authorized(request, reply, "rockdev.location.create", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        const result = await places.updateSearchAreaRadius(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevSearchAreaRadiusRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 

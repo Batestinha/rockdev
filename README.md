@@ -197,6 +197,12 @@ npm run publish:production-release -- \
 
 ## Release completion
 
+The [deployed-feature end-to-end suite](docs/deployed-feature-e2e.md) exercises
+candidate imports, source photos, search-area edits and Activity recovery through the
+production App and a disposable PostGIS database. Run it with
+`npm run test:deployed-e2e -- /absolute/production-build /absolute/new-evidence-directory`.
+These journeys and blocked-storage startup checks also run in UI qualification CI.
+
 Google map regressions can be reproduced with `npm run test:google-map-regressions`.
 Set `ROCKDEV_TEST_CHROMIUM` if Chromium is not at the runner's default path.
 The suite uses real React/MapLibre in Chromium and an isolated Google SDK double;

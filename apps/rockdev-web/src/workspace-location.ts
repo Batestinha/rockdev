@@ -27,7 +27,7 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const requestedView=q.get('view');
   const view:MainView=requestedView==='browse'||requestedView==='map'?requestedView:legacy==='places'?'browse':'map';
   const requestedPanel=q.get('panel');
-  const discoveryLink=['overview','candidates','scans','activity'].includes(q.get('discoveryView')??'')
+  const discoveryLink=['overview','candidates','sources','scans','activity'].includes(q.get('discoveryView')??'')
     ||uuid.test(q.get('scanRequest')??'');
   // OpenStreetMap moved from a Paths tab to its own destination; old links keep working.
   const panel=requestedPanel==='paths'&&q.get('pathView')==='osm'?'osm':panels.find(value=>value===requestedPanel)??panels.find(value=>value===legacy)

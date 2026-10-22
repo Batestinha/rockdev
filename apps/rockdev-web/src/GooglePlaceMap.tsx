@@ -23,12 +23,13 @@ import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googl
 import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, candidateClusterColor, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
 import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
-import { AREA_FOOTPRINT_MIN_ZOOM, isCurrentDetectorCandidate } from "./detector-map-policy.js";
+import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, polygonBounds } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
 import {orderedContainerFootprints} from './container-footprint-style.js';
 import {GoogleClusterIdentity} from './google-cluster-identity.js';
+import {mapOpportunities,opportunityChoice,opportunityHit,opportunitySelected} from './map-opportunities.js';
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
   googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
@@ -178,11 +179,12 @@ export function GooglePlaceMap(props: Props) {
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
-  const candidatesById=useMemo(()=>new Map(currentCandidates.map(candidate=>[candidate.candidateId,candidate])),[currentCandidates]);
-  const candidateClusterIndex=useMemo(()=>googleMarkerClusterIndex(currentCandidates.map(candidate=>({
-    type:'Feature' as const,geometry:candidate.location,properties:{id:candidate.candidateId,
+  const opportunities=useMemo(()=>mapOpportunities(props.hierarchyPlaces,currentCandidates),[props.hierarchyPlaces,currentCandidates]);
+  const opportunitiesById=useMemo(()=>new Map(opportunities.map(item=>[item.key,item])),[opportunities]);
+  const candidateClusterIndex=useMemo(()=>googleMarkerClusterIndex(opportunities.map(item=>({
+    type:'Feature' as const,geometry:{type:'Point' as const,coordinates:item.coordinate},properties:{id:item.key,
       selected:false} satisfies GoogleClusterPointProperties,
-  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[currentCandidates]);
+  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[opportunities]);
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion]);
   const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
     [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
@@ -485,7 +487,13 @@ export function GooglePlaceMap(props: Props) {
   },[props.active,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,props.selectedScanCellIds,props.prioritySelection,props.scanningCells,props.geologyOutline,props.coverageMode,props.coverageOpacity,revision]);
 
   const areaPolygons=useRef<HTMLElement[]>([]);
-  const areaCandidates=zoom>=AREA_FOOTPRINT_MIN_ZOOM?currentCandidates.filter(candidate=>candidate.footprint):[];
+  const showAreaFootprints=detectorAreaVisible(false,zoom);
+  const areaCandidates=useMemo(()=>currentCandidates.filter(candidate=>candidate.footprint&&
+    (candidate.candidateId===props.selectedDetectorCandidateId||showAreaFootprints)),
+    [currentCandidates,props.selectedDetectorCandidateId,showAreaFootprints]);
+  // Geometry and hit details can change under the same ID. Identical snapshots
+  // and camera motion must still retain the existing SDK polygons.
+  const areaSignature=useMemo(()=>JSON.stringify(areaCandidates),[areaCandidates]);
   useEffect(()=>{
     for(const polygon of areaPolygons.current)polygon.remove();areaPolygons.current=[];
     const instance=map.current,sdk=library.current;
@@ -493,11 +501,18 @@ export function GooglePlaceMap(props: Props) {
     for(const candidate of areaCandidates){
       const color=candidateDisplay(candidate).color,selected=candidate.candidateId===props.selectedDetectorCandidateId;
       const polygon=createGoogleCoveragePolygon(sdk,candidate.footprint!.coordinates,{fillColor:googleCoverageFillColor(color,selected?.22:.1),
-        strokeColor:color,strokeWidth:selected?3:1.6,zIndex:1,interactive:false});
+        strokeColor:color,strokeWidth:selected?3:1.6,zIndex:1});
+      polygon.element.setAttribute('aria-label',candidateDisplay(candidate).label);
+      if(polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
+        event.stopPropagation();
+        const hit=markerHit(candidateMapHit(candidate));
+        if(latest.current.onMapHits)dispatchGoogleHits(event,[hit],candidate.location.coordinates);
+        else latest.current.onDetectorCandidateSelect?.(candidate.candidateId);
+      });
       instance.append(polygon.element);areaPolygons.current.push(polygon.element);
     }
     return()=>{for(const polygon of areaPolygons.current)polygon.remove();areaPolygons.current=[];};
-  },[props.active,areaCandidates.map(candidate=>candidate.candidateId).join(','),props.selectedDetectorCandidateId,revision]);
+  },[props.active,areaSignature,props.selectedDetectorCandidateId,revision]);
   useEffect(()=>{
     for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
     const instance=map.current,sdk=library.current;
@@ -594,7 +609,20 @@ export function GooglePlaceMap(props: Props) {
     if (props.geographicSelection) {
       coordinate = props.geographicSelection.location.coordinates; nextZoom = Math.max(15, nextZoom);
     } else if (props.selectedDetectorCandidateId) {
-      coordinate = props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId)?.location.coordinates;
+      const candidate = props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId);
+      const bounds = candidate?.footprint ? polygonBounds(candidate.footprint) : undefined;
+      if (candidate && bounds) {
+        const height = container.current?.clientHeight || 700;
+        const width = container.current?.clientWidth || 1000;
+        const mobile = window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
+        const usableWidth = Math.max(100, width - (mobile ? 48 : Math.min(440, width * .4) + 48));
+        const usableHeight = Math.max(100, height - (mobile ? Math.min((props.mapBottomInset ?? 0) + 64, height * .45) : 112));
+        const targetZoom = areaFitZoom(bounds, usableWidth, usableHeight, candidate.location.coordinates[1] ?? 0);
+        centered.current = key;
+        moveCamera({ ...camera.current, center: [(bounds[0][0] + bounds[1][0]) / 2, (bounds[0][1] + bounds[1][1]) / 2], zoom: targetZoom });
+        return;
+      }
+      coordinate = candidate?.location.coordinates;
     }
     if (coordinate) { centered.current = key; moveCamera({ ...camera.current, center: coordinate, zoom: nextZoom }); }
     else if (!key) centered.current = undefined;
@@ -617,7 +645,7 @@ export function GooglePlaceMap(props: Props) {
     for(const node of mapNodes){
       if(node.bounds[1][0]<bounds[0]!||node.bounds[0][0]>bounds[2]!||node.bounds[1][1]<bounds[1]!||node.bounds[0][1]>bounds[3]!)continue;
       if(node.kind!=='PLACE')continue;
-      const place=placesById.get(node.placeId);if(!place)continue;
+      const place=placesById.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
       const selected=selectedAncestors.has(place.placeId);
       items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
         hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
@@ -638,19 +666,30 @@ export function GooglePlaceMap(props: Props) {
     const groupsById=new Map(groups.map((group,index)=>[group.result.clusterId,{...group,id:stableIds[index]!}]));
     for(const result of clustered){
       if(result.kind==='cluster'){
-        const group=groupsById.get(result.clusterId)!,selected=group.members.includes(props.selectedDetectorCandidateId??'');
+        const group=groupsById.get(result.clusterId)!,members=group.members.flatMap(id=>{const item=opportunitiesById.get(id);return item?[item]:[];}),
+          selected=members.some(item=>opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId));
         const nextZoom=candidateClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
         items.push({id:group.id,coordinate:result.coordinate,selected,
-          hits:()=>group.members.slice(0,1001).flatMap(id=>{const candidate=candidatesById.get(id);return candidate?[markerHit(candidateMapHit(candidate))]:[];}),
-          title:`${result.count.toLocaleString()} discovery candidates`,
+          hits:()=>members.slice(0,1001).map(opportunityHit),
+          title:t('{count} opportunities',{count:result.count.toLocaleString()}),
           icon:`cluster:candidate:${result.abbreviatedCount}:${size}:${selected}`,
           image:()=>clusterMarkerImage(result.count,result.abbreviatedCount,selected),size,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?110:30,
-          activate:()=>latest.current.onCandidateGroupSelect?.({ids:group.members,
-            coordinate:result.coordinate,zoom:nextZoom})});
+          activate:()=>latest.current.onCandidateGroupSelect?.(opportunityChoice(members,result.coordinate,nextZoom))});
         continue;
       }
-      const candidate=candidatesById.get(result.id);if(!candidate)continue;
+      const opportunity=opportunitiesById.get(result.id);if(!opportunity)continue;
+      if(opportunity.kind==='PLACE'){
+        const place=opportunity.place,selected=place.placeId===props.selectedPlaceId;
+        items.push({id:opportunity.key,coordinate:opportunity.coordinate,selected,hits:()=>[opportunityHit(opportunity)],
+          title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
+          icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
+          image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,
+          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:1,
+          activate:()=>latest.current.onSelect(place.placeId)});
+        continue;
+      }
+      const candidate=opportunity.candidate;
       const selected=candidate.candidateId===props.selectedDetectorCandidateId;
       items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
         hits:()=>[markerHit(candidateMapHit(candidate))],
@@ -739,7 +778,7 @@ export function GooglePlaceMap(props: Props) {
     }
     if(added.length)instance.append(...added);
   },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,t,
-    candidateClusterIndex,candidatesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
+    candidateClusterIndex,opportunitiesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label={t("Google 3D locations map")}
     onPointerDown={touchContext.onPointerDown} onPointerMove={touchContext.onPointerMove}
@@ -763,8 +802,11 @@ function googleMarkerTemplate(document:Document,url:string,size:number):HTMLTemp
 
 function selectionKey(props: Props): string | undefined {
   if (props.geographicSelection) return `geo:${props.geographicSelection.featureId}:${props.geographicLocateRevision}`;
+  if (props.selectedDetectorCandidateId) {
+    const footprint = props.detectorCandidates?.some(item => item.candidateId === props.selectedDetectorCandidateId && item.footprint);
+    return `candidate:${props.selectedDetectorCandidateId}${footprint ? ":footprint" : ""}`;
+  }
   if (props.selectedPlaceId) return `place:${props.selectedPlaceId}`;
-  if (props.selectedDetectorCandidateId) return `candidate:${props.selectedDetectorCandidateId}`;
   return undefined;
 }
 

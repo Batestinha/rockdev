@@ -335,6 +335,17 @@ export const RockdevMapChildrenPageSchema=z.object({
   parentPlaceId:UuidSchema.nullable(),places:z.array(RockdevPlaceV5Schema).max(500),nextCursor:z.string().max(512).nullable(),
 }).strict();
 
+/** Circle drawn around a point-marked search area. Not the rockfall feedback distance. */
+export const SEARCH_AREA_RADIUS_MIN_METRES = 5;
+export const SEARCH_AREA_RADIUS_MAX_METRES = 500;
+export const SEARCH_AREA_RADIUS_DEFAULT_METRES = 25;
+/** Vertex distances and area must both look like a buffer before a radius edit can replace the outline. */
+export const SEARCH_AREA_CIRCLE_SPAN_RATIO = 1.35;
+export const SEARCH_AREA_CIRCLE_AREA_RATIO_MIN = 0.85;
+export const SEARCH_AREA_CIRCLE_AREA_RATIO_MAX = 1.15;
+export const SearchAreaRadiusMetresSchema = z.number().int()
+  .min(SEARCH_AREA_RADIUS_MIN_METRES).max(SEARCH_AREA_RADIUS_MAX_METRES);
+
 const PointProposalCommon = {
   mutationId: UuidSchema,
   name: PlaceNameSchema,
@@ -349,7 +360,11 @@ const ParentBoundPointProposalCommon = {
 
 export const RockdevPointPlaceProposalRequestSchema = z.discriminatedUnion("kind", [
   z.object({ ...PointProposalCommon, kind: z.literal("REGION") }).strict(),
-  z.object({ ...PointProposalCommon, kind: z.literal("SEARCH_AREA") }).strict(),
+  z.object({
+    ...PointProposalCommon,
+    kind: z.literal("SEARCH_AREA"),
+    radiusMetres: SearchAreaRadiusMetresSchema.default(SEARCH_AREA_RADIUS_DEFAULT_METRES),
+  }).strict(),
   z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("AREA") }).strict(),
   z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("SECTOR") }).strict(),
   z.object({
@@ -365,6 +380,21 @@ export const RockdevPointPlaceProposalRequestSchema = z.discriminatedUnion("kind
 export type RockdevPointPlaceProposalRequest = z.infer<
   typeof RockdevPointPlaceProposalRequestSchema
 >;
+
+export const RockdevSearchAreaRadiusRequestSchema = z.object({
+  mutationId: UuidSchema,
+  expectedAggregateRevision: RevisionSchema,
+  expectedGeometryRevision: RevisionSchema,
+  radiusMetres: SearchAreaRadiusMetresSchema,
+}).strict();
+export type RockdevSearchAreaRadiusRequest = z.infer<typeof RockdevSearchAreaRadiusRequestSchema>;
+/** Committed through the registered geometry-preview route. Platform rejects a
+ * dedicated radius path that is not in its catalogue. */
+export const RockdevSearchAreaRadiusCommitSchema = RockdevSearchAreaRadiusRequestSchema.extend({
+  operation: z.literal("SEARCH_AREA_RADIUS"),
+  placeId: UuidSchema,
+}).strict();
+export type RockdevSearchAreaRadiusCommit = z.infer<typeof RockdevSearchAreaRadiusCommitSchema>;
 
 export const RockdevParentCandidateQuerySchema = z.object({
   kind: RockdevPlaceKindSchema,

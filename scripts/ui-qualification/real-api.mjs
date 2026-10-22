@@ -16,6 +16,7 @@ import {catalog} from '../tests/workspace-discovery-fixtures.mjs';
 import {isolatedBrowserHeaders} from '../tests/workspace-drawpile-boundary.mjs';
 import {RockdevMapCatalogV6Schema} from '@topomare/rockdev-contracts';
 import {expectedReloadNetworkDiagnostic} from './navigation-diagnostics.mjs';
+import {runDeployedFeatureChecks} from './deployed-feature-checks.mjs';
 
 const [buildArg,outputArg]=process.argv.slice(2),url=process.env.UI_QUAL_DATABASE_URL;
 assert(buildArg&&outputArg&&url?.startsWith('postgresql://rockdev_owner:ui-qualification-synthetic-only@127.0.0.1:'));
@@ -61,7 +62,8 @@ try{
     const headers={...isolatedBrowserHeaders,'Access-Control-Allow-Origin':base,'Access-Control-Allow-Credentials':'true'};
     try{
       const path=new URL(req.url,base).pathname;
-      if(isBackgroundPath(path)){
+      const heldCandidates=faults.candidateBrowse&&req.method==='GET'&&path==='/api/v7/rockdev/browse'&&new URL(req.url,base).searchParams.get('records')==='CANDIDATES'?faults.candidateBrowse:undefined;
+      if(isBackgroundPath(path)&&!heldCandidates){
         const id=++backgroundSequence;background.set(id,path);backgroundChanged=Date.now();
         const finished=()=>{if(background.delete(id))backgroundChanged=Date.now();};
         res.once('finish',finished);res.once('close',finished);
@@ -69,12 +71,16 @@ try{
       if(path==='/platform-api/v1/auth/session'){res.writeHead(200,{'content-type':'application/json',...headers});return res.end(JSON.stringify({authenticated:true,user:{id:actorId,displayName:'Isolated UI assessment'}}));}
       if(path.startsWith('/platform-api/')){res.writeHead(503,{'content-type':'application/json',...headers});return res.end('{"error":"synthetic_external_provider_unavailable"}');}
       if(path.startsWith('/api/')){
+        if(heldCandidates){heldCandidates.started=true;await heldCandidates.gate;}
         let data='';for await(const chunk of req)data+=chunk;
         const controller=new AbortController();res.on('close',()=>{if(!res.writableFinished)controller.abort();});
         const upstream=await fetch(apiBase+req.url.slice(4),{method:req.method,headers:{cookie:req.headers.cookie??'session=synthetic-ui',
           origin:base,'x-topomare-csrf':req.headers['x-topomare-csrf']??'synthetic-ui',...(data?{'content-type':req.headers['content-type']??'application/json'}:{})},
           ...(data?{body:data}:{}),signal:controller.signal});
         const record={method:req.method,path: req.url,status:upstream.status,...(data?{body:JSON.parse(data)}:{})};requests.push(record);
+        if(req.method==='GET'&&faults.placeDetails&&path===`/api/v5/rockdev/places/${faults.placeDetails.placeId}`){
+          record.heldPlaceDetail=true;await faults.placeDetails.gate;
+        }
         if(faults.holdNextFieldRead&&req.method==='GET'&&path===`/api/v11/rockdev/collaboration/PLACE/${place}/NAME`){
           faults.holdNextFieldRead=false;record.heldRead=true;
           await new Promise(resolve=>{faults.releaseHeldRead=resolve;});faults.releaseHeldRead=undefined;
@@ -108,21 +114,31 @@ try{
     place=await createPlace();
     const report={engine,width,steps:[],errors:[],domErrors:[],navigationNetworkDiagnostics:[],navigations:[],requestFailures:[],requestsStart:requests.length};reports.push(report);
     const dir=join(output,engine+'-'+width);await mkdir(dir);let browser,context,page;
-    let navigation;
+    let navigation,currentStep;
     async function step(name,work){
       if(process.env.UI_QUAL_STEPS&&!process.env.UI_QUAL_STEPS.split(',').includes(name))return;
+      currentStep=name;
       console.log(JSON.stringify({engine,width,name,status:'started'}));
-      try{await work();report.steps.push({name,status:'passed'});}catch(error){report.steps.push({name,status:'failed',error:String(error)});}
+      const errorsBefore=report.errors.length,domErrorsBefore=report.domErrors.length;
+      try{
+        await work();
+        assert.deepEqual(report.errors.slice(errorsBefore),[],'No unexpected page errors during '+name);
+        assert.deepEqual(report.domErrors.slice(domErrorsBefore),[],'No DOM errors during '+name);
+        report.steps.push({name,status:'passed'});
+      }catch(error){report.steps.push({name,status:'failed',error:error.stack??String(error)});}
       finally{faults.dropNameCommitResponses=false;faults.delayNextFieldRead=0;faults.delayNextLease=0;
-        faults.holdNextFieldRead=false;faults.releaseHeldRead?.();faults.releaseHeldRead=undefined;}
+        faults.holdNextFieldRead=false;faults.releaseHeldRead?.();faults.releaseHeldRead=undefined;
+        faults.placeDetails?.release();faults.placeDetails=undefined;
+        faults.candidateBrowse?.release();faults.candidateBrowse=undefined;}
       if(page){await page.screenshot({path:join(dir,name+'.png')}).catch(()=>{});await writeFile(join(dir,name+'.txt'),await page.locator('body').innerText().catch(()=>''));}
-      console.log(JSON.stringify({engine,width,...report.steps.at(-1)}));}
+      console.log(JSON.stringify({engine,width,...report.steps.at(-1)}));currentStep=undefined;}
     try{
       browser=await playwright[engine].launch({headless:process.env.ROCKDEV_BROWSER_HEADED!=='1',slowMo:Number(process.env.ROCKDEV_BROWSER_SLOW_MO??0),
+        ...(process.env.ROCKDEV_BROWSER_EXECUTABLE?{executablePath:process.env.ROCKDEV_BROWSER_EXECUTABLE}:{}),
         ...(engine==='chromium'?{args:['--no-sandbox','--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader']}:{}),
         ...(engine==='firefox'?{firefoxUserPrefs:{'webgl.force-enabled':true,'gfx.webrender.software':true}}:{})});report.version=browser.version();
       context=await browser.newContext({viewport:{width,height:width===390?844:900},hasTouch:width===390,serviceWorkers:'block'});
-      await context.exposeBinding('__recordRockdevUIError',(_source,error)=>{report.domErrors.push(error);});
+      await context.exposeBinding('__recordRockdevUIError',(_source,error)=>{report.domErrors.push({...error,step:currentStep});});
       await context.addInitScript(()=>{
         const record=error=>void window.__recordRockdevUIError({...error,url:location.href}).catch(()=>{});
         addEventListener('error',event=>{if(event instanceof ErrorEvent)record({kind:'error',message:event.message,stack:event.error?.stack});});
@@ -140,7 +156,7 @@ try{
       page=await context.newPage();page.setDefaultTimeout(60000);
       page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&navigation){navigation.committed=true;navigation.committedAt=Date.now();}});
       page.on('pageerror',e=>{
-        const detail={message:e.message,stack:e.stack,time:Date.now(),navigation:navigation?{...navigation}:null};
+        const detail={message:e.message,stack:e.stack,time:Date.now(),step:currentStep,navigation:navigation?{...navigation}:null};
         if(expectedReloadNetworkDiagnostic({engine,stack:e.stack,navigation,base}))report.navigationNetworkDiagnostics.push(detail);
         else {report.errors.push(e.message);(report.errorDetails??=[]).push(detail);}
       });
@@ -191,6 +207,15 @@ try{
         await page.getByRole('textbox',{name:'Place name',exact:true}).waitFor();
       };
       const beginEditing=async()=>{await openName();await activate(page.getByRole('textbox',{name:'Place name',exact:true}));await page.getByText('Editing',{exact:true}).waitFor();};
+      await runDeployedFeatureChecks({page,base,owner,pool,actorId,engine,width,requests,step,navigate,reload,activate,eventual,
+        setRole:value=>{role=value;},holdCandidateBrowse:()=>{
+          assert(!faults.candidateBrowse);let release;const gate=new Promise(done=>{release=done;});
+          const hold={started:false,gate,release:()=>{release();faults.candidateBrowse=undefined;}};
+          faults.candidateBrowse=hold;return hold;
+        },holdPlaceDetails:placeId=>{
+          assert(!faults.placeDetails);let release;const gate=new Promise(done=>{release=done;});
+          faults.placeDetails={placeId,gate,release};return ()=>{release();faults.placeDetails=undefined;};
+        }});
       await step('name-save-reload-real-api',async()=>{
         role='admin';await beginEditing();const name=`Qualified ${engine} ${width}`;await page.getByRole('textbox',{name:'Place name',exact:true}).fill(name);
         await eventual(async()=>await persistedName()===name);await page.getByRole('textbox',{name:'Place name',exact:true}).blur();await reload();await page.getByText(name,{exact:true}).first().waitFor();
@@ -287,15 +312,21 @@ try{
           body:JSON.stringify({requestId:crypto.randomUUID(),expectedGeneration:999999,paused:true})});return {status:response.status,body:await response.json()};});
         assert(result.status>=400);assert(JSON.stringify(result.body).includes('conflict'));report.staleCommand=result;
       });
-      await step('notifications-resume-current-selection-queue',async()=>{
+      await step('activity-opens-and-resumes-current-selection-queue',async()=>{
         await navigate(base+'/?panel=discovery&discoveryView=scans');
         if(!(await queuePaused()))await activate(page.getByRole('button',{name:'Pause queue',exact:true}));
         await eventual(async()=>await queuePaused()===true);
-        await reload();
+        await navigate(base+'/?view=map');
         if(width<600)await activate(page.locator('.app-shell-account-trigger'));
-        await activate(page.getByRole('button',{name:/Notifications,.*unread/}));
-        await activate(page.getByRole('button',{name:'Resume selection queue',exact:true}));
+        await activate(page.getByRole('button',{name:/Activity: [1-9]\d* need attention,.*unread/}));
+        const activity=page.getByRole('dialog',{name:'Activity',exact:true});
+        await activity.getByText('The scan selection queue is paused.',{exact:true}).waitFor();
+        await activate(activity.getByRole('button',{name:'Open Discovery',exact:true}));
+        await activity.waitFor({state:'hidden'});
+        assert.equal(await queuePaused(),true,'Opening the owning task must not mutate the queue');
+        await activate(page.getByRole('button',{name:'Resume queue',exact:true}));
         await eventual(async()=>await queuePaused()===false);
+        await reload();await page.getByRole('button',{name:'Pause queue',exact:true}).waitFor();
         assert.equal(requests.slice(report.requestsStart).some(r=>r.path?.includes('/scanning-plan')),false,
           'The production App must not poll or mutate the retired scanning plan');
       });
@@ -317,7 +348,7 @@ try{
     }
   }
   await writeFile(join(output,'summary.json'),JSON.stringify({schemaVersion:1,boundary:'real-ui-http-fastify-access-service-api-role-postgis',
-    externalServices:'synthetic Platform grants and raster only',databaseRole:(await pool.query('SELECT current_user')).rows[0],
+    externalServices:'synthetic Platform grants, raster and cave website',databaseRole:(await pool.query('SELECT current_user')).rows[0],
     migrations:(await owner.query('SELECT count(*)::int count,max(version) latest FROM rockdev.schema_migrations')).rows[0],proxyErrors,reports},null,2)+'\n');
   if(proxyErrors.length||reports.some(r=>r.setupError||r.errors.length||r.domErrors.length||r.steps.some(s=>s.status!=='passed')))process.exitCode=1;
 }finally{

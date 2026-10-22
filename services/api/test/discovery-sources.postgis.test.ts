@@ -1,0 +1,115 @@
+import {randomUUID} from 'node:crypto';
+import {mkdtemp,rm,readdir} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join,resolve} from 'node:path';
+import {describe,it,expect} from 'vitest';
+import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {configureDiscoverySource,requestDiscoveryImport,commandDiscoveryImport,toggleDiscoverySource,discoverySources} from '../src/rockdev/discovery-source-service.js';
+import {runDiscoveryImport} from '../src/rockdev/discovery-import-worker.js';
+import {DiscoveryService} from '../src/rockdev/discovery-service.js';
+import {RockdevPlaceService} from '../src/rockdev/place-service.js';
+
+const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
+const document=(name='Imported point')=>({type:'FeatureCollection',features:[
+  {type:'Feature',id:'point-1',properties:{name},geometry:{type:'Point',coordinates:[-9.08,38.44]}},
+  {type:'Feature',id:'area-1',properties:{name:'Imported area with a hole'},geometry:{type:'Polygon',coordinates:[
+    [[-9.085,38.44],[-9.084,38.44],[-9.084,38.441],[-9.085,38.441],[-9.085,38.44]],
+    [[-9.0846,38.4404],[-9.0846,38.4406],[-9.0844,38.4406],[-9.0844,38.4404],[-9.0846,38.4404]],
+  ]}},
+]});
+describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>{
+  it('stages, previews, explicitly activates, updates and disables a custom source without losing reviewed evidence',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'rockdev-source-test-'));
+    console.info(JSON.stringify({owner:'discovery-sources-test',root,removalCondition:'test finally'}));
+    try{await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID();
+      await c.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-source-test',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const configuration={requestId:randomUUID(),expectedRevision:0,label:'Field survey',attribution:'Survey contributors',referenceUrl:null};
+      const source=await configureDiscoverySource(pool,actor,configuration);
+      expect(await configureDiscoverySource(pool,actor,configuration)).toEqual(source);
+      const input={requestId:randomUUID(),expectedRevision:1,fileName:'survey.geojson',document:document(),mapping:{}};
+      const first=await requestDiscoveryImport(pool,actor,source.key,input);
+      expect(await requestDiscoveryImport(pool,actor,source.key,input)).toEqual(first);
+      const run=async()=>{await c.query('SET LOCAL ROLE rockdev_operator');
+        await runDiscoveryImport(pool,{root,scripts:resolve('../../scripts'),signal:new AbortController().signal});await c.query('SET LOCAL ROLE rockdev_api');};
+      const job=async(id:string)=>(await c.query('SELECT * FROM rockdev.discovery_import_jobs WHERE id=$1',[id])).rows[0];
+      await run();expect(await job(first.id)).toMatchObject({state:'PREVIEW',failure:null,preview:{added:2,changed:0,invalid:0}});
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.candidate_import_activations WHERE pipeline=$1',[source.key])).rows[0].n).toBe(0);
+      const staged=(await c.query('SELECT id,object_id,kind FROM rockdev.discovery_candidates WHERE pipeline=$1 ORDER BY kind',[source.key])).rows;
+      expect(await new DiscoveryService(pool).candidate(staged[0]!.id)).toBeUndefined();
+      const activate={requestId:randomUUID(),expectedRevision:1};
+      await commandDiscoveryImport(pool,actor,first.id,'activate',activate);
+      expect((await job(first.id)).state).toBe('ACTIVATING');await run();
+      expect(await job(first.id)).toMatchObject({state:'ACTIVE',failure:null});
+      const area=await new DiscoveryService(pool).candidate(staged[1]!.id);
+      expect(area).toMatchObject({areaType:'UNCLASSIFIED',pipeline:source.key});
+      expect(area!.footprint.coordinates).toHaveLength(2);
+      expect((await c.query('SELECT ST_Contains(footprint,location) inside FROM rockdev.discovery_candidates WHERE id=$1',[staged[1]!.id])).rows[0].inside).toBe(true);
+      const places=new RockdevPlaceService(pool,{currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})} as never);
+      await places.reviewDiscoveryCandidate(actor,staged[0]!.id,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'POTENTIAL_UNVISITED',name:'Reviewed point'});
+      const second=await requestDiscoveryImport(pool,actor,source.key,{...input,requestId:randomUUID(),document:document('Updated point')});
+      await run();expect(await job(second.id)).toMatchObject({state:'PREVIEW',preview:{added:0,changed:1,unchanged:1,removed:0}});
+      await commandDiscoveryImport(pool,actor,second.id,'activate',{requestId:randomUUID(),expectedRevision:1});await run();
+      expect((await c.query('SELECT DISTINCT object_id FROM rockdev.discovery_candidates WHERE pipeline=$1',[source.key])).rows).toHaveLength(2);
+      await toggleDiscoverySource(pool,actor,source.key,{requestId:randomUUID(),expectedRevision:1,enabled:false});await run();
+      expect((await c.query('SELECT * FROM rockdev.discovery_import_evidence_read($1)',[[staged[0]!.object_id]])).rows.length).toBeGreaterThan(0);
+      expect((await c.query('SELECT * FROM rockdev.discovery_import_evidence_read($1)',[[staged[1]!.object_id]])).rows).toHaveLength(0);
+      expect((await discoverySources(c)).sources.find(s=>s.key===source.key)).toMatchObject({enabled:false,revision:2});
+      expect(await readdir(join(root,'candidate-imports'))).toEqual([]);
+    });}finally{await rm(root,{recursive:true,force:true});}
+  },60_000);
+  it('reports malformed records and refuses activation while preserving the current snapshot',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'rockdev-source-invalid-test-'));
+    try{await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID();await c.query('SET LOCAL ROLE rockdev_api');
+      const {key}=await configureDiscoverySource(pool,actor,{requestId:randomUUID(),expectedRevision:0,label:'Invalid sample',attribution:'Fixture',referenceUrl:null});
+      const doc=document();doc.features.push({...doc.features[0]!});
+      const {id}=await requestDiscoveryImport(pool,actor,key,{requestId:randomUUID(),expectedRevision:1,fileName:'invalid.geojson',document:doc,mapping:{}});
+      await runDiscoveryImport(pool,{root,scripts:resolve('../../scripts'),signal:new AbortController().signal});
+      expect((await c.query('SELECT state,preview FROM rockdev.discovery_import_jobs WHERE id=$1',[id])).rows[0])
+        .toMatchObject({state:'PREVIEW',preview:{invalid:1}});
+      await expect(commandDiscoveryImport(pool,actor,id,'activate',{requestId:randomUUID(),expectedRevision:1})).rejects.toMatchObject({code:'discovery_import_preview'});
+      expect((await c.query('SELECT * FROM rockdev.candidate_import_activations WHERE pipeline=$1',[key])).rows).toEqual([]);
+    });}finally{await rm(root,{recursive:true,force:true});}
+  },60_000);
+  it('retries a provider failure, requires activation, and rejects an obsolete preview',async()=>{
+    const root=await mkdtemp(join(tmpdir(),'rockdev-source-retry-test-'));
+    console.info(JSON.stringify({owner:'discovery-sources-test',root,removalCondition:'test finally'}));
+    try{await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID();await c.query('SET LOCAL ROLE rockdev_api');
+      const source=(await discoverySources(c)).sources.find(s=>s.key==='ESPELEO_PT')!;
+      let revision=source.revision;
+      const run=async(jobId:string,fetcher:typeof fetch)=>{
+        await c.query('SET LOCAL ROLE rockdev_operator');
+        await runDiscoveryImport(pool,{root,scripts:resolve('../../scripts'),jobId,fetch:fetcher,signal:new AbortController().signal});
+        await c.query('SET LOCAL ROLE rockdev_api');
+      };
+      const provider=(name:string)=>async()=>new Response(`<kml><Document><Placemark><name>${name}</name><type>cave</type><id_ref>11</id_ref>
+        <Point><coordinates>-8.8,39.5,0</coordinates></Point></Placemark></Document></kml>`);
+      if(!source.enabled){const toggle=await toggleDiscoverySource(pool,actor,source.key,{requestId:randomUUID(),expectedRevision:revision,enabled:true});
+        revision++;await run(toggle.id,provider('unused'));}
+      const input={requestId:randomUUID(),expectedRevision:revision};
+      const first=await requestDiscoveryImport(pool,actor,source.key,input);
+      await expect(requestDiscoveryImport(pool,actor,source.key,{...input,expectedRevision:revision+1}))
+        .rejects.toMatchObject({code:'discovery_source_conflict'});
+      await run(first.id,async()=>new Response('Unavailable',{status:503}));
+      expect((await c.query('SELECT state,failure FROM rockdev.discovery_import_jobs WHERE id=$1',[first.id])).rows[0])
+        .toMatchObject({state:'FAILED',failure:'Source returned HTTP 503.'});
+      await commandDiscoveryImport(pool,actor,first.id,'retry',{requestId:randomUUID(),expectedRevision:revision});
+      await run(first.id,provider('First cave'));
+      expect((await c.query('SELECT state FROM rockdev.discovery_import_jobs WHERE id=$1',[first.id])).rows[0].state).toBe('PREVIEW');
+      expect((await c.query('SELECT 1 FROM rockdev.candidate_import_activations WHERE pipeline=$1',[source.key])).rows).toEqual([]);
+      const second=await requestDiscoveryImport(pool,actor,source.key,{requestId:randomUUID(),expectedRevision:revision});
+      await run(second.id,provider('Updated cave'));
+      const activate={requestId:randomUUID(),expectedRevision:revision};
+      await commandDiscoveryImport(pool,actor,second.id,'activate',activate);
+      expect(await commandDiscoveryImport(pool,actor,second.id,'activate',activate)).toEqual(second);
+      await run(second.id,provider('unused'));
+      await expect(commandDiscoveryImport(pool,actor,first.id,'activate',{requestId:randomUUID(),expectedRevision:revision}))
+        .rejects.toMatchObject({code:'discovery_import_stale'});
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.candidate_import_activations WHERE pipeline=$1',[source.key])).rows[0].n).toBe(1);
+      expect(await readdir(join(root,'candidate-imports'))).toEqual([]);
+    });}finally{await rm(root,{recursive:true,force:true});}
+  },60_000);
+});

@@ -3,8 +3,9 @@ import {OverlayLayerStateSchema,ROCK_TYPES_OVERLAY_ID,landOverlayDefinition,type
 import type {ThematicFeature} from './thematic-features.js';
 export const THEMATIC_STORAGE_KEY='rockdev.thematic-layers.v1';
 export const THEMATIC_FILTER_KEY='rockdev.thematic-categories.v1';
-export function readThematicStates(storage:Pick<Storage,'getItem'|'setItem'>,threeD=false):OverlayLayerState[]{
+export function readThematicStates(storage:Pick<Storage,'getItem'|'setItem'>|undefined,threeD=false):OverlayLayerState[]{
   let states:OverlayLayerState[]=[];
+  if(!storage)return states;
   try{states=OverlayLayerStateSchema.array().max(200).parse(JSON.parse(storage.getItem(THEMATIC_STORAGE_KEY)??'[]'));}catch{/* Optional preferences. */}
   if(states.some(s=>s.id===ROCK_TYPES_OVERLAY_ID))return states;
   const keys=threeD?['rockdev-map-underlays-3d-v2','rockdev-map-layers-3d-v1']:['rockdev-map-underlays-v3','rockdev-map-layers-v2','rockdev-map-layers-v1'];
@@ -17,8 +18,8 @@ export function readThematicStates(storage:Pick<Storage,'getItem'|'setItem'>,thr
   return states;
 }
 export type CategoryFilters=Record<string,string[]>;
-export function readCategoryFilters(storage:Pick<Storage,'getItem'>):CategoryFilters{
-  try{return z.record(z.array(z.string().max(100)).max(100)).parse(JSON.parse(storage.getItem(THEMATIC_FILTER_KEY)??'{}'));}catch{return {};}
+export function readCategoryFilters(storage:Pick<Storage,'getItem'>|undefined):CategoryFilters{
+  try{return z.record(z.array(z.string().max(100)).max(100)).parse(JSON.parse(storage?.getItem(THEMATIC_FILTER_KEY)??'{}'));}catch{return {};}
 }
 export function selectedCategories(layer:OverlayLayer,filters:CategoryFilters){
   return filters[layer.id]??Object.keys(landOverlayDefinition(layer.key)?.colors??{});

@@ -8,7 +8,8 @@ import {apiRequest} from '@topomare/rockdev-web-ui';
 import {useRockTypeSelection} from './use-rock-type-selection.js';
 import {shareMapLayerIdentity} from './map-layer-identity.js';
 import {discardResponseBody} from './http-response.js';
-function savedLayers(threeD=false):MapLayerState[]{return readUnderlays(localStorage,threeD);}
+import {browserLocalStorage} from './browser-storage.js';
+function savedLayers(threeD=false):MapLayerState[]{return readUnderlays(browserLocalStorage(),threeD);}
 export async function inspectMapLayer(id:string,revision:string,coordinates:[number,number][],sourceSha256?:string,signal?:AbortSignal) {
   const q=sourceSha256?'?sourceSha256='+sourceSha256:'';
   const response=await apiRequest(`/v4/rockdev/map-layers/${id}/${revision}/inspect${q}`,{method:'POST',

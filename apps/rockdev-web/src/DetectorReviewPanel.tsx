@@ -10,7 +10,7 @@ import { Alert, Button, Collapse, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import {loadDetectorStatus,loadLearningEvidence} from "./detector-review-api.js";
 import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
-import { CandidateOriginSummary } from "./CandidateOriginSummary.js";
+import { CandidateOriginSummary, candidateSources } from "./CandidateOriginSummary.js";
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
 function pipelineName(pipeline?:string){return pipeline==="ESPELEO_PT"?"espeleoPT":pipeline==="OSM_FEATURES"?"OpenStreetMap":undefined;}
@@ -50,6 +50,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
   const status=supplied??loaded;
   useEffect(()=>{if(!online||supplied)return;const c=new AbortController();void loadDetectorStatus(c.signal).then(setLoaded).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[online,supplied]);
   const metric=(value:number|null,suffix:string)=>value===null?t("Unverified"):`${value.toFixed(1)}${suffix}`;
+  const sources=candidate?candidateSources(candidate):[];
   return <Space direction="vertical" className="site-detail-stack" size="middle" style={{width:"100%"}}>
     {status&&(embedded||!candidate)?<DiscoveryStatusSummary status={status}/>:null}
     {error?<Alert type="warning" showIcon message={tm(error)}/>:null}
@@ -59,10 +60,12 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
       <Typography.Text type="secondary">{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description)}</Typography.Text>
       <Space wrap><AccessibleTag color={candidateDisplay(candidate).color}>{t(candidateDisplay(candidate).label)}</AccessibleTag>
         <AccessibleTag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</AccessibleTag>
-        {candidate.modalities.map(m=><Tag key={m}>{t(modalityLabel(m,candidate.origin?.pipeline??candidate.pipeline))}</Tag>)}<Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
+        {candidate.modalities.filter(m=>!(m==="EXTERNAL"&&sources.length)).map(m=><Tag key={m}>{t(modalityLabel(m,candidate.origin?.pipeline??candidate.pipeline))}</Tag>)}
+        {sources.map(source=><Tag key={source.candidateId}>{t(pipelineName(source.origin.pipeline)??"Imported record")}</Tag>)}
+        <Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>
       <Typography.Text type="secondary">{t("Scores rank proposals; they are not calibrated probabilities or a judgement of climbing suitability.")}</Typography.Text>
-      {candidate.origin?<CandidateOriginSummary origin={candidate.origin} candidateId={candidate.candidateId} online={online}/>:null}
-      {!candidate.detectionEvidence&&!candidate.origin? <Alert type="info" message={t('Earlier scanner result')} description={t('This result retains the earlier scanner interpretation. It is not evidence that any of the six new detectors has been qualified.')}/>:null}
+      {sources.map(source=><CandidateOriginSummary key={source.candidateId} origin={source.origin} candidateId={source.candidateId} online={online}/>)}
+      {!candidate.detectionEvidence&&!candidate.origin&&sources.length===0? <Alert type="info" message={t('Earlier scanner result')} description={t('This result retains the earlier scanner interpretation. It is not evidence that any of the six new detectors has been qualified.')}/>:null}
       {candidate.detectionEvidence?<Alert type={candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'info':'success'}
         message={t(candidate.detectionEvidence.observation==='INFERRED_ENVIRONMENT'?'Environment prospect':'Observed climbing geometry')}
         description={<Space direction="vertical"><span>{candidate.detectionEvidence.detectors.map(d=>t(detectorLabels[d])).join(' · ')}</span>

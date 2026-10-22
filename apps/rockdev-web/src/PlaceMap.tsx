@@ -67,12 +67,13 @@ import {
   terrainConfigurationNeedsApply,
   type MapLayerVisibility,
 } from "./site-map-policy.js";
-import { AREA_FOOTPRINT_MIN_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorCandidatesGeoJson } from "./detector-map-policy.js";
+import { AREA_FOOTPRINT_MIN_ZOOM, AREA_SELECTION_MAX_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorSelectionFrameKey, polygonBounds } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
 import { MARKER_IMAGE_CSS_PIXELS, MARKER_SIZE, loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
 import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
+import {mapOpportunities,opportunityChoice,opportunityGeoJson} from './map-opportunities.js';
 import {isHumanMapPlace,mapPlacePriority,priorityMapPlaceId} from './map-place-priority.js';
 import { geometryDraftGeoJson, type PlaceGeometryDraft, type BoundaryCoordinate } from "./place-geometry-map.js";
 import { mapLibreRasterSource, residentMapStyleSources } from "./map-catalog-api.js";
@@ -152,7 +153,7 @@ export function mapPointsGeoJson(
     type: "FeatureCollection",
     features: buildMapNodesV1(places, zoom,viewport,expansion).flatMap((node) => {
       const place = node.kind === "PLACE" ? byId.get(node.placeId) : undefined;
-      if (node.kind === "PLACE" && !place) return [];
+      if (node.kind === "PLACE" && (!place||place.kind==='SEARCH_AREA')) return [];
       return [{
         type: "Feature" as const, id: node.key,
         geometry: {type:"Point" as const, coordinates:node.point},
@@ -238,11 +239,7 @@ function addInteractiveLayers(
   });
   instance.addSource("rockdev-detector-candidates", {
     type: "geojson",
-    data: detectorCandidatesGeoJson(
-      detectorCandidates,
-      selectedDetectorCandidateId,
-      showDetectorCandidates,
-    ),
+    data: opportunityGeoJson(hierarchyPlaces,detectorCandidates,selectedPlaceId,selectedDetectorCandidateId,showDetectorCandidates),
     cluster: true,
     maxzoom: 22,
     clusterMaxZoom: 20,
@@ -252,9 +249,17 @@ function addInteractiveLayers(
   instance.addSource("rockdev-detector-areas", { type: "geojson",
     data: detectorAreaFootprintsGeoJson(detectorCandidates, selectedDetectorCandidateId, showDetectorCandidates) });
   instance.addLayer({ id: "rockdev-detector-area-fill", type: "fill", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
-    paint: { "fill-color": ["get", "color"], "fill-opacity": ["case", ["get", "selected"], 0.22, 0.1] } });
+    filter: ["!=", ["get", "selected"], true],
+    paint: { "fill-color": ["get", "color"], "fill-opacity": 0.1 } });
   instance.addLayer({ id: "rockdev-detector-area-line", type: "line", source: "rockdev-detector-areas", minzoom: AREA_FOOTPRINT_MIN_ZOOM,
-    paint: { "line-color": ["get", "color"], "line-width": ["case", ["get", "selected"], 3, 1.6], "line-dasharray": [3, 2] } });
+    filter: ["!=", ["get", "selected"], true],
+    paint: { "line-color": ["get", "color"], "line-width": 1.6, "line-dasharray": [3, 2] } });
+  instance.addLayer({ id: "rockdev-detector-area-selected-fill", type: "fill", source: "rockdev-detector-areas",
+    filter: ["==", ["get", "selected"], true],
+    paint: { "fill-color": ["get", "color"], "fill-opacity": 0.22 } });
+  instance.addLayer({ id: "rockdev-detector-area-selected-line", type: "line", source: "rockdev-detector-areas",
+    filter: ["==", ["get", "selected"], true],
+    paint: { "line-color": ["get", "color"], "line-width": 3, "line-dasharray": [3, 2] } });
   instance.addLayer({
     id: "rockdev-detector-clusters", type: "circle", source: "rockdev-detector-candidates",
     filter: ["has", "point_count"],
@@ -294,6 +299,10 @@ function addInteractiveLayers(
       west:instance.getBounds().getWest(),south:instance.getBounds().getSouth(),
       east:instance.getBounds().getEast(),north:instance.getBounds().getNorth()}),
   });
+  instance.addLayer({id:'rockdev-opportunity-labels',type:'symbol',source:'rockdev-detector-candidates',
+    filter:['has','placeId'],layout:{'text-field':['get','name'],'text-font':[MAP_FONT],'text-size':['case',['get','selected'],13,12],
+      'text-anchor':'top','text-offset':[0,1.25],'text-max-width':10,'text-padding':2,'text-optional':true},
+    paint:{'text-color':'#102a43','text-halo-color':'#ffffff','text-halo-width':1.5}});
   instance.addSource("rockdev-selected-footprint", {type:"geojson",data:emptyProfile()});
   instance.addLayer({id:"rockdev-selected-footprint-fill",type:"fill",source:"rockdev-selected-footprint",
     layout:{"fill-sort-key":["get","order"]},paint:{"fill-color":["get","color"],"fill-opacity":["get","opacity"]}});
@@ -633,20 +642,22 @@ export function PlaceMap({
       const clusterId = cluster?.properties?.cluster_id;
       if (cluster && typeof clusterId === "number") {
         const source = instance.getSource("rockdev-detector-candidates") as GeoJSONSource;
-        const clickedCandidates = detectorCandidatesRef.current;
+        const clickedCandidates = detectorCandidatesRef.current,clickedPlaces=hierarchyPlacesRef.current;
         void Promise.all([source.getClusterLeaves(clusterId, 5000, 0), source.getClusterExpansionZoom(clusterId)])
           .then(([leaves, zoom]) => {
-            if (map.current !== instance || detectorCandidatesRef.current !== clickedCandidates || !showDetectorCandidatesRef.current) return;
-            const choices = candidatesFromMapHits(clickedCandidates, leaves);
-            if (choices.length && cluster.geometry.type === "Point") onCandidateGroupSelectRef.current?.({
-              ids: choices.map(candidate => candidate.candidateId), coordinate: cluster.geometry.coordinates as [number, number], zoom,
-            });
+            if (map.current !== instance || detectorCandidatesRef.current !== clickedCandidates || hierarchyPlacesRef.current!==clickedPlaces) return;
+            const keys=new Set(leaves.map(leaf=>leaf.properties?.opportunityKey));
+            const choices=mapOpportunities(clickedPlaces,clickedCandidates,showDetectorCandidatesRef.current).filter(item=>keys.has(item.key));
+            if (choices.length && cluster.geometry.type === "Point") onCandidateGroupSelectRef.current?.(
+              opportunityChoice(choices,cluster.geometry.coordinates as [number,number],zoom));
           }).catch(() => { /* A viewport refresh can retire this cluster before its leaves arrive. */ });
         return;
       }
       const detectorHits = instance.queryRenderedFeatures(event.point, {
         layers: [...DETECTOR_CANDIDATE_HIT_LAYER_IDS],
       });
+      const searchAreaId=detectorHits.find(hit=>typeof hit.properties?.placeId==='string')?.properties?.placeId;
+      if(typeof searchAreaId==='string'){onSelectRef.current(searchAreaId);return;}
       const choices = candidatesFromMapHits(detectorCandidatesRef.current, detectorHits);
       if (choices.length > 1) {
         onCandidateGroupSelectRef.current?.({ ids: choices.map(candidate => candidate.candidateId), coordinate });
@@ -1135,14 +1146,10 @@ export function PlaceMap({
     if (!instance || !loaded.current) return;
     const source = instance.getSource("rockdev-detector-candidates") as GeoJSONSource | undefined;
     if(!active)return;
-    setMapSourceData(source,detectorCandidatesGeoJson(
-      detectorCandidates,
-      selectedDetectorCandidateId,
-      showDetectorCandidates,
-    ));
+    setMapSourceData(source,opportunityGeoJson(hierarchyPlaces,detectorCandidates,selectedPlaceId,selectedDetectorCandidateId,showDetectorCandidates));
     setMapSourceData(instance.getSource("rockdev-detector-areas") as GeoJSONSource | undefined,
       detectorAreaFootprintsGeoJson(detectorCandidates, selectedDetectorCandidateId, showDetectorCandidates));
-  }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, showDetectorCandidates, active]);
+  }, [hierarchyPlaces,selectedPlaceId,detectorCandidates, mapRevision, selectedDetectorCandidateId, showDetectorCandidates, active]);
 
   useEffect(() => {
     if (!selectedDetectorCandidateId) {
@@ -1150,14 +1157,25 @@ export function PlaceMap({
       return;
     }
     const instance = map.current;
-    if (!instance || !loaded.current || !active || !mapSelectionNeedsCenter(
-      lastCenteredDetectorCandidateRef.current,
-      selectedDetectorCandidateId,
-    )) return;
     const selected = detectorCandidates.find((candidate) =>
       candidate.candidateId === selectedDetectorCandidateId);
+    const frameKey = detectorSelectionFrameKey(selectedDetectorCandidateId, Boolean(selected?.footprint));
+    if (!instance || !loaded.current || !active || !mapSelectionNeedsCenter(
+      lastCenteredDetectorCandidateRef.current,
+      frameKey,
+    )) return;
     if (!selected) return;
-    lastCenteredDetectorCandidateRef.current = selectedDetectorCandidateId;
+    lastCenteredDetectorCandidateRef.current = frameKey;
+    const bounds = selected.footprint ? polygonBounds(selected.footprint) : undefined;
+    if (bounds) {
+      const [[west, south], [east, north]] = bounds;
+      const mobile = window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
+      const padding = mobile
+        ? { left: 24, right: 24, top: 40, bottom: Math.min(mapBottomInset + 24, instance.getCanvas().clientHeight * .45) }
+        : { left: 48, right: Math.min(440, instance.getCanvas().clientWidth * .4), top: 56, bottom: 56 };
+      const camera = instance.cameraForBounds([[west, south], [east, north]], { padding, maxZoom: AREA_SELECTION_MAX_ZOOM });
+      if (camera) { instance.easeTo({ ...camera, duration: 300 }); return; }
+    }
     instance.easeTo({ center: selected.location.coordinates, zoom: Math.max(instance.getZoom(), 16),
       offset:[0,-mapBottomInset/2], duration: 300 });
   }, [detectorCandidates, mapRevision, selectedDetectorCandidateId, active,mapBottomInset]);

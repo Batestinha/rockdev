@@ -13,9 +13,10 @@ import {markerImage,lifecyclePresentation,candidateDisplay,candidateStatusPresen
   candidateClusterColor,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import {candidateMarkerImageId,discoveryMarkerImage} from './discovery-marker.js';
 import {artworkRevision,markerDisplaySize} from './place-artwork.js';
-import {AREA_FOOTPRINT_MIN_ZOOM,isCurrentDetectorCandidate} from './detector-map-policy.js';
+import {detectorAreaVisible,isCurrentDetectorCandidate} from './detector-map-policy.js';
 import {googleMarkerClusterIndex,googleMarkerClusters,googleClusterLeafIds} from './google-map-clusters.js';
 import {GoogleClusterIdentity} from './google-cluster-identity.js';
+import {mapOpportunities,opportunityChoice,opportunityHit,opportunitySelected} from './map-opportunities.js';
 import {mapPlacePriority,isHumanMapPlace} from './map-place-priority.js';
 import {geometryDraftGeoJson} from './place-geometry-map.js';
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
@@ -155,7 +156,7 @@ export class CesiumSceneOverlays {
       const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
       const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion);
       for(const node of nodes){
-        if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place)continue;
+        if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
         const kind=placeMarkerKey(place),key='place:'+place.placeId,active=selected.has(place.placeId);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
           this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true);
@@ -166,26 +167,42 @@ export class CesiumSceneOverlays {
         }});
       }
       const candidates=props.showDetectorCandidates?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[];
-      const byId=new Map(candidates.map(c=>[c.candidateId,c]));
+      const opportunities=mapOpportunities(props.hierarchyPlaces,candidates),byId=new Map(opportunities.map(item=>[item.key,item]));
       // Same 30px radius and final expansion level as MapLibre.
-      const index=googleMarkerClusterIndex(candidates.map(c=>({type:'Feature',geometry:c.location,
-        properties:{id:c.candidateId,selected:c.candidateId===props.selectedDetectorCandidateId}})),30,20);
+      const index=googleMarkerClusterIndex(opportunities.map(item=>({type:'Feature',geometry:{type:'Point',coordinates:item.coordinate},
+        properties:{id:item.key,selected:opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId)}})),30,20);
       const clustered=googleMarkerClusters(index,[view.west,view.south,view.east,view.north],view.zoom);
       const groups=clustered.filter(c=>c.kind==='cluster').map(result=>({result,members:googleClusterLeafIds(index,result.clusterId)}));
       const stableIds=this.clusters.reconcile(groups),groupById=new Map(groups.map((g,i)=>[g.result.clusterId,{...g,id:stableIds[i]!}]));
+      const areaAction=(candidate:typeof candidates[number],active:boolean):Action=>({priority:active?100:1,
+        hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
+      // Cluster point markers independently of their area geometry, as in 2D and Google 3D.
+      for(const candidate of candidates){
+        const active=candidate.candidateId===props.selectedDetectorCandidateId;
+        if(!candidate.footprint||!detectorAreaVisible(active,view.zoom))continue;
+        const display=candidateDisplay(candidate);
+        this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
+          display.color,active?.22:.1,active?3:1.6,display.color,areaAction(candidate,active),true);
+      }
       for(const item of clustered){
         if(item.kind==='cluster'){
-          const group=groupById.get(item.clusterId)!,active=group.members.includes(props.selectedDetectorCandidateId??'');
+          const group=groupById.get(item.clusterId)!,members=group.members.flatMap(id=>{const member=byId.get(id);return member?[member]:[];}),active=item.selected;
           const id='candidate-group:'+group.id;
-          this.marker(source,id,item.coordinate,item.count+' discovery candidates',this.glyph(item.abbreviatedCount,candidateClusterColor(item.count),active),
+          this.marker(source,id,item.coordinate,item.count+' opportunities',this.glyph(item.abbreviatedCount,candidateClusterColor(item.count),active),
             item.count<25?32:item.count<100?42:54);
-          this.actions.set(id,{priority:active?110:30,hits:()=>group.members.slice(0,1001).flatMap(id=>{const item=byId.get(id);return item?[markerHit(candidateMapHit(item))]:[];}),run:()=>props.onCandidateGroupSelect?.({
-            ids:group.members,coordinate:item.coordinate,zoom:index.getClusterExpansionZoom(item.clusterId)})});
+          this.actions.set(id,{priority:active?110:30,hits:()=>members.slice(0,1001).map(opportunityHit),
+            run:()=>props.onCandidateGroupSelect?.(opportunityChoice(members,item.coordinate,index.getClusterExpansionZoom(item.clusterId)))});
         }else{
-          const candidate=byId.get(item.id)!;const id='candidate:'+candidate.candidateId,active=candidate.candidateId===props.selectedDetectorCandidateId;
+          const opportunity=byId.get(item.id)!;
+          if(opportunity.kind==='PLACE'){
+            const place=opportunity.place,kind=placeMarkerKey(place),active=item.selected;
+            this.marker(source,opportunity.key,item.coordinate,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
+              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true);
+            this.actions.set(opportunity.key,{priority:active?100:1,hits:()=>[opportunityHit(opportunity)],run:()=>props.onSelect(place.placeId)});
+            continue;
+          }
+          const candidate=opportunity.candidate;const id=opportunity.key,active=item.selected;
           const display=candidateDisplay(candidate);
-          if(candidate.footprint&&view.zoom>=AREA_FOOTPRINT_MIN_ZOOM)this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
-            display.color,active?.22:.1,active?3:1.6,display.color,undefined,true);
           this.marker(source,id,candidate.location.coordinates,display.label+' · '+candidateStatusPresentation[candidate.status].label,
             this.image(candidateMarkerImageId(candidate)+artworkRevision(),()=>discoveryMarkerImage(display.artwork,candidate.status)),markerDisplaySize(view.zoom,active));
           this.actions.set(id,{priority:active?100:1,hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});

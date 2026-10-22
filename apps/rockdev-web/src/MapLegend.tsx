@@ -3,10 +3,11 @@ import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,OUTDOOR_VISIBILITY,OUTDOOR_LANDSCAP
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {Button,Checkbox,Slider,Switch,Typography} from 'antd';
 import type {DiscoveryCoverageMode,DiscoveryMapMarker,MapLayerDescriptor} from '@topomare/rockdev-contracts';
-import {MapVectorSymbol} from './MapVectorSymbol.js';
 import {scanStages} from './discovery-progress.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
-import {mapVectorKinds,mapVectorKindGroups,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
+import {mapVectorKinds,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
+import {MapObjectKey} from './MapObjectKey.js';
+import {candidateArtwork} from './place-artwork.js';
 import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} from './presentation-registry.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences,type MapControlSection} from './map-control-preferences.js';
@@ -20,6 +21,7 @@ export interface MapLegendControls {
   candidatesAvailable:boolean;candidateMessage?:string;onCandidatesRefresh:()=>void;
   vectorKinds:readonly MapVectorKind[];vectorStages:readonly MapVectorStage[];
   onVectorKindsChange:(kinds:MapVectorKind[])=>void;onVectorStagesChange:(stages:MapVectorStage[])=>void;
+  showBustedSearchAreas?:boolean;onShowBustedSearchAreas?:(visible:boolean)=>void;
   archiveFilter?:ReactNode;characteristicFilters?:ReactNode;characteristicFilterCount?:number;
   onCoverageVisible:(visible:boolean)=>void;coverageMode:DiscoveryCoverageMode;onCoverageMode:(mode:DiscoveryCoverageMode)=>void;
   coverageOpacity:number;onCoverageOpacity:(opacity:number)=>void;
@@ -31,7 +33,6 @@ export interface MapLegendControls {
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
   zoom:number;rasters:ReactNode;datasets:ReactNode;
 }
-function vectorSymbol(kind:MapVectorKind){return <MapVectorSymbol kind={kind}/>;}
 export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=false,scanCellSize,candidates=false,candidateKind,places=false,rasters=[],draftMarker=false,selection=false,controls,credits,containerColors=DEFAULT_CONTAINER_BOUNDARY_COLORS}:{
   trails?:boolean;pois?:boolean;outdoor?:boolean;scanCoverage?:boolean;scanCellSize?:number;candidates?:boolean;candidateKind?:DiscoveryMapMarker['candidateKind'];places?:boolean;
   rasters?:readonly MapLayerDescriptor[];draftMarker?:boolean;selection?:boolean;controls?:MapLegendControls;credits?:ReactNode;containerColors?:ContainerBoundaryColors;
@@ -46,7 +47,7 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
   const section=(key:MapControlSection,title:string,content:ReactNode,summary?:string)=>
     <details data-map-control-section={key} aria-label={t(title)} className={key==='characteristics'?'legend-characteristic-filters':'legend-control-group'} open={sections[key]}
       onToggle={event=>updateSection(key,event.currentTarget.open)}><summary>{t(title)}{summary?<small> · {summary}</small>:null}</summary>{content}</details>;
-  const selectedKinds=controls?.vectorKinds??mapVectorKinds.filter(kind=>places||candidates&&(!candidateKind||candidateKind===kind));
+  const selectedKinds=controls?.vectorKinds??mapVectorKinds.filter(kind=>places||candidates&&(!candidateKind||candidateArtwork({candidateKind})===kind));
     const scanKey=scanCoverage?<><div className="legend-scan-stages">{(['NOT_SCANNED','READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=>
     <span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}</div>
     <p>{scanCellSize&&scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</p></>:null;
@@ -76,11 +77,15 @@ export function MapLegend({trails=false,pois=false,outdoor=false,scanCoverage=fa
           {scanCoverage?<><Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle={t('Scan coverage opacity')} onChange={value=>controls.onCoverageOpacity(value/100)}/>{scanKey}</>:null}
           {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button type="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
         </>,[scanCoverage&&t('Scan coverage')].filter(Boolean).join(', ')||t('None'))}
+        {controls.onShowBustedSearchAreas?<div className="map-tool-toggle">
+          <Typography.Text>{t('Show busted search areas')}</Typography.Text>
+          <Switch aria-label={t('Show busted search areas')} checked={controls.showBustedSearchAreas===true} onChange={controls.onShowBustedSearchAreas}/>
+        </div>:null}
         <Typography.Text type="secondary">{t('Which places and candidates appear is set in Filters.')}</Typography.Text>
       </>:<>
         {places||candidates?<section><Typography.Text strong>{t('Rock features')}</Typography.Text>
           <p>{t('The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.')}</p>
-          {mapVectorKindGroups.filter(group=>group.kinds.some(kind=>selectedKinds.includes(kind))).map(group=><span className="legend-row" key={group.id}>{vectorSymbol(group.id)}{t(group.label)}</span>)}
+          <MapObjectKey kinds={selectedKinds} places={places} candidates={candidates}/>
           {(candidates?Object.values(candidateStatusPresentation):Object.values(lifecyclePresentation)).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}
           <MapBehaviorKey/></section>:null}
         {rasters.map(layer=><section key={layer.id}><Typography.Text strong>{layer.title}</Typography.Text>{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</section>)}

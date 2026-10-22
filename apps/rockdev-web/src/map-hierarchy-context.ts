@@ -13,10 +13,12 @@ export interface MapContainerFootprint {
 export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:string|undefined,
   eligibleIds:ReadonlySet<string>):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[]}{
   const expansion=mapHierarchyExpansion(places,selectedId);
-  if(!expansion)return {expansion,footprints:[]};
-  const opened=new Set(expansion.openContainerIds),active=expansion.openContainerIds.at(-1);
+  const opened=new Set(expansion?.openContainerIds),active=expansion?.openContainerIds.at(-1);
   const footprints=places.filter((place):place is ContainerPlace=>place.kind!=='BOULDER'&&
-    (place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId)))
+    // Search areas are map features in their own right, even with details closed.
+    // Other containers supply context only while a hierarchy branch is open.
+    (place.kind==='SEARCH_AREA'?(eligibleIds.has(place.placeId)||opened.has(place.placeId)):
+      !!expansion&&(place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId))))
     .map(place=>({place,active:place.placeId===active,
       // Ancestors are navigation context, not another hit under every child.
       interactive:eligibleIds.has(place.placeId)&&!opened.has(place.placeId)}));
@@ -34,11 +36,11 @@ export function containerFootprintGeoJson(footprints:readonly MapContainerFootpr
 export function filterHierarchyPlaces(places:readonly RockdevPlaceV4[],options:{
   kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];query:string;
   kind?:string;stage?:string;characteristics:CharacteristicFilterQueryV2;remoteMatchedIds:ReadonlySet<string>;
-  expansion?:MapHierarchyExpansion;
+  expansion?:MapHierarchyExpansion;bustedSearchAreas?:boolean;
 }):RockdevPlaceV4[]{
   const byId=new Map(places.map(place=>[place.placeId,place])),open=options.expansion&&new Set(options.expansion.openContainerIds);
   const query=options.query.trim().normalize('NFKC').toLowerCase();
-  return filterMapPlaces(places,options.kinds,options.stages).filter(place=>{
+  return filterMapPlaces(places,options.kinds,options.stages,{bustedSearchAreas:options.bustedSearchAreas===true}).filter(place=>{
     // Do not expose descendants of a closed sibling just because its parent
     // marker was filtered out or a previous viewport feed still contains it.
     if(open&&place.parentPlaceId&&!open.has(place.parentPlaceId))return false;

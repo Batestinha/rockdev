@@ -54,7 +54,7 @@ inked composites for presentation backfill; the new producer must supply its
 verified numbering proof before that repair completes.
 
 Deploy the Rockdb API and Platform authorization change first. Apply Rockdev
-migrations 335–342 with the operator image, then release its API, web and drawing
+migrations 336–343 with the operator image, then release its API, web and drawing
 producer together. The importer starts when the existing projection token is
 configured; inspect `/v1/rockdev/catalog-import/status` and retained conflicts.
 Use a coordinated browser refresh before admitting source-created unlocated
