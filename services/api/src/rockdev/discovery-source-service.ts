@@ -15,12 +15,20 @@ export async function discoverySources(db:DiscoveryDatabase){
     WHERE pipeline=p.key ORDER BY id DESC LIMIT 1) a ON true LEFT JOIN rockdev.candidate_import_snapshots s ON s.id=a.snapshot_id
     LEFT JOIN rockdev.discovery_import_staging staged ON staged.snapshot_id=s.id
     ORDER BY p.key='LIDAR_SCANNER' DESC,p.label LIMIT 200`)).rows;
+  const classes=(await db.query(`WITH active AS MATERIALIZED (SELECT DISTINCT ON (pipeline) pipeline,snapshot_id
+      FROM rockdev.candidate_import_activations ORDER BY pipeline,id DESC)
+    SELECT DISTINCT c.pipeline,
+      CASE WHEN c.kind IN ('BOULDER','LOW_CLIFF','CLIMBING_FEATURE') THEN 'MACHINE_BOULDER'
+        ELSE coalesce(rockdev.discovery_area_type(c.kind,c.payload),CASE WHEN c.kind='CLIFF_TO_APRON' THEN 'ROCKFALL_RECEIVING' ELSE 'COMPLEX_CLUSTER' END) END kind
+    FROM rockdev.discovery_candidates c JOIN rockdev.candidate_pipelines p ON p.key=c.pipeline AND p.enabled
+    LEFT JOIN active a ON a.pipeline=c.pipeline
+    WHERE NOT c.excluded AND (c.pipeline='LIDAR_SCANNER' OR c.import_snapshot_id=a.snapshot_id)`)).rows;
   const jobs=(await db.query(`SELECT * FROM (SELECT j.*,row_number() OVER(PARTITION BY pipeline ORDER BY created_at DESC,id DESC) n
     FROM rockdev.discovery_import_jobs j) recent WHERE n<=10 ORDER BY created_at DESC`)).rows;
   let remainingFeatures=100;
   for(const j of jobs)if(j.preview){j.preview={...j.preview,features:j.preview.features.slice(0,remainingFeatures)};remainingFeatures-=j.preview.features.length;j.preview.sampled=j.preview.total>j.preview.features.length;}
   return DiscoverySourcesSchema.parse({schemaVersion:1,sources:sources.map(p=>({key:p.key,label:p.label,attribution:p.attribution,
-    referenceUrl:p.reference_url,enabled:p.enabled,revision:p.revision,custom:p.key.startsWith('CUSTOM_'),
+    referenceUrl:p.reference_url,candidateClasses:classes.filter(c=>c.pipeline===p.key).map(c=>c.kind),enabled:p.enabled,revision:p.revision,custom:p.key.startsWith('CUSTOM_'),
     activeSnapshot:p.snapshot_id?{id:p.snapshot_id,records:p.feature_count,activatedAt:iso(p.activated_at),
       sourcePublishedAt:null}:null,
     jobs:jobs.filter(j=>j.pipeline===p.key).map(job)}))});

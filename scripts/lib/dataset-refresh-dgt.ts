@@ -15,14 +15,26 @@ const NativeRecord=z.object({sha256:z.string().regex(/^[a-f0-9]{64}$/u),byte_siz
   native:z.object({profile:z.literal('DGT_LAZ_14_V1'),metadataSha256:z.string().regex(/^[a-f0-9]{64}$/u),pointCount:z.number().int().positive().max(50_000_000),
     metricBounds:z.tuple([z.number().finite(),z.number().finite(),z.number().finite(),z.number().finite()]),nativeCrs:z.literal('EPSG:3763'),
     pointFormat:z.literal(8),lasVersion:z.literal('1.4'),compressed:z.literal(true)}).strict()}).strict();
+/** National cells replace their current preview pointer when re-inventoried.
+ * Recover an older reviewed cell only when its retained polygon exactly matches
+ * the fixed cell and halo; arbitrary coastal polygons keep the strict boundary gate. */
+export const DGT_REFRESH_SCOPE_SQL=`WITH retained AS (
+  SELECT p.collection_keys,p.geometry,
+    floor(ST_X(ST_Centroid(ST_Transform(p.geometry,3763)))/8000)::int x,
+    floor(ST_Y(ST_Centroid(ST_Transform(p.geometry,3763)))/8000)::int y
+  FROM rockdev.dgt_acquisition_previews p WHERE p.id=$1),
+  expected AS (SELECT *,ST_AsGeoJSON(ST_Envelope(ST_Transform(ST_Segmentize(
+    ST_MakeEnvelope(x*8000-512,y*8000-512,(x+1)*8000+512,(y+1)*8000+512,3763),1000),4326)))::jsonb native_geometry
+    FROM retained), matched AS (
+  SELECT *,abs(x)<=100 AND abs(y)<=100 AND ST_Equals(geometry,ST_SetSRID(ST_GeomFromGeoJSON(native_geometry),4326)) national FROM expected)
+  SELECT collection_keys,CASE WHEN national THEN native_geometry ELSE ST_AsGeoJSON(geometry,17)::jsonb END geometry,
+    CASE WHEN national THEN x END cell_x,CASE WHEN national THEN y END cell_y FROM matched`;
 export async function refreshDgtScope(pool:pg.Pool,claim:BuildClaim){
   const scope=z.array(z.string().uuid()).max(10000).parse(claim.evidence.scope),state={...claim.checkpoint};
   const index=z.number().int().min(0).max(scope.length).parse(state.index??0),jobs=z.array(z.string().uuid()).parse(state.jobs??[]);
   const service=new RockdevDgtAcquisitionService(pool);
   if(index===scope.length)return {next:'publish',checkpoint:{...state,jobs,imported:jobs.length>0},ready:true};
-  const before=(await pool.query(`SELECT p.collection_keys,ST_AsGeoJSON(p.geometry,17)::jsonb geometry,
-    a.cell_x,a.cell_y FROM rockdev.dgt_acquisition_previews p LEFT JOIN rockdev.national_acquisition_cells a ON a.preview_id=p.id
-    WHERE p.id=$1 LIMIT 1`,[scope[index]])).rows[0];
+  const before=(await pool.query(DGT_REFRESH_SCOPE_SQL,[scope[index]])).rows[0];
   if(!before)throw Error('Reviewed DGT refresh scope is unavailable');
   const collections=z.array(RockdevDgtCollectionKeySchema).parse(before.collection_keys).filter(k=>claim.key==='orthophotos'?k==='ORTOS_2025':k!=='ORTOS_2025');
   if(!collections.length)throw Error('DGT refresh would leave its existing acquisition scope');

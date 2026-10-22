@@ -1,9 +1,8 @@
+import {PublishedRasterReader} from '@topomare/rockdev-map-delivery';
 import {createReadStream} from 'node:fs';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-import sharp from 'sharp';
 import {z} from 'zod';
-import {PublishedRasterReader,publishedTileBounds} from '@topomare/rockdev-map-delivery';
 import {DiscoveryArtifactSchema,geologyContains,LnegBoundsSchema,LnegContextRequestSchema,LnegContextResponseSchema,
   LnegLegendsRequestSchema,LnegLegendsResponseSchema,LnegLocalMapSchema,LnegMapSummarySchema,LnegRasterReleaseSchema,
   LnegScaleSchema,
@@ -17,8 +16,6 @@ import {PublishedGeologyService} from './published-geology-service.js';
 interface MapRow {id:string;scale_denominator:LnegScale;metadata:Omit<LnegLocalMap,'footprint'|'originals'|'printedLegends'|'tiles'>;
   footprint:LnegLocalMap['footprint'];originals:LnegLocalMap['originals'];printed_legends:LnegLocalMap['printedLegends'];tiles:LnegLocalMap['tiles'];revision:string}
 const LNEG_LAYER_ID='lneg-geological-sheets';
-const noReleaseTile=sharp({create:{width:256,height:256,channels:4,
-  background:{r:0,g:0,b:0,alpha:0}}}).png().toBuffer();
 /** Validate the audit's exact matching feature through the live item endpoint.
  * A dense bbox may take many pages even when the audited feature is on page one. */
 export async function importAuditedFeature(scale:LnegScale,id:string,
@@ -113,20 +110,19 @@ export async function activateLnegRasterRelease(pool:DatabasePool,id:string){
 
 export class LnegLocationService {
   readonly store=new DiscoveryArtifactStore();
-  private readonly reader=new PublishedRasterReader(a=>this.store.path(a));
-  private readonly tileCache=new Map<string,{until:number;value:Promise<Buffer>}>();
   constructor(private readonly db:Pick<DatabasePool,'query'>,
     private readonly coverage:Pick<PublishedGeologyService,'forPoint'|'outline'>=new PublishedGeologyService(db)){}
   async current(){return (await this.db.query<{id:string;revision:string}>(`SELECT r.id,r.revision::text FROM rockdev.lneg_raster_control c
     JOIN rockdev.lneg_raster_releases r ON r.id=c.release_id`)).rows[0]??null;}
   async layer(){
-    const current=await this.current();
+    const current=(await this.db.query<{revision:string}>(`SELECT r.revision::text FROM rockdev.geology_data_activations a
+      JOIN rockdev.geology_data_releases r ON r.id=a.release_id ORDER BY a.sequence DESC LIMIT 1`)).rows[0];
     return MapLayerDescriptorSchema.parse({id:LNEG_LAYER_ID,title:'LNEG · Cartas geológicas',kind:'GEOLOGY',modality:null,
       revision:current?.revision??'0',availability:current?'READY':'UNAVAILABLE',minimumZoom:8,maximumZoom:15,
-      tiles:`/api/v5/rockdev/geology/tiles/${current?.revision??'0'}/{z}/{x}/{y}.png`,legend:[],sources:[],cells:[],
+      tiles:`/api/v1/rockdev/geology/rock-types/tiles/{z}/{x}/{y}?revision=${current?.revision??'0'}&format=vector`,vectorSourceLayer:'units',legend:[],sources:[],cells:[],
       sourcesTruncated:false,footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',
       provider:{title:'LNEG — Carta Geológica de Portugal',attribution:'LNEG — Laboratório Nacional de Energia e Geologia, I.P.',
-        url:'https://ogcapi.lneg.pt/collections?f=html',note:'Raster pixels come from the retained, OGC-audited LNEG map release. The finest available retained raster is displayed first. Point lithology comes from the retained LNEG dataset.'}});
+        url:'https://ogcapi.lneg.pt/collections?f=html',note:'Polygons come from the same retained LNEG vector dataset as coordinate inspection. Zoom in for finer source mapping. Colours distinguish geological units; inspect a location for lithology and age.'}});
   }
   private async mapRows(revision:string,bounds?:z.infer<typeof LnegBoundsSchema>){
     const args:unknown[]=[revision];let clause='';
@@ -170,74 +166,11 @@ export class LnegLocationService {
       observedAt:new Date().toISOString(),page,pageSize:20,total:0,maps:[]});
     const rows=await this.mapRows(current.revision,bounds);
     if(rows.length>500)discoveryFail('lneg_map_budget','Too many retained maps in this view');
-    const {ids,observedAt}=zoom===undefined?
-      {ids:new Set(rows.map(row=>row.id)),observedAt:new Date().toISOString()}:
-      await this.usedMapIds(current.revision,bounds,zoom,rows);
-    const matches=rows.filter(row=>ids.has(row.id)).map(summary);
+    const observedAt=new Date().toISOString(),matches=rows.map(summary);
     return LnegLegendsResponseSchema.parse({schemaVersion:5,contract:'topomare.rockdev.geology-legends.v5',
       observedAt,page,pageSize:20,total:matches.length,maps:matches.slice((page-1)*20,page*20)});
   }
   async outline(collectionId:string,featureId:string,revision?:string){
     return this.coverage.outline(collectionId,featureId,revision);
-  }
-  async tile(revision:string,z:number,x:number,y:number){
-    if(!Number.isInteger(z)||z<8||z>15||!Number.isInteger(x)||!Number.isInteger(y)||x<0||y<0||x>=2**z||y>=2**z)
-      discoveryFail('lneg_tile_coordinates','Geological tiles require zoom 8–15 and valid coordinates');
-    if(revision==='0')return noReleaseTile;
-    const key=`${revision}/${z}/${x}/${y}`,prior=this.tileCache.get(key);
-    if(prior&&prior.until>Date.now())return prior.value;
-    const value=this.render(revision,z,x,y);this.tileCache.set(key,{until:Date.now()+300000,value});
-    value.catch(()=>{if(this.tileCache.get(key)?.value===value)this.tileCache.delete(key);});
-    while(this.tileCache.size>128)this.tileCache.delete(this.tileCache.keys().next().value!);
-    return value;
-  }
-  private async render(revision:string,z:number,x:number,y:number){
-    const {pixels}=await this.composite(revision,z,x,y);
-    return sharp(pixels,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
-  }
-  private async usedMapIds(revision:string,bounds:z.infer<typeof LnegBoundsSchema>,zoom:number,rows:MapRow[]){
-    const n=2**zoom,toX=(lon:number)=>Math.max(0,Math.min(n-1,Math.floor((lon+180)/360*n)));
-    const toY=(lat:number)=>Math.max(0,Math.min(n-1,Math.floor((1-Math.asinh(Math.tan(lat*Math.PI/180))/Math.PI)/2*n)));
-    const west=toX(bounds.west),east=toX(bounds.east),north=toY(bounds.north),south=toY(bounds.south);
-    // Broad zoomed-out views may span hundreds of tiles. List retained maps
-    // whose audited footprints intersect the viewport without rendering each
-    // tile just to populate a background legend request.
-    if((east-west+1)*(south-north+1)>64)
-      return {ids:new Set(rows.map(row=>row.id)),observedAt:new Date().toISOString()};
-    const ids=new Set<string>(),observedAt=new Date().toISOString();
-    for(let y=north;y<=south;y++)for(let x=west;x<=east;x++){
-      const result=await this.composite(revision,zoom,x,y,bounds);
-      for(const id of result.usedMapIds)ids.add(id);
-    }
-    return {ids,observedAt};
-  }
-  private async composite(revision:string,z:number,x:number,y:number,usageBounds?:z.infer<typeof LnegBoundsSchema>){
-    const [west,south,east,north]=publishedTileBounds(z,x,y),bounds={west,south,east,north};
-    const rows=(await this.db.query<Pick<MapRow,'id'|'scale_denominator'|'tiles'>>(`
-      SELECT m.id,m.scale_denominator,m.tiles FROM rockdev.lneg_raster_maps m
-      JOIN rockdev.lneg_raster_releases r ON r.id=m.release_id
-      WHERE r.revision=$1 AND m.footprint && ST_MakeEnvelope($2,$3,$4,$5,4326)
-        AND ST_Intersects(m.footprint,ST_MakeEnvelope($2,$3,$4,$5,4326))
-      ORDER BY m.scale_denominator,m.id LIMIT 129`,[revision,west,south,east,north])).rows;
-    if(rows.length>128)discoveryFail('lneg_tile_budget','Too many retained maps intersect this tile');
-    const result=Buffer.alloc(256*256*4),usedMapIds=new Set<string>();
-    const visible=(offset:number)=>{
-      if(!usageBounds)return true;
-      const pixel=offset/4,px=pixel%256,py=Math.floor(pixel/256);
-      const lon=west+(px+0.5)/256*(east-west);
-      const mercY=Math.PI*(1-2*(y+(py+0.5)/256)/2**z);
-      const lat=Math.atan(Math.sinh(mercY))*180/Math.PI;
-      return lon>=usageBounds.west&&lon<=usageBounds.east&&lat>=usageBounds.south&&lat<=usageBounds.north;
-    };
-    for(const row of rows){
-      const pixels=await this.reader.artifactPixels(row.tiles.artifact,z,x,y);
-      if(!pixels)continue;
-      for(let offset=0;offset<result.length;offset+=4){
-        if(result[offset+3]!==0||pixels[offset+3]===0)continue;
-        pixels.copy(result,offset,offset,offset+4);
-        if(!usedMapIds.has(row.id)&&visible(offset))usedMapIds.add(row.id);
-      }
-    }
-    return {pixels:result,usedMapIds:[...usedMapIds]};
   }
 }

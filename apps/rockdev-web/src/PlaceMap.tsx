@@ -1,3 +1,4 @@
+import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
 import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapCanvas,useMapRenderer} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
@@ -261,23 +262,9 @@ function addInteractiveLayers(
   instance.addLayer({ id: "rockdev-detector-area-selected-line", type: "line", source: "rockdev-detector-areas",
     filter: ["==", ["get", "selected"], true],
     paint: { "line-color": ["get", "color"], "line-width": 3, "line-dasharray": [3, 2] } });
-  instance.addLayer({
-    id: "rockdev-detector-clusters", type: "circle", source: "rockdev-detector-candidates",
-    filter: ["has", "point_count"],
-    paint: {
-      "circle-radius": ["step", ["get", "point_count"], 16, 25, 21, 100, 27],
-      "circle-color": ["step", ["get", "point_count"], candidateClusterColors[0], 25, candidateClusterColors[1], 100, candidateClusterColors[2]],
-      "circle-stroke-color": ["case", [">", ["get", "selectedCount"], 0], "#102a43", "#ffffff"],
-      "circle-stroke-width": ["case", [">", ["get", "selectedCount"], 0], 4, 2],
-    },
-  });
-  instance.addLayer({
-    id: "rockdev-detector-cluster-count", type: "symbol", source: "rockdev-detector-candidates",
-    filter: ["has", "point_count"],
-    layout: { "text-field": ["get", "point_count_abbreviated"], "text-font": [MAP_FONT], "text-size": 14,
-      "text-allow-overlap": true, "text-ignore-placement": true },
-    paint: { "text-color": "#102a43" },
-  });
+  instance.addLayer({id:'rockdev-detector-clusters',type:'symbol',source:'rockdev-detector-candidates',filter:['has','point_count'],
+    layout:{'icon-image':clusterImageExpression,'icon-size':1,'icon-allow-overlap':true,'icon-ignore-placement':true,
+      'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'}});
   instance.addLayer({
     id: "rockdev-detector-candidate-halo", type: "circle", source: "rockdev-detector-candidates",
     filter: ["!", ["has", "point_count"]],
@@ -542,6 +529,7 @@ export function PlaceMap({
     };
     localizeMapControls(instance.getContainer(),labels.current);
     const releaseRasterRecovery=attachMapLibreRasterRecovery(instance);
+    const releaseClusterImages=installOpportunityClusterImages(instance);
     const initializeInteractiveMap = () => {
       if (loaded.current) return;
       installPoiIcons(instance);installOutdoorImages(instance);
@@ -753,7 +741,7 @@ export function PlaceMap({
     map.current = instance;
     return () => {
       hitDispatch.cancel();
-      releaseRasterRecovery();
+      releaseRasterRecovery();releaseClusterImages();
       nativeThematic.current?.dispose();nativeThematic.current=undefined;
       loaded.current = false;
       draftMarkerInstance.current?.remove();

@@ -63,7 +63,7 @@ export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onCh
         {layer.id==='lneg-rock-types'&&state.visible&&rockTypes?<RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection}/>:null}
         <Collapse size="small" ghost items={[{key:'legend',label:t('Legend & source'),children:<>
           {layer.legend.length?<div className="raster-legend">{layer.legend.map(stop=><span key={stop.value}><i style={{background:stop.color}}/>{stop.value}{layer.units}</span>)}</div>:null}
-          {layer.id==='lneg-geological-sheets'?<><p>{t("Local maps used in the visible area")} · {lnegMaps?.total??0}</p>
+          {layer.id==='lneg-geological-sheets'?<><p>{t("Reference sheets in the visible area")} · {lnegMaps?.total??0}</p>
             {lnegError?<Typography.Text type="secondary">{tm(lnegError)}</Typography.Text>:null}
             <div className="lneg-map-list">{lnegMaps?.maps.map(map=><div key={map.id}>
               {onOpenMap?<Button type="link" size="small" onClick={()=>onOpenMap(map)}>{map.title}</Button>:map.title}

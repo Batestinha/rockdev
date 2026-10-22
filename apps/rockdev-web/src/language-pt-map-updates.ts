@@ -1,4 +1,6 @@
 export const portugueseMapUpdates:Record<string,string>={
+  'Exposed Bedrock':'Rocha exposta',
+  'Reference sheets in the visible area':'Cartas de referência na área visível',
   'Places in development':'Locais em desenvolvimento',
   'Boulders being explored and developed, and the sectors, areas and regions that organise them.':'Blocos em exploração e desenvolvimento, e os setores, áreas e regiões que os organizam.',
   'Opportunities':'Oportunidades','Machine boulders':'Blocos sugeridos por máquinas',

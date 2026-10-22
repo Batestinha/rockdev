@@ -23,7 +23,8 @@ describe("search area symbols", () => {
     expect(groups[1]).toContain('aria-label="Places in development"');expect(groups[1]).not.toContain('MACHINE_BOULDER');
     expect(groups[1]).toContain('Boulders being explored and developed');
     expect(groups[2]).toContain('aria-label="Opportunities"');expect(groups[2]).toContain('marked by people or suggested by machine sources');
-    const labels=['Machine boulders','Rock clusters','Exposed bedrock','Rockfall receiving areas','Search areas · created by hand'];
+    expect(groups[2]).not.toContain('Imported search areas');
+    const labels=['Boulder','Rock clusters','Exposed Bedrock','Rockfall receiving areas','Search areas · created by hand'];
     expect(labels.map(label=>groups[2]!.indexOf(label))).toEqual(labels.map(label=>groups[2]!.indexOf(label)).sort((a,b)=>a-b));
   });
   it("marks search areas drawn by hand with a magnifying glass over the boulder artwork", () => {

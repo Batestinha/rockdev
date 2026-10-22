@@ -52,10 +52,11 @@ describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>
       await run();expect(await job(second.id)).toMatchObject({state:'PREVIEW',preview:{added:0,changed:1,unchanged:1,removed:0}});
       await commandDiscoveryImport(pool,actor,second.id,'activate',{requestId:randomUUID(),expectedRevision:1});await run();
       expect((await c.query('SELECT DISTINCT object_id FROM rockdev.discovery_candidates WHERE pipeline=$1',[source.key])).rows).toHaveLength(2);
+      expect((await discoverySources(c)).sources.find(s=>s.key===source.key)?.candidateClasses?.sort()).toEqual(['MACHINE_BOULDER','UNCLASSIFIED']);
       await toggleDiscoverySource(pool,actor,source.key,{requestId:randomUUID(),expectedRevision:1,enabled:false});await run();
       expect((await c.query('SELECT * FROM rockdev.discovery_import_evidence_read($1)',[[staged[0]!.object_id]])).rows.length).toBeGreaterThan(0);
       expect((await c.query('SELECT * FROM rockdev.discovery_import_evidence_read($1)',[[staged[1]!.object_id]])).rows).toHaveLength(0);
-      expect((await discoverySources(c)).sources.find(s=>s.key===source.key)).toMatchObject({enabled:false,revision:2});
+      expect((await discoverySources(c)).sources.find(s=>s.key===source.key)).toMatchObject({enabled:false,revision:2,candidateClasses:[]});
       expect(await readdir(join(root,'candidate-imports'))).toEqual([]);
     });}finally{await rm(root,{recursive:true,force:true});}
   },60_000);

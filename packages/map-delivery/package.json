@@ -14,10 +14,12 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
+    "@mapbox/vector-tile": "^2.0.5",
     "@topomare/rockdev-contracts": "0.1.0",
-    "sharp": "0.35.4",
+    "pbf": "^4.0.1",
+    "pg": "^8.22.0",
     "pmtiles": "4.4.0",
-    "pg": "^8.22.0"
+    "sharp": "0.35.4"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

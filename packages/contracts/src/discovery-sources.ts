@@ -30,6 +30,7 @@ export const DiscoveryImportJobSchema=z.object({id:UuidSchema,key:ImportedPipeli
 export type DiscoveryImportJob=z.infer<typeof DiscoveryImportJobSchema>;
 export const DiscoverySourcesSchema=z.object({schemaVersion:z.literal(1),sources:z.array(z.object({
   key:DiscoverySourceKeySchema,label:z.string(),attribution:z.string().nullable(),referenceUrl:z.string().url().nullable(),
+  candidateClasses:z.array(z.enum(['MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','UNCLASSIFIED'])).max(5).optional(),
   enabled:z.boolean(),revision:z.number().int().positive(),custom:z.boolean(),
   activeSnapshot:z.object({id:UuidSchema,records:z.number().int().nonnegative(),activatedAt:IsoDateTimeSchema,sourcePublishedAt:IsoDateTimeSchema.nullable()}).strict().nullable(),
   jobs:z.array(DiscoveryImportJobSchema).max(10),

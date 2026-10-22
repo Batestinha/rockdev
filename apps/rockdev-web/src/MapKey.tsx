@@ -1,5 +1,5 @@
 import {Typography} from 'antd';
-import {OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,type MapLayerDescriptor} from '@topomare/rockdev-contracts';
+import {OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,type MapLayerDescriptor,type DiscoverySources} from '@topomare/rockdev-contracts';
 import {useEffect,useRef,type ReactNode} from 'react';
 import {MapObjectKey} from './MapObjectKey.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
@@ -12,7 +12,7 @@ import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} fro
 
 /** What is drawn on the map right now; every flag means "visible at this zoom", not merely enabled. */
 export interface MapKeyContent {
-  places:boolean;candidates:boolean;kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
+  sources?:DiscoverySources|undefined;places:boolean;candidates:boolean;kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
   approaches:boolean;osmTrails:boolean;rockdevTrails:boolean;roads:boolean;viaFerratas:boolean;officialRoutes:boolean;
   outdoor:boolean;pois:boolean;rasters:readonly MapLayerDescriptor[];scanCoverage:boolean;scanCellSize?:number|undefined;
 }
@@ -40,7 +40,7 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
   const sections=[
     (content.places||content.candidates)&&groups.length?section('Rockdev objects',<>
       <Typography.Paragraph type="secondary">{t('The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.')}</Typography.Paragraph>
-      <MapObjectKey kinds={content.kinds} places={content.places} candidates={content.candidates}/>
+      <MapObjectKey sources={content.sources} kinds={content.kinds} places={content.places} candidates={content.candidates}/>
       {(content.candidates?Object.entries(candidateStatusPresentation).filter(([stage])=>content.stages.includes(stage as MapVectorStage)):Object.entries(lifecyclePresentation))
         .map(([key,item])=>row(<span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>,t(item.label),key))}
       <MapBehaviorKey/></>):null,

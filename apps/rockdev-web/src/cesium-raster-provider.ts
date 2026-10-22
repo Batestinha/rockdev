@@ -1,3 +1,4 @@
+import {geologyVectorCanvas} from './geology-vector-canvas.js';
 import {Credit,Event,WebMercatorTilingScheme,type ImageryProvider} from 'cesium';
 import type {MapLayerDescriptor,MapLayerState} from '@topomare/rockdev-contracts';
 import {openPersistentPmtiles} from './offline-pmtiles.js';
@@ -157,7 +158,9 @@ export class CompositeRasterProvider implements ImageryProvider {
       try{
         let blob:Blob|undefined;
         for(let attempt=0;;attempt++)try{
-        if(layer.tiles.startsWith('pmtiles://')){
+        if(layer.vectorSourceLayer){
+          bitmap=await createImageBitmap(await geologyVectorCanvas(layer,rasterTileUrl(layer.tiles,tileX,tileY,level),level,tileX,tileY,abort.signal));
+        }else if(layer.tiles.startsWith('pmtiles://')){
           const result=await openPersistentPmtiles(layer.tiles.slice(10),layer.revision).getZxy(level,tileX,tileY,abort.signal);
           if(result){if(result.data.byteLength>8*1024**2)throw new MapResourceError('BUDGET');blob=new Blob([result.data]);}
         }else if(layer.tiles.startsWith('rocktypes://')){
@@ -175,8 +178,8 @@ export class CompositeRasterProvider implements ImageryProvider {
           this.diagnostics.retries++;await wait(error,attempt);
         }
         abortMapRequest(abort.signal);
-        if(!blob){this.diagnostics.empty++;continue;}
-        try{bitmap=await mapWithAbort(createImageBitmap(blob).then(value=>{
+        if(!blob&&!bitmap){this.diagnostics.empty++;continue;}
+        try{if(blob)bitmap=await mapWithAbort(createImageBitmap(blob).then(value=>{
           if(abort.signal.aborted){value.close();abortMapRequest(abort.signal);}return value;
         }),abort.signal);}catch(error){abortMapRequest(abort.signal);throw new MapResourceError('DECODE');}
         if(!bitmap)throw new MapResourceError('DECODE');

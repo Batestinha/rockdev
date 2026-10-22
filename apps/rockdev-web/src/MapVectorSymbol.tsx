@@ -15,7 +15,7 @@ export const humanPotentialBadge={color:human.color,glyph:human.glyph,ink:'#ffff
  * Hand-drawn search areas are human places and carry the human one.
  */
 export function legendArtworkBadge(artwork:PlaceArtworkKey){
-  if(artwork==='MANUAL_SEARCH_AREA')return humanPotentialBadge;
+  if(artwork==='MANUAL_SEARCH_AREA'||artwork==='UNCLASSIFIED')return humanPotentialBadge;
   return artwork==='BOULDER'?undefined:machineCandidateBadge;
 }
 

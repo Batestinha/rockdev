@@ -17,8 +17,9 @@ export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:Databa
   });
   input.server.get('/v4/rockdev/map-layers',async(request,reply)=>safe(request,reply,()=>service.catalog(request.query)));
   input.server.get('/v1/rockdev/geology/rock-types/tiles/:z/:x/:y',async(request,reply)=>safe(request,reply,async()=>{
-    const {revision}=dataQuery.parse(request.query);
-    const packet=await service.geology.tile(request.params,revision);
+    const {revision,format}=dataQuery.extend({format:z.enum(['vector']).optional()}).parse(request.query);
+    const packet=format==='vector'?await service.geology.vectorTile(request.params,revision):await service.geology.tile(request.params,revision);
+    if(format==='vector')reply.type('application/vnd.mapbox-vector-tile');
     return reply.header('cache-control',revision?'private, max-age=31536000, immutable':'private, max-age=60').send(packet);
   }));
   input.server.post('/v5/rockdev/geology/context',{bodyLimit:8192},async(request,reply)=>
@@ -48,11 +49,6 @@ export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:Databa
   input.server.get('/v5/rockdev/geology/outline/:collectionId/:featureId',async(request,reply)=>safe(request,reply,async()=>{
     const {collectionId,featureId}=z.object({collectionId:z.string().max(120),featureId:z.string().max(200)}).strict().parse(request.params);
     return service.lneg.outline(collectionId,featureId,dataQuery.parse(request.query).revision);
-  }));
-  input.server.get('/v5/rockdev/geology/tiles/:revision/:z/:x/:y.png',async(request,reply)=>safe(request,reply,async()=>{
-    const p=z.object({revision:z.string().regex(/^[0-9]{1,18}$/u),z:z.coerce.number().int(),x:z.coerce.number().int(),y:z.coerce.number().int()}).strict().parse(request.params);
-    const bytes=await service.lneg.tile(p.revision,p.z,p.x,p.y);
-    return reply.header('cache-control','private, max-age=86400, immutable').type('image/png').send(bytes);
   }));
   for(const values of [false,true])input.server.get(`/v4/rockdev/map-layer-tiles/:layerId/:revision/:z/:x/:y${values?'.values':''}.png`,
     async(request,reply)=>safe(request,reply,async()=>{

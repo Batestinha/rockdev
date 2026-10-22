@@ -1,3 +1,4 @@
+import {geologyVectorPng} from '@topomare/rockdev-map-delivery';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {constants} from 'node:fs';
 import {open} from 'node:fs/promises';
@@ -53,14 +54,18 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
         encoding:'encoding' in s?s.encoding:undefined,sourceLayer:'sourceLayer' in s?s.sourceLayer:undefined,
         vectorSchema:'vectorSchema' in s?s.vectorSchema:undefined,outdoorContract:'outdoorContract' in s?s.outdoorContract:undefined,
         labelSchema:'labelSchema' in s?s.labelSchema:undefined,attribution:s.attribution.text,coverage:s.coverage,offlineAllowed:s.rights.offlineAllowed,rights:s.rights};})),
-        ...(geology.availability==='READY'?[{id:'lneg-geological-sheets',title:geology.title,revision:geology.revision,
+        ...(geology.availability==='READY'?[{id:'lneg-geological-sheets',title:geology.title,revision:'vector-'+geology.revision,
           kind:'raster',role:'GEOLOGY_OVERLAY',minzoom:geology.minimumZoom,maxzoom:geology.maximumZoom,tileSize:256,
           attribution:geology.provider?.attribution??'© LNEG',coverage:geology.footprint,offlineAllowed:geology.offlineAllowed}]:[])]});
   });
   input.server.get(base+'/tiles/:id/:revision/:z/:x/:y',opts,async(request,reply)=>{
     const p=tileParams.parse(request.params);if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:'invalid_tile'});
     let bytes:Buffer|undefined,type='image/png';
-    if(p.id==='lneg-geological-sheets')bytes=await input.layers.lneg.tile(p.revision,p.z,p.x,p.y);
+    if(p.id==='lneg-geological-sheets'){
+      const revision=/^vector-([0-9]{1,18})$/u.exec(p.revision)?.[1];
+      if(!revision)return reply.code(404).send({error:'map_revision_unavailable'});
+      bytes=await geologyVectorPng(await input.layers.geology.vectorTile({z:p.z,x:p.x,y:p.y},revision));
+    }
     else{const source=allowed().find(s=>s.sourceId===p.id&&('archiveSha256' in s?s.archiveSha256:s.sourceVersion)===p.revision);
       if(!source)return reply.code(404).send({error:'map_revision_unavailable'});
       if(p.z<source.minimumZoom||p.z>source.maximumZoom)return reply.code(204).send();

@@ -626,7 +626,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [coverageOpacity,setCoverageOpacity]=useState(1);
   const discoveryStatusActive=active&&workspace==='discovery'&&['overview','activity'].includes(discoveryNavigation.view);
   const discoveryProgress=useDiscoveryProgress(offline.online,discoveryStatusActive,viewport,scanCoverageVisible||discoveryStatusActive,active&&(mainView==='map'||discoveryStatusActive));
-  const discoverySources=useDiscoverySources(offline.online,active&&workspace==='discovery');
+  const discoverySources=useDiscoverySources(offline.online,active&&(workspace==='discovery'||mapKeyOpen));
   const sourceSnapshotSignature=discoverySources.value?.sources.map(s=>s.key+':'+s.revision+':'+(s.activeSnapshot?.id??'')).join('|');
   const previousSourceSnapshot=useRef<string|undefined>(undefined);
   useEffect(()=>{if(sourceSnapshotSignature&&previousSourceSnapshot.current&&sourceSnapshotSignature!==previousSourceSnapshot.current){setDetectorReloadVersion(v=>v+1);setReloadVersion(v=>v+1);}
@@ -2193,7 +2193,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     setMeasuring(false);setInspectingPoint(value=>!value);
                   }}/>
                 <div className="map-panel-switches">
-                <MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
+                <MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
                   approaches:presentation.overlays.approaches===true,osmTrails:osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10,
                   rockdevTrails:authoredTrails.enabled,roads:osm.layers.roads&&osmPoisAvailable&&(viewport?.zoom??0)>=10,
                   viaFerratas:osm.layers.viaFerratas&&osmTrails.length>0&&(viewport?.zoom??0)>=10,officialRoutes:officialRoutes.enabled,

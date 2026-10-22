@@ -1,3 +1,4 @@
+export * from './geology-vector.js';
 import { createHash,randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { mkdir, open, rename, statfs, unlink } from "node:fs/promises";

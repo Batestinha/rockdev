@@ -1,3 +1,4 @@
+import {GEOLOGY_VECTOR_TILE_SQL,geologicalUnitColor} from '@topomare/rockdev-map-delivery';
 import sharp from "sharp";
 import { constants } from "node:fs";
 import { copyFile, link, lstat, open, readFile, readdir, rename, statfs, unlink, writeFile } from "node:fs/promises";
@@ -354,7 +355,18 @@ export class NationalMapPackWorker {
           }
           else if(layer?.kind==='GEOLOGY'){
             if(!cartaPacket||layer.revision!==cartaPacket.revision)throw Error('Frozen geology revision differs from the pack');
-            if(cartaPacket.schemaVersion===2){
+            if(layer.vectorSourceLayer&&file.kind==='DERIVED_RASTER'&&cartaPacket.schemaVersion===2){
+              const minimumScale=z>=12?50000:z>=10?200000:1000000;
+              const features=cartaPacket.features.filter(f=>f.unit.scale>=minimumScale).map(f=>({geometry:f.geometry,...f.unit,
+                unitId:f.unit.collectionId+':'+f.unit.featureId,color:geologicalUnitColor(f.unit)}));
+              bytes=(await client.query<{bytes:Buffer}>(GEOLOGY_VECTOR_TILE_SQL,[JSON.stringify(features),z,x,y])).rows[0]!.bytes;
+            }else if(layer.vectorSourceLayer&&file.kind==='GEOLOGY_USAGE'&&cartaPacket.schemaVersion===2){
+              // Reference-sheet lookup is derived from vector footprints; no sheet raster is fetched.
+              const coverage=Buffer.alloc(256*256*4,255);
+              const maps=cartaPacket.maps.map(map=>({id:map.id,scale:map.scale,footprint:map.footprint,pixels:coverage}));
+              const result=compositeLnegPixels(z,x,y,cartaPacket.features,maps);
+              bytes=await sharp(result.usagePixels,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
+            }else if(cartaPacket.schemaVersion===2){
               const maps=await Promise.all(cartaPacket.maps.map(async map=>({id:map.id,scale:map.scale,footprint:map.footprint,
                 pixels:z>=map.tiles.minimumZoom&&z<=map.tiles.maximumZoom?await reader.artifactPixels(map.tiles.artifact,z,x,y)??null:null})));
               const result=compositeLnegPixels(z,x,y,cartaPacket.features,maps);

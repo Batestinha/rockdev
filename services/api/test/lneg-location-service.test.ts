@@ -1,8 +1,6 @@
 import {afterEach,expect,it,vi} from 'vitest';
-import sharp from 'sharp';
 import {LnegLocationService,importAuditedFeature} from '../src/rockdev/lneg-location-service.js';
 import {lnegCoverage} from '../src/rockdev/lneg-ogc-coverage.js';
-import {PublishedRasterReader} from '@topomare/rockdev-map-delivery';
 
 const polygon=(west:number,east:number)=>({type:'Polygon' as const,
   coordinates:[[[west,0],[east,0],[east,1],[west,1],[west,0]]]});
@@ -34,49 +32,13 @@ it('does not retry a permanent OGC import error',async()=>{
   expect(delay).not.toHaveBeenCalled();
 });
 
-it('renders an unavailable release transparently without waiting on live LNEG',async()=>{
-  const coverage=vi.spyOn(lnegCoverage,'forBounds').mockRejectedValue(Error('LNEG is unavailable'));
-  const query=vi.fn(async()=>{throw Error('A missing release must not read map rows');});
-  const tile=await new LnegLocationService({query} as never).tile('0',13,3928,3111);
-  const {data,info}=await sharp(tile).ensureAlpha().raw().toBuffer({resolveWithObject:true});
-  expect([info.width,info.height,info.channels]).toEqual([256,256,4]);
-  expect(data.some((_,index)=>index%4===3&&data[index]!==0)).toBe(false);
-  expect(coverage).not.toHaveBeenCalled();
-  expect(query).not.toHaveBeenCalled();
-});
-
-it('renders an imported release from retained official pixels without an OGC round trip',async()=>{
-  const coverage=vi.spyOn(lnegCoverage,'forBounds').mockRejectedValue(Error('Upstream unavailable'));
-  const fine=Buffer.alloc(256*256*4),coarse=Buffer.alloc(256*256*4);
-  for(let pixel=0;pixel<256*256;pixel++){
-    const offset=pixel*4;
-    if(pixel%256<128){fine[offset]=220;fine[offset+3]=255;}
-    coarse[offset+1]=180;coarse[offset+3]=255;
-  }
-  const read=vi.spyOn(PublishedRasterReader.prototype,'artifactPixels').mockImplementation(async artifact=>
-    artifact.sha256==='a'.repeat(64)?fine:coarse);
-  const tiles=(sha256:string)=>({minimumZoom:8,maximumZoom:15,artifact:{sha256}});
-  const query=vi.fn(async()=>({rows:[
-    {id:'fine',scale_denominator:50000,tiles:tiles('a'.repeat(64))},
-    {id:'coarse',scale_denominator:200000,tiles:tiles('b'.repeat(64))},
-  ]}));
-  const service=new LnegLocationService({query} as never);
-  const {data,info}=await sharp(await service.tile('12',13,3928,3111)).ensureAlpha().raw().toBuffer({resolveWithObject:true});
-  expect([info.width,info.height,info.channels]).toEqual([256,256,4]);
-  expect([...data.subarray((10*256+10)*4,(10*256+10)*4+4)]).toEqual([220,0,0,255]);
-  expect([...data.subarray((10*256+200)*4,(10*256+200)*4+4)]).toEqual([0,180,0,255]);
-  expect(query.mock.calls).toHaveLength(1);
-  expect(read).toHaveBeenCalledTimes(2);
-  expect(coverage).not.toHaveBeenCalled();
-});
-
-it('keeps a gap transparent when no imported map covers its tile',async()=>{
-  const coverage=vi.spyOn(lnegCoverage,'forBounds').mockRejectedValue(Error('Upstream unavailable'));
-  const query=vi.fn(async()=>({rows:[]}));
-  const {data}=await sharp(await new LnegLocationService({query} as never).tile('12',13,3928,3111))
-    .ensureAlpha().raw().toBuffer({resolveWithObject:true});
-  expect(data.some((value,index)=>index%4===3&&value!==0)).toBe(false);
-  expect(coverage).not.toHaveBeenCalled();
+it('binds the existing toggle to the active geological vector release',async()=>{
+  const query=vi.fn(async(_sql:string)=>({rows:[{revision:'23'}]}));
+  const layer=await new LnegLocationService({query} as never).layer();
+  expect(layer).toMatchObject({id:'lneg-geological-sheets',revision:'23',vectorSourceLayer:'units',availability:'READY'});
+  expect(layer.tiles).toContain('revision=23&format=vector');
+  expect(query.mock.calls[0]![0]).toContain('geology_data_activations');
+  expect(layer.provider?.note).not.toContain('Raster pixels');
 });
 
 it('lists retained maps in a broad viewport without a tile-budget error or OGC request',async()=>{

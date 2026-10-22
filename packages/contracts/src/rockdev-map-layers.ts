@@ -60,7 +60,7 @@ export const MapLayerDescriptorSchema = z.object({
   revision: z.string().regex(/^[0-9]{1,18}$/u),
   availability: z.enum(["READY", "PUBLISHING", "UNAVAILABLE", "FAILED"]),
   minimumZoom: z.number().int().min(0).max(19), maximumZoom: z.number().int().min(0).max(19),
-  tiles: z.string().max(500), valueTiles: z.string().max(500).optional(),
+  tiles: z.string().max(500), vectorSourceLayer:z.literal('units').optional(), valueTiles: z.string().max(500).optional(),
   encoding: MapValueEncodingSchema.optional(), units: z.enum(["m", "°"]).optional(),
   legend: z.array(z.object({value: z.number().finite(), color: z.string().regex(/^#[a-f0-9]{6}$/iu)}).strict()).max(10),
   sources: z.array(MapLayerSourceSchema).max(32), sourcesTruncated: z.boolean(),
