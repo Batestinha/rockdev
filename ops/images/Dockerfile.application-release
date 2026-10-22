@@ -100,7 +100,7 @@ COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-deliv
 COPY --from=build --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
 COPY --from=build --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
 COPY --from=build --chown=0:0 /src/services/map-pack-worker/dist /app/services/map-pack-worker/dist
-COPY --from=build --chown=0:0 /src/scripts/build-national-pack-imagery.py /app/scripts/build-national-pack-imagery.py
+COPY --from=build --chown=0:0 /src/scripts/build-national-pack-imagery.py /workspace/scripts/build-national-pack-imagery.py
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
