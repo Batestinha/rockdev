@@ -7,17 +7,33 @@ export function geologicalUnitColor(unit:Pick<LnegUnit,'name'|'lithology'|'age'>
 }
 /** Clip before masking coarser coverage. Lines are source boundaries, never the
  * rectangular tile edge. All scales come from the same immutable source release. */
-export const GEOLOGY_VECTOR_TILE_SQL=`WITH box AS (SELECT ST_TileEnvelope($2,$3,$4) g),
-  clipped AS MATERIALIZED (SELECT r.*,ST_CollectionExtract(ST_Intersection(
-    ST_CollectionExtract(ST_MakeValid(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(r.geometry),4326),3857)),3),box.g),3) g
-    FROM jsonb_to_recordset($1::jsonb) r(geometry jsonb,name text,lithology text,age text,scale int,"unitId" text,color text),box),
-  masks AS MATERIALIZED (SELECT scale,ST_UnaryUnion(ST_Collect(g)) g FROM clipped GROUP BY scale),
-  resolved AS MATERIALIZED (SELECT c.*,ST_CollectionExtract(CASE WHEN m.g IS NULL THEN c.g ELSE ST_Difference(c.g,m.g) END,3) visible
-    FROM clipped c LEFT JOIN LATERAL (SELECT ST_UnaryUnion(ST_Collect(g)) g FROM masks WHERE scale<c.scale) m ON true),
-  features AS (SELECT "unitId",name,lithology,age,scale,color,'fill' kind,ST_AsMVTGeom(visible,box.g,4096,0,true) geom
-    FROM resolved,box WHERE NOT ST_IsEmpty(visible)
+export const GEOLOGY_VECTOR_TILE_SQL=`WITH box AS (SELECT ST_TileEnvelope($2,$3,$4) g,ST_MakeEnvelope(0,0,4096,4096,3857) pixels),
+  projected AS MATERIALIZED (SELECT r.name,r.lithology,r.age,r.scale,r."unitId",r.color,
+    ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(r.geometry),4326),3857) g
+    FROM json_to_recordset($1::json) r(geometry json,name text,lithology text,age text,scale int,"unitId" text,color text)),
+  scales AS MATERIALIZED (SELECT DISTINCT scale FROM projected),
+  -- MVT's polygon clipper already repairs and clips single-scale geometry.
+  -- Cross-scale coverage subtraction is needed only where source scales mix.
+  repaired AS MATERIALIZED (SELECT p.name,p.lithology,p.age,p.scale,p."unitId",p.color,
+    ST_CollectionExtract(CASE WHEN ST_IsValid(p.g) THEN p.g ELSE ST_MakeValid(p.g) END,3) g
+    FROM projected p WHERE (SELECT count(*) FROM scales)>1),
+  clipped AS MATERIALIZED (SELECT p.name,p.lithology,p.age,p.scale,p."unitId",p.color,
+    CASE WHEN p.g @ box.g THEN p.g ELSE ST_CollectionExtract(ST_Intersection(p.g,box.g),3) END g FROM repaired p,box),
+  scale_masks AS MATERIALIZED (SELECT scale,ST_UnaryUnion(ST_Collect(g)) g FROM clipped
+    WHERE scale<(SELECT max(scale) FROM scales) GROUP BY scale),
+  masks AS MATERIALIZED (SELECT s.scale,ST_UnaryUnion(ST_Collect(m.g)) g
+    FROM scales s JOIN scale_masks m ON m.scale<s.scale GROUP BY s.scale),
+  resolved AS MATERIALIZED (SELECT c.name,c.lithology,c.age,c.scale,c."unitId",c.color,
+    ST_CollectionExtract(CASE WHEN m.g IS NULL THEN c.g ELSE ST_Difference(c.g,m.g) END,3) visible
+    FROM clipped c LEFT JOIN masks m ON m.scale=c.scale),
+  encoded AS MATERIALIZED (
+    SELECT "unitId",name,lithology,age,scale,color,ST_AsMVTGeom(visible,box.g,4096,0,true) geom
+      FROM resolved,box WHERE NOT ST_IsEmpty(visible)
+    UNION ALL SELECT "unitId",name,lithology,age,scale,color,ST_AsMVTGeom(p.g,box.g,4096,0,true) geom
+      FROM projected p,box WHERE (SELECT count(*) FROM scales)=1),
+  features AS (SELECT "unitId",name,lithology,age,scale,color,'fill' kind,geom FROM encoded WHERE geom IS NOT NULL
     UNION ALL SELECT "unitId",name,lithology,age,scale,color,'boundary' kind,
-      ST_AsMVTGeom(ST_Difference(ST_Boundary(visible),ST_Boundary(box.g)),box.g,4096,0,true) geom FROM resolved,box WHERE NOT ST_IsEmpty(visible))
+      ST_Difference(ST_Boundary(geom),ST_Boundary(box.pixels)) geom FROM encoded,box WHERE geom IS NOT NULL)
   SELECT coalesce(ST_AsMVT(features,'units',4096,'geom' ORDER BY kind='boundary',"unitId"),'') bytes FROM features WHERE geom IS NOT NULL`;
 
 import {VectorTile} from '@mapbox/vector-tile';

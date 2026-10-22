@@ -1,0 +1,32 @@
+# syntax=docker/dockerfile:1.7
+# Reuse the complete, pinned application compiler. This patch changes no dependencies.
+ARG ROCKDEV_OPERATOR_BASE_IMAGE
+ARG ROCKDEV_API_BASE_IMAGE
+ARG ROCKDEV_MAP_PACK_WORKER_BASE_IMAGE
+FROM ${ROCKDEV_OPERATOR_BASE_IMAGE} AS build
+USER 0:0
+WORKDIR /src
+COPY packages/map-delivery/src/geology-vector.ts packages/map-delivery/src/geology-vector.ts
+COPY services/api/src/rockdev/geology-snapshot.ts services/api/src/rockdev/geology-snapshot.ts
+COPY services/api/test/geology-vector.integration.test.ts services/api/test/geology-vector.integration.test.ts
+COPY ops/images/Dockerfile.lneg-vector-speed ops/images/Dockerfile.lneg-vector-speed
+RUN npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-api run build
+FROM ${ROCKDEV_API_BASE_IMAGE} AS api
+USER 0:0
+COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
+COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockdev.source-tree=${SOURCE_TREE}
+USER 62004:62004
+FROM ${ROCKDEV_MAP_PACK_WORKER_BASE_IMAGE} AS map-pack-worker
+USER 0:0
+COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockdev.source-tree=${SOURCE_TREE}
+USER 62004:62004
+FROM build AS operator
+ARG SOURCE_COMMIT
+ARG SOURCE_TREE
+LABEL org.opencontainers.image.revision=${SOURCE_COMMIT} de.topomare.source.tree=${SOURCE_TREE} de.topomare.rockdev.source-tree=${SOURCE_TREE}

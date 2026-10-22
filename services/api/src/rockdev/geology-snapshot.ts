@@ -23,7 +23,7 @@ export class GeologySnapshot {
   readonly db:DatabaseSync;
   readonly observedAt:string;
   readonly bounds:number[];
-  private readonly units=new MemoryBoundedCache<CoverageFeature>(8*1024**2,256);
+  private readonly units=new MemoryBoundedCache<CoverageFeature>(32*1024**2,1024);
   constructor(path:string){
     this.db=new DatabaseSync(path,{readOnly:true});
     this.db.exec('PRAGMA query_only=ON; PRAGMA trusted_schema=OFF; PRAGMA cache_size=-4096; PRAGMA busy_timeout=5000');

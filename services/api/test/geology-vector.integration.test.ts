@@ -24,6 +24,15 @@ describe.skipIf(!file)('geology vectors and retained DGT scope',()=>{
       }
       const {data,info}=await sharp(await geologyVectorPng(bytes)).raw().toBuffer({resolveWithObject:true});
       expect([info.width,info.height]).toEqual([256,256]);expect(data.some(v=>v!==0)).toBe(true);
+      // The single-scale fast path must keep holes and suppress only artificial tile edges.
+      const single=record('single',1000000,[rectangle(-1,-1,2,2),rectangle(.4,.4,.6,.6).reverse()]);
+      const singleBytes=(await db.query(GEOLOGY_VECTOR_TILE_SQL,[JSON.stringify([single]),8,128,127])).rows[0].bytes;
+      const singleLayer=new VectorTile(new Pbf(singleBytes)).layers.units!;
+      const singleFeatures=Array.from({length:singleLayer.length},(_,i)=>singleLayer.feature(i));
+      expect(singleFeatures.find(f=>f.properties.kind==='fill')!.loadGeometry()).toHaveLength(2);
+      for(const f of singleFeatures.filter(f=>f.properties.kind==='boundary'))for(const ring of f.loadGeometry())for(let i=1;i<ring.length;i++){
+        const a=ring[i-1]!,b=ring[i]!;expect(a.x===b.x&&(a.x===0||a.x===4096)||a.y===b.y&&(a.y===0||a.y===4096)).toBe(false);
+      }
       const empty=(await db.query(GEOLOGY_VECTOR_TILE_SQL,['[]',8,128,127])).rows[0].bytes;expect(empty.length).toBe(0);
     });
   });
