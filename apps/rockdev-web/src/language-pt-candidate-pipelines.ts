@@ -6,7 +6,6 @@ export const portugueseCandidatePipelines:Record<string,string>={
   'Search area':'Área de prospeção','Search areas':'Áreas de prospeção',
   'Search area · created by hand':'Área de prospeção · criada manualmente',
   'Search areas · created by hand':'Áreas de prospeção · criadas manualmente',
-  'Search area · created by hand':'Área de prospeção · criada manualmente',
   'Boulder candidates':'Candidatos a bloco','Search-area candidates':'Candidatos a área de prospeção',
   'A possible boulder or climbing feature, proposed by the scanner or by an imported cave or map record. Height, faces and landings still need review.':
     'Um possível bloco ou forma escalável, proposto pela análise ou por um registo importado de gruta ou de mapa. A altura, as faces e as receções ainda precisam de verificação.',
