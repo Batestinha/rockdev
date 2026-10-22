@@ -5,6 +5,8 @@ import {OVERLAY_DETAIL_LEVELS} from '@topomare/rockdev-contracts';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {DISPLAY_CELL_SQL} from '../src/rockdev/overlay-display-builder.js';
 import {overlayDisplayTile} from '../src/rockdev/overlay-display-service.js';
+import {VectorTile} from '@mapbox/vector-tile';
+import Pbf from 'pbf';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 async function release(db:PoolClient){
   const id=randomUUID();
@@ -13,6 +15,30 @@ async function release(db:PoolClient){
   await db.query("SELECT set_config('rockdev.display_build',$1,true)",[id]);return id;
 }
 describe.skipIf(!file)('complete progressive vector display geometry',()=>{
+  it('encodes multipart coverage, holes, source lines and points without exposing subdivision outlines',async()=>{
+    await discoveryDatabaseFixture(file!,async db=>{
+      const id=await release(db);
+      await db.query(`INSERT INTO rockdev.overlay_display_parts(release_id,zoom_band,category,kind,geometry) VALUES
+        ($1,8,'TEST','fill',ST_Difference(ST_MakeEnvelope(0,0,40000,40000,3857),ST_MakeEnvelope(10000,10000,20000,20000,3857))),
+        ($1,8,'TEST','fill',ST_Multi(ST_MakeEnvelope(40000,0,60000,40000,3857))),
+        ($1,8,'TEST','boundary',ST_GeomFromText('LINESTRING(0 0,60000 0)',3857)),
+        ($1,8,'TEST','point',ST_SetSRID(ST_Point(30000,20000),3857))`,[id]);
+      const tile=await overlayDisplayTile(db,{sourceId:randomUUID(),releaseId:id,z:9,x:256,y:255},{budget:500000},false);
+      expect(tile.detail).toBe(8);
+      const objects=new VectorTile(new Pbf(tile.bytes)).layers.objects!;
+      const items=Array.from({length:objects.length},(_,i)=>objects.feature(i));
+      expect(new Set(items.map(f=>f.properties.kind))).toEqual(new Set(['fill','boundary','point']));
+      const fill=items.find(f=>f.properties.kind==='fill')!.toGeoJSON(256,255,9);
+      const shape=(await db.query(`WITH g AS(SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($1),4326),3857) geometry)
+        SELECT ST_IsValid(geometry) valid,ST_Covers(geometry,ST_SetSRID(ST_Point(15000,15000),3857)) fills_hole,
+          ST_Covers(geometry,ST_SetSRID(ST_Point(50000,20000),3857)) includes_second,
+          ST_Area(geometry) area FROM g`,[JSON.stringify(fill.geometry)])).rows[0];
+      expect(shape.fills_hole).toBe(false);expect(shape.includes_second).toBe(true);
+      // Adjacent immutable parts share a boundary; the union is the complete
+      // source coverage to within the tile's 19 m quantization precision.
+      expect(Math.abs(shape.area-2_300_000_000)).toBeLessThan(4_000_000);
+    });
+  });
   it('reduces subpixel patches, keeps detailed coverage and joins independently built cells without gaps or overlaps',async()=>{
     await discoveryDatabaseFixture(file!,async db=>{
       const id=await release(db);

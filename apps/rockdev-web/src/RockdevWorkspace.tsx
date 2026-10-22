@@ -2124,6 +2124,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   coverageMode={coverageMode} coverageOpacity={coverageOpacity}
                   rasterLayers={raster.layers} rasterStates={activeRasterStates}
                   thematicFeatures={thematicFeatures}
+                  nativeThematicLayers={thematic.nativeLayers} nativeThematicRevision={thematic.nativeRevision} onNativeThematicReport={thematic.reportNative}
                   onRasterError={setRasterTileError}
                   inspectCoordinate={measuring||inspectingPoint||pickingObjects||canvasTool==="INSPECT"} onInspectCoordinate={(coordinate,input)=>{
                     if(measuring){setDistancePoints(points=>points.length<200?[...points,coordinate]:points);return;}

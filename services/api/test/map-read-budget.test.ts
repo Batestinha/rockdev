@@ -1,8 +1,19 @@
 import {describe,it,expect} from 'vitest';
 import type {DatabasePool} from '../src/database.js';
-import {budgetMapRead} from '../src/rockdev/map-read-budget.js';
+import {budgetMapRead,budgetOverlayRead} from '../src/rockdev/map-read-budget.js';
 
 describe('map database capacity',()=>{
+  it('bounds tile bursts without blocking object reads',async()=>{
+    const pool={} as DatabasePool,releases:(()=>void)[]=[],started:string[]=[];
+    const read=(name:string)=>()=>new Promise<void>(resolve=>{started.push(name);releases.push(resolve);});
+    const tiles=[budgetOverlayRead(pool,read('tile 1')),budgetOverlayRead(pool,read('tile 2')),
+      budgetOverlayRead(pool,read('tile 3'))];
+    const object=budgetMapRead(pool,read('objects'));
+    expect(started).toEqual(['tile 1','tile 2','objects']);
+    releases.shift()!();await tiles[0];await Promise.resolve();
+    expect(started).toEqual(['tile 1','tile 2','objects','tile 3']);
+    releases.splice(0).forEach(release=>release());await Promise.all([...tiles,object]);
+  });
   it('shares two slots across map reads and discards abandoned camera requests before they query',async()=>{
     const pool={} as DatabasePool,releases:(()=>void)[]=[],started:string[]=[];
     const read=(name:string)=>()=>new Promise<string>(resolve=>{started.push(name);releases.push(()=>resolve(name));});

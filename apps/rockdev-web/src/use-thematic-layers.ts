@@ -1,3 +1,4 @@
+import type {NativeThematicLayer,NativeThematicReport} from './native-thematic-layers.js';
 import {offlineRockLayer,loadOfflineRockVectors} from './offline-rock-vectors.js';
 import {offlineRockTypeGeneration} from './offline-geology.js';
 import {useCallback,useEffect,useMemo,useState} from 'react';
@@ -19,6 +20,8 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   useEffect(()=>{if(!picking)setScanPreviewIds(ids=>ids.length?[]:ids);},[picking]);
   const [scanningLayers,setScanningLayers]=useState<OverlayLayer[]>([]);
   const [display,setDisplay]=useState<ThematicLoadResult>({features:[],limited:false,statuses:{}}),[error,setError]=useState<string>();
+  const [nativeReport,setNativeReport]=useState<NativeThematicReport>({statuses:{},categories:{},filteredEmpty:{}});
+  const reportNative=useCallback((report:NativeThematicReport)=>setNativeReport(report),[]);
   const [catalogError,setCatalogError]=useState<string>();
   const [catalogRevision,refresh]=useState(0);
   const [tileRevision,retryTiles]=useState(0);
@@ -43,17 +46,22 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   const scanPreview=useMemo(()=>picking?availableMapOverlays(scanningLayers).filter(l=>!layers.some(p=>p.id===l.id)&&scanPreviewIds.includes(l.id)):[],[picking,scanningLayers,layers,scanPreviewIds]);
   const renderLayers=useMemo(()=>[...layers,...scanPreview],[layers,scanPreview]);
   const scanningStates=useMemo(()=>[...effective,...scanPreview.map(l=>({id:l.id,visible:true,opacity:.18}))],[effective,scanPreview]);
+  const native=online&&active&&!options?.threeD;
+  const nativeLayers=useMemo<NativeThematicLayer[]>(()=>native?layers.filter(layer=>layer.tiles?.startsWith('/v2/rockdev/overlays/')&&effective.some(s=>s.id===layer.id&&s.visible))
+    .map(layer=>({layer,state:effective.find(s=>s.id===layer.id)!,categories:selectedCategories(layer,categoryFilters),rockTypes:rockTypes.selection})):[],
+    [native,layers,effective,categoryFilters,rockTypes.selection]);
+  const decodedLayers=useMemo(()=>native?renderLayers.filter(layer=>!layer.tiles?.startsWith('/v2/rockdev/overlays/')):renderLayers,[native,renderLayers]);
   const tileKey=viewport?osmTiles(viewport,18).map(tile=>`${tile.z}/${tile.x}/${tile.y}`).join(','):'';
   // Opacity is a display preference; changing it must not restart tile requests.
   const visibleIds=scanningStates.filter(state=>state.visible).map(state=>state.id).sort().join(',');
   const requestStates=useMemo(()=>visibleIds?visibleIds.split(',').map(id=>({id,visible:true,opacity:1})):[],[visibleIds]);
   const detailKey=viewport?Object.entries(initialThematicStatuses(renderLayers,scanningStates,viewport))
     .filter(([,status])=>status==='LOADING').map(([id])=>id).join(','):'';
-  const visibleFeatures=useMemo(()=>active&&viewport?visibleThematicFeatures(display.features,renderLayers,scanningStates,viewport):[],
-    [online,active,display.features,renderLayers,scanningStates,detailKey]);
+  const visibleFeatures=useMemo(()=>active&&viewport?visibleThematicFeatures(display.features,decodedLayers,scanningStates,viewport):[],
+    [online,active,display.features,decodedLayers,scanningStates,detailKey]);
   const features=useMemo(()=>filterThematicFeatures(visibleFeatures,renderLayers,categoryFilters,rockTypes.selection),
     [visibleFeatures,renderLayers,categoryFilters,rockTypes.selection]);
-  const filteredEmpty=Object.fromEntries(renderLayers.map(l=>[l.id,visibleFeatures.some(f=>f.layerId===l.id)&&!features.some(f=>f.layerId===l.id)]));
+  const filteredEmpty={...Object.fromEntries(renderLayers.map(l=>[l.id,visibleFeatures.some(f=>f.layerId===l.id)&&!features.some(f=>f.layerId===l.id)])),...(native?nativeReport.filteredEmpty:{})};
   const change=useCallback((state:OverlayLayerState)=>{const key=layers.find(l=>l.id===state.id)?.key??'';
     if(state.visible&&key.startsWith('icnf.')){const nextMode=key==='icnf.composite'?'COMPOSITE':'INDIVIDUAL';setMode(nextMode);try{localStorage.setItem('rockdev.icnf-mode.v1',nextMode);}catch{}}
     setStates(current=>{
@@ -62,23 +70,23 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   });},[layers]);
   useEffect(()=>{
     setError(undefined);if(!active||!viewport){setDisplay({features:[],limited:false,statuses:{}});return;}
-    setDisplay(previous=>updateThematicDisplay(previous,renderLayers,requestStates,viewport));
+    setDisplay(previous=>updateThematicDisplay(previous,decodedLayers,requestStates,viewport));
     const controller=new AbortController(),timer=setTimeout(()=>{
       const update=(result:Awaited<ReturnType<typeof loadThematicFeatures>>)=>{
-        if(!controller.signal.aborted)setDisplay(previous=>updateThematicDisplay(previous,renderLayers,requestStates,viewport,result));
+        if(!controller.signal.aborted)setDisplay(previous=>updateThematicDisplay(previous,decodedLayers,requestStates,viewport,result));
       };
-      void (online?loadThematicFeatures(renderLayers,requestStates,viewport,controller.signal,update):
+      void (online?loadThematicFeatures(decodedLayers,requestStates,viewport,controller.signal,update):
         requestStates.some(s=>s.visible&&s.id===offlineRockLayer()?.id)?loadOfflineRockVectors(viewport,controller.signal).then(features=>({features,limited:false,statuses:Object.fromEntries(layers.map(l=>[l.id,features.length?'READY' as const:'EMPTY' as const]))})):Promise.resolve({features:[],limited:false,statuses:{}})).then(update)
         .catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Map layer tiles unavailable');});
     },250);return()=>{clearTimeout(timer);controller.abort();};
   // Camera jitter inside the same tile coverage does not rebuild native scenes.
-  },[online,active,tileKey,renderLayers,requestStates,tileRevision]);
+  },[online,active,tileKey,decodedLayers,requestStates,tileRevision]);
   return {layers,scanningLayers,scanningStates,enableScanningLayer:(id:string)=>{
     if(layers.some(l=>l.id===id))change({id,visible:true,opacity:effective.find(s=>s.id===id)?.opacity??.18});
     else setScanPreviewIds(ids=>ids.includes(id)?ids:[...ids,id]);
-  },states:effective,preferences,mode,features,statuses:display.statuses,error:catalogError??error,limited:display.limited,change,rockTypes,filteredEmpty,
+  },states:effective,preferences,mode,features,nativeLayers,nativeRevision:tileRevision,reportNative,statuses:{...display.statuses,...Object.fromEntries(nativeLayers.map(l=>[l.layer.id,nativeReport.statuses[l.layer.id]??'LOADING']))},error:catalogError??error,limited:display.limited,change,rockTypes,filteredEmpty,
     categories:(layer:OverlayLayer)=>selectedCategories(layer,categoryFilters),
-    availableCategories:(layer:OverlayLayer)=>new Set(visibleFeatures.filter(f=>f.layerId===layer.id).map(f=>f.category)),
+    availableCategories:(layer:OverlayLayer)=>new Set(nativeLayers.some(l=>l.layer.id===layer.id)?nativeReport.categories[layer.id]??[]:visibleFeatures.filter(f=>f.layerId===layer.id).map(f=>f.category)),
     setCategories:(layer:OverlayLayer,selected:string[])=>setCategoryFilters(current=>{
       const next={...current,[layer.id]:selected};try{localStorage.setItem(THEMATIC_FILTER_KEY,JSON.stringify(next));}catch{}return next;
     }),

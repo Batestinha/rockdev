@@ -69,6 +69,9 @@ export type WorkspaceMapProps = {
   creditContainer?:HTMLElement|null;
   mapAttributions?:readonly {text:string;url:string}[];
   rasterLayers?:readonly MapLayerDescriptor[];rasterStates?:readonly MapLayerState[];
+  nativeThematicLayers?:readonly import('./native-thematic-layers.js').NativeThematicLayer[];
+  nativeThematicRevision?:number;
+  onNativeThematicReport?:(report:import('./native-thematic-layers.js').NativeThematicReport)=>void;
   thematicFeatures?:readonly import('./thematic-features.js').ThematicFeature[];
   onRasterError?:(message:string|undefined)=>void;
   inspectCoordinate?:boolean;onInspectCoordinate?:(coordinate:[number,number],input?:MapPickInput)=>void;

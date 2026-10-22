@@ -1,3 +1,4 @@
+import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapCanvas,useMapRenderer} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
 import {installPlaceLayers} from '@topomare/rockexplorer/map/place-layers';
@@ -385,10 +386,12 @@ export function PlaceMap({
   viaFerratasEnabled = trailsEnabled, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange, registerCameraReader, mapRevealRevision=0,
+  nativeThematicLayers=[],nativeThematicRevision=0,onNativeThematicReport,
   rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
   coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
 }: WorkspaceMapProps) {
   const {t}=useLanguage();
+  const nativeThematic=useRef<NativeThematicLayers|undefined>(undefined);
   const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
   const mapHitsRef=useRef(onMapHits);
   const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay}),
@@ -751,6 +754,7 @@ export function PlaceMap({
     return () => {
       hitDispatch.cancel();
       releaseRasterRecovery();
+      nativeThematic.current?.dispose();nativeThematic.current=undefined;
       loaded.current = false;
       draftMarkerInstance.current?.remove();
       draftMarkerInstance.current = undefined;
@@ -764,6 +768,14 @@ export function PlaceMap({
     if (!instance || !loaded.current) return;
     applyLayerSelection(mapCatalog, instance, baseSourceId, overlaySourceIds);
   }, [baseSourceId, mapCatalog, mapRevision, overlaySourceIds]);
+
+  useEffect(()=>{
+    const m=map.current;if(!m||!loaded.current)return;
+    nativeThematic.current??=new NativeThematicLayers(m);
+  },[mapRevision]);
+  useEffect(()=>{
+    nativeThematic.current?.update(active?nativeThematicLayers:[],nativeThematicRevision,onNativeThematicReport??(()=>{}));
+  },[nativeThematicLayers,nativeThematicRevision,onNativeThematicReport,active,mapRevision]);
 
   useEffect(()=>{
     const m=map.current;if(!m||!loaded.current)return;

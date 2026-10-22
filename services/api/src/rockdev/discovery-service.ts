@@ -548,6 +548,11 @@ export class DiscoveryService {
     if(q.scannerRevisions){
       await client.query("SELECT set_config('rockdev.scanner_revisions',$1,true),set_config('rockdev.scanner_history','true',true)",[JSON.stringify(q.scannerRevisions)]);
     }
+    else if(active){
+      // Resolve the active policy once per camera transaction. Recomputing its
+      // fingerprint for every scan binding dominated otherwise bounded pages.
+      await client.query("SELECT set_config('rockdev.scanner_revisions',$1,true)",[JSON.stringify([active])]);
+    }
     // Page immutable proposal identities before decoding large policy payloads.
     // A page can be empty after filtering; its cursor still advances over the
     // examined identities. Fusion always sees all evidence for each object.

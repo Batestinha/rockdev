@@ -25,3 +25,11 @@ export function budgetMapRead<T>(pool:DatabasePool,read:()=>Promise<T>,signal?:A
   let budget=budgets.get(pool);if(!budget){budget=new MapReadBudget();budgets.set(pool,budget);}
   return budget.run(read,signal);
 }
+
+const overlayBudgets=new WeakMap<DatabasePool,MapReadBudget>();
+// Native tiles arrive in bursts. Give them a separate bounded pair of slots so
+// a newly visible dense land layer cannot queue every object/inspection read.
+export function budgetOverlayRead<T>(pool:DatabasePool,read:()=>Promise<T>,signal?:AbortSignal):Promise<T>{
+  let budget=overlayBudgets.get(pool);if(!budget){budget=new MapReadBudget();overlayBudgets.set(pool,budget);}
+  return budget.run(read,signal);
+}

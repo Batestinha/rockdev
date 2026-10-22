@@ -4,11 +4,29 @@ import { readSqlActivity } from './activity-sql.js';
 
 // Child work remains available by stable ID without adding to request totals.
 // History keeps immutable completed work and persisted retirements.
+// Expand request progress once and keep large job payloads out of telemetry
+// materialization/JSON. Detail and worker reads retain the complete records.
 export const ROCKDEV_ACTIVITY_SQL=`WITH requests AS MATERIALIZED(SELECT * FROM rockdev.scanning_request_progress),
-request_jobs AS MATERIALIZED(SELECT * FROM rockdev.scanning_request_jobs),
-request_acquisitions AS MATERIALIZED(SELECT * FROM rockdev.scanning_request_acquisitions),
+request_jobs AS MATERIALIZED(
+ SELECT DISTINCT s.id selection_id,j.id job_id FROM requests s
+ JOIN rockdev.scanning_selection_cells m ON m.selection_id=s.id
+ JOIN rockdev.discovery_scan_revision_bindings revision ON revision.revision_id=s.scanner_revision
+ JOIN rockdev.discovery_jobs j ON j.id=revision.job_id AND j.kind='SCAN'
+  AND m.cell_x=floor(((coalesce(j.payload->'terrain',j.payload->'imagery')#>>'{cell,bounds,0}')::float)/512)::int
+  AND m.cell_y=floor(((coalesce(j.payload->'terrain',j.payload->'imagery')#>>'{cell,bounds,1}')::float)/512)::int
+),
+request_acquisitions AS MATERIALIZED(
+ SELECT DISTINCT s.id selection_id,a.job_id FROM requests s
+ JOIN rockdev.scanning_manual_batches b ON b.id=s.batch_id
+ JOIN rockdev.scanning_selection_cells m ON m.selection_id=s.id
+ JOIN rockdev.dgt_acquisition_origins a ON a.plan_id::text=b.inputs->>'acquisitionPlanId'
+  AND a.cell_x*8000<(m.cell_x+1)*512+256 AND (a.cell_x+1)*8000>m.cell_x*512-256
+  AND a.cell_y*8000<(m.cell_y+1)*512+256 AND (a.cell_y+1)*8000>m.cell_y*512-256
+),
 scan_jobs AS MATERIALIZED(
- SELECT j.*,j base_job,retired.reason retired_reason,retired.retired_at,
+ SELECT j.id,j.kind,j.territory,j.state,j.lease_id,j.lease_until,j.attempts,j.retry_after,j.failure_code,
+  j.queued_at,j.completed_at,j.finished_at,j.runtime_progress,j.progress_at,j.payload->>'sourceId' source_id,
+  retired.reason retired_reason,retired.retired_at,
   j.state='RUNNING' AND j.lease_until>now() live
  FROM rockdev.discovery_jobs j LEFT JOIN rockdev.scanning_work_retirements retired ON retired.kind='SCAN' AND retired.job_id=j.id
 ), acquisitions AS MATERIALIZED(
@@ -59,15 +77,19 @@ scan_jobs AS MATERIALIZED(
    FROM request_acquisitions link JOIN acquisitions a ON a.id=link.job_id WHERE link.selection_id=s.id)downloads ON true
  WHERE s.state<>'DRAFT'
  UNION ALL SELECT 'discovery',CASE WHEN j.kind='SCAN' THEN 'terrain-analysis' ELSE 'discovery-maintenance' END,to_jsonb(j)||jsonb_build_object(
-  'executor','rockdev-detector','title',replace(j.kind,'_',' ')||' · '||j.territory||' · '||coalesce(j.payload->>'sourceId',left(j.id::text,8)),
+  'executor','rockdev-detector','title',replace(j.kind,'_',' ')||' · '||j.territory||' · '||coalesce(j.source_id,left(j.id::text,8)),
   'state',CASE WHEN j.live THEN 'running' WHEN j.retired_reason IS NOT NULL THEN 'superseded'
    WHEN j.state IN('QUEUED','RUNNING') AND (p.paused OR j.kind='SCAN' AND (SELECT paused FROM rockdev.scanning_selection_control)) THEN 'paused'
    WHEN j.state='RUNNING' THEN 'waiting' ELSE j.state::text END,
   'updated_at',coalesce(j.retired_at,j.progress_at,j.completed_at,j.queued_at),'failure_code',coalesce(j.retired_reason,lower(j.failure_code)),
-  'service_class',CASE WHEN rockdev.discovery_manual_job(j.base_job) THEN 'foreground' ELSE 'background' END,'path','/?panel=discovery&discoveryView=activity')
- FROM scan_jobs j LEFT JOIN rockdev.national_processing_control p USING(territory)
- WHERE $2='rockdev:discovery:'||j.id OR NOT EXISTS(SELECT 1 FROM request_jobs link
-   JOIN rockdev.scanning_selections s ON s.id=link.selection_id WHERE link.job_id=j.id AND s.state<>'DRAFT')
+  'service_class',CASE WHEN rockdev.discovery_manual_job(base_job) THEN 'foreground' ELSE 'background' END,'path','/?panel=discovery&discoveryView=activity')
+ FROM scan_jobs j JOIN rockdev.discovery_jobs base_job ON base_job.id=j.id LEFT JOIN rockdev.national_processing_control p ON p.territory=j.territory
+ WHERE ($2='rockdev:discovery:'||j.id OR NOT EXISTS(SELECT 1 FROM request_jobs link
+   JOIN rockdev.scanning_selections s ON s.id=link.selection_id WHERE link.job_id=j.id AND s.state<>'DRAFT'))
+  -- Apply the same history horizon before expensive per-job classification.
+  -- Exact-ID reads still expose every retained child and historical record.
+  AND ($2 IS NOT NULL OR j.live OR j.retired_reason IS NULL AND j.state NOT IN('COMPLETED','FAILED','CANCELLED')
+    OR coalesce(j.completed_at,j.finished_at,j.retired_at,j.progress_at,j.queued_at)>=$6::timestamptz)
  UNION ALL SELECT 'acquisition','source-updates',to_jsonb(a)||jsonb_build_object('executor','rockdev-acquisition',
   'id',a.id,'created_at',a.queued_at,'updated_at',greatest(a.occurred_at,a.heartbeat_at,a.retired_at,a.queued_at),
   'started_at',a.claimed_at,'title','Source acquisition · '||left(a.id::text,8),'path','/?panel=discovery&discoveryView=activity',

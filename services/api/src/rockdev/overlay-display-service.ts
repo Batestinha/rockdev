@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {MemoryBoundedCache} from './memory-bounded-cache.js';
 import {OverlayCatalogV2Schema,OverlayLayerV2Schema,OverlaySourceBindingSchema,OVERLAY_DETAIL_LEVELS,type OverlaySourceBinding} from '@topomare/rockdev-contracts';
 import {discoveryFail,type DiscoveryDatabase} from './discovery-support.js';
 
@@ -46,20 +47,30 @@ export const DISPLAY_TILE_SQL=`WITH box AS NOT MATERIALIZED(SELECT ST_TileEnvelo
       WHERE release_id=$1 AND zoom_band=$5 OFFSET 0) band,box WHERE $5<=5 AND geometry&&box.g
     UNION ALL SELECT category,rock_type_ids,mixed,kind,geometry FROM rockdev.overlay_display_parts,box
       WHERE $5>5 AND release_id=$1 AND zoom_band=$5 AND geometry&&box.g LIMIT 30001),
-  clipped AS MATERIALIZED(SELECT category,rock_type_ids,mixed,kind,ST_Intersection(geometry,box.g) g FROM input,box WHERE (SELECT count(*) FROM input)<=30000),
-  input_budget AS(SELECT coalesce(sum(ST_NPoints(g)),0)::int vertices FROM clipped),
-  grouped AS(SELECT category,rock_type_ids,mixed,kind,ST_UnaryUnion(ST_Collect(g)) g FROM clipped
-    WHERE (SELECT vertices FROM input_budget)<=200000 GROUP BY category,rock_type_ids,mixed,kind),
-  budget AS(SELECT CASE WHEN (SELECT vertices FROM input_budget)>200000 THEN 200001 ELSE coalesce(sum(ST_NPoints(g)),0)::int END vertices FROM grouped),
-  tile AS(SELECT category,array_to_string(rock_type_ids,',') "rockTypeIds",mixed,kind,
-    ST_AsMVTGeom(grouped.g,box.g,4096,0,true) geom FROM grouped,box WHERE NOT ST_IsEmpty(grouped.g) AND (SELECT vertices FROM budget)<=$6)
+  -- The immutable display is already a non-overlapping classified coverage.
+  -- Clip and quantize its parts with the MVT encoder instead of rebuilding a
+  -- GEOS union for every camera request. Budget the geometry actually sent to
+  -- the renderer, after subpixel rings and duplicate vertices have collapsed.
+  encoded AS MATERIALIZED(SELECT category,rock_type_ids,mixed,kind,
+    ST_AsMVTGeom(geometry,box.g,4096,0,true) geom FROM input,box WHERE (SELECT count(*) FROM input)<=30000),
+  budget AS(SELECT coalesce(sum(ST_NPoints(geom)),0)::int vertices FROM encoded),
+  tile AS(SELECT category,array_to_string(rock_type_ids,',') "rockTypeIds",mixed,kind,ST_CollectionExtract(ST_Collect(geom),CASE WHEN kind='fill' THEN 3 WHEN kind='point' THEN 1 ELSE 2 END) geom
+    FROM encoded WHERE geom IS NOT NULL AND NOT ST_IsEmpty(geom) AND (SELECT vertices FROM budget)<=$6
+    GROUP BY category,rock_type_ids,mixed,kind)
   SELECT (SELECT count(*)::int FROM input) parts,(SELECT vertices FROM budget) vertices,
     coalesce((SELECT ST_AsMVT(tile,'objects',4096,'geom') FROM tile WHERE geom IS NOT NULL),'') tile`;
 /** Every response is a complete layer at the selected detail. Budget pressure
  * chooses a coarser complete derivation; it never truncates the feature list. */
-export async function overlayDisplayTile(db:DiscoveryDatabase,raw:unknown,query:unknown={},validate=true){
+export type DisplayTile={bytes:Buffer;detail:number};
+// Scoped to one route/database. Only immutable geometry is cached; source
+// permission checks below still run before every hit, including empty tiles.
+type DisplayTileCandidate={parts:number;vertices:number;tile:Buffer};
+export class OverlayDisplayTileCache extends MemoryBoundedCache<DisplayTileCandidate>{
+  constructor(){super(128*1024**2,2048,30*60_000);}
+}
+export async function overlayDisplayTile(db:DiscoveryDatabase,raw:unknown,query:unknown={},validate=true,cache?:OverlayDisplayTileCache){
   const p=Tile.parse(raw),q=z.object({detail:z.coerce.number().int().min(0).max(18).optional(),
-    budget:z.coerce.number().int().min(128).max(100000).default(50000)}).strict().parse(query);
+    budget:z.coerce.number().int().min(128).max(500000).default(50000)}).strict().parse(query);
   if(p.x>=2**p.z||p.y>=2**p.z)discoveryFail('overlay_tile_coordinate','Invalid display tile coordinate');
   if(validate){
     const row=(await db.query('SELECT source_bindings FROM rockdev.overlay_display_releases WHERE id=$1 AND layer_id=$2',[p.releaseId,p.sourceId])).rows[0];
@@ -67,8 +78,18 @@ export async function overlayDisplayTile(db:DiscoveryDatabase,raw:unknown,query:
       discoveryFail('overlay_object_unavailable','Display release is no longer permitted');
   }
   const levels=OVERLAY_DETAIL_LEVELS.filter(n=>n<=Math.min(p.z,q.detail??p.z)).reverse();
+  let configured=false;
   for(const detail of levels){
-    const result=(await db.query<{parts:number;vertices:number;tile:Buffer}>(DISPLAY_TILE_SQL,[p.releaseId,p.z,p.x,p.y,detail,q.budget])).rows[0]!;
+    // Cache by immutable tile/detail, independent of a caller's allowance.
+    // Coarse 3D retries and overlapping cameras reuse both successful geometry
+    // and the bounded metadata saying a finer tile cannot fit.
+    const key=[p.sourceId,p.releaseId,p.z,p.x,p.y,detail].join(':');
+    let result=cache?.get(key);
+    if(!result){
+      if(!configured){await db.query("SET LOCAL work_mem='32MB'");configured=true;}
+      result=(await db.query<DisplayTileCandidate>(DISPLAY_TILE_SQL,[p.releaseId,p.z,p.x,p.y,detail,cache?500000:q.budget])).rows[0]!;
+      cache?.set(key,result,result.tile.length+256);
+    }
     if(result.parts<=30000&&result.vertices<=q.budget&&result.tile.length<=2*1024**2)return {bytes:result.tile,detail};
   }
   discoveryFail('overlay_display_bound','Complete overview exceeds the requested display budget');
