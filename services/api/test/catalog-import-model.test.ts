@@ -1,0 +1,30 @@
+import {describe,it,expect} from 'vitest';
+import {mergeCatalogFields,catalogRecordId,catalogSubject,type CatalogValues} from '../src/rockdev/catalog-import-model.js';
+import type {ReviewedFactRevisionV1} from '@topomare/rockdev-contracts';
+const base:CatalogValues={name:'Source boulder',description:'Original',location:null,footprint:null,grade:null};
+const fact=(field:string,value:unknown,overrides:Partial<ReviewedFactRevisionV1>={})=>({sourceSubjectId:'b1',subjectKind:'boulder',operation:'upsert',field,value,uncertain:false,visibility:'MEMBERS',derivation:{origin:'SOURCE',scannerDerived:false,inputs:[]},...overrides}) as ReviewedFactRevisionV1;
+describe('ordinary catalog imports',()=>{
+ it('updates untouched fields and preserves concurrent local edits',()=>{
+  const result=mergeCatalogFields(base,{...base,name:'Local name'},{...base,name:'Source correction',description:'New evidence'});
+  expect(result.values).toMatchObject({name:'Local name',description:'New evidence'});
+  expect(result.conflicts.map(c=>c.field)).toEqual(['name']);
+  expect(mergeCatalogFields(result.baseline,result.values,result.baseline).conflicts).toEqual([]);
+ });
+ it('does not treat a matching local/source edit as a conflict',()=>{
+  expect(mergeCatalogFields(base,{...base,name:'Agreed'},{...base,name:'Agreed'}).conflicts).toEqual([]);
+ });
+ it('imports incomplete subjects without borrowing a parent coordinate',()=>{
+  const subject=catalogSubject('source','b1',[{sequence:1,fact:fact('name','Boulder')}]);
+  expect(subject.kind).toBe('BOULDER');expect(subject.values.location).toBeNull();expect(subject.evidence).toBeNull();expect(subject.withdrawn).toBe(false);
+ });
+ it('keeps metadata-only problems and exact source identities',()=>{
+  const source='11111111-1111-4111-8111-111111111111';
+  expect(catalogSubject(source,'p1',[{sequence:1,fact:fact('grade','6A',{subjectKind:'problem'})}]).kind).toBe('PROBLEM');
+  expect(catalogRecordId(source,'b1')).toBe(catalogRecordId(source,'b1'));
+  expect(catalogRecordId(source,'b1')).not.toBe(catalogRecordId(source,'b2'));
+ });
+ it('withdrawal is loss of evidence, never an absence label',()=>{
+  const subject=catalogSubject('source','b1',[{sequence:2,fact:fact('name',null,{operation:'retract'})}]);
+  expect(subject.withdrawn).toBe(true);expect(subject.evidence).toBeNull();
+ });
+});

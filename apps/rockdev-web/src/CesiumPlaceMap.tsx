@@ -35,6 +35,7 @@ import type {CesiumRuntimeState} from './cesium-runtime-state.js';
 import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './map-resource-error.js';
 import {AdmittedRootResource} from './cesium-admitted-root.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
+import {AREA_SELECTION_MAX_ZOOM} from './detector-map-policy.js';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
   endpoint:Cesium3DEndpoint;admittedRoot?:object;runtime:CesiumRuntimeState;onReady?:()=>void;onLoading:(loading:boolean)=>void;
@@ -390,24 +391,30 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   const lastLocate=useRef<string|undefined>(undefined),lastReveal=useRef(props.mapRevealRevision??0);
   useEffect(()=>{
     const v=viewer.current;if(!v||!props.active)return;
+    const selectedCandidate=props.detectorCandidates?.find(c=>c.candidateId===props.selectedDetectorCandidateId);
     const key=JSON.stringify([props.discoveryLocate?.revision,props.geographicSelection?.featureId,props.geographicLocateRevision,
-      props.selectedDetectorCandidateId,props.mapRevealRevision]);
+      props.selectedDetectorCandidateId,Boolean(selectedCandidate?.footprint),props.mapRevealRevision]);
     if(lastLocate.current===key)return;
     if(lastLocate.current===undefined&&props.cameraRequest&&lastReveal.current===(props.mapRevealRevision??0)){lastLocate.current=key;return;}
+    const exploreFitted=props.exploreNode?.fitBounds===true&&props.exploreNode.node.kind==='PLACE'&&
+      props.exploreNode.node.placeId===props.selectedPlaceId&&!props.discoveryLocate&&!props.geographicSelection&&!props.selectedDetectorCandidateId;
+    if(exploreFitted){lastLocate.current=key;return;}
     lastLocate.current=key;lastReveal.current=props.mapRevealRevision??0;
+    const ring=selectedCandidate?.footprint?.coordinates[0];
+    if(ring?.length&&!props.discoveryLocate&&!props.geographicSelection){fitCamera(ring,AREA_SELECTION_MAX_ZOOM);return;}
     const place=props.hierarchyPlaces.find(p=>p.placeId===props.selectedPlaceId);
     const target=props.discoveryLocate?.coordinate??props.geographicSelection?.location.coordinates??
-      props.detectorCandidates?.find(c=>c.candidateId===props.selectedDetectorCandidateId)?.location.coordinates??
+      selectedCandidate?.location.coordinates??
       (place?.kind==='BOULDER'?place.location?.coordinates:place?.labelPoint?.coordinates);
     if(target)moveCamera({...camera.current,center:target,zoom:Math.max(camera.current.zoom,props.discoveryLocate?17:15)});
   },[props.active,props.discoveryLocate?.revision,props.geographicSelection,props.geographicLocateRevision,
-    props.selectedDetectorCandidateId,props.mapRevealRevision,revision]);
+    props.selectedDetectorCandidateId,props.detectorCandidates,props.exploreNode?.revision,props.mapRevealRevision,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.geometryFrame||focused.current.geometry===props.geometryFrame.key)return;
     focused.current.geometry=props.geometryFrame.key;fitCamera(props.geometryFrame.coordinates);
   },[props.geometryFrame?.key,props.active,revision]);
   useEffect(()=>{
-    if(!viewer.current||!props.active||!props.selectedFootprint||!(props.footprintFocusRevision??0)||focused.current.footprint===props.footprintFocusRevision)return;
+    if(!viewer.current||!props.active||!props.selectedFootprint?.footprint||!(props.footprintFocusRevision??0)||focused.current.footprint===props.footprintFocusRevision)return;
     focused.current.footprint=props.footprintFocusRevision;
     fitCamera(props.selectedFootprint.footprint.coordinates.flat());
   },[props.footprintFocusRevision,props.active,revision]);
@@ -415,7 +422,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     if(!viewer.current||!props.active||!props.accessOverlay||!(props.accessFitRevision??0)||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
     fitCamera([...props.accessOverlay.parkings.map(p=>p.coordinate),
-      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint.coordinates.flat()??[])]);
+      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint?.coordinates.flat()??[])]);
   },[props.accessFitRevision,props.active,revision]);
   const navigate=(delta:number,north=false)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;

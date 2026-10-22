@@ -32,7 +32,7 @@
     "vite-plugin-pwa": "^1.2.0",
     "workbox-precaching": "7.4.1",
     "workbox-routing": "7.4.1",
-    "@topomare/maps-2d": "1.0.0"
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.0.1-dba8f526c5036910.tgz"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

@@ -96,11 +96,11 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
       .toEqual([{source_record_key:'node/8'}]);
   }));
 
-  it('stages without the place lock, then holds that lock only while activating',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+  it('never takes the place lock while staging, activating, or queueing covered places',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool);
-    // Advisory locks survive the fixture's savepoint commits, so a lock taken
-    // while staging would still be held here. A second session must be able to
-    // take the place lock between batches, and must not be able to after activation.
+    // Advisory locks survive the fixture's savepoint commits, so any place
+    // lock taken during staging, activation, or a requeue batch is still held
+    // when a second session tries it afterwards.
     const placeLockFree=async()=>{
       const other=new pg.Client({connectionString:(await readFile(file!,'utf8')).trim()});
       await other.connect();
@@ -110,13 +110,14 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
       } finally { await other.query('ROLLBACK').catch(()=>undefined); await other.end(); }
     };
     const first=await f.cave('501',30800,-24790),second=await f.cave('502',31800,-24790);
-    let duringStaging:boolean|undefined;
+    let duringStaging:boolean|undefined,duringQueue:boolean|undefined;
     const result=await importCandidateSnapshot(pool,{contract:'topomare.rockdev.candidate-import.v1',pipeline:'ESPELEO_PT',sourceSha256:sha(9),
       sourceUrl:'https://example.test/source',fetchedAt:new Date().toISOString(),recordCount:2},(async function*(){
       yield first; duringStaging=await placeLockFree(); yield second;
-    })(),f.actor,{batchSize:1});
+    })(),f.actor,{batchSize:1,onQueued:async()=>{duringQueue=await placeLockFree();}});
     expect(duringStaging).toBe(true);
-    expect(await placeLockFree()).toBe(false);
+    expect(duringQueue).toBe(true);
+    expect(await placeLockFree()).toBe(true);
     expect(result).toMatchObject({created:true,candidates:2});
   }));
 

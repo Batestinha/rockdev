@@ -8,6 +8,8 @@ export const DEFAULT_TERRAIN_ENABLED = false;
 export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
   "rockdev-detector-candidates",
   "rockdev-detector-candidate-halo",
+  "rockdev-detector-area-fill",
+  "rockdev-detector-area-selected-fill",
 ] as const;
 export const PLACE_HIT_LAYER_IDS = [
   "rockdev-places",
@@ -148,7 +150,7 @@ export function mapItemSelectionCoordinate(
   if (place) {
     return place.kind === "BOULDER"
       ? place.location?.coordinates
-      : place.labelPoint.coordinates;
+      : place.labelPoint?.coordinates;
   }
   return undefined;
 }

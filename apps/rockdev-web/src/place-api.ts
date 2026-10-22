@@ -25,6 +25,8 @@ import {
   RockdevParentCandidateQuerySchema,
   RockdevParentCandidatesResponseSchema,
   RockdevPointPlaceProposalRequestSchema,
+  RockdevSearchAreaRadiusCommitSchema,
+  RockdevSearchAreaRadiusRequestSchema,
   RockdevPlaceRenameRequestSchema,
   RockdevPlaceTransitionV2RequestSchema,
   RockdevPlaceViewportQuerySchema,
@@ -291,6 +293,25 @@ export async function updatePlaceGeometry(
   const result = z.union([RockdevPlaceMutationResponseSchema,RockdevPlaceMerginCommandResponseSchema]).parse(await placeResponseJson(response));
   if("command" in result?result.command.placeId!==placeId||canonicalJson(result.command.request)!==canonicalJson({...body,operation:"CONTAINER_GEOMETRY"})
     :result.place.placeId!==placeId||result.place.kind==="BOULDER")throw new Error("Boundary acknowledgement does not match the reviewed place change");
+  return result;
+}
+
+export async function updateSearchAreaRadius(
+  placeId: string, input: z.input<typeof RockdevSearchAreaRadiusRequestSchema>,
+) {
+  UuidSchema.parse(placeId);
+  const body = RockdevSearchAreaRadiusCommitSchema.parse({
+    ...RockdevSearchAreaRadiusRequestSchema.parse(input),
+    operation: "SEARCH_AREA_RADIUS",
+    placeId,
+  });
+  // The dedicated radius path is not in Platform's catalogue, so Platform
+  // rejects it. This preview route is already authorized for location.create.
+  const response = await jsonMutation("/v3/rockdev/place-geometry-previews", "POST", body);
+  const result = RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response, 64 * 1_048_576));
+  if (result.place.placeId !== placeId || result.place.kind !== "SEARCH_AREA") {
+    throw new Error("Radius acknowledgement does not match the reviewed search area");
+  }
   return result;
 }
 

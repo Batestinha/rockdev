@@ -1,3 +1,4 @@
+import {CatalogSourceImporter,startCatalogSourceImports} from './rockdev/catalog-source-importer.js';
 import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalog-projection.js';
 import {HttpPlatformOsm} from './platform-osm.js';
 import {osmOrigin} from './rockdev/osm-client.js';
@@ -103,7 +104,9 @@ const mapCatalog = config.mapCatalogFile
   ? await loadRockdevMapCatalog(config.mapCatalogFile)
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
+const catalogSourceImports=config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
 const server = createServer({
+  ...(catalogSourceImports?{catalogSourceImports}:{}),
   platformOsm:new HttpPlatformOsm(config.platformAuthorization.origin,()=>platformServiceToken.token()),
   osm:{origin:osmOrigin(process.env.ROCKDEV_OSM_ORIGIN??'https://www.openstreetmap.org'),publishingEnabled:process.env.ROCKDEV_OSM_PUBLISH_ENABLED==='true'},
   catalogScoutingContext:new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),
@@ -139,6 +142,7 @@ const server = createServer({
 });
 
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
+const stopCatalogSourceImports=catalogSourceImports?startCatalogSourceImports(catalogSourceImports,error=>server.log.error({err:error},'Catalog source import retained for retry')):async()=>undefined;
 const stopCatalogProjection=config.projectionToken?startCatalogProjection(new CatalogProjectionProducer(pool,config.rockdb.origin,config.projectionToken),error=>server.log.error({err:error},'Automatic RockDB projection retained for retry')):async()=>undefined;
 const stopReviewedFactsWorker=startReviewedFactsWorker(new ReviewedFactsService(pool,reviewedFactBoundary),error=>server.log.error({err:error},'Reviewed fact delivery retained for retry'));
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
@@ -157,6 +161,7 @@ const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevis
 const shutdown = async (): Promise<void> => {
   await stopPublicScoutingContext();
   await stopCatalogProjection();
+  await stopCatalogSourceImports();
   await stopReviewedFactsWorker();
   await stopScanningMaintenance();
   await stopScanningSourceMaintenance();

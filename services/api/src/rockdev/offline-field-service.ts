@@ -1,3 +1,5 @@
+import {RockdevOfflineWorkspaceManifestV16Schema} from '@topomare/rockdev-contracts';
+import {undrawnProblems} from './undrawn-problems.js';
 import {RockdevOfflineWorkspaceManifestV15Schema,PathNetworkSectionSchema} from '@topomare/rockdev-contracts';
 import type {RockdevTrailService} from './trail-service.js';
 import { createHash, randomUUID } from "node:crypto";
@@ -237,6 +239,23 @@ export class RockdevOfflineFieldService {
       });
       const state={...base,schemaVersion:13,contract:'topomare.rockdev.offline.v13',fieldProblems,access};
       const result=RockdevOfflineWorkspaceManifestV13Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
+        stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
+      await client.query('COMMIT');return result;
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
+  }
+
+  async nationalWorkspaceManifestV16(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]){
+    const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV15(actorUserId,approaches,trails,trailIds);
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const problems=await undrawnProblems(client,base.placeHierarchy.places.map(p=>p.placeId));
+      const revisions=(await client.query(`SELECT record_id,field_key,revision FROM rockdev.collaboration_field_revisions
+        WHERE record_kind='PROBLEM' AND record_id=ANY($1::uuid[])`,[problems.map(p=>p.problemId)])).rows;
+      const fields=problems.flatMap(p=>['PROBLEM_NAME','DESCRIPTION','GRADE_VALUE'].map(fieldKey=>({recordKind:'PROBLEM' as const,
+        recordId:p.problemId,fieldKey,revision:Number(revisions.find(r=>r.record_id===p.problemId&&r.field_key===fieldKey)?.revision??1)})));
+      const state={...base,schemaVersion:16,contract:'topomare.rockdev.offline.v16',undrawnProblems:problems,fieldRevisions:[...base.fieldRevisions,...fields]};
+      const result=RockdevOfflineWorkspaceManifestV16Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
         stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}

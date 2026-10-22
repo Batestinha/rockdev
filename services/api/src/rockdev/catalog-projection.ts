@@ -4,6 +4,7 @@ import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,Projec
   type ProjectionNodeV1,type ProjectionNodeV2,type ProjectionApprovalV2} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
+import {catalogTopoPresentation,hasVisibleTopoInk} from './catalog-topo-presentation.js';
 export const digest=(v:unknown)=>createHash('sha256').update(canonicalFactsJson(v)).digest('hex');
 export const ACTIVE_LIFECYCLES:readonly string[]=['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'];
 export type ProjectionMode='V1'|'PAUSED'|'V2';
@@ -35,7 +36,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
     SELECT id,parent_id,kind::text,name,lifecycle::text,ST_AsGeoJSON(label_point)::jsonb geometry,
       CASE WHEN footprint_mode='CURATED' THEN ST_AsGeoJSON(footprint)::jsonb END extent,
       aggregate_revision,updated_at,source_kind::text source,false scanner_derived,
-      (tombstoned_at IS NOT NULL OR lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(id,NULL)) retired
+      (tombstoned_at IS NOT NULL OR catalog_archived_at IS NOT NULL OR lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(id,NULL)) retired
     FROM rockdev.development_place_containers WHERE ${containerSeed}
     UNION ALL SELECT id,parent_place_id,'BOULDER',name,standalone_lifecycle::text,ST_AsGeoJSON(location)::jsonb,NULL,
       aggregate_revision,updated_at,source_kind::text,(creation_origin='DETECTOR' OR position_source='DETECTOR' OR originating_candidate_id IS NOT NULL),
@@ -46,7 +47,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
     SELECT p.id,p.parent_id,p.kind::text,p.name,p.lifecycle::text,ST_AsGeoJSON(p.label_point)::jsonb,
       CASE WHEN p.footprint_mode='CURATED' THEN ST_AsGeoJSON(p.footprint)::jsonb END,
       p.aggregate_revision,p.updated_at,p.source_kind::text,false,
-      (p.tombstoned_at IS NOT NULL OR p.lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(p.id,NULL))
+      (p.tombstoned_at IS NOT NULL OR p.catalog_archived_at IS NOT NULL OR p.lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(p.id,NULL))
     FROM rockdev.development_place_containers p JOIN closure child ON child.parent_id=p.id
   ) SELECT * FROM closure ORDER BY id LIMIT 10001`,seedIds)).rows;
   if(places.length>10000)throw new Error('projection_place_limit_exceeded');
@@ -69,22 +70,40 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
   for(const p of photos){const ready=p.sha256&&!p.purged_at&&Number(p.byte_size)<=64*1024*1024;
     nodes.get(p.boulder_id)!.media.push({id:p.id??p.submission_id,kind:'PHOTO',sha256:ready?p.sha256:null,byteSize:ready?Number(p.byte_size):null,
       mimeType:ready?p.mime_type:null,status:ready?'READY':'PENDING',revisionId:null,attribution:`Rockdev · ${p.source_kind} · ${new Date(p.captured_at).toISOString().slice(0,10)}`});}
-  const drawings=(await client.query(`SELECT d.id,d.photo_id,s.boulder_id,r.id revision_id,r.rendered_png_sha256 sha256,r.rendered_png_byte_size byte_size
+  const drawings=(await client.query(`SELECT d.id,d.photo_id,s.boulder_id,r.id revision_id,r.rendered_png_sha256 sha256,r.rendered_png_byte_size byte_size,r.verification_result
     FROM rockdev.drawing_documents d JOIN rockdev.protected_photos p ON p.id=d.photo_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
     LEFT JOIN rockdev.drawing_revisions r ON r.id=d.latest_verified_revision_id AND r.verified
     WHERE s.boulder_id=ANY($1::uuid[]) AND s.archived_at IS NULL AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
       AND d.archived_at IS NULL AND d.state<>'ARCHIVED' ORDER BY d.id LIMIT 10001`,[ids])).rows;
   if(drawings.length>10000)throw new Error('projection_topo_limit_exceeded');
-  for(const d of drawings){const ready=d.sha256&&Number(d.byte_size)<=64*1024*1024;
+  for(const d of drawings){const visible=hasVisibleTopoInk(d.verification_result);
+    const ready=d.sha256&&Number(d.byte_size)<=64*1024*1024&&visible;
+    const node=nodes.get(d.boulder_id)!;
+    const states=(node.details.topoStates??={}) as Record<string,string>;
+    states[d.id]=ready?'READY':d.revision_id&&!visible?'EMPTY':'PENDING';
     nodes.get(d.boulder_id)!.media.push({id:d.id,kind:'TOPO',sha256:ready?d.sha256:null,byteSize:ready?Number(d.byte_size):null,
       mimeType:ready?'image/png':null,status:ready?'READY':'PENDING',revisionId:ready?d.revision_id:null,attribution:'Rockdev · verified drawing revision'});}
   const lines=(await client.query(`SELECT id,drawing_document_id,problem_name,stable_code,grade_system,grade_value,description,metadata_revision,lifecycle_revision
     FROM rockdev.topo_lines WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY id LIMIT 10001`,[drawings.map(d=>d.id)])).rows;
   if(lines.length>10000)throw new Error('projection_problem_limit_exceeded');
+  for(const d of drawings){
+    const presentation=catalogTopoPresentation(d,lines);
+    if(presentation){const node=nodes.get(d.boulder_id)!;
+      const presentations=(node.details.topoPresentations??={}) as Record<string,unknown>;
+      presentations[d.id]=presentation;}
+  }
   for(const l of lines){const d=drawings.find(d=>d.id===l.drawing_document_id)!,parent=nodes.get(d.boulder_id)!;
     nodes.set(l.id,{id:l.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:l.problem_name||l.stable_code,description:l.description??'',lifecycle:null,
       rootIds:parent.rootIds,context:true,geometry:null,extent:null,revision:Math.max(Number(l.metadata_revision),Number(l.lifecycle_revision)),
       updatedAt:parent.updatedAt,details:{gradeSystem:l.grade_system,gradeValue:l.grade_value,stableCode:l.stable_code,topoId:d.id},media:[],provenance:parent.provenance});}
+  const undrawn=(await client.query(`SELECT * FROM rockdev.undrawn_problems WHERE coalesce(boulder_id,container_place_id)=ANY($1::uuid[])
+    AND archived_at IS NULL AND drawing_document_id IS NULL ORDER BY id LIMIT 10001`,[ids])).rows;
+  if(undrawn.length>10000)throw Error('projection_problem_limit_exceeded');
+  for(const problem of undrawn){const parent=nodes.get(problem.boulder_id??problem.container_place_id)!;
+    nodes.set(problem.id,{id:problem.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:problem.name,description:problem.description,lifecycle:null,
+      rootIds:parent.rootIds,context:true,geometry:null,extent:null,revision:Number(problem.revision),updatedAt:problem.updated_at.toISOString(),
+      details:{gradeValue:problem.grade,drawingState:'NOT_DRAWN'},media:[],provenance:{...parent.provenance}});
+  }
   const approaches=(await client.query(`SELECT a.id,a.payload,a.updated_at FROM rockdev.shared_approaches a
     WHERE a.retired_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners o WHERE o.approach_id=a.id
       AND o.sector_id=ANY($1::uuid[]) AND o.retired_at IS NULL) ORDER BY a.id LIMIT 10001`,[ids])).rows;
@@ -108,6 +127,15 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
   for(const p of parkings){const roots=parkingRoots.get(p.id)??new Set<string>();for(const id of p.links)for(const root of members.get(id)??[])roots.add(root);
     nodes.set(p.id,{id:p.id,publication:null,parentId:null,kind:'PARKING',name:p.name,description:p.notes??'',lifecycle:null,rootIds:[...roots].sort(),context:true,geometry:p.geometry,
       extent:null,revision:Number(p.aggregate_revision),updatedAt:p.updated_at.toISOString(),details:{capacity:p.capacity,provenance:p.provenance},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});}
+  const bindings=(await client.query(`SELECT binding.*,coalesce((SELECT jsonb_agg(jsonb_build_object('sourceSystem','CLIMBING_INGEST',
+    'sourceId',head.source_id,'observationId',head.observation_id,'revisionId',head.revision_id) ORDER BY head.sequence)
+    FROM rockdev.catalog_import_heads head WHERE head.source_id=binding.source_id AND head.source_subject_id=binding.source_subject_id AND head.active),'[]'::jsonb) inputs
+    FROM rockdev.catalog_source_bindings binding WHERE record_id=ANY($1::uuid[])`,[[...nodes.keys()]])).rows;
+  for(const binding of bindings){const node=nodes.get(binding.record_id)!;
+    node.details.sourceBinding={schemaVersion:1,sourceSystem:'CLIMBING_INGEST',sourceId:binding.source_id,sourceSubjectId:binding.source_subject_id,
+      sequence:Number(binding.sequence),withdrawn:binding.withdrawn_at!==null,inputs:binding.inputs};
+    node.provenance={...node.provenance,scannerDerived:node.provenance.scannerDerived||binding.scanner_derived};
+  }
   return [...nodes.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }
 const toV1=(nodes:readonly ProjectionNodeV2[]):ProjectionNodeV1[]=>nodes.map(({publication:_,...n})=>n);

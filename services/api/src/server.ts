@@ -1,3 +1,5 @@
+import {CatalogImportConflictError,type CatalogSourceImporter} from './rockdev/catalog-source-importer.js';
+import {undrawnProblems} from './rockdev/undrawn-problems.js';
 import {osmPublicPayload} from './rockdev/osm-public-payload.js';
 import {registerExplorerProvider} from './rockdev/explorer-provider.js';
 import {legacyPathTransport,needsPathEditorUpgrade,sharedPathTransportNeedsUpgrade,olderPathWrite,pathUpgradeResponse} from './rockdev/path-protocol.js';
@@ -92,6 +94,8 @@ import {
   RockdevPlaceViewportQuerySchema,
   RockdevParentCandidateQuerySchema,
   RockdevPointPlaceProposalRequestSchema,
+  RockdevSearchAreaRadiusCommitSchema,
+  RockdevSearchAreaRadiusRequestSchema,
   RockdevFieldProjectionRetryRequestSchema,
   RockdevPlacePromotionV2RequestSchema,
   RockdevPlacePromotionV5RequestSchema,
@@ -309,6 +313,7 @@ export function createServer(input: {
   catalogEvidenceToken: string;
   reviewedFactBoundary?:ReviewedFactBoundary;
   catalogScoutingContext?:CatalogScoutingContextService;
+  catalogSourceImports?:CatalogSourceImporter;
   catalogEvidenceTtlMs?: number;
   rockdevMediaGateway?: RockdevMediaGateway;
   drawpileExternalAuth?: DrawpileExternalAuthService;
@@ -1497,7 +1502,7 @@ export function createServer(input: {
           query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
         const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
           includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
-        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput):
+        const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput,true):
           await places.viewport(actor.topomareUserId,viewportInput,true);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
@@ -1603,6 +1608,21 @@ export function createServer(input: {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
+        // Platform's catalogue has no search-area-radius operation, so a dedicated
+        // PATCH is rejected before this service runs. This route is already
+        // authorized for rockdev.location.create.
+        const record = request.body;
+        if (record !== null && typeof record === "object" && "operation" in record &&
+          (record as {operation?: unknown}).operation === "SEARCH_AREA_RADIUS") {
+          const body = RockdevSearchAreaRadiusCommitSchema.parse(record);
+          const result = await places.updateSearchAreaRadius(actor.topomareUserId, body.placeId, {
+            mutationId: body.mutationId,
+            expectedAggregateRevision: body.expectedAggregateRevision,
+            expectedGeometryRevision: body.expectedGeometryRevision,
+            radiusMetres: body.radiusMetres,
+          });
+          return reply.code(result.replayed ? 200 : 201).send(result);
+        }
         return reply.code(201).send(await places.previewContainer(
           actor.topomareUserId,
           RockdevContainerGeometryPreviewRequestSchema.parse(request.body),
@@ -1655,6 +1675,22 @@ export function createServer(input: {
           RockdevBoulderPositionRequestSchema.parse(request.body),
         );
         return reply.code("command" in result ? 202 : result.replayed ? 200 : 201).send(result);
+      } catch (error) { return domainError(error, reply); }
+    }));
+
+  server.patch(`/v4/rockdev/places/:placeId/search-area-radius`, async (request, reply) =>
+    authorized(request, reply, "rockdev.location.create", async (actor) => {
+      if (!input.featureFlags?.spatialEpoch) {
+        return reply.code(503).send({ error: "spatial_epoch_disabled" });
+      }
+      const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
+      try {
+        const result = await places.updateSearchAreaRadius(
+          actor.topomareUserId,
+          params.placeId,
+          RockdevSearchAreaRadiusRequestSchema.parse(request.body),
+        );
+        return reply.code(result.replayed ? 200 : 201).send(result);
       } catch (error) { return domainError(error, reply); }
     }));
 
@@ -2162,6 +2198,42 @@ export function createServer(input: {
   server.post('/v3/rockdev/trails/:trailId/split',{bodyLimit:65536},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
     try{return await authoredTrails.split(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
+  server.get('/v1/rockdev/catalog-import/status',async(request,reply)=>authorized(request,reply,'rockdev.admin',async()=>({
+    state:(await input.pool.query('SELECT * FROM rockdev.catalog_import_state WHERE singleton')).rows[0],
+    pending:Number((await input.pool.query('SELECT count(*) n FROM rockdev.catalog_import_queue')).rows[0].n),
+    conflicts:Number((await input.pool.query('SELECT count(*) n FROM rockdev.catalog_import_conflicts c WHERE NOT EXISTS(SELECT 1 FROM rockdev.catalog_import_resolutions r WHERE r.conflict_id=c.id)')).rows[0].n),
+  })));
+  server.get('/v1/rockdev/records/:recordId/source',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    const {recordId}=z.object({recordId:UuidSchema}).strict().parse(request.params);
+    return {source:await input.catalogSourceImports?.source(recordId)??null};
+  }));
+  server.post('/v1/rockdev/catalog-import/conflicts/:conflictId/resolve',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
+    const {conflictId}=z.object({conflictId:UuidSchema}).strict().parse(request.params);
+    const body=z.object({choice:z.enum(['LOCAL','INCOMING']),expectedLocalSha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.body);
+    if(!input.catalogSourceImports)return reply.code(503).send({error:'source_sync_unavailable'});
+    try{return await input.catalogSourceImports.resolve(actor.topomareUserId,conflictId,body.choice,body.expectedLocalSha256);}
+    catch(error){if(error instanceof CatalogImportConflictError)return reply.code(409).send({error:'source_conflict_changed',message:error.message});return domainError(error,reply);}
+  }));
+  server.get('/v1/rockdev/problems/without-drawing',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.query);
+    return {problems:(await undrawnProblems(input.pool,[placeId])).filter(p=>!p.archived)};
+  }));
+  server.post('/v1/rockdev/problems/:problemId/attach-photo',async(request,reply)=>authorized(request,reply,'rockdev.topo.draw',async actor=>{
+    const {problemId}=z.object({problemId:UuidSchema}).strict().parse(request.params);
+    const body=z.object({photoId:UuidSchema,mutationId:UuidSchema,expectedRevision:z.number().int().positive().safe()}).strict().parse(request.body);
+    try{return await topoWorkflows.attachSourceProblem(actor.topomareUserId,problemId,body.photoId,body.mutationId,body.expectedRevision);}catch(error){return domainError(error,reply);}
+  }));
+  server.get('/v1/rockdev/problems/:problemId/metadata',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    const {problemId}=z.object({problemId:UuidSchema}).strict().parse(request.params);
+    const problem=(await undrawnProblems(input.pool,undefined,problemId))[0];
+    return problem??reply.code(404).send({error:'record_not_found'});
+  }));
+  server.post('/v18/rockdev/offline/workspace',{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
+    const {trailIds}=z.object({trailIds:OfflineTrailSelectionSchema}).strict().parse(request.body);
+    try{return await offline.nationalWorkspaceManifestV16(actor.topomareUserId,sharedApproachesV3,authoredTrails,trailIds);}
+    catch(error){return domainError(error,reply);}
+  }));
   for(const workspaceVersion of [15,16,17]){
   server.post(`/v${workspaceVersion}/rockdev/offline/workspace`,{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     if(actor.credentialKind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
@@ -2473,6 +2545,10 @@ export function createServer(input: {
       } catch (error) { return domainError(error, reply); }
     }));
 
+  server.get('/v7/rockdev/photos/:photoId/preview-authorization',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    const {photoId}=PhotoParamsSchema.parse(request.params) as {photoId:string};
+    try{return await topoWorkflows.authorizePreviewWithPresentation(actor.topomareUserId,photoId);}catch(error){return domainError(error,reply);}
+  }));
   server.get("/v6/rockdev/photos/:photoId/preview-authorization", async (request, reply) =>
     authorized(request, reply, "rockdev.view", async (actor) => {
       const {photoId}=PhotoParamsSchema.parse(request.params) as {photoId:string};

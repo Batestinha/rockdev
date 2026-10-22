@@ -1,0 +1,7 @@
+.discovery-source-card{padding:12px 0;border-bottom:1px solid var(--workspace-border,#65766c)}
+.discovery-source-card p{margin:6px 0}.discovery-source-editor{display:grid;gap:10px;padding:12px 0}
+.discovery-source-editor label{display:grid;gap:4px}.discovery-import-map{width:100%;max-height:240px;border:1px solid #65766c;border-radius:6px}
+.discovery-source-card details{margin-top:10px}.discovery-source-card summary{cursor:pointer}
+.discovery-opportunity-row.ant-btn{height:auto;white-space:normal;justify-content:flex-start;text-align:left;padding:8px;gap:10px}
+.discovery-opportunity-row>span{display:grid;gap:4px;min-width:0}.discovery-opportunity-row strong{overflow-wrap:anywhere}
+.discovery-opportunity-row svg{flex-shrink:0}.discovery-sources h5{margin:0}

@@ -306,6 +306,7 @@ export class DrawingRevisionProducerService {
           routeBrushPolicyVerified: verified.bundle.routeBrushPolicyVerified,
           manifestSha256: verified.bundle.manifestSha256,
           verificationSignature: verified.bundle.verificationSignature,
+          ...(verified.bundle.manifest.presentation ? {presentation:verified.bundle.manifest.presentation} : {}),
           ...(input.attributedContributions?{attributedContributions:input.attributedContributions}:{}),
         },
         verifiedAt: verified.bundle.verifiedAt,

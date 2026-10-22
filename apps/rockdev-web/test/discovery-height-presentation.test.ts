@@ -66,7 +66,8 @@ describe("discovery height review presentation",()=>{
     expect(html).not.toContain("over 20 m");
     for(const label of ["Rock cluster","Rockfall receiving area","Exposed bedrock"])expect(location).toContain(label);
     expect(location).not.toContain("created by hand");
-    expect(html).toContain("A boulder under a magnifying glass marks a search area someone drew by hand");
+    expect(html).toContain("Magnifying glasses mark opportunities.");
+    expect(html).toContain('data-artwork="MACHINE_BOULDER"');
   });
   it('explains feature icons and lifecycle badges once when both map layers are visible',()=>{
     const html=renderLocalized(createElement(MapLegend,{candidates:true,places:true}));

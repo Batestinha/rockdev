@@ -9,7 +9,7 @@ type Dem=Extract<RockdevMapSource,{kind:'RASTER_DEM_PMTILES'}>;
 export type ApproachElevationEstimate=ApproachElevationSummary&{source?:{id:string;version:string;sha256:string;title:string;
   nativeResolutionMetres:number;verticalDatum:string;displayProduct:boolean}};
 export function approachElevationSource(catalog:RockdevMapCatalog|undefined,coordinates:readonly ApproachCoordinate[]):Dem|undefined {
-  if(!catalog||![4,5].includes(catalog.schemaVersion)||!coordinates.length)return;
+  if(!catalog||![4,5,6].includes(catalog.schemaVersion)||!coordinates.length)return;
   return catalog.sources.filter((s):s is Dem=>s.kind==='RASTER_DEM_PMTILES'&&s.encoding==='terrarium'&&
     s.rights.analysisAllowed&&
     s.nativeResolutionMetres!==undefined&&s.nativeResolutionMetres<=100&&

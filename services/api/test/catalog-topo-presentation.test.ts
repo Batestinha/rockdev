@@ -1,0 +1,26 @@
+import {describe,it,expect} from 'vitest';
+import {catalogTopoPresentation,hasVisibleTopoInk} from '../src/rockdev/catalog-topo-presentation.js';
+const id='118fd3dd-7f55-7c33-b2c7-66c6f7f14d2b';
+const drawing={id,photo_id:id,revision_id:id,sha256:'a'.repeat(64)};
+const proof={schemaVersion:3,policy:'PROBLEM_COLOR_NUMBERED_ROUTES_V1',palette:['#ff00e3'],defaultColor:'#ff00e3',
+  routes:[{lineId:id,number:7,labelColor:'#00ff00',labelDrawn:true}]};
+describe('catalog topo presentation',()=>{
+  it('does not present a background-only verified image as a ready topo',()=>{
+    expect(hasVisibleTopoInk({activeLinePixelCounts:{[id]:0}})).toBe(false);
+    expect(hasVisibleTopoInk({activeLinePixelCounts:{}})).toBe(false);
+    expect(hasVisibleTopoInk({activeLinePixelCounts:{[id]:120}})).toBe(true);
+    expect(hasVisibleTopoInk({activeLinePixelCounts:{[id]:'120'}})).toBe(false);
+  });
+  it('carries the signed renderer numbering, even when the current stable code differs',()=>{
+    expect(catalogTopoPresentation({...drawing,verification_result:{presentation:proof}},[
+      {id,problem_name:'Traverse',stable_code:'R000002',grade_system:'FONT',grade_value:'6A'},
+    ])).toMatchObject({revisionId:id,sha256:drawing.sha256,routes:[{problemId:id,number:7,color:'#00ff00',labelDrawn:true,name:'Traverse',grade:'FONT 6A'}]});
+  });
+  it('does not invent legends for legacy or malformed render evidence',()=>{
+    expect(catalogTopoPresentation(drawing,[])).toBeUndefined();
+    expect(catalogTopoPresentation({...drawing,verification_result:{presentation:{...proof,routes:[...proof.routes,...proof.routes]}}},[])).toBeUndefined();
+  });
+  it('retains a historical rendered line identity when current metadata is unavailable',()=>{
+    expect(catalogTopoPresentation({...drawing,verification_result:{presentation:proof}},[])).toMatchObject({routes:[{problemId:id,number:7,name:null,grade:null}]});
+  });
+});

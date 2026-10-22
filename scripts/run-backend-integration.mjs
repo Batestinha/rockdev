@@ -14,6 +14,7 @@ const scripted=[
   'scripts/tests/osm-origin-postgres.ts',
   'scripts/tests/dataset-refresh-postgres.ts',
   'scripts/tests/dataset-refresh-geographic-postgres.ts',
+  'services/api/test/catalog-source-import.postgres.ts',
 ];
 const available=[...await discoverIntegrationFixtures(root),...scripted];
 const selected=selectIntegrationFixtures(available,process.env.ROCKDEV_INTEGRATION_FIXTURE_FILTER,
@@ -41,7 +42,7 @@ try {
       rockdev_mergin_attachment_worker,rockdev_drawpile_worker,rockdev_drawpile_export_worker,rockdev_recording_provider`);
     const report=join(reports,`${index}.json`);
     const isScript=scripted.includes(file);
-    const cwd=file.startsWith('scripts/')?root:join(root,file.split('/').slice(0,2).join('/'));
+    const cwd=isScript||file.startsWith('scripts/')?root:join(root,file.split('/').slice(0,2).join('/'));
     const relative=file.startsWith('scripts/')?file:file.split('/').slice(2).join('/');
     const args=isScript?['--import','tsx',file]:[
       join(root,'node_modules/vitest/vitest.mjs'),'run','--no-file-parallelism','--allowOnly=false',

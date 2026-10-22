@@ -1,3 +1,4 @@
+import {DiscoverySourceKeySchema,ImportedPipelineKeySchema,OpportunitySourceSchema} from './discovery-sources.js';
 import {ScannerDetectionEvidenceV1Schema} from './scanner-detectors.js';
 import {ScanPolicyCoverageSchema} from './rockdev-scanning-plan.js';
 import {ImageryOverviewPayloadSchema,ImageryOverviewReceiptSchema} from './rockdev-imagery-overviews.js';
@@ -18,22 +19,30 @@ import {
 
 export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF", "CLIMBING_FEATURE", "SCOUTING_AREA"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
-export const CandidatePipelineSchema = z.enum(["LIDAR_SCANNER", "ESPELEO_PT", "OSM_FEATURES"]);
+export const CandidatePipelineSchema = DiscoverySourceKeySchema;
 export type CandidatePipeline = z.infer<typeof CandidatePipelineSchema>;
 /** Evidence modality of a candidate; imported records are EXTERNAL. */
 export const CandidateModalitySchema = z.enum(["LIDAR", "VISUAL", "EXTERNAL"]);
 export const CandidateOriginSchema = z.object({
-  pipeline: CandidatePipelineSchema.exclude(["LIDAR_SCANNER"]), label: z.string().min(1).max(200),
+  pipeline: ImportedPipelineKeySchema, label: z.string().min(1).max(200),
   recordUrl: z.string().url().max(500).nullable(), attribution: z.string().min(1).max(200),
   details: z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()])).refine(v => Object.keys(v).length <= 24),
 }).strict();
 export type CandidateOrigin = z.infer<typeof CandidateOriginSchema>;
-/** Fields copied from a published source record so the panel can show them without leaving Rockdev. */
+/** One published espeleoPT photograph. The bytes are loaded from Rockdev, not by opening the source site. */
+export const CandidateSourcePhotoSchema = z.object({
+  role: z.enum(["entrance", "gallery"]),
+  id: z.string().regex(/^\d{1,9}$/u),
+  caption: z.string().min(1).max(300),
+  author: z.string().min(1).max(200).optional(),
+}).strict();
+/** Fields and photographs copied from a published source record so the panel can show them without leaving Rockdev. */
 export const CandidateSourceRecordSchema = z.object({
   fields: z.array(z.object({
     label: z.string().min(1).max(80),
     value: z.string().min(1).max(2000),
   }).strict()).max(40),
+  photos: z.array(CandidateSourcePhotoSchema).max(24).default([]),
 }).strict();
 export type CandidateSourceRecord = z.infer<typeof CandidateSourceRecordSchema>;
 export const DiscoveryReviewStatusSchema = z.enum(["UNREVIEWED", ...RockdevPlaceLifecycleSchema.options]);
@@ -193,6 +202,7 @@ export const DiscoveryMapMarkerSchema = z.object({
   measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
   status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
   modalities: z.array(CandidateModalitySchema).min(1).max(3), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
+  sourceSummaries:z.array(OpportunitySourceSchema).max(200).optional(),
   pipeline: CandidatePipelineSchema.optional(), areaType: DiscoveryAreaTypeSchema.optional(),
   origin: CandidateOriginSchema.optional(), footprint: RockdevGeoJsonPolygonSchema.optional(),
 }).strict();
@@ -213,6 +223,10 @@ export const DiscoveryCandidateSchema = DiscoveryMapMarkerSchema.extend({
     pipeline: CandidatePipelineSchema.optional(), engine: z.string(), sourceId: z.string(), sourceSha256: Sha256Schema, score: z.number().min(0).max(1),
     createdAt: IsoDateTimeSchema,
   }).strict()).max(100),
+  /** Current import records for this object. The map marker is one winner; these keep the other pipelines. */
+  sources: z.array(z.object({
+    candidateId: UuidSchema, origin: CandidateOriginSchema,
+  }).strict()).max(200).optional(),
   observationRevision: z.number().int().nonnegative(), createdAt: IsoDateTimeSchema,
 }).strict();
 export type DiscoveryCandidate = z.infer<typeof DiscoveryCandidateSchema>;
@@ -256,6 +270,11 @@ export type DiscoveryObservationRequest = z.infer<typeof DiscoveryObservationReq
 // This codec is for retained records only; public observation requests stay strict.
 export const DiscoveryStoredObservationSchema = z.union([
   DiscoveryObservationRequestSchema,
+  DiscoveryObservationRequestSchema.innerType().extend({
+    method:z.literal('CATALOG_SOURCE'),presence:z.literal('PRESENT'),kind:z.enum(['BOULDER','LOW_CLIFF']),
+    placeId:UuidSchema,sourceId:UuidSchema,sourceSubjectId:z.string().max(240),sourceRevisionId:UuidSchema,
+    citation:z.record(z.unknown()),approval:z.record(z.unknown()),
+  }).strict(),
   DiscoveryObservationRequestSchema.innerType().extend({
     method: z.literal("PLACE_STAGE"), presence: z.enum(["PRESENT", "ABSENT"]),
     kind: z.enum(["BOULDER", "LOW_CLIFF"]), placeId: UuidSchema,

@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import {navigationSector,navigationBoulder,navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,
-  navigationOtherSector,navigationNeighborBoulder} from './workspace-map-navigation-fixtures.mjs';
+  navigationOtherSector,navigationNeighborBoulder,navigationSearchArea,navigationBustedArea} from './workspace-map-navigation-fixtures.mjs';
 export async function runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay,tapPoint}){
   // Map visibility filters live in the Filters drawer; open it for each change so the map stays reachable afterwards.
   const filterClick=async selector=>{
     await evaluate("document.querySelector('.workspace-filter-toggle').click()");await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));await delay(350);
-    await click(selector);
+    await click('.ant-drawer-open '+selector);
     await evaluate("document.querySelector('.ant-drawer-open .ant-drawer-close')?.click()");await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));await delay(350);
   };
   const map='window.workspaceDiscoveryFixture.map',detail='.workspace-detail-panel:not([hidden])';
@@ -180,9 +180,48 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await record('breadcrumb-trail-selects-ancestors-and-escape-climbs-one-level',true);
   await settled();
   const beforeClose=await camera();await click(`${detail} [aria-label="Close selection"]`);
-  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));await eventually(async()=> (await footprints()).length===0);
+  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));await eventually(async()=> (await footprints()).every(p=>p.kind==='SEARCH_AREA'));
   assert.equal(await camera(),beforeClose);
   await record('filtered-context-is-outline-only-and-close-clears-without-camera-jump',true);
+  await jump(navigationSearchArea.labelPoint.coordinates,16);
+  const renderedAreas=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']}).map(f=>f.properties)`);
+  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&!p.active&&p.interactive));
+  assert(!(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId),'Busted outlines must be hidden by default');
+  await tap([-9.1306,38.4405]);
+  await eventually(async()=>await title()===navigationSearchArea.name);
+  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&p.active));
+  await click(`${detail} [aria-label="Close selection"]`);
+  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
+  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&!p.active));
+  await filterClick('[aria-label="Show Search areas · created by hand objects"]');
+  await eventually(async()=> !(await footprints()).some(p=>p.placeId===navigationSearchArea.placeId));
+  await filterClick('[aria-label="Show Search areas · created by hand objects"]');
+  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId));
+  await filterClick('[aria-label="Show busted search areas"]');
+  await jump(navigationBustedArea.labelPoint.coordinates,16);
+  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationBustedArea.placeId));
+  await filterClick('[aria-label="Show busted search areas"]');
+  await eventually(async()=> !(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId));
+  await record('search-area-outlines-survive-close-and-respect-kind-and-busted-filters',true);
+  await jump(navigationSearchArea.labelPoint.coordinates,16);
+  const opportunityCluster=count=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===${count})`);
+  await eventually(()=>opportunityCluster(5));await tap(navigationSearchArea.labelPoint.coordinates);
+  await eventually(async()=>await title()==='Choose an object');
+  assert.deepEqual((await categories()).map(c=>c.kind),['PLACE','CANDIDATE']);
+  assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('5 objects at this location')"));
+  await choose(navigationSearchArea.name);await eventually(async()=>await title()===navigationSearchArea.name);
+  await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
+  await filterClick('[aria-label="Show Machine boulders objects"]');await eventually(()=>opportunityCluster(4));
+  await filterClick('[aria-label="Show Machine boulders objects"]');await eventually(()=>opportunityCluster(5));
+  await record('mixed-opportunity-cluster-opens-human-area-and-filters-machine-boulders',true);
+  const layersWereOpen=await evaluate("document.querySelector('.rockdev-map-legend').open");
+  await click('.rockdev-map-key > summary');await eventually(()=>evaluate("document.querySelector('.rockdev-map-key').open"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group')].map(g=>g.getAttribute('aria-label'))"),['Places in development','Opportunities']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group .legend-row > span')].map(g=>g.textContent)"),
+    ['Boulders','Sector','Area','Region','Machine boulders','Rock clusters','Exposed bedrock','Rockfall receiving areas','Search areas · created by hand']);
+  assert.equal(await evaluate("document.querySelectorAll('.map-key-object-group:nth-of-type(2) svg circle[r=\"5.5\"]').length"),10);
+  await click('.rockdev-map-key > summary');if(layersWereOpen)await click('.rockdev-map-legend > summary');
+  await record('legend-groups-development-places-and-opportunities-with-magnifiers',true);
   await jump([-9.09,38.442],18);const beforeCluster=await camera();await tap([-9.09,38.442]);
   await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeCluster);
   assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('objects at this location')"));

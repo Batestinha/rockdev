@@ -1,3 +1,5 @@
+import {catalogTopoPresentation} from './catalog-topo-presentation.js';
+import {RockdevPreviewAuthorizationV2Schema} from '@topomare/rockdev-contracts';
 import { createHash } from "node:crypto";
 import {
   canonicalJson,
@@ -353,6 +355,15 @@ export class RockdevTopoWorkflowService {
     return this.createProblem(actorUserId, drawing.drawingDocumentId, request,draft);
   }
 
+  async attachSourceProblem(actor:string,problemId:string,photoId:string,mutationId:string,expectedRevision:number){
+    const problem=(await this.pool.query('SELECT * FROM rockdev.undrawn_problems WHERE id=$1',[problemId])).rows[0];
+    if(!problem)throw new RockdevPhotoPolicyError('line_not_found','Problem was not found');
+    const drawing=await this.startTopo(actor,photoId);
+    return this.photos.createLine(actor,drawing.drawingDocumentId,{mutationId,problemName:problem.name,
+      description:problem.description,...(problem.grade?{gradeSystem:'Font',gradeValue:problem.grade}:{}),observedAt:new Date().toISOString(),characteristics:[]},
+      {draft:true,sourceProblemId:problemId,expectedSourceRevision:expectedRevision});
+  }
+
   async updateProblem(actorUserId: string, problemId: string, input: RockdevProblemUpdateRequestV2) {
     const request = RockdevProblemUpdateRequestV2Schema.parse(input);
     const result = await this.photos.updateLine(actorUserId, problemId, request);
@@ -671,6 +682,18 @@ export class RockdevTopoWorkflowService {
       sha256: revision.rendered_png_sha256,
       ...authorization,
     });
+  }
+
+  async authorizePreviewWithPresentation(actor:string,photoId:string){
+    const authorization=await this.authorizePreview(actor,photoId);
+    if(authorization.previewKind!=='COMPOSITE')return authorization;
+    const revision=(await this.pool.query(`SELECT revision.drawing_document_id id,$2::uuid photo_id,revision.id revision_id,
+      revision.rendered_png_sha256 sha256,revision.verification_result FROM rockdev.drawing_revisions revision
+      JOIN rockdev.drawing_documents document ON document.id=revision.drawing_document_id
+      WHERE revision.id=$1 AND document.photo_id=$2 AND revision.verified`,[authorization.revisionId,photoId])).rows[0];
+    const lines=revision?(await this.pool.query('SELECT id,problem_name,stable_code,grade_value,grade_system FROM rockdev.topo_lines WHERE drawing_document_id=$1 ORDER BY id LIMIT 1001',[revision.id])).rows:[];
+    const presentation=revision?catalogTopoPresentation(revision as Parameters<typeof catalogTopoPresentation>[0],lines as Parameters<typeof catalogTopoPresentation>[1]):undefined;
+    return RockdevPreviewAuthorizationV2Schema.parse({...authorization,...(presentation?{presentation}:{})});
   }
 
   private launchResponse(row: { id: string; expires_at: Date; drawing_document_id: string; stable_code: string;

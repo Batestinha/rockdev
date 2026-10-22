@@ -4,6 +4,18 @@ import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema,
   DrawpileExportFrozenContributionSchema,drawpileContributionLayerName } from "./drawpile-command-agent.js";
 
+/** Signed render evidence: numbers and colours must come from the PNG renderer. */
+export const DrawingRenderedPresentationSchema=z.object({
+  schemaVersion:z.literal(3),policy:z.literal('PROBLEM_COLOR_NUMBERED_ROUTES_V1'),
+  palette:z.array(z.string().regex(/^#[a-f0-9]{6}$/i)).max(64),defaultColor:z.literal('#ff00e3'),
+  routes:z.array(z.object({lineId:UuidSchema,number:z.number().int().positive(),
+    labelColor:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean()}).strict()).max(256),
+}).strict().superRefine((value,ctx)=>{
+  if(new Set(value.routes.map(r=>r.lineId)).size!==value.routes.length||
+      new Set(value.routes.map(r=>r.number)).size!==value.routes.length)
+    ctx.addIssue({code:'custom',message:'Rendered route identities and numbers must be unique'});
+});
+
 export const DrawingRevisionActiveLineSchema = z.object({
   problemId: UuidSchema,
   stableCode: DrawpileStableCodeSchema,

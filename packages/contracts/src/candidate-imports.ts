@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema } from "./common.js";
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
+import {ImportedPipelineKeySchema} from "./discovery-sources.js";
 import { CandidatePipelineSchema } from "./rockdev-discovery.js";
 import { DiscoveryAreaTypeSchema } from "./discovery-area-types.js";
 
-export const ImportedCandidatePipelineSchema = CandidatePipelineSchema.exclude(["LIDAR_SCANNER"]);
+export const ImportedCandidatePipelineSchema = ImportedPipelineKeySchema;
 export type ImportedCandidatePipeline = z.infer<typeof ImportedCandidatePipelineSchema>;
 
 const Details = z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()]))
@@ -32,7 +33,7 @@ export type CandidateImportRecord = z.infer<typeof CandidateImportRecordSchema>;
 
 export const CandidateImportSnapshotSchema = z.object({
   contract: z.literal("topomare.rockdev.candidate-import.v1"), pipeline: ImportedCandidatePipelineSchema,
-  sourceSha256: Sha256Schema, sourceUrl: z.string().url().max(500), fetchedAt: IsoDateTimeSchema,
+  sourceSha256: Sha256Schema, sourceUrl: z.string().url().max(500).nullable(), fetchedAt: IsoDateTimeSchema,
   records: z.array(CandidateImportRecordSchema).max(200_000),
 }).strict().refine(s => new Set(s.records.map(r => r.recordKey)).size === s.records.length, "record keys must be unique");
 export type CandidateImportSnapshot = z.infer<typeof CandidateImportSnapshotSchema>;
@@ -40,7 +41,7 @@ export type CandidateImportSnapshot = z.infer<typeof CandidateImportSnapshotSche
 /** A snapshot's identity and size, for imports that stream their records instead of holding them in memory. */
 export const CandidateImportSourceSchema = z.object({
   contract: z.literal("topomare.rockdev.candidate-import.v1"), pipeline: ImportedCandidatePipelineSchema,
-  sourceSha256: Sha256Schema, sourceUrl: z.string().url().max(500), fetchedAt: IsoDateTimeSchema,
+  sourceSha256: Sha256Schema, sourceUrl: z.string().url().max(500).nullable(), fetchedAt: IsoDateTimeSchema,
   recordCount: z.number().int().nonnegative().max(200_000),
 }).strict();
 export type CandidateImportSource = z.infer<typeof CandidateImportSourceSchema>;

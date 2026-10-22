@@ -55,7 +55,7 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
   let refreshed=0;
   for(const row of rows.rows) {
     const observation=row.observation_id?DiscoveryStoredObservationSchema.parse(row.observation):undefined;
-    const observedGeology=observation&&observation.method!=="PLACE_STAGE"?await verifiedObservationGeology(client,row.actor_user_id!,observation):undefined;
+    const observedGeology=observation&&observation.method!=="PLACE_STAGE"&&observation.method!=="CATALOG_SOURCE"?await verifiedObservationGeology(client,row.actor_user_id!,observation):undefined;
     const footprint=observation?.footprint??row.footprint,sourceFace=row.payload.sourceFace??null,base=row.payload.base??null;
     const location=observation?.location??row.location;
     const geology=await discoveryGeology(client,row.kind==="BOULDER"?footprint:sourceFace??footprint,row.kind,observedGeology);

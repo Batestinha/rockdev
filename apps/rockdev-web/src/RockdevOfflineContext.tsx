@@ -219,7 +219,7 @@ export function RockdevOfflineProvider({
     if (!store) return;
     const next=await store.updateSnapshot(current=>{
       if(current.identity.id!==session.user.id)throw new Error("This offline workspace belongs to another Topomare account");
-      if((workspace.schemaVersion===12||workspace.schemaVersion===13||workspace.schemaVersion===14||workspace.schemaVersion===15)&&
+      if((workspace.schemaVersion===12||workspace.schemaVersion===13||workspace.schemaVersion===14||(workspace.schemaVersion===15||workspace.schemaVersion===16))&&
         workspace.snapshot.accountId!==session.user.id)
         throw new Error("This snapshot belongs to another Topomare account");
       if(Date.parse(current.workspace.generatedAt)>Date.parse(workspace.generatedAt))return current;
@@ -235,7 +235,7 @@ export function RockdevOfflineProvider({
     setPersistence(storagePersistence);
     // Fetch the current Platform-granted workspace before persisting a device key. A failed
     // Platform/API request must never leave behind a configured-but-empty vault.
-    const workspace = await loadOfflineWorkspace(undefined,15);
+    const workspace = await loadOfflineWorkspace(undefined,16);
     const deviceId=crypto.randomUUID();
     const permit=await enrollRockdevOfflineDevice(deviceId);
     if(permit)await verifyRockdevOfflinePermit(permit,session.user.id,deviceId);
@@ -313,8 +313,8 @@ export function RockdevOfflineProvider({
     if (!storeRef.current || !navigator.onLine) return;
     const store=storeRef.current;
     const saved=await store.loadSnapshot();
-    const ids=saved?.workspace.schemaVersion===15?saved.workspace.trails.selectedIds:[];
-    const [workspace,permit]=await Promise.all([loadOfflineWorkspace(undefined,15,ids),store.currentDeviceId().then(async deviceId=>{
+    const ids=(saved?.workspace.schemaVersion===15||saved?.workspace.schemaVersion===16)?saved.workspace.trails.selectedIds:[];
+    const [workspace,permit]=await Promise.all([loadOfflineWorkspace(undefined,16,ids),store.currentDeviceId().then(async deviceId=>{
         const issued=await enrollRockdevOfflineDevice(deviceId);
         await verifyRockdevOfflinePermit(issued,session.user.id,deviceId);
         return issued;
@@ -509,8 +509,8 @@ export function RockdevOfflineProvider({
   const saveTrailsOffline=useCallback(async(ids:readonly string[])=>{
     const store=storeRef.current;if(!store||!navigator.onLine)throw Error('Connect and unlock offline storage to download trails.');
     const current=await store.loadSnapshot();if(current?.identity.id!==session.user.id)throw Error('This saved workspace belongs to another account.');
-    const selected=OfflineTrailSelectionSchema.parse([...new Set([...(current.workspace.schemaVersion===15?current.workspace.trails.selectedIds:[]),...ids])]);
-    const next=await loadOfflineWorkspace(undefined,15,selected);
+    const selected=OfflineTrailSelectionSchema.parse([...new Set([...((current.workspace.schemaVersion===15||current.workspace.schemaVersion===16)?current.workspace.trails.selectedIds:[]),...ids])]);
+    const next=await loadOfflineWorkspace(undefined,16,selected);
     if(storeRef.current!==store)throw Error('The saved workspace was locked during the download.');
     await saveSnapshot(next);setStatus('Trails saved for offline use.');
   },[saveSnapshot,session.user.id]);
@@ -523,7 +523,7 @@ export function RockdevOfflineProvider({
     if(persistent!=='PERSISTENT')throw Error('Persistent browser storage is required for offline trail changes.');
     const deviceId=await store.currentDeviceId(),identity=await store.nextBatchIdentity(),entries=await store.queueEntries();
     await verifyRockdevOfflinePermit(current.permit,session.user.id,deviceId,'rockdev.curate');
-    const projected=new Map(trailJournalRecords(current.workspace.schemaVersion===15?current.workspace.trails.records:[],entries,session.user.id)
+    const projected=new Map(trailJournalRecords((current.workspace.schemaVersion===15||current.workspace.schemaVersion===16)?current.workspace.trails.records:[],entries,session.user.id)
       .map(item=>[item.record.trailId,item]));
     const operations=inputs.map(input=>{
       const operation=RockdevOfflineTrailOperationSchema.parse(input),previous=projected.get(operation.trailId);
@@ -839,10 +839,10 @@ export function RockdevOfflineProvider({
       }
       if (storeRef.current === store) {
         if(applied){const latest=await store.loadSnapshot();
-          const selected=latest?.workspace.schemaVersion===15?latest.workspace.trails.selectedIds:[];
+          const selected=(latest?.workspace.schemaVersion===15||latest?.workspace.schemaVersion===16)?latest.workspace.trails.selectedIds:[];
           const entries=await store.queueEntries(),created=entries.flatMap(entry=>entry.batch.schemaVersion===12&&entry.receipt&&
             'schemaVersion' in entry.receipt&&entry.receipt.schemaVersion===12?entry.receipt.results.flatMap(result=>result.trailMutation?[result.trailMutation.record.trailId]:[]):[]);
-          await saveSnapshot(await loadOfflineWorkspace(undefined,15,[...new Set([...selected,...created])].slice(0,500)));}
+          await saveSnapshot(await loadOfflineWorkspace(undefined,16,[...new Set([...selected,...created])].slice(0,500)));}
         await refreshPending();
         if (!failed) {
           const remaining = (await store.pendingBatches()).length;

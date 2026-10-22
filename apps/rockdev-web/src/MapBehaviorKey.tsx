@@ -17,7 +17,7 @@ export function MapBehaviorKey(){
     <details><summary>{t('Search areas')}</summary>
       <p>{t('Candidate search areas show the terrain they were proposed from: rock clusters, rockfall receiving slopes or exposed bedrock.')}</p>
       <p><span className="legend-row"><PlaceArtworkSymbol artwork="MANUAL_SEARCH_AREA" badge={humanPotentialBadge}/>{t(placeArtworkPresentation.MANUAL_SEARCH_AREA.label)}</span>
-        {t('A boulder under a magnifying glass marks a search area someone drew by hand. It is not a candidate.')}</p>
+        {t('A grey ring identifies a search area drawn by hand. The badge shows its review stage.')}</p>
       <p>{t('Boulders people find inside a search area raise its ranking.')}</p>
     </details>
     <details><summary>{t('Container marker behavior')}</summary>

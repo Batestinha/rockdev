@@ -1,6 +1,6 @@
 import {describe,it,expect,vi,beforeEach} from 'vitest';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {loadDetectorCandidates,loadDetectorCandidateSnapshot} from '../src/detector-review-api.js';
+import {loadDetectorCandidates,loadDetectorCandidateSnapshot,loadDetectorMapSnapshot} from '../src/detector-review-api.js';
 vi.mock('@topomare/rockdev-web-ui',()=>({apiRequest:vi.fn()}));
 const request=vi.mocked(apiRequest),view={west:-9.3,south:38.4,east:-8.8,north:38.6};
 const id=(i:number)=>`00000000-0000-4000-8000-${String(i).padStart(12,'0')}`;
@@ -79,6 +79,21 @@ describe('rendered candidate snapshots do not flash while paging',()=>{
     request.mockResolvedValueOnce(page([1],id(1))).mockResolvedValueOnce(page([2],id(2))).mockRejectedValueOnce(new Error('offline'));
     const updates=vi.fn();await expect(loadDetectorCandidateSnapshot(view,empty,signal(),updates)).rejects.toThrow('offline');
     expect(updates.mock.calls.map(([s])=>s.candidates.length)).toEqual([1,2]);
+  });
+  it('keeps boulder leads that the shared area page never reaches',async()=>{
+    const boulder={...marker(9),candidateKind:'BOULDER'};
+    request.mockImplementation(async url=>{
+      const kind=new URL(String(url),'https://example.test').searchParams.get('kind');
+      const body={schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',candidates:kind==='BOULDER'?[boulder]:[marker(1)],nextCursor:null};
+      return new Response(JSON.stringify(body));
+    });
+    const updates=vi.fn();
+    await loadDetectorMapSnapshot(view,empty,signal(),updates);
+    const urls=request.mock.calls.map(call=>String(call[0]));
+    expect(urls.some(url=>url.includes('kind=BOULDER'))).toBe(true);
+    expect(urls.some(url=>!url.includes('kind='))).toBe(true);
+    const shown=updates.mock.calls.at(-1)![0].candidates.map((candidate:{candidateId:string})=>candidate.candidateId);
+    expect(shown).toEqual(expect.arrayContaining([id(1),id(9)]));
   });
   it('never commits a superseded viewport',async()=>{
     const controller=new AbortController(),updates=vi.fn(()=>controller.abort());

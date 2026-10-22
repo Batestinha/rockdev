@@ -19,8 +19,8 @@ window.rockdevSymbolRegression=()=>{
   const equal=(a:ImageData,b:ImageData)=>a.data.length===b.data.length&&a.data.every((value,index)=>value===b.data[index]);
   const areas=['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MANUAL_SEARCH_AREA'] as const;
   return {artworkLoaded:placeArtworkLoaded(),
-    directCandidatesAreBoulders:equal(discoveryMarkerImage(candidateArtwork({candidateKind:'LOW_CLIFF'}),'UNREVIEWED'),discoveryMarkerImage('BOULDER','UNREVIEWED'))
-      &&equal(discoveryMarkerImage(candidateArtwork({candidateKind:'CLIMBING_FEATURE'}),'UNREVIEWED'),discoveryMarkerImage('BOULDER','UNREVIEWED')),
+    directCandidatesAreBoulders:equal(discoveryMarkerImage(candidateArtwork({candidateKind:'LOW_CLIFF'}),'UNREVIEWED'),discoveryMarkerImage('MACHINE_BOULDER','UNREVIEWED'))
+      &&equal(discoveryMarkerImage(candidateArtwork({candidateKind:'CLIMBING_FEATURE'}),'UNREVIEWED'),discoveryMarkerImage('MACHINE_BOULDER','UNREVIEWED')),
     retainedRockfall:candidateArtwork({candidateKind:'CLIFF_TO_APRON'})==='ROCKFALL_RECEIVING',
     savedBoulder:equal(markerImage('BOULDER','DEVELOPMENT_STARTED'),markerImage(placeMarkerKey({kind:'BOULDER'}),'DEVELOPMENT_STARTED')),
     savedArea:equal(markerImage(placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'CANDIDATE',areaType:'EXPOSED_BEDROCK',foundBoulders:0}}),'POTENTIAL_UNVISITED'),

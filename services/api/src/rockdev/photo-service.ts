@@ -1098,7 +1098,7 @@ export class RockdevPhotoService {
     actorUserIdInput: string,
     drawingDocumentIdInput: string,
     requestInput: RockdevLineCreateRequest,
-    options?:{draft:boolean},
+    options?:{draft:boolean;sourceProblemId?:string;expectedSourceRevision?:number},
   ): Promise<RockdevLineCreateResponse> {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const drawingDocumentId = UuidSchema.parse(drawingDocumentIdInput);
@@ -1106,7 +1106,7 @@ export class RockdevPhotoService {
     await this.requirePermission(actorUserId, "rockdev.topo.draw");
     const requestSha256 = this.requestDigest("TOPO_LINE_CREATED", {
       drawingDocumentId,
-      ...request,
+      ...(options?.sourceProblemId?{sourceProblemId:options.sourceProblemId,expectedSourceRevision:options.expectedSourceRevision,mutationId:request.mutationId}:request),
     });
     const client = await this.pool.connect();
     try {
@@ -1190,6 +1190,12 @@ export class RockdevPhotoService {
           "Unavailable, deleted, busted, or failed drawings cannot accept problems",
         );
       }
+      if(options?.sourceProblemId){
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`rockdev:collaboration-structure:${options.sourceProblemId}`]);
+        const source=(await client.query('SELECT revision,archived_at,drawing_document_id FROM rockdev.undrawn_problems WHERE id=$1 FOR UPDATE',[options.sourceProblemId])).rows[0];
+        if(!source||source.archived_at||source.drawing_document_id||Number(source.revision)!==options.expectedSourceRevision)
+          throw new RockdevPhotoPolicyError('idempotency_conflict','This problem changed or already has a drawing; refresh before attaching it');
+      }
       const stableCode = (await client.query<{ stable_code: string }>(
         "SELECT 'R' || lpad(nextval('rockdev.topo_line_code_sequence')::text, 6, '0') AS stable_code",
       )).rows[0]?.stable_code;
@@ -1201,10 +1207,10 @@ export class RockdevPhotoService {
       }>(
         `
           INSERT INTO rockdev.topo_lines (
-            drawing_document_id, mutation_id, request_sha256, stable_code, label,
+            id,drawing_document_id, mutation_id, request_sha256, stable_code, label,
             problem_name, grade_system, grade_value, description,
             target_catalog_entity_id, base_catalog_version, created_by
-          ) VALUES ($1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11)
+          ) VALUES (coalesce($12::uuid,gen_random_uuid()),$1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11)
           RETURNING id, stable_code, semantic_layer_id
         `,
         [
@@ -1218,11 +1224,15 @@ export class RockdevPhotoService {
           request.description ?? null,
           request.targetCatalogEntityId ?? null,
           request.baseCatalogVersion ?? null,
-          actorUserId,
+          actorUserId,options?.sourceProblemId??null,
         ],
       );
       const line = inserted.rows[0];
       if (!line) throw new Error("topo line insert returned no row");
+      if(options?.sourceProblemId)await client.query(`UPDATE rockdev.undrawn_problems problem SET drawing_document_id=$2,
+        boulder_id=(SELECT submission.boulder_id FROM rockdev.drawing_documents document JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
+          JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id WHERE document.id=$2),container_place_id=NULL,
+        local_edit_at=clock_timestamp(),last_editor_id=$3,updated_at=clock_timestamp(),revision=revision+1 WHERE problem.id=$1`,[line.id,drawingDocumentId,actorUserId]);
       for (const characteristic of request.characteristics) {
         await client.query(`INSERT INTO rockdev.subject_characteristics
           (topo_line_id,key,value_schema_version,payload,observer_user_id,observed_at,source)

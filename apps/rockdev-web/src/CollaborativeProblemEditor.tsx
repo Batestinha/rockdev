@@ -18,7 +18,8 @@ const keys:Key[]=["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","LINE_COLOR","CHARA
   "CHARACTERISTIC_HIGHBALL","CHARACTERISTIC_TIDE_DEPENDENT"];
 const labels:Record<Key,string>={PROBLEM_NAME:"Problem name",GRADE_VALUE:"Font grade",DESCRIPTION:"Description",LINE_COLOR:"Line color",
   CHARACTERISTIC_LANDING:"Landing",CHARACTERISTIC_HIGHBALL:"Highball",CHARACTERISTIC_TIDE_DEPENDENT:"Tide dependent"};
-function initial(problem:RockdevProblemRecordV2,key:Key):unknown{
+type EditableProblem=Pick<RockdevProblemRecordV2,"id"|"problemName"|"gradeValue"|"description"|"lineColor"|"characteristics">;
+function initial(problem:EditableProblem,key:Key):unknown{
   if(key==="LINE_COLOR")return problem.lineColor??ROCKDEV_DEFAULT_LINE_COLOR;
   if(key==="PROBLEM_NAME")return problem.problemName;
   if(key==="GRADE_VALUE")return problem.gradeValue;
@@ -30,7 +31,7 @@ function initial(problem:RockdevProblemRecordV2,key:Key):unknown{
 function characteristic(key:"LANDING"|"HIGHBALL"|"TIDE_DEPENDENT",value:unknown){
   return value===null?null:{key,valueSchemaVersion:1,value};
 }
-export function CollaborativeProblemEditor({problem,onActivity}:{problem:RockdevProblemRecordV2;onActivity:()=>void}){
+export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=false}:{problem:EditableProblem;onActivity:()=>void;metadataOnly?:boolean}){
   const {t}=useLanguage();
   const offline=useRockdevOffline();
   const [hydrated,setHydrated]=useState(false);
@@ -280,7 +281,7 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
   return <Space direction="vertical" style={{width:"100%"}}>
     <Typography.Text type="secondary">{t("Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.")}</Typography.Text>
     {scalar("PROBLEM_NAME")}{scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
-    <div className="collaboration-field"><span id={`line-color-${problem.id}`}>{t("Line color")}</span>
+    {!metadataOnly&&<><div className="collaboration-field"><span id={`line-color-${problem.id}`}>{t("Line color")}</span>
       <div role="group" aria-labelledby={`line-color-${problem.id}`} style={{display:"flex",gap:8,flexWrap:"wrap"}}
         onFocus={()=>void focus("LINE_COLOR")} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))void blur("LINE_COLOR");}}>
         {ROCKDEV_LINE_COLORS.map((color,index)=><Button key={color} disabled={!hydrated}
@@ -322,5 +323,6 @@ export function CollaborativeProblemEditor({problem,onActivity}:{problem:Rockdev
               referenceStation:event.target.value,datum:"CHART_DATUM"}:{}))}/></Space>:null}
       {status("CHARACTERISTIC_TIDE_DEPENDENT")}{conflict("CHARACTERISTIC_TIDE_DEPENDENT")}</div>
     <Tag color="blue">{t("Drawpile keeps its own drawing lease")}</Tag>
+    </>}
   </Space>;
 }

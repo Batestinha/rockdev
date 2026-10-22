@@ -23,7 +23,7 @@ import {
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import { discoveryDigest, discoveryFail, discoveryTransaction, discoveryUuid } from "./discovery-support.js";
-import {assessDiscoveryCandidate,candidateProvenance,matchDiscoveryObject,scannerAreaType} from "./discovery-candidate-support.js";
+import {assessDiscoveryCandidate,candidateImportSources,candidateProvenance,matchDiscoveryObject,scannerAreaType} from "./discovery-candidate-support.js";
 import {scanningCellPreparations,scanningLock,captureScanPolicyInputs,policyMaskForCell} from './scanning-plan-service.js';
 import {pendingPolygonReplacements,queuePolygonReplacements,polygonCandidateExclusions} from './discovery-polygon-policy.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
@@ -556,11 +556,12 @@ export class DiscoveryService {
           OR pipeline<>'LIDAR_SCANNER' AND import_snapshot_id IN (SELECT DISTINCT ON(a.pipeline) a.snapshot_id FROM rockdev.candidate_import_activations a
             JOIN rockdev.candidate_pipelines p ON p.key=a.pipeline AND p.enabled ORDER BY a.pipeline,a.id DESC))
         AND location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
+        AND ($7::text IS NULL OR discovery_candidates.kind=$7)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_removals removed WHERE removed.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
-      ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1])).rows;
+      ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1,q.kind??null])).rows;
     const examined=batch.slice(0,q.limit),ids=examined.map(r=>r.id);
     const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>}>(`
       SELECT c.id,c.object_id,c.kind,ST_AsGeoJSON(c.location)::jsonb location,c.score,c.presence,c.modalities,
@@ -571,7 +572,9 @@ export class DiscoveryService {
         AND c.id=ANY($8::uuid[]) AND ($9::text IS NULL OR
           'UNREVIEWED'=$9)
       ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))],options.footprints===true]):{rows:[]};
+    const sourceLabels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
     const markers=rows.rows.slice(0,q.limit).map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
+      sourceSummaries:[...new Set([String(r.payload.pipeline??'LIDAR_SCANNER'),...(Array.isArray(r.payload.importPipelines)?r.payload.importPipelines.filter((v):v is string=>typeof v==='string'):[])])].map(key=>({key,label:sourceLabels.get(key)??key})),
       score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.detectionEvidence?{detectionEvidence:r.payload.detectionEvidence}:{}),...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{}),
       ...candidateProvenance(r.payload),...(r.footprint?{footprint:r.footprint}:{})}));
     return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-map.v6",candidates:markers,
@@ -593,6 +596,11 @@ export class DiscoveryService {
       WHERE requested.id=$1 AND c.id=requested.id`,[id])).rows[0];
     if(!row)return;
     const evidence=(await client.query<CandidateRow>(`SELECT * FROM rockdev.discovery_candidates WHERE object_id=$1 ORDER BY created_at DESC,id DESC LIMIT 100`,[row.object_id])).rows;
+    // The winning row is one pipeline. Other current imports stay on the same object.
+    const imports=(await client.query<{id:string;origin:unknown}>(`SELECT c.id,c.payload->'origin' origin
+      FROM rockdev.discovery_import_evidence_read(ARRAY[$1::uuid]) c
+      ORDER BY (c.pipeline='ESPELEO_PT') DESC,c.pipeline,c.id`,[row.object_id])).rows;
+    const sources=candidateImportSources(imports);
     const areaFeedback=row.payload.areaType?(await client.query<{feedback:Record<string,number|string>|null}>('SELECT rockdev.discovery_area_feedback($1) feedback',[row.object_id])).rows[0]?.feedback??undefined:undefined;
     const rockfallFeedback=row.kind==='CLIFF_TO_APRON'&&areaFeedback?{radiusMetres:areaFeedback.radiusMetres,boulderCount:areaFeedback.boulderCount,scoreContribution:areaFeedback.scoreContribution}:undefined;
     const point=pointCloud&&row.engine==='POINT_CLOUD_V1'?(await client.query<{excerpt:unknown;omission:'CELL_BYTE_LIMIT'|'INSUFFICIENT_POINTS'|null}>(`SELECT
@@ -610,6 +618,7 @@ export class DiscoveryService {
       footprint:row.footprint,base:row.payload.base??null,sourceFace:row.payload.sourceFace??null,metrics:row.payload.metrics??null,
       reasonCodes:row.payload.reasonCodes,reviewFlags:row.payload.reviewFlags,geology:row.geology,geologicalGate:row.geological_gate,
       excluded:row.excluded,exclusionReasons:row.kind==="LOW_CLIFF"&&!["GEOMETRY","POINT_CLOUD_V1"].includes(row.engine)?[...row.exclusion_reasons as string[],"SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED"]:row.exclusion_reasons,observationRevision:row.revision??0,createdAt:row.created_at.toISOString(),
+      ...(sources.length?{sources}:{}),
       evidence:evidence.map(e=>({candidateId:e.id,jobId:e.job_id,modality:e.modality,pipeline:e.pipeline,engine:e.engine,sourceId:e.source_id,sourceSha256:e.source_sha256,score:e.score,createdAt:e.created_at.toISOString()}))});
     });
   }

@@ -11,7 +11,7 @@ export const reviewedFactDigest=(v:unknown)=>createHash('sha256').update(canonic
 export class ReviewedFactsError extends Error {constructor(readonly code:string,readonly status=409){super(code);}}
 type RelatedFact={key:string;subjectId:string;subjectKind:string;field:string;value:unknown};
 type PlaceSnapshot={id:string;kind:string;parentId:string|null;name:string;revision:number;geometryRevision:number;
-  location:unknown;extent:unknown;positionSource:string|null;scannerDerived:boolean;characteristics:unknown[];related:RelatedFact[];retired:boolean};
+  location:unknown;extent:unknown;positionSource:string|null;scannerDerived:boolean;sourceInputs?:ReviewedFactRevisionV1["derivation"]["inputs"];characteristics:unknown[];related:RelatedFact[];retired:boolean};
 const fail=(code:string,status=409):never=>{throw new ReviewedFactsError(code,status);};
 function spatial(place:PlaceSnapshot):SourceSpatialObservationV1|null{
   if(!place.location)return null;
@@ -88,8 +88,14 @@ export class ReviewedFactsService {
     }
     const revision=Number(result.aggregate_revision),geometryRevision=Number(result.geometry_revision);
     if(!Number.isSafeInteger(revision)||!Number.isSafeInteger(geometryRevision))fail('place_revision_out_of_range');
-    return {id,kind:result.kind==='search_area'?'place':result.kind,parentId:result.parent_id,name:result.name,revision,geometryRevision,location:result.location,
-      extent:result.kind==='search_area'?null:result.extent??null,positionSource:result.position_source,scannerDerived:result.scanner_derived===true||result.kind==='search_area',characteristics,related,retired:result.retired};
+    const source=(await client.query(`SELECT binding.scanner_derived,head.source_id,head.observation_id,head.revision_id
+      FROM rockdev.catalog_source_bindings binding LEFT JOIN rockdev.catalog_import_heads head
+        ON head.source_id=binding.source_id AND head.source_subject_id=binding.source_subject_id AND head.active
+      WHERE binding.record_id=$1 ORDER BY head.sequence LIMIT 101`,[id])).rows;
+    if(source.length>100)fail('source_lineage_limit_exceeded');
+    const sourceInputs=source.filter(r=>r.revision_id).map(r=>({sourceSystem:'CLIMBING_INGEST' as const,sourceId:r.source_id,observationId:r.observation_id,revisionId:r.revision_id}));
+    return {sourceInputs,id,kind:result.kind==='search_area'?'place':result.kind,parentId:result.parent_id,name:result.name,revision,geometryRevision,location:result.location,
+      extent:result.kind==='search_area'?null:result.extent??null,positionSource:result.position_source,scannerDerived:result.scanner_derived===true||result.kind==='search_area'||source.some(r=>r.scanner_derived),characteristics,related,retired:result.retired};
   }
   private draft(row:{id:string;place_id:string;place_revision:string|number;snapshot_sha256:string;payload_sha256:string;payload:unknown;prepared_at:Date|string}){return ReviewedPlaceDraftV1Schema.parse({schemaVersion:1,contract:'rockdev.reviewed-place-draft.v1',
     snapshotId:row.id,placeId:row.place_id,placeRevision:Number(row.place_revision),snapshotSha256:row.snapshot_sha256,
@@ -114,12 +120,12 @@ export class ReviewedFactsService {
         const before=old.get(key),definition=values.get(key),operation=definition?'upsert':'retract',value=definition?.value??null,field=definition?.field??before!.field;
         const scannerDerived=Boolean(place.scannerDerived||before?.derivation.scannerDerived);
         if(before&&before.operation===operation&&reviewedFactDigest(before.value)===reviewedFactDigest(value)&&
-          before.visibility===request.visibility&&before.derivation.scannerDerived===scannerDerived)continue;
+          before.visibility===request.visibility&&before.derivation.scannerDerived===scannerDerived&&reviewedFactDigest(before.derivation.inputs)===reviewedFactDigest(place.sourceInputs??[]))continue;
         const unsigned={sourceSubjectId:definition?.subjectId??before!.sourceSubjectId,subjectKind:definition?.subjectKind??before!.subjectKind,observationId:`${placeId}:${key}`,revisionId:randomUUID(),
           revision:(before?.revision??0)+1,previousRevisionId:before?.revisionId??null,sourceVersionId:snapshotId,operation,field,value,
           retractionReason:operation==='retract'?(request.reason??'Removed from the place during human review'):null,
           visibility:request.visibility,uncertain:scannerDerived,verificationNote:scannerDerived?'Human reviewed; original scanner lineage retained':null,
-          derivation:{origin:scannerDerived?'SCANNER':'FIELD',recipe:'rockdev-reviewed-place-v1',inputs:[],scannerDerived},
+          derivation:{origin:scannerDerived?'SCANNER':place.sourceInputs?.length?'CATALOG':'FIELD',recipe:'rockdev-reviewed-place-v1',inputs:place.sourceInputs??[],scannerDerived},
           citation:{sourceDocumentId:snapshotId,pageId:snapshotId,pageNumber:0,sourceText:`Reviewed Rockdev place: ${place.name}`,imageUrl:null,
             locator:{placeId,aggregateRevision:place.revision,geometryRevision:place.geometryRevision,positionSource:place.positionSource},evidenceSha256:sourceHash}};
         const hash=reviewedFactDigest(unsigned);

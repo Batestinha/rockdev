@@ -38,7 +38,7 @@ export function terrainSourceForViewport(
   viewport: TerrainViewport,
   purpose: 'TERRAIN' | 'HILLSHADE' = 'TERRAIN',
 ): TerrainDemSource | undefined {
-  if (!catalog || ![4,5].includes(catalog.schemaVersion)) return undefined;
+  if (!catalog || ![4,5,6].includes(catalog.schemaVersion)) return undefined;
   const sources: RockdevMapSource[] = catalog.sources;
   const dems = sources.filter(isTerrainDemSource);
   return dems.filter(source=>isDisplayTerrainSource(source) &&
@@ -56,7 +56,7 @@ export function analyticalTerrainSourceForPoints(
   catalog: RockdevMapCatalog | undefined,
   points: readonly [number, number][],
 ): TerrainDemSource | undefined {
-  if (!catalog || ![4,5].includes(catalog.schemaVersion) || points.length === 0) return undefined;
+  if (!catalog || ![4,5,6].includes(catalog.schemaVersion) || points.length === 0) return undefined;
   const sources: RockdevMapSource[] = catalog.sources;
   const dems = sources.filter(isTerrainDemSource);
   const analytical = dems.filter((source) => source.terrainPurpose === "ANALYSIS" || source.terrainPurpose === "BOTH");
@@ -74,7 +74,7 @@ export function analyticalTerrainSourceForPoints(
 export function mapTerrainSourceForPoints(catalog:RockdevMapCatalog,points:readonly [number,number][]):TerrainDemSource|undefined {
   const analytical=analyticalTerrainSourceForPoints(catalog,points);
   if(analytical)return analytical;
-  if(![4,5].includes(catalog.schemaVersion)||points.length===0)return;
+  if(![4,5,6].includes(catalog.schemaVersion)||points.length===0)return;
   const sources: RockdevMapSource[] = catalog.sources;
   return sources.filter(isTerrainDemSource).filter(s=>"terrainModel" in s&&s.terrainModel==="DSM"&&
     s.terrainPurpose==="VISUALIZATION"&&coversAll(s,points)).sort((a,b)=>a.nativeResolutionMetres-b.nativeResolutionMetres)[0];

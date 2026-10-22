@@ -2,7 +2,7 @@
 
 ## Current presentation
 
-Markers use the illustrated artwork in `apps/rockdev-web/src/assets/place-artwork/`, drawn on a
+Markers use the illustrated artwork in `src/assets/place-artwork/` in the shared `Batestinha/rockexplorer` repository, drawn on a
 white plate whose ring colour identifies the type. MapLibre, Google 3D, Cesium and side panels
 share one drawing module (`place-artwork.ts`) and its SVG twin. The corner badge still shows the
 machine or human review stage.

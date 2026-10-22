@@ -35,7 +35,7 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
   const seenCursors=new Set<string>();
   while(candidates.size<5000) {
     signal?.throwIfAborted();const query=new URLSearchParams({west:String(input.west),south:String(input.south),east:String(input.east),north:String(input.north),
-      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'10'});
+      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'11'});
     // Area outlines are drawn from about zoom 15, so only small viewports request them.
     if(input.footprints??input.east-input.west<=AREA_FOOTPRINT_MAX_SPAN_DEGREES)query.set('geometry','footprint');
     if(cursor)query.set("cursor",cursor);if(input.kind)query.set("kind",input.kind);if(input.status)query.set("status",input.status);
@@ -75,8 +75,51 @@ export async function loadDetectorCandidateSnapshot(input:Parameters<typeof load
     throw error;
   }
 }
+function mergeDetectorSnapshots(rest?:CandidateMapSnapshot,boulders?:CandidateMapSnapshot):CandidateMapSnapshot|undefined {
+  if(!rest&&!boulders)return;
+  const byId=new Map<string,DiscoveryMapMarker>();
+  for(const candidate of rest?.candidates??[])byId.set(candidate.candidateId,candidate);
+  for(const candidate of boulders?.candidates??[])byId.set(candidate.candidateId,candidate);
+  return {candidates:[...byId.values()],truncated:Boolean(rest?.truncated||boulders?.truncated)};
+}
+/** Area imports share one marker budget. Boulder leads, including OpenStreetMap,
+ * are read on their own so a page of bedrock areas cannot hide them. */
+export async function loadDetectorMapSnapshot(input:Omit<Parameters<typeof loadDetectorCandidates>[0],"kind">,
+  previous:CandidateMapSnapshot,signal:AbortSignal,publish:(snapshot:CandidateMapSnapshot)=>void){
+  let rest:CandidateMapSnapshot|undefined,boulders:CandidateMapSnapshot|undefined,announced=false,last=previous;
+  const deliver=(next:CandidateMapSnapshot)=>{
+    if(signal.aborted)return;
+    if(next.truncated!==last.truncated||JSON.stringify(next.candidates)!==JSON.stringify(last.candidates))publish(next);
+    last=next;
+  };
+  const emit=(interim:boolean)=>{
+    const merged=mergeDetectorSnapshots(rest,boulders);
+    if(!merged||interim&&(previous.candidates.length>0||announced||merged.candidates.length===0))return;
+    if(interim)announced=true;
+    deliver(merged);
+  };
+  const linked=new AbortController();
+  const stop=()=>linked.abort();
+  signal.addEventListener("abort",stop,{once:true});
+  if(signal.aborted)stop();
+  const loads=[
+    loadDetectorCandidates(input,linked.signal,page=>{rest=page;emit(true);}),
+    loadDetectorCandidates({...input,kind:"BOULDER"},linked.signal,page=>{boulders=page;emit(true);}),
+  ];
+  try {
+    await Promise.all(loads);
+    emit(false);
+  } catch(error) {
+    stop();
+    await Promise.allSettled(loads);
+    if(previous.candidates.length===0&&!signal.aborted)emit(false);
+    throw error;
+  } finally {
+    signal.removeEventListener("abort",stop);
+  }
+}
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=10`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=12`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {

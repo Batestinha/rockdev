@@ -64,8 +64,8 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
   const formatDate=(value:string|null)=>date(value,dateLocale,t('No completed progress yet'));
   const formatLocation=(center:[number,number]|null)=>center?`${center[1].toFixed(3)}, ${center[0].toFixed(3)}`:t('Mainland');
   const open=()=>{onSelect(undefined);onDetailsOpen(true);};
-  return <section className="discovery-progress-card" aria-label={t("Discovery progress")}>
-    <Typography.Text strong>{t("Discovery processing")}</Typography.Text>
+  return <section className="discovery-progress-card" aria-label={t("LiDAR progress")}>
+    <Typography.Text strong>{t("LiDAR processing")}</Typography.Text>
     <div role="status" className="discovery-live-status"><span aria-hidden="true">{stale?'◷':active?'▶':progress?.paused||progress?.automaticProgressionPaused?'Ⅱ':'○'}</span> {title}</div>
     <LiveDetectionActivity progress={progress} online={online} stale={stale} onLocate={onLocate}/>
     <DownloadLifecycle downloads={progress?.downloads} online={online} stale={stale} onLocate={onLocate}/>
@@ -91,7 +91,7 @@ export function DiscoveryProgressPanel({online,canAdmin,progress,coverage,error,
       {coverageUpdating?<div role="status">{t("Updating this view…")}</div>:coverage?.summary?<AreaCoverage area={coverage.summary}/>:<div>{!coverage ? t(coverageVisible?'Checking coverage…':'Coverage layer is off') : t("No survey coverage here")}</div>}
       {coverage&&!coverageUpdating?<Typography.Text type="secondary">{t(scanAreaMessage(coverage.summary,visibleCandidates,filtered))}</Typography.Text>:null}
     </div>
-    <WorkspacePanel title={selected ? t("Discovery in selected area") : t("Mainland discovery progress")} open={detailsOpen} onClose={()=>onDetailsOpen(false)} {...(onBack?{onBack}:{})}>
+    <WorkspacePanel title={selected ? t("LiDAR in selected area") : t("Mainland LiDAR progress")} open={detailsOpen} onClose={()=>onDetailsOpen(false)} {...(onBack?{onBack}:{})}>
       <Space direction="vertical" size="middle" style={{width:'100%'}}>
         {stale?<Alert type="warning" message={title} description={t("Last refreshed: {value1}", {value1: formatDate(progress?.generatedAt??null)})}/>:null}
         {actionError?<Alert type="error" message={tm(actionError)}/>:null}

@@ -20,7 +20,7 @@ export function detectorCandidatesGeoJson(
   candidates: DiscoveryMapMarker[],
   selectedCandidateId?: string,
   visible = true,
-): GeoJSON.FeatureCollection {
+): GeoJSON.FeatureCollection<GeoJSON.Point> {
   return {
     type: "FeatureCollection",
     features: visible ? candidates.filter(isCurrentDetectorCandidate).map((candidate) => ({
@@ -45,8 +45,68 @@ export function detectorCandidatesGeoJson(
   };
 }
 
-/** Area candidates draw their own outline, holes included, once zoomed in to about z15. */
+/** Unselected area candidates draw their outline, holes included, once zoomed in to about z15. */
 export const AREA_FOOTPRINT_MIN_ZOOM = 15;
+/** A selected search area or area candidate frames its footprint, capped so a small circle stays readable. */
+export const AREA_SELECTION_MAX_ZOOM = 18;
+
+export function detectorAreaVisible(selected: boolean, zoom: number): boolean {
+  return selected || zoom >= AREA_FOOTPRINT_MIN_ZOOM;
+}
+
+/** The opened detail carries the polygon the viewport page omits until the view is narrow. */
+export function withSelectedCandidateFootprint<T extends { candidateId: string; footprint?: GeoJSON.Polygon | undefined }>(
+  candidates: T[],
+  selectedId: string | undefined,
+  selected: { candidateId: string; footprint?: GeoJSON.Polygon | undefined } | undefined,
+): T[] {
+  if (!selectedId || selected?.candidateId !== selectedId || !selected.footprint) return candidates;
+  const index = candidates.findIndex(candidate => candidate.candidateId === selectedId);
+  if (index < 0) return [...candidates, selected as T];
+  if (candidates[index]?.footprint) return candidates;
+  const next = candidates.slice();
+  next[index] = { ...candidates[index]!, footprint: selected.footprint };
+  return next;
+}
+
+/** Refit when the footprint arrives after the point was already centered. */
+export function detectorSelectionFrameKey(candidateId: string | undefined, hasFootprint: boolean): string | undefined {
+  if (!candidateId) return undefined;
+  return hasFootprint ? `${candidateId}:footprint` : candidateId;
+}
+
+export function polygonBounds(polygon: GeoJSON.Polygon): [[number, number], [number, number]] | undefined {
+  const ring = polygon.coordinates[0];
+  if (!ring?.length) return undefined;
+  let west = Infinity, south = Infinity, east = -Infinity, north = -Infinity;
+  for (const position of ring) {
+    const longitude = position[0], latitude = position[1];
+    if (typeof longitude !== "number" || typeof latitude !== "number" || !Number.isFinite(longitude) || !Number.isFinite(latitude)) continue;
+    west = Math.min(west, longitude);
+    east = Math.max(east, longitude);
+    south = Math.min(south, latitude);
+    north = Math.max(north, latitude);
+  }
+  return Number.isFinite(west) ? [[west, south], [east, north]] : undefined;
+}
+
+/** Zoom that frames a footprint inside the usable map, never past the selection cap. */
+export function areaFitZoom(
+  bounds: [[number, number], [number, number]],
+  width: number,
+  height: number,
+  latitude: number,
+  maximumZoom = AREA_SELECTION_MAX_ZOOM,
+): number {
+  const [[west, south], [east, north]] = bounds;
+  const cosine = Math.max(0.2, Math.cos(latitude * Math.PI / 180));
+  const fitScale = Math.min(
+    Math.max(1, width) * 360 / (512 * Math.max(east - west, 1e-5)),
+    Math.max(1, height) * 360 * cosine / (512 * Math.max(north - south, 1e-5)),
+  );
+  return Math.max(3, Math.min(maximumZoom, Math.log2(fitScale) - 1));
+}
+
 export function detectorAreaFootprintsGeoJson(candidates: readonly DiscoveryMapMarker[], selectedCandidateId?: string, visible = true): GeoJSON.FeatureCollection {
   return { type: "FeatureCollection", features: visible ? candidates.filter(isCurrentDetectorCandidate).flatMap(candidate => candidate.footprint ? [{
     type: "Feature" as const, id: candidate.candidateId, geometry: candidate.footprint,

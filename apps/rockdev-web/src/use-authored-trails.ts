@@ -19,7 +19,7 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
   const draftRef=useRef(draft);draftRef.current=draft;
   const write=useRef(Promise.resolve()),generation=useRef(0),retry=useRef<{signature:string;operation:RockdevOfflineTrailOperation}|undefined>(undefined),inspectGeneration=useRef(0);
   const viewKey=viewport?JSON.stringify([Math.max(-180,viewport.west),Math.max(-85,viewport.south),Math.min(180,viewport.east),Math.min(85,viewport.north)]):'';
-  const saved=offline.snapshot?.workspace.schemaVersion===15?offline.snapshot.workspace.trails.records:EMPTY_TRAILS;
+  const saved=(offline.snapshot?.workspace.schemaVersion===15||offline.snapshot?.workspace.schemaVersion===16)?offline.snapshot.workspace.trails.records:EMPTY_TRAILS;
   useEffect(()=>{setRecords([]);setSearchRecords([]);setSelectedRecord(undefined);setSelectedId(undefined);setDraft(undefined);setOpen(initialOpen);setEditing(false);
     try{setEnabled(localStorage.getItem(key)!=='false');}catch{setEnabled(true);}generation.current++;},[actor,key]);
   useEffect(()=>{

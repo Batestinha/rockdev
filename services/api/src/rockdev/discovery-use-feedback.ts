@@ -88,17 +88,18 @@ export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningSe
       'SELECT * FROM rockdev.discovery_effective_observations WHERE object_id=$1 AND id=$2',[row.object_id,row.observation_id])).rows[0];
     if(!truth||!['PRESENT','ABSENT'].includes(truth.presence)||!truth.observation.location){await finish('UNUSABLE','No current located presence decision');continue;}
     const objectEvidence=await c.query('SELECT 1 FROM rockdev.discovery_candidates WHERE object_id=$1 LIMIT 1',[row.object_id]);
-    if(truth.method==='PLACE_STAGE'&&truth.presence==='PRESENT'&&!objectEvidence.rowCount&&
+    if(['PLACE_STAGE','CATALOG_SOURCE'].includes(truth.method)&&truth.presence==='PRESENT'&&!objectEvidence.rowCount&&
       (await nearbyDirectCandidates(c,truth.observation.location,policy.manualMatchDistanceMetres,truth.observation.kind,row.object_id)).length) {
       await finish('NEAR_CANDIDATE','Nearby direct evidence needs an explicit object association; no duplicate missed-positive label');continue;
     }
     // Imported leads teach the scanner only through co-located scanner evidence,
     // and never as absence or as a missed detection.
-    const labels=(await c.query<{policy:'SCANNER'|'PRESENCE_VIA_SCANNER'|'NONE'}>('SELECT rockdev.discovery_object_label_policy($1) policy',[row.object_id])).rows[0]!.policy;
+    const labels=truth.method==='CATALOG_SOURCE'?'SCANNER':(await c.query<{policy:'SCANNER'|'PRESENCE_VIA_SCANNER'|'NONE'}>('SELECT rockdev.discovery_object_label_policy($1) policy',[row.object_id])).rows[0]!.policy;
     if(labels==='NONE'||(labels==='PRESENCE_VIA_SCANNER'&&truth.presence!=='PRESENT')){
       await finish('UNUSABLE','Imported lead decisions do not teach the scanner without its own positive scanner evidence');continue;
     }
     if(labels==='PRESENCE_VIA_SCANNER'&&!pointCloud){await finish('UNUSABLE','Imported lead presence is used only with point-cloud scanner evidence');continue;}
+    if(truth.method==='CATALOG_SOURCE'&&!pointCloud){await finish('WAITING_SOURCE','Reviewed source presence awaits point-cloud evidence');continue;}
     if(pointCloud){const outcome=await capturePointFeedback(c,row.object_id,row.observation_id,{missedDetections:labels==='SCANNER'});await finish(outcome.state,outcome.detail);continue;}
     const scenes=await c.query<{id:string}>(`SELECT id FROM rockdev.discovery_scenes WHERE ST_Covers(bounds,ST_GeomFromGeoJSON($1))
       ORDER BY (partition='TRAIN') DESC,created_at DESC,id LIMIT 16`,[JSON.stringify(truth.observation.location)]);

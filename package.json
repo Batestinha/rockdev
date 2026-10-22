@@ -26,6 +26,8 @@
     "test:ui-visual-layout": "node scripts/ui-qualification/visual-layout.mjs",
     "test:access-v3-upgrade": "node --test scripts/tests/access-v3-retired-upgrade.mjs",
     "test:workspace-ui-regressions": "node scripts/tests/workspace-ui-regressions.mjs",
+    "test:startup-storage-browser": "node apps/rockdev-web/test/startup-storage-browser.mjs",
+    "test:deployed-e2e": "node --import tsx scripts/ui-qualification/deployed-features.mjs",
     "test:cesium-full-workspace": "node --import tsx scripts/tests/cesium-workspace-browser.mjs",
     "test:map-provider-retention": "ROCKDEV_TEST_RETENTION=1 node --import tsx scripts/tests/cesium-workspace-browser.mjs",
     "test:map-provider-selection": "ROCKDEV_TEST_RETENTION=1 ROCKDEV_TEST_PROVIDER_SELECTION=1 node --import tsx scripts/tests/cesium-workspace-browser.mjs",

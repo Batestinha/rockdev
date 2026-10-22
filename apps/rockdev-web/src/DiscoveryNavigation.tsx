@@ -2,9 +2,9 @@ import {useCallback,useEffect,useRef,useState} from 'react';
 import {Button} from 'antd';
 import {useLanguage} from './language.js';
 /** Candidates lead: reviewing places to check is the common task; coverage and scanner details follow. */
-export const discoveryViews=['candidates','scans','activity','overview'] as const;
+export const discoveryViews=['candidates','sources','scans','activity','overview'] as const;
 export type DiscoveryView=typeof discoveryViews[number];
-const labels:Record<DiscoveryView,string>={overview:'Coverage',candidates:'Candidates',scans:'Scans',activity:'Activity'};
+const labels:Record<DiscoveryView,string>={overview:'Coverage',candidates:'Opportunities',sources:'Sources',scans:'Scans',activity:'Activity'};
 export function readScanRequest(url:URL){const value=url.searchParams.get('scanRequest');return value&&/^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/iu.test(value)?value.toLowerCase():undefined;}
 export function readDiscoveryView(url:URL):DiscoveryView{
   if((url.searchParams.has('scanningStage')||url.searchParams.has('manualRequest'))&&!url.searchParams.has('discoveryView'))return 'activity';
@@ -59,8 +59,13 @@ export function useScanEditorNavigation(active:boolean){
   return [step,setStep] as const;
 }
 export function DiscoveryNavigation({view,onView}:{view:DiscoveryView;onView:(value:DiscoveryView)=>void}){
-  const {t}=useLanguage();return <nav className="discovery-navigation" aria-label={t('Discovery tasks')}>
-    {discoveryViews.map(item=><Button key={item} data-discovery-view={item} aria-current={view===item?'page':undefined}
+  const {t}=useLanguage(),scanning=['scans','activity','overview'].includes(view);
+  return <><nav className="discovery-navigation" aria-label={t('Discovery tasks')}>
+    {(['candidates','sources','scans'] as const).map(item=><Button key={item} data-discovery-view={item}
+      aria-current={(item==='scans'?scanning:view===item)?'page':undefined}
+      type={(item==='scans'?scanning:view===item)?'primary':'default'} onClick={()=>onView(item)}>{t(item==='scans'?'LiDAR scanning':labels[item])}</Button>)}
+  </nav>{scanning?<nav className="discovery-navigation" aria-label={t('LiDAR scanning tasks')}>
+    {(['scans','activity','overview'] as const).map(item=><Button key={item} data-discovery-view={item} aria-current={view===item?'page':undefined}
       type={view===item?'primary':'default'} onClick={()=>onView(item)}>{t(labels[item])}</Button>)}
-  </nav>;
+  </nav>:null}</>;
 }

@@ -62,7 +62,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     [membershipOpen,setMembershipOpen]=useState(false),[parkingContext,setParkingContext]=useState<z.infer<typeof RockdevParkingContextV3Schema>>(),
     [pointLoading,setPointLoading]=useState(false);
   const [pathFilters,setPathFilters]=useState<Partial<Record<'APPROACH_DISTANCE'|'APPROACH_STEEPNESS'|'APPROACH_SAFETY',CharacteristicStars[]>>>({});
-  const workspace=offline.snapshot?.workspace,saved=(workspace?.schemaVersion===14||workspace?.schemaVersion===15)?workspace:undefined;
+  const workspace=offline.snapshot?.workspace,saved=(workspace?.schemaVersion===14||(workspace?.schemaVersion===15||workspace?.schemaVersion===16))?workspace:undefined;
   const drafts=useMemo(()=>saved?approachJournalDraftsV3(saved.access,offline.queue,offline.actorId):undefined,[saved,offline.queue,offline.actorId]);
   const relatedDrafts=drafts?.retained.filter(({operation})=>operation.kind==='APPROACH_CREATE'?
     operation.owners.some(owner=>owner.sectorId===place.placeId):'approachId' in operation?
@@ -137,7 +137,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     start=editing?(editing.approach.parkingId||editing.approach.paths.some(path=>path.segmentIds.includes(editing.segmentId)&&path.segmentIds[0]!==editing.segmentId)?drawingSegment?.sections[0]?.coordinates[0]:undefined):parkings.find(parking=>parking.parkingId===newPath?.parkingId)?.location.coordinates;
   const fixedEnd=editing&&editing.selectedOwners.some(owner=>{const path=editing.approach.paths.find(item=>item.pathId===owner.pathId)!;
     return path.segmentIds.at(-1)!==editing.segmentId;})?drawingSegment?.sections.at(-1)?.coordinates.at(-1):undefined;
-  const mapCenter=point?.coordinate??(place.kind==='BOULDER'?place.location?.coordinates:place.labelPoint.coordinates)??start??[-9,38.5] as ApproachCoordinate;
+  const mapCenter=point?.coordinate??(place.kind==='BOULDER'?place.location?.coordinates:place.labelPoint?.coordinates)??start??[-9,38.5] as ApproachCoordinate;
   const fileFor=(item:Alternative)=>{const parking=parkings.find(value=>value.parkingId===item.approach.parkingId);
     return exportApproachGpx(item.approach,place.placeId,item.path.pathId,parking);};
   const attempt=(action:()=>Promise<unknown>)=>void action().catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));
@@ -215,7 +215,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           onChange={parkingId=>setNewPath(value=>{if(!value)return value;const {parkingId:_parking,...rest}=value,coordinate=parkings.find(p=>p.parkingId===parkingId)?.location.coordinates;
             return {...rest,...(parkingId?{parkingId}:{}),...(coordinate&&value.history?{history:attachApproachDrawingStart(value.history,coordinate)}:{})};})}/></Space>:null}
       {openDrawing?<ApproachDrawingEditor key={`${editing?.segmentId??newPath?.segmentId}:${newPath?.parkingId??''}`} {...(mapCatalog?{catalog:mapCatalog}:{})}
-        online={online} network={network} {...(start?{start}:{})} {...(fixedEnd?{end:fixedEnd}:place.kind==='SECTOR'?{sectorBoundary:{name:place.name,footprint:place.footprint}}:{})} initialSections={drawingSegment?.sections??[]}
+        online={online} network={network} {...(start?{start}:{})} {...(fixedEnd?{end:fixedEnd}:place.kind==='SECTOR'&&place.footprint?{sectorBoundary:{name:place.name,footprint:place.footprint}}:{})} initialSections={drawingSegment?.sections??[]}
         initialRadius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??saved?.access.snapRadiusMetres??25}
         {...(editing?.history??newPath?.history?{initialHistory:(editing?.history??newPath?.history)!}:{})} onHistory={editHistory}
         onRadiusSave={offline.rememberApproachSnapRadius} onSave={saveDrawing}/>:null}
