@@ -204,7 +204,7 @@ body {
 .workspace-panel-launcher { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .workspace-panel-chrome { display: flex; justify-content: flex-end; margin: -6px -6px 6px; }
 .mobile-panel-resize-handle { display: none; }
-.rockdev-tool-rail:has(> .workspace-detail-panel:not([hidden])) > :not(.workspace-detail-panel):not(.mobile-panel-resize-handle):not(.workspace-panel-chrome) { display: none; }
+.explorer-panel-host:has(> .explorer-detail-panel:not([hidden])) > :not(.explorer-detail-panel):not(.explorer-panel-resize-handle):not(.workspace-panel-chrome) { display: none; }
 .workspace-detail-panel[hidden] { display: none; }
 .workspace-panel-heading { display: flex; justify-content: space-between; align-items: start; gap: 12px; position: sticky; top: -12px; padding: 12px 0; background: var(--workspace-ffffff); z-index: 2; }
 .workspace-panel-heading h4 { margin: 0; }

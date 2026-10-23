@@ -1,3 +1,4 @@
+import {pushPanelSnapshot} from '@topomare/rockexplorer';
 import type {MapHit,MapHitCollection} from './map-hits.js';
 
 /** Everything that decides what the side panel shows. Opening a surface pushes the previous snapshot;
@@ -21,7 +22,7 @@ export interface PanelSnapshot {
 }
 export type PanelSurface='coordinate'|'create'|'geometry'|'position'|'queue'|'hits'|'feature'|'scan'|'place'|'candidate'|'geographic'
   |'paths'|'task'|'discovery'|'administration'|'search';
-export const PANEL_STACK_LIMIT=50;
+export {PANEL_STACK_LIMIT} from '@topomare/rockexplorer';
 
 export const HOME_PANEL:PanelSnapshot={workspace:'places',detailsOpen:false,detectorDetailsOpen:false,scanDetailsOpen:false,trailsOpen:false,
   createOpen:false,geometryOpen:false,positionOpen:false,queueOpen:false,searching:false};
@@ -63,9 +64,7 @@ export function panelKey(s:PanelSnapshot):string|undefined{
 }
 /** Push the snapshot being covered. Nothing is pushed for an empty panel or when reopening the same surface. */
 export function pushPanel(stack:readonly PanelSnapshot[],current:PanelSnapshot,nextKey?:string):PanelSnapshot[]{
-  const key=panelKey(current);
-  if(!key||key===nextKey)return [...stack];
-  return [...stack.slice(-(PANEL_STACK_LIMIT-1)),current];
+  return pushPanelSnapshot(stack,current,panelKey(current),nextKey);
 }
 /** Back label for returning to a snapshot: selections keep the established "Previous object". */
 export function panelBackLabel(s:PanelSnapshot):{key:string;name?:string}{

@@ -36,11 +36,7 @@ export function visiblePlaceRepresentatives(
   return visible;
 }
 
-/** Search areas include 25 m circles. The container reveal zoom leaves those a few pixels wide. */
-export function containerExploreMaximumZoom(kind: keyof typeof MAP_PLACE_EXPANSION_ZOOMS): number {
-  if (kind === "SEARCH_AREA") return 18;
-  return Math.min(18, MAP_PLACE_EXPANSION_ZOOMS[kind] + 2);
-}
+export {containerExploreMaximumZoom} from '@topomare/rockexplorer/map/selection-camera';
 
 export function placeFootprintBounds(place: ContainerPlace): [[number, number], [number, number]] {
   const ring = place.footprint?.coordinates[0];

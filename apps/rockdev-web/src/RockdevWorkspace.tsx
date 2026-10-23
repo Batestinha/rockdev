@@ -1,4 +1,4 @@
-import {ExplorerWorkspace,ExplorerProvider,MapControls} from '@topomare/rockexplorer';
+import {ExplorerWorkspace,ExplorerProvider,MapControls,ExplorerPanelHost} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
 import {DiscoverySourcesPanel} from './DiscoverySourcesPanel.js';
 import {DiscoveryOpportunities} from './DiscoveryOpportunities.js';
@@ -481,24 +481,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setMobileNavigationTarget(document.getElementById('app-shell-mobile-navigation'));
     setMobileMenuTarget(document.getElementById('app-shell-leading'));
   },[]);
-  useEffect(()=>{
-    const element=mapWorkspace.current;if(!element)return;
-    let frame=0;
-    const measure=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(()=>element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top+window.scrollY))}px`));};
-    const observer=new ResizeObserver(measure);observer.observe(element.parentElement!);measure();
-    // Floating desktop chrome: map controls and the side panel start below the top bar, whose height varies with filter chips.
-    const bar=document.querySelector<HTMLElement>('.workspace-top-bar');
-    // Every renderer (2D, Cesium, Google) sizes its map from the full-bleed workspace height.
-    const inset=()=>{if(bar)element.style.setProperty('--rd-inset-top',`${Math.round(bar.offsetTop+bar.offsetHeight+12)}px`);
-      element.style.setProperty('--rd-map-height',`${element.clientHeight}px`);};
-    const barObserver=new ResizeObserver(inset);if(bar)barObserver.observe(bar);barObserver.observe(element);inset();
-    window.addEventListener('resize',measure);return()=>{cancelAnimationFrame(frame);observer.disconnect();barObserver.disconnect();window.removeEventListener('resize',measure);};
-  },[]);
-  // Alerts and workspace controls can move the map without resizing its parent.
-  useLayoutEffect(()=>{
-    const element=mapWorkspace.current;
-    if(element)element.style.setProperty('--workspace-map-top',`${Math.max(0,Math.round(element.getBoundingClientRect().top+window.scrollY))}px`);
-  });
   const [mapContext,setMapContext]=useState<MapContextPoint>();
   const [detailsCoordinate,setDetailsCoordinate]=useState<MapCoordinate>(),[detailsRetry,setDetailsRetry]=useState(0);
   const [distancePoints,setDistancePoints]=useState<MapCoordinate[]>([]),[measuring,setMeasuring]=useState(false);
@@ -2210,9 +2192,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         </section>
 
 </>}
-        panels={<>        <aside id="workspace-context" className={`rockdev-tool-rail${compactLayout&&scanMapActive?' rockdev-scan-picking':''}`} aria-label={t("Workspace context")} hidden={!panelOpen}
-          data-sheet-detent={sheetDetent}>
-          <MobilePanelResizeHandle detent={sheetDetent} canPeek={hasSheetSelection||scanMapActive} onDetentChange={changeMobileSheet}/>
+        panels={<>        <ExplorerPanelHost className={compactLayout&&scanMapActive?'rockdev-scan-picking':''} open={panelOpen}
+          detent={sheetDetent} canPeek={hasSheetSelection||scanMapActive} onDetentChange={changeMobileSheet}>
           {compactLayout&&scanMapActive?<div className="discovery-selection-summary">
             {selectingScanCells?<ScanCellSelectionTools mode={prioritySelection.mode} onMode={prioritySelection.setMode}/>:null}
             <span role="status">{t(selectingScanCells?'{count} cells selected':'Select dataset items on the map',{count:prioritySelection.cells.length.toLocaleString(dateLocale)})}</span>
@@ -2507,7 +2488,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <p>{t('Ranking scores order candidates; they are not probabilities.')}</p>
             </details>:null}/>:null}
 
-        </aside></>}/>
+        </ExplorerPanelHost></>}/>
 
 
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>

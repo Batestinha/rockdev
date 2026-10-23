@@ -49,22 +49,22 @@ describe('shared map navigation context',()=>{
   it('closing the selection clears footprints and restores automatic zoom browsing',()=>{
     expect(hierarchyContext(tree,undefined,new Set())).toEqual({expansion:undefined,footprints:[]});
   });
-  it('keeps eligible search-area outlines visible without opening a detail panel',()=>{
+  it('keeps unselected search-area outlines hidden',()=>{
     const search=place('search','SEARCH_AREA',null),hidden=place('hidden','SEARCH_AREA',null);
     const context=hierarchyContext([...tree,search,hidden],undefined,new Set(['search']));
     expect(context.expansion).toBeUndefined();
-    expect(context.footprints).toEqual([{place:search,active:false,interactive:true}]);
-    expect(containerFootprintGeoJson(context.footprints).features[0]?.geometry).toEqual('footprint' in search?search.footprint:undefined);
+    expect(context.footprints).toEqual([]);
+    expect(containerFootprintGeoJson(context.footprints).features).toEqual([]);
   });
   it('keeps filtered search areas hidden while another hierarchy branch is open',()=>{
     const search=place('search','SEARCH_AREA',null),hidden=place('hidden','SEARCH_AREA',null),nested=place('nested','SEARCH_AREA','aa');
     const context=hierarchyContext([...tree,search,hidden,nested],'b',new Set(['b','search']));
-    expect(context.footprints.filter(p=>p.place.kind==='SEARCH_AREA')).toEqual([{place:search,active:false,interactive:true}]);
+    expect(context.footprints.filter(p=>p.place.kind==='SEARCH_AREA')).toEqual([]);
   });
-  it('highlights an opened search area and retains its outline on close',()=>{
+  it('shows only the opened search area and clears its outline on close',()=>{
     const search=place('search','SEARCH_AREA',null),eligible=new Set(['search']);
     expect(hierarchyContext([search],'search',eligible).footprints).toEqual([{place:search,active:true,interactive:false}]);
-    expect(hierarchyContext([search],undefined,eligible).footprints).toEqual([{place:search,active:false,interactive:true}]);
+    expect(hierarchyContext([search],undefined,eligible).footprints).toEqual([]);
     expect(hierarchyContext([search],undefined,new Set()).footprints).toEqual([]);
   });
 });

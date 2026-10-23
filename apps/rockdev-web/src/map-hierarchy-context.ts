@@ -1,34 +1,13 @@
-import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,mapHierarchyExpansion,
+import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,
   type CharacteristicFilterQueryV2,type MapHierarchyExpansion,type RockdevPlaceV4,type RockdevPlaceV5} from '@topomare/rockdev-contracts';
 import type {ContainerPlace} from './place-map-hierarchy.js';
 import {filterMapPlaces,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
-import {containerFootprintStyle,orderedContainerFootprints} from './container-footprint-style.js';
-import type {ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 
-export interface MapContainerFootprint {
-  place:ContainerPlace;
-  active:boolean;
-  interactive:boolean;
-}
-export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:string|undefined,
-  eligibleIds:ReadonlySet<string>):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[]}{
-  const expansion=mapHierarchyExpansion(places,selectedId);
-  const opened=new Set(expansion?.openContainerIds),active=expansion?.openContainerIds.at(-1);
-  const footprints=places.filter((place):place is ContainerPlace=>place.kind!=='BOULDER'&&
-    // Search areas are map features in their own right, even with details closed.
-    // Other containers supply context only while a hierarchy branch is open.
-    (place.kind==='SEARCH_AREA'?(eligibleIds.has(place.placeId)||opened.has(place.placeId)):
-      !!expansion&&(place.parentPlaceId===null||opened.has(place.parentPlaceId)||opened.has(place.placeId))))
-    .map(place=>({place,active:place.placeId===active,
-      // Ancestors are navigation context, not another hit under every child.
-      interactive:eligibleIds.has(place.placeId)&&!opened.has(place.placeId)}));
-  return {expansion,footprints};
-}
-export function containerFootprintGeoJson(footprints:readonly MapContainerFootprint[],colors?:ContainerBoundaryColors):GeoJSON.FeatureCollection {
-  return {type:'FeatureCollection',features:orderedContainerFootprints(footprints).flatMap(({place,active,interactive})=>place.footprint?[{
-    type:'Feature',id:place.placeId,geometry:place.footprint,
-    properties:{placeId:place.placeId,kind:place.kind,active,interactive,...containerFootprintStyle(place.kind,active,colors)},
-  }]:[])};
+import {hierarchyContext as sharedHierarchyContext,containerFootprintGeoJson} from '@topomare/rockexplorer/map/container-footprints';
+export {containerFootprintGeoJson};
+export type MapContainerFootprint={place:ContainerPlace;active:boolean;interactive:boolean};
+export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:string|undefined,eligibleIds:ReadonlySet<string>):{expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[]}{
+  return sharedHierarchyContext(places,selectedId,eligibleIds) as {expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[]};
 }
 
 /** Apply exactly the same filters to loaded context and the ordinary feed.

@@ -1,3 +1,7 @@
+import {updateHitHighlight} from '@topomare/rockexplorer/map/hit-highlight';
+import {attachAccessPresentation} from '@topomare/rockexplorer/map/access-presentation';
+import {updateContainerFootprints} from '@topomare/rockexplorer/map/container-footprints';
+import {exploreMapNode} from '@topomare/rockexplorer/map/selection-camera';
 import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
@@ -263,14 +267,7 @@ function addInteractiveLayers(
     filter:['has','placeId'],layout:{'text-field':['get','name'],'text-font':[MAP_FONT],'text-size':['case',['get','selected'],13,12],
       'text-anchor':'top','text-offset':[0,1.25],'text-max-width':10,'text-padding':2,'text-optional':true},
     paint:{'text-color':'#102a43','text-halo-color':'#ffffff','text-halo-width':1.5}});
-  instance.addSource("rockdev-selected-footprint", {type:"geojson",data:emptyProfile()});
-  instance.addLayer({id:"rockdev-selected-footprint-fill",type:"fill",source:"rockdev-selected-footprint",
-    layout:{"fill-sort-key":["get","order"]},paint:{"fill-color":["get","color"],"fill-opacity":["get","opacity"]}});
-  // Decorative casing is deliberately excluded from the map-hit layer list.
-  instance.addLayer({id:"rockdev-selected-footprint-casing",type:"line",source:"rockdev-selected-footprint",
-    layout:{"line-sort-key":["get","order"]},paint:{"line-color":CONTAINER_BOUNDARY_CASING,"line-width":["+",["get","width"],2]}});
-  instance.addLayer({id:"rockdev-selected-footprint-line",type:"line",source:"rockdev-selected-footprint",
-    layout:{"line-sort-key":["get","order"]},paint:{"line-color":["get","color"],"line-width":["get","width"]}});
+  updateContainerFootprints(instance,[]);
   installPlaceLayers(instance,mapPointsGeoJson(hierarchyPlaces,selectedPlaceId,instance.getZoom()));
   instance.addSource('rockdev-overlap-fan',{type:'geojson',data:emptyProfile()});
   instance.addLayer({id:'rockdev-overlap-leaders',type:'line',source:'rockdev-overlap-fan',
@@ -857,51 +854,31 @@ export function PlaceMap({
     return()=>{for(const handle of handles)handle.remove();};
   },[approachDraft,mapRevision]);
 
+  const accessDisplay=useRef<ReturnType<typeof attachAccessPresentation>|undefined>(undefined);
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current)return;
-    let source=instance.getSource('rockdev-access-overlay') as GeoJSONSource|undefined;
-    const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:(accessOverlay?.lines??[]).map(line=>({type:'Feature',
-      id:line.lineId,properties:{lineId:line.lineId,preferred:line.preferred,label:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')},geometry:{type:'LineString',coordinates:line.coordinates}}))};
-    if(!source&&accessOverlay){instance.addSource('rockdev-access-overlay',{type:'geojson',data});
-      instance.addLayer({id:'rockdev-access-path-casing',type:'line',source:'rockdev-access-overlay',paint:{'line-color':'#ffffff',
-        'line-opacity':.86,'line-width':['case',['boolean',['get','preferred'],false],8,6]}});
-      instance.addLayer({id:'rockdev-access-paths',type:'line',source:'rockdev-access-overlay',paint:{
-        'line-color':['case',['boolean',['get','preferred'],false],'#f59e0b','#2f855a'],
-        'line-width':['case',['boolean',['get','preferred'],false],5,3]}});
-      instance.addLayer({id:'rockdev-access-path-labels',type:'symbol',source:'rockdev-access-overlay',layout:{
-        'symbol-placement':'line-center','text-field':['get','label'],'text-size':13,'text-offset':[0,-1],
-        // Labels collide normally: where several paths meet at a parking, overlapping names were drawn as an unreadable pile.
-        'text-font':[MAP_FONT],'text-allow-overlap':false,'text-ignore-placement':false,'text-padding':4},paint:{
-        'text-color':'#172b36','text-halo-color':'#ffffff','text-halo-width':2}});
-      source=instance.getSource('rockdev-access-overlay') as GeoJSONSource;}
-    source?.setData(data);
-    const markers:Marker[]=[];
-    for(const parking of accessOverlay?.parkings??[]){const button=document.createElement('button');button.type='button';button.className='approach-parking-marker';
-      button.textContent='P';button.title=parking.name;button.setAttribute('aria-label',`Parking: ${parking.name}`);
-      const label=document.createElement('span');label.className='approach-parking-label';label.textContent=parking.name;button.append(label);
-      if(approachDraft)button.style.pointerEvents='none';else button.addEventListener('click',event=>{event.stopPropagation();
-        if(mapHitsRef.current){hitDispatch.dispatch(instance,instance.project(parking.coordinate),()=>hitContext.current,collection=>{
-          if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);
-        },[{
-          key:'parking:'+parking.parkingId,kind:'PARKING',id:parking.parkingId,name:parking.name,objectType:'Parking',geometry:{type:'Point',coordinates:parking.coordinate},marker:true,
-          activate:()=>accessOverlay?.onParking(parking.parkingId)}]);}
-        else accessOverlay?.onParking(parking.parkingId);});
-      markers.push(new maplibregl.Marker({element:button}).setLngLat(parking.coordinate).addTo(instance));}
-    const click=(event:maplibregl.MapMouseEvent)=>{if(mapHitsRef.current||approachDraft||!accessOverlay)return;
-      const feature=instance.queryRenderedFeatures(event.point,{layers:['rockdev-access-paths']})[0],line=accessOverlay.lines.find(value=>value.lineId===feature?.properties?.lineId);
-      if(line){event.originalEvent.stopPropagation();accessOverlay.onPaths(line.choices);}};
-    const enter=()=>{instance.getCanvas().style.cursor=approachDraft?'crosshair':'pointer';},leave=()=>{instance.getCanvas().style.cursor='';};
-    const detachEvents=attachAccessOverlayEvents(instance,{click,enter,leave});
-    return()=>{for(const marker of markers)marker.remove();detachEvents();};
+    const display=attachAccessPresentation(instance);accessDisplay.current=display;
+    return()=>{display.dispose();if(accessDisplay.current===display)accessDisplay.current=undefined;};
+  },[mapRevision]);
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current)return;
+    accessDisplay.current?.update({
+      parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,coordinate:p.coordinate})),
+      lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,coordinates:line.coordinates,preferred:line.preferred,name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
+    },{interactive:!approachDraft,parkingLabel:t('Parking'),onParking:parking=>{
+      if(mapHitsRef.current)hitDispatch.dispatch(instance,instance.project(parking.coordinate),()=>hitContext.current,collection=>{
+        if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);
+      },[{key:'parking:'+parking.id,kind:'PARKING',id:parking.id,name:parking.name,objectType:'Parking',geometry:{type:'Point',coordinates:parking.coordinate},marker:true,
+        activate:()=>accessOverlay?.onParking(parking.id)}]);
+      else accessOverlay?.onParking(parking.id);
+    },onLine:(line,event)=>{if(mapHitsRef.current||approachDraft)return;
+      const record=accessOverlay?.lines.find(p=>p.lineId===line.id);
+      if(record){event.originalEvent.stopPropagation();accessOverlay?.onPaths(record.choices);}
+    }});
   },[accessOverlay,approachDraft,mapRevision]);
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!active)return;
-    const id='rockdev-hit-highlight',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:highlightedHit?[{type:'Feature',geometry:highlightedHit.geometry,properties:{color:mapHitHighlightColor(highlightedHit,containerColors)}}]:[]};
-    if(!instance.getSource(id)){instance.addSource(id,{type:'geojson',data});
-      instance.addLayer({id:id+'-point',type:'circle',source:id,filter:['==',['geometry-type'],'Point'],paint:{'circle-radius':21,'circle-color':'#facc15','circle-opacity':.25,'circle-stroke-color':'#facc15','circle-stroke-width':3}});
-      instance.addLayer({id:id+'-casing',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':CONTAINER_BOUNDARY_CASING,'line-width':7}});
-      instance.addLayer({id:id+'-line',type:'line',source:id,filter:['!=',['geometry-type'],'Point'],paint:{'line-color':['get','color'],'line-width':5}});
-    }else setMapSourceData(instance.getSource(id) as GeoJSONSource,data);
+    updateHitHighlight(instance,highlightedHit?.geometry,highlightedHit?mapHitHighlightColor(highlightedHit,containerColors):undefined);
   },[highlightedHit,containerColors,mapRevision,active]);
 
   useEffect(()=>{
@@ -1071,8 +1048,7 @@ export function PlaceMap({
   useEffect(() => {
     const instance = map.current;
     if (!instance || !loaded.current) return;
-    const source = instance.getSource("rockdev-selected-footprint") as GeoJSONSource | undefined;
-    setMapSourceData(source,containerFootprintGeoJson(containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),containerColors));
+    updateContainerFootprints(instance,containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),containerColors);
   },[containerFootprints,selectedFootprint,containerColors,footprintFocusRevision,mapRevision,active]);
 
   useEffect(()=>{
@@ -1085,28 +1061,8 @@ export function PlaceMap({
     const instance=map.current,node=exploreNode?.node;
     if(!active||!instance||!node||node.nextExpansionZoom===null||lastNodeExplore.current===exploreNode?.revision)return;
     lastNodeExplore.current=exploreNode?.revision;
-    const [[west,south],[east,north]]=node.bounds;
-    const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
-    if(west===east&&south===north){
-      const canvas=instance.getCanvas();
-      const offset: [number,number]=mobile?[0,-Math.min(Math.max(mapBottomInset/2,48),canvas.clientHeight*.3)]:
-        [-Math.min(200,canvas.clientWidth*.2),0];
-      instance.easeTo({center:node.point,zoom:exploreNode?.fitBounds?exploreNode.maximumZoom??node.nextExpansionZoom:Math.max(instance.getZoom(),node.nextExpansionZoom),offset,duration:350});
-      return;
-    }
-    const padding=mobile?{left:24,right:24,top:40,bottom:Math.min(mapBottomInset+24,instance.getCanvas().clientHeight*.45)}:
-      {left:48,right:Math.min(440,instance.getCanvas().clientWidth*.4),top:56,bottom:56};
-    const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:exploreNode?.maximumZoom??node.nextExpansionZoom});
-    if(!camera)return;
-    if(exploreNode?.fitBounds){
-      // A container that is already fully visible in the padded view stays where it is: selecting a sibling
-      // never zooms the map out just because the fit has a maximum zoom.
-      const canvas=instance.getCanvas(),corners=[[west,south],[east,north],[west,north],[east,south]].map(c=>instance.project(c as [number,number]));
-      const visible=corners.every(p=>p.x>=padding.left&&p.x<=canvas.clientWidth-padding.right&&p.y>=padding.top&&p.y<=canvas.clientHeight-padding.bottom);
-      if(visible&&instance.getZoom()>=(camera.zoom??0))return;
-      instance.easeTo({...camera,duration:350});return;
-    }
-    instance.easeTo({...camera,zoom:Math.max(camera.zoom??instance.getZoom(),node.nextExpansionZoom),duration:350});
+    exploreMapNode(instance,node,{fitBounds:exploreNode?.fitBounds??false,
+      ...(exploreNode?.maximumZoom!==undefined?{maximumZoom:exploreNode.maximumZoom}:{}),bottomInset:mapBottomInset});
   },[exploreNode?.revision,active,mapRevision,mapBottomInset]);
 
   useEffect(()=>{

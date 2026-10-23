@@ -43,10 +43,10 @@ try{
         await page.locator('canvas.maplibregl-canvas').click({position:point});return expected;};
       await page.waitForFunction(()=>window.accessFixture.map.getLayer('rockdev-access-paths'));
       assert.equal(await page.getByRole('button',{name:'Add named entry',exact:true}).count(),0);
-      assert.equal(await page.locator('.approach-parking-marker').count(),1);
-      assert.equal(await page.locator('.approach-parking-marker').getAttribute('title'),'North lay-by');
+      assert.equal(await page.locator('.rockexplorer-parking-marker').count(),1);
+      assert.equal(await page.locator('.rockexplorer-parking-marker').getAttribute('title'),'North lay-by');
       assert.equal(await page.evaluate(()=>window.accessFixture.map.getPaintProperty('rockdev-access-paths','line-color')[2]),'#f59e0b');
-      await page.locator('.approach-parking-marker').click();await page.waitForFunction(()=>window.accessFixture.parkingClicks.length===1);
+      await page.locator('.rockexplorer-parking-marker').click();await page.waitForFunction(()=>window.accessFixture.parkingClicks.length===1);
       assert.deepEqual((await state()).parkingClicks,['parking-a']);
       const clickCoordinate=async coordinate=>{const point=await page.evaluate(value=>window.accessFixture.map.project(value),coordinate);
         await page.locator('canvas.maplibregl-canvas').click({position:{x:point.x,y:point.y}});};
@@ -58,12 +58,12 @@ try{
       // Wait for that camera move to finish before targeting the moving controls.
       await page.waitForFunction(()=>!window.accessFixture.map.isMoving()&&window.accessFixture.map.loaded());
       await page.getByRole('button',{name:'Open Sector B',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.overlaySector==='sector-b');
-      await page.waitForFunction(()=>document.querySelector('.approach-parking-marker')?.getAttribute('title')==='South lay-by');
-      assert.equal(await page.locator('.approach-parking-marker').count(),3);
-      assert.equal(await page.locator('.approach-parking-marker[title="North lay-by"]').count(),0);checks.push('Rapid Sector switching replaces markers without retaining the previous Sector');
+      await page.waitForFunction(()=>document.querySelector('.rockexplorer-parking-marker')?.getAttribute('title')==='South lay-by');
+      assert.equal(await page.locator('.rockexplorer-parking-marker').count(),3);
+      assert.equal(await page.locator('.rockexplorer-parking-marker[title="North lay-by"]').count(),0);checks.push('Rapid Sector switching replaces markers without retaining the previous Sector');
       const markerDrift=()=>page.evaluate(()=>{const map=window.accessFixture.map,coordinates={'South lay-by':[-9.0802,38.432],'East lay-by':[-9.0751,38.4335],'Quarry lay-by':[-9.0846,38.4291]};
         const canvas=map.getCanvas().getBoundingClientRect();
-        return [...document.querySelectorAll('.approach-parking-marker')].map(marker=>{const box=marker.getBoundingClientRect(),point=map.project(coordinates[marker.title]);
+        return [...document.querySelectorAll('.rockexplorer-parking-marker')].map(marker=>{const box=marker.getBoundingClientRect(),point=map.project(coordinates[marker.title]);
           return Math.hypot(box.x+box.width/2-canvas.x-point.x,box.y+box.height/2-canvas.y-point.y);});});
       for(const zoomChange of [0,-2]){
         if(zoomChange){await page.evaluate(change=>window.accessFixture.map.jumpTo({zoom:window.accessFixture.map.getZoom()+change}),zoomChange);
@@ -72,7 +72,7 @@ try{
       }
       checks.push('Every parking marker stays on its coordinate at different zoom levels');
       await page.getByRole('button',{name:'Close selection',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.overlaySector==='sector-none');
-      await page.waitForFunction(()=>document.querySelectorAll('.approach-parking-marker').length===0);
+      await page.waitForFunction(()=>document.querySelectorAll('.rockexplorer-parking-marker').length===0);
       await page.waitForFunction(()=>window.accessFixture.map.querySourceFeatures('rockdev-access-overlay').length===0);
       checks.push('Closing selection clears saved access overlays');
       await page.reload();await page.waitForFunction(()=>window.accessFixture?.map?.loaded());await page.waitForFunction(()=>window.accessFixture.map.getLayer('rockdev-access-paths'));
