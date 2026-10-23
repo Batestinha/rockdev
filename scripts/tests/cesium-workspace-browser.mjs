@@ -54,6 +54,7 @@ assert(!requestedRoot||requestedRoot===resolve(requestedRoot),'ROCKDEV_TEST_WEB_
 const root=requestedRoot??resolve('apps/rockdev-web/dist'),browserName=process.env.ROCKDEV_TEST_BROWSER??'firefox';
 const retention=process.env.ROCKDEV_TEST_RETENTION==='1';
 const headed=process.env.ROCKDEV_TEST_HEADED==='1'||!retention;
+const software=retention&&process.env.ROCKDEV_TEST_HARDWARE!=='1';
 const navigationTesting=retention&&process.env.ROCKDEV_TEST_NAVIGATION==='1';
 const navigationRoute=navigationTesting?await navigationPortugalFixture():undefined;
 const trailTesting=retention&&process.env.ROCKDEV_TEST_AUTHORED_TRAILS==='1',trailFixture=trailTesting?authoredTrailsFixture():undefined;
@@ -98,8 +99,8 @@ try{
   let releaseFine;const fineReady=new Promise(resolve=>{releaseFine=resolve;});
   const roads=osmRoadArchiveFixture().bytes;
   const port=browserName==='firefox'?await unusedLoopbackPort():undefined;
-  browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed,software:retention,firefoxPort:port}));
-  graphics=await inspectBrowserRendering(browser,browserName,{headed,software:retention,firefoxPort:port});if(!retention)requireHardwareAcceptance(graphics);
+  browser=await {chromium,firefox}[browserName].launch(browserLaunchOptions(browserName,{headed,software,firefoxPort:port}));
+  graphics=await inspectBrowserRendering(browser,browserName,{headed,software,firefoxPort:port});if(!retention)requireHardwareAcceptance(graphics);
   console.log(JSON.stringify({graphics,diagnosticOnly:true}));
   const context=await browser.newContext({viewport:navigationTesting?{width:390,height:844}:{width:1440,height:1000},serviceWorkers:'block',
     ...(navigationTesting?{permissions:['geolocation'],geolocation:{longitude:navigationRoute.waypoints[0].location[0],latitude:navigationRoute.waypoints[0].location[1],accuracy:1200}}:{})});page=await context.newPage();
@@ -399,6 +400,8 @@ try{
   }
 }catch(error){failed=true;failure=(error.stack??error.message).slice(0,2500);console.log(JSON.stringify({failure,unknown,errors}));
   if(page&&machineLoggedIn){
+    const diagnostics=await page.evaluate(()=>({cesium:window.__rockdevCesiumDiagnostics?.(),resources:performance.getEntriesByType('resource').filter(r=>/Cesium|Retained|cesium/i.test(r.name)).map(r=>({name:r.name,duration:r.duration}))})).catch(()=>undefined);
+    if(diagnostics)await writeFile(join(output,'failure-runtime.json'),JSON.stringify(diagnostics,null,2)+'\n');
     if(navigationTesting){
       const panel=await page.locator('.rockdev-navigation-panel').evaluate(element=>element.outerHTML).catch(()=>undefined);
       if(panel)await writeFile(join(output,'failure-navigation-panel.html'),panel);

@@ -1,5 +1,7 @@
 .cesium-place-map { position: relative; overflow: hidden; }
 .cesium-map-wrapper { position: relative; }
+/* The explorer owns the frame height; retain it through the native wrapper. */
+.rockdev-map-frame .cesium-map-wrapper { height: 100%; min-height: 0; }
 .cesium-map-host, .cesium-edit-handles { position: absolute; inset: 0; }
 .cesium-edit-handles { pointer-events: none; z-index: 3; }
 .cesium-edit-handle { position: absolute; transform: translate(-50%,-50%); pointer-events: auto; touch-action: none; border-radius: 50%; cursor: grab; }
