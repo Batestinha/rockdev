@@ -1067,7 +1067,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
   useEffect(() => {
-    if (!active || view !== "MAP" || !offline.online || !viewport) {
+    if (!active || view !== "MAP" || !offline.online || !viewport || !mapReady) {
       setDetectorLoading(false);
       return;
     }
@@ -1114,7 +1114,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       controller.abort();
     };
   }, [
-    active, view,
+    active, view, mapReady,
     visibleVectorKinds, visibleVectorStages, detectorExcluded,
     detectorMinimumScore, lidarOnly, scannerRevisions,scannerHistory?.currentRevision,
     detectorReloadVersion,

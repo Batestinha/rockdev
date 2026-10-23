@@ -26,13 +26,14 @@ export default defineConfig(({ mode,command }) => {
   const platformTarget =
     environment.ROCKDEV_DEV_PLATFORM_PROXY_TARGET ?? "http://127.0.0.1:3200";
   let startupModules:Set<string>|undefined;
+  let outputDirectory=resolve(process.cwd(),'dist');
 
   return {
     worker:{format:'es'},
     plugins: [
       react(),
       workflowChunksPlugin(),
-      {name:'rockdev-build-capabilities',generateBundle(){
+      {name:'rockdev-build-capabilities',configResolved(config){outputDirectory=resolve(config.root,config.build.outDir);},generateBundle(){
         this.emitFile({type:'asset',fileName:'rockdev-build.json',source:JSON.stringify({schemaVersion:1,
           sharedApproaches:environment.VITE_ROCKDEV_SHARED_APPROACHES_ENABLED==='true',
           offlineField:environment.VITE_ROCKDEV_OFFLINE_FIELD_ENABLED==='true',authoredTrails:true})});
@@ -106,7 +107,7 @@ export default defineConfig(({ mode,command }) => {
           globIgnores: ['map-assets/fonts/NotoSans-Regular.ttf','map-assets/fonts/NotoSans-Italic.ttf','drawpile-auth/**','cesium/**','assets/cesium-scene-*.js','assets/CesiumPlaceMap-*.js'],
           maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
           manifestTransforms:[async entries=>{
-            const core=coreOfflineAssets(JSON.parse(readFileSync('dist/.vite/manifest.json','utf8')));
+            const core=coreOfflineAssets(JSON.parse(readFileSync(resolve(outputDirectory,'.vite/manifest.json'),'utf8')));
             return {manifest:entries.map(entry=>({...entry,core:core.has(entry.url)||/display-terrain-worker-/.test(entry.url)||entry.url.startsWith('icons/')})),warnings:[]};
           }],
         },
