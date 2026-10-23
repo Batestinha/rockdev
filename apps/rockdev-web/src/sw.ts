@@ -10,6 +10,8 @@ const assets=self.__WB_MANIFEST;
 const version=assets.find(entry=>entry.url==='index.html')?.revision;
 if(!version)throw Error('Offline shell revision is missing');
 const shell=createOfflineShell({assets,cacheName:'topomare-rockdev-shell-v2-'+version,
+  canPrepareBackground:async()=>(await self.clients.matchAll({type:'window',includeUncontrolled:true}))
+    .some(client=>client.visibilityState==='visible'&&client.url.startsWith(self.registration.scope)),
   retainedCachePrefixes:['topomare-rockdev-shell-v2-','workbox-precache-v2-'],normalize:isolatedAppResponse});
 self.addEventListener('install',event=>event.waitUntil(shell.install()));
 

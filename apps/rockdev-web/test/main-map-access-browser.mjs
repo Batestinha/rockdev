@@ -42,6 +42,21 @@ try{
         const expected=await page.evaluate(({x,y})=>window.accessFixture.map.unproject([x,y]).toArray(),point);
         await page.locator('canvas.maplibregl-canvas').click({position:point});return expected;};
       await page.waitForFunction(()=>window.accessFixture.map.getLayer('rockdev-access-paths'));
+      const idleUpdates=await page.evaluate(async()=>{
+        const map=window.accessFixture.map,updates=[],originals=[];
+        for(const id of ['rockdev-thematic','rockdev-priority-selection','rockdev-priority-rule-preview','rockdev-scanning-plan']){
+          const source=map.getSource(id),original=source.setData;originals.push(()=>{source.setData=original;});
+          source.setData=function(...args){updates.push(id);return original.apply(this,args);};
+        }
+        try{
+          // The shell may refresh activity or other data without changing any
+          // map content. Such renders must not start new worker tile builds.
+          for(let i=0;i<5;i++){window.accessFixture.refresh();await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));}
+          return updates;
+        }finally{originals.forEach(restore=>restore());}
+      });
+      assert.deepEqual(idleUpdates,[],'Unrelated UI updates must not rebuild unchanged overlay tiles');
+      checks.push('Unrelated UI refreshes leave inactive tool sources and thematic tiles untouched');
       assert.equal(await page.getByRole('button',{name:'Add named entry',exact:true}).count(),0);
       assert.equal(await page.locator('.rockexplorer-parking-marker').count(),1);
       assert.equal(await page.locator('.rockexplorer-parking-marker').getAttribute('title'),'North lay-by');

@@ -109,6 +109,9 @@ export type {TerrainMeasurement,TrailSegmentFacts} from './workspace-map-types.j
 import type {WorkspaceMapProps,TerrainMeasurement,TrailSegmentFacts} from './workspace-map-types.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 const EMPTY_SELECTED_NODE_IDS:readonly string[]=[];
+// Defaults are dependencies of map effects. Recreating empty arrays on every
+// status render needlessly rebuilds worker tiles even when no tool is active.
+const EMPTY_MAP_ITEMS:never[]=[];
 
 const sourceName=(_catalog:RockdevMapCatalog,source:RockdevMapSource)=>`rockdev-map-${source.sourceId}`;
 
@@ -327,13 +330,13 @@ export function applyTerrainSource(
 }
 
 export function PlaceMap({
-  hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,thematicFeatures=[],
+  hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,thematicFeatures=EMPTY_MAP_ITEMS,
   navigation,onNavigationPan,locationSource,mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
   onNodeSelect, selectedNodeKey, selectedNodePlaceIds=EMPTY_SELECTED_NODE_IDS, exploreNode, fanNode,
   online = true,
-  imageryRefresh=0, detectorCandidates = [], showDetectorCandidates = false, selectedDetectorCandidateId,
+  imageryRefresh=0, detectorCandidates = EMPTY_MAP_ITEMS, showDetectorCandidates = false, selectedDetectorCandidateId,
   markerPlacementEnabled = false, draftMarker,
   geometryDraft, geometryFrame, approachDraft,accessOverlay,accessFitRevision=0,
   onDetectorCandidateSelect, onCandidateGroupSelect, candidateGroupExplore, onDraftMarkerChange, onMapContextMenu,
@@ -343,9 +346,9 @@ export function PlaceMap({
   viaFerratasEnabled = trailsEnabled, poisEnabled = true, poiCategories = DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled = false, hillshadeEnabled = false, geographicSelection, geographicLocateRevision = 0, discoveryLocate,
   onBuildingSelect, active = true, cameraRequest, onCameraChange, registerCameraReader, mapRevealRevision=0,
-  nativeThematicLayers=[],nativeThematicRevision=0,onNativeThematicReport,
-  rasterLayers=[],rasterStates=[],inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
-  coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=[],prioritySelection=[],priorityRulePreview=[],priorityRuleArea,scanningOrigin,scanningCells=[],geologyOutline,selectionMode="REPLACE",onSelectionGesture,
+  nativeThematicLayers=EMPTY_MAP_ITEMS,nativeThematicRevision=0,onNativeThematicReport,
+  rasterLayers=EMPTY_MAP_ITEMS,rasterStates=EMPTY_MAP_ITEMS,inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
+  coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=EMPTY_MAP_ITEMS,prioritySelection=EMPTY_MAP_ITEMS,priorityRulePreview=EMPTY_MAP_ITEMS,priorityRuleArea,scanningOrigin,scanningCells=EMPTY_MAP_ITEMS,geologyOutline,selectionMode="REPLACE",onSelectionGesture,
 }: WorkspaceMapProps) {
   const {t}=useLanguage();
   const nativeThematic=useRef<NativeThematicLayers|undefined>(undefined);
@@ -750,7 +753,7 @@ export function PlaceMap({
   useEffect(()=>{
     const m=map.current;if(!m||!loaded.current)return;
     const id='rockdev-priority-selection',data:GeoJSON.FeatureCollection={type:'FeatureCollection',features:prioritySelection.map(c=>({type:'Feature',id:c.id,geometry:c.geometry,properties:{}}))};
-    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else (m.getSource(id) as GeoJSONSource).setData(data);
+    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else setMapSourceData(m.getSource(id) as GeoJSONSource,data);
     if(!m.getLayer(id))m.addLayer({id,type:'line',source:id,paint:{'line-color':'#facc15','line-width':5}});
   },[prioritySelection,mapRevision]);
   useEffect(()=>{
@@ -758,7 +761,7 @@ export function PlaceMap({
     const id='rockdev-priority-rule-preview',features:GeoJSON.Feature[]=priorityRulePreview.map(c=>({type:'Feature',geometry:c.geometry,properties:{}}));
     if(priorityRuleArea)features.push({type:'Feature',geometry:priorityRuleArea,properties:{}});
     const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features};
-    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else (m.getSource(id) as GeoJSONSource).setData(data);
+    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else setMapSourceData(m.getSource(id) as GeoJSONSource,data);
     if(!m.getLayer(id))m.addLayer({id,type:'line',source:id,paint:{'line-color':'#06b6d4','line-width':3,'line-dasharray':[1,2]}});
   },[priorityRulePreview,priorityRuleArea,mapRevision]);
   useEffect(()=>{
@@ -770,7 +773,7 @@ export function PlaceMap({
     if(geologyOutline)features.push({type:'Feature',geometry:geologyOutline,properties:{kind:'UNIT'}});
     if(scanningOrigin)features.push({type:'Feature',geometry:{type:'Point',coordinates:scanningOrigin},properties:{kind:'ORIGIN'}});
     const data:GeoJSON.FeatureCollection={type:'FeatureCollection',features};
-    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else (m.getSource(id) as GeoJSONSource).setData(data);
+    if(!m.getSource(id))m.addSource(id,{type:'geojson',data});else setMapSourceData(m.getSource(id) as GeoJSONSource,data);
     if(!m.getLayer(id+'-mask'))m.addLayer({id:id+'-mask',type:'fill',source:id,filter:['in',['get','kind'],['literal',['URBAN','GEOLOGY']]],
       paint:{'fill-color':['match',['get','kind'],'URBAN','#b45309','#7e22ce'],'fill-opacity':.25}});
     if(!m.getLayer(id+'-cells'))m.addLayer({id:id+'-cells',type:'line',source:id,filter:['==',['get','kind'],'CELL'],
@@ -823,7 +826,7 @@ export function PlaceMap({
         "circle-color":["match",["get","kind"],"label","#722ed1","seed","#389e0d","#fa8c16"],"circle-stroke-color":"#fff","circle-stroke-width":2}});
       source=instance.getSource("rockdev-geometry-draft") as GeoJSONSource;
     }
-    source?.setData(geometryDraftGeoJson(geometryDraft));
+    setMapSourceData(source,geometryDraftGeoJson(geometryDraft));
   },[geometryDraft,mapRevision]);
 
   useEffect(()=>{
@@ -834,7 +837,7 @@ export function PlaceMap({
       for(const layer of approachDraftLayers('rockdev-approach-draft','rockdev-approach-'))instance.addLayer(layer);
       source=instance.getSource('rockdev-approach-draft') as GeoJSONSource;
     }
-    source?.setData(approachDraft?.data??{type:'FeatureCollection',features:[]});
+    setMapSourceData(source,approachDraft?.data??{type:'FeatureCollection',features:[]});
     const handles:Marker[]=[];
     for(const vertex of approachDraft?.vertices??[]){
       const button=document.createElement('button');button.type='button';button.dataset.approachVertex='true';button.className='approach-map-vertex';

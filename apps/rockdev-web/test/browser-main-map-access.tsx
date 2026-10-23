@@ -23,7 +23,7 @@ const center:ApproachCoordinate=[-9.09,38.44];
 const fixture={map:undefined as maplibregl.Map|undefined,maps:0,errors:[] as string[],saved:[] as ApproachSection[][],
   telpark,point:undefined as ApproachCoordinate|undefined,editing:false,parkingClicks:[] as string[],pathClicks:[] as string[][],
   history:undefined as ApproachDrawingHistory|undefined,visibleChildren:0,snap:snapApproach,
-  overlaySector:'sector-a',activate:(_active:boolean)=>{},handoff:(_camera:MapCamera)=>{}};
+  overlaySector:'sector-a',activate:(_active:boolean)=>{},refresh:()=>{},handoff:(_camera:MapCamera)=>{}};
 const rememberHistory=(history:ApproachDrawingHistory)=>{fixture.history=history;};
 Object.assign(window,{accessFixture:fixture});
 const addControl=maplibregl.Map.prototype.addControl;
@@ -32,6 +32,7 @@ maplibregl.Map.prototype.addControl=function(...args){
   return addControl.apply(this,args);
 };
 function Fixture(){
+  const [,refresh]=useState(0);fixture.refresh=()=>refresh(n=>n+1);
   const [active,setActive]=useState(true),[camera,setCamera]=useState({center,zoom:17,bearing:0,revision:1});
   const [visibleChildren,setVisibleChildren]=useState(0);fixture.visibleChildren=visibleChildren;
   fixture.activate=setActive;fixture.handoff=value=>setCamera(previous=>({...value,revision:previous.revision+1}));
