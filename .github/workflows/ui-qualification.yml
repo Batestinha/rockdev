@@ -19,8 +19,9 @@ jobs:
     timeout-minutes: 30
     env:
       NODE_OPTIONS: --max-old-space-size=6144
-      npm_config_cache: ${{ runner.temp }}/rockdev-ui-npm-cache
     steps:
+      - name: Configure owned dependency cache
+        run: printf 'npm_config_cache=%s\n' "$RUNNER_TEMP/rockdev-ui-npm-cache" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -53,9 +54,11 @@ jobs:
     timeout-minutes: 90
     env:
       NODE_OPTIONS: --max-old-space-size=3072
-      npm_config_cache: ${{ runner.temp }}/rockdev-workspace-npm-cache
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/rockdev-workspace-browsers
     steps:
+      - name: Configure owned browser and dependency directories
+        run: |
+          printf 'npm_config_cache=%s\n' "$RUNNER_TEMP/rockdev-workspace-npm-cache" >> "$GITHUB_ENV"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$RUNNER_TEMP/rockdev-workspace-browsers" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -95,9 +98,6 @@ jobs:
         engine: [chromium, firefox, webkit]
     env:
       NODE_OPTIONS: --max-old-space-size=4096
-      npm_config_cache: ${{ runner.temp }}/rockdev-ui-npm-cache
-      PLAYWRIGHT_BROWSERS_PATH: ${{ runner.temp }}/rockdev-ui-browsers
-      AXE_CORE_PATH: ${{ runner.temp }}/rockdev-ui-axe/node_modules/axe-core/axe.min.js
       VITE_ROCKDEV_SHARED_APPROACHES_ENABLED: 'true'
       VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED: 'true'
       VITE_ROCKDEV_OFFLINE_FIELD_ENABLED: 'true'
@@ -110,6 +110,11 @@ jobs:
       ROCKDEV_BROWSER_BUNDLED: '1'
       ROCKDEV_UPDATE_TEST_OUTPUT: ${{ github.workspace }}/ui-qualification-evidence/update
     steps:
+      - name: Configure owned browser and dependency directories
+        run: |
+          printf 'npm_config_cache=%s\n' "$RUNNER_TEMP/rockdev-ui-npm-cache" >> "$GITHUB_ENV"
+          printf 'PLAYWRIGHT_BROWSERS_PATH=%s\n' "$RUNNER_TEMP/rockdev-ui-browsers" >> "$GITHUB_ENV"
+          printf 'AXE_CORE_PATH=%s\n' "$RUNNER_TEMP/rockdev-ui-axe/node_modules/axe-core/axe.min.js" >> "$GITHUB_ENV"
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
@@ -159,6 +164,12 @@ jobs:
           node apps/rockdev-web/test/offline-replacement-browser.mjs
       - name: Main map and approach editor
         run: node apps/rockdev-web/test/main-map-access-browser.mjs
+      - name: Portuguese approach panel and long navigation labels
+        if: matrix.engine == 'chromium'
+        run: |
+          APPROACH_BUILD="$RUNNER_TEMP/rockdev-ui-build" \
+            APPROACH_EVIDENCE="$GITHUB_WORKSPACE/ui-qualification-evidence/approach-panel" \
+            node apps/rockdev-web/test/approach-panel-production.mjs
       - name: Embedded editor lease and recovery
         run: node apps/rockdev-web/test/drawpile-workflow-browser.mjs
       - name: Search and browse recovery
