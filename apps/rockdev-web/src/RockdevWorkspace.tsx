@@ -2058,7 +2058,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   creditContainer={creditContainer} mapAttributions={mapAttributions}
                   mapBottomInset={mapBottomInset}
                   mapRevealRevision={mapRevealRevision}
-                  viewMode={effectiveViewMode} active={active&&mainView==='map'} locationSource={location.source}
+                  viewMode={effectiveViewMode} active={active&&mainView==='map'&&(displayMapCatalog!==undefined||mapCatalogError!==undefined||!offline.online)} locationSource={location.source}
                   locationStatus={location.status} onLocate={location.locate} onLocationOff={()=>location.toggle(false)} {...(location.recenter?{locationRecenterRequest:location.recenter}:{})}
                   retryRevision={cesiumAttempt} onAdmissionChange={recordMapAdmission}
                   {...(cesiumConfiguration?.selectionRevision ? {cesiumSelectionRevision:cesiumConfiguration.selectionRevision} : {})}

@@ -16,6 +16,7 @@ self.addEventListener('install',event=>event.waitUntil(shell.install()));
 // Register before asset routing: otherwise / and /index.html keep returning
 // an old application even when the server and API have already been upgraded.
 registerRoute(new NavigationRoute(async (options) => {
+  shell.pause(15000);
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 5_000);
   try {
@@ -36,7 +37,7 @@ registerRoute(new NavigationRoute(async (options) => {
   }
 }, { denylist: ROCKDEV_NAVIGATION_FALLBACK_DENYLIST }));
 
-registerRoute(({url,request})=>request.method==='GET'&&url.origin===self.location.origin&&shell.has(url.pathname),({request})=>shell.fetch(request));
+registerRoute(({url,request})=>request.method==='GET'&&url.origin===self.location.origin&&shell.has(url.pathname),({request,event})=>shell.fetch(request,work=>event.waitUntil(work)));
 
 self.addEventListener("message", (event) => {
   if(event.data?.type==='ROCKEXPLORER_SHELL_BUSY')shell.pause(Number(event.data.milliseconds)||0);

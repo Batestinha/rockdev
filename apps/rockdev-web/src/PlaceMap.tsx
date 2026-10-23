@@ -668,6 +668,8 @@ export function PlaceMap({
       }
     });
     instance.on("mousemove", (event) => {
+      // Hover feedback is unnecessary while the native camera handles a gesture.
+      if(instance.isMoving())return;
       const hits = loaded.current
         ? instance.queryRenderedFeatures(event.point, {
           layers: [...PLACE_HIT_LAYER_IDS,'rockdev-overlap-markers',
