@@ -78,7 +78,7 @@ function ProblemCard({ problem, number, busy, onEdit, onResume, onArchive, onRes
   problem: RockdevProblemRecordV3; number?:number; busy: boolean; onEdit: () => void; onResume: () => void; onArchive: () => void; onRestore: () => void;
 }) {
   const {t,tm}=useLanguage();
-  const name=number&&!problem.problemName?.trim()?t("Problem {number}",{number}):problem.presentationName;
+  const name=problem.presentationName;
   return <ProblemDetails id={problem.id} name={name} number={number} grade={problem.gradeValue?`${t('Font')} ${problem.gradeValue}`:undefined}
     description={problem.description} characteristics={problem.characteristics}
     badges={<>{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
