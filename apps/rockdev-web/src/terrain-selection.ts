@@ -1,3 +1,4 @@
+import {selectDisplayTerrain} from '@topomare/rockexplorer/map/two-d-presentation';
 import type { RockdevMapCatalog, RockdevMapSource } from "@topomare/rockdev-contracts";
 import { mapSourceCoversPoint, mapSourceCoversViewport, mapSourceIntersectsViewport } from "./map-catalog-api.js";
 
@@ -41,14 +42,7 @@ export function terrainSourceForViewport(
   if (!catalog || ![4,5,6].includes(catalog.schemaVersion)) return undefined;
   const sources: RockdevMapSource[] = catalog.sources;
   const dems = sources.filter(isTerrainDemSource);
-  return dems.filter(source=>isDisplayTerrainSource(source) &&
-    (purpose==='HILLSHADE'?mapSourceIntersectsViewport(source,viewport):mapSourceCoversViewport(source,viewport)) &&
-    // The close-range RENDER guard protects displaced terrain. Flat hillshade
-    // uses each display archive's published minimum zoom; the national 10 m
-    // product includes overview tiles and must not disappear below zoom 15.
-    viewport.zoom>=source.minimumZoom && (purpose==='HILLSHADE'||source.resolutionClass!=="RENDER" || viewport.zoom>=15))
-    .sort((a,b)=>Number(mapSourceCoversViewport(b,viewport))-Number(mapSourceCoversViewport(a,viewport))||
-      a.nativeResolutionMetres-b.nativeResolutionMetres||a.sourceId.localeCompare(b.sourceId))[0];
+  return selectDisplayTerrain(dems,viewport,purpose);
 }
 
 /** Highest-resolution analytical DEM, provided that it covers the entire request. */

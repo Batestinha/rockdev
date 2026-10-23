@@ -1,4 +1,5 @@
-import { MAP_PLACE_EXPANSION_ZOOMS, type RockdevPlaceV4 } from "@topomare/rockdev-contracts";
+import {type RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import {MAP_PLACE_EXPANSION_ZOOMS} from '@topomare/rockexplorer/map/hierarchy';
 
 export type ContainerPlace = Extract<RockdevPlaceV4, { kind: "REGION" | "AREA" | "SECTOR" | "SEARCH_AREA" }>;
 

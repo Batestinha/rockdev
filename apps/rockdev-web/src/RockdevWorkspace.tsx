@@ -1,3 +1,4 @@
+import {ExplorerWorkspace,ExplorerProvider,MapControls} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
 import {DiscoverySourcesPanel} from './DiscoverySourcesPanel.js';
 import {DiscoveryOpportunities} from './DiscoveryOpportunities.js';
@@ -1978,7 +1979,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   </>;
   const stackedBack=useMemo(()=>panelBackText?{label:panelBackText,onBack:()=>panelNavigation.current.backPanel()}:undefined,[panelBackText]);
   return (
-    <PanelBackContext.Provider value={stackedBack}>
+    <ExplorerProvider t={t} locale={dateLocale}><PanelBackContext.Provider value={stackedBack}>
       <WorkspaceNavigation destination={destination} pendingCount={offline.pendingCount} draftCount={draftCount}
         add={mobilePropose} menuOpen={menuOpen} onMenu={setMenuOpen} onDestination={destination=>{
           if(destination==='explore')closePanel();
@@ -1991,60 +1992,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         aria-label={offline.pendingCount+draftCount?t('Menu, {count} items need attention',{count:offline.pendingCount+draftCount}):t('Menu')}
         aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>{closeMobileAccountMenu();setMenuOpen(open=>!open);}}>
         {offline.pendingCount+draftCount?<span className="workspace-menu-badge" aria-hidden="true"/>:null}</Button>,mobileMenuTarget):null}
-      {mobileNavigationTarget?createPortal(<div className="workspace-mobile-navigation">
-        <Button type="text" className="workspace-mobile-search" icon={mobileSearchVisible?<X size={20}/>:<Search size={20}/>}
-          aria-label={t(mobileSearchVisible?"Close search":"Open search")} aria-expanded={mobileSearchVisible}
-          onClick={()=>{if(mobileSearchVisible)closeMobileSearch();else setMobileSearchOpen(true);}}/>
-        {destination==='explore'?<Segmented className="workspace-mobile-view-switch" aria-label={t('Explore view')} value={mainView}
-          options={[{value:'map',label:t('Map')},{value:'browse',label:t('List')}]} onChange={value=>changeMainView(value as MainView)}/>:null}
-      </div>,mobileNavigationTarget):null}
       {accountTarget?createPortal(<div className="workspace-mobile-account-actions workspace-account-actions">
         <Button type="text" icon={<SlidersHorizontal size={17}/>} aria-current={destination==='preferences'?'page':undefined}
           onClick={()=>openTaskPanel('preferences')}>{t('Preferences')}</Button>
         {bootstrap?.capabilities.canAdmin?<Button type="text" icon={<Settings2 size={17}/>} aria-current={destination==='administration'?'page':undefined}
           onClick={()=>openWorkspaceSection('administration')}>{t('Administration')}</Button>:null}
       </div>,accountTarget):null}
-      {/* On desktop the view switch, search and filters float over the map as one bar. */}
-      <div className="workspace-top-bar">
-      {!compactLayout?<Button className="workspace-menu-toggle" type="text" icon={<Menu size={20}/>} aria-label={t('Menu')}
-        aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>setMenuOpen(open=>!open)}/>:null}
-      <div className="workspace-view-tabs">
-        <SectionNavigation label={t('Views')} active={mainView} onChange={key=>changeMainView(key as MainView)}
-          items={mainViewOptions.map(({value,label})=>({key:value,label}))}/>
-      </div>
-      <Card size="small" className="rockdev-command-bar" data-mobile-open={mobileSearchVisible}>
-        <Input
-          allowClear
-          prefix={<Search size={17} />}
-          aria-label={t("Search Rockdev places, towns, beaches and points of interest")}
-          placeholder={t("Search Rockdev places, towns, beaches and POIs")}
-          maxLength={240}
-          value={query}
-          onChange={(event) => {
-            // On the map, results become the panel's surface (Back returns to what they covered); the list filters in place.
-            setQuery(event.target.value);if(compactLayout)setLegendOpen(false);setCanvasTool('BROWSE');
-            if(mainView==='map'){openPanel('search',{next:{searching:true}});setWorkspace('places');openPanelFull();}
-            else closePanel();
-          }}
-        />
-        <Button className="workspace-mobile-search-close" type="text" icon={<X size={20}/>} aria-label={t("Close search")}
-          onClick={closeMobileSearch}/>
-        {canvasTool!=='BROWSE'?<Button type="primary" onClick={()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');}}>{t(canvasTool.replaceAll('_',' ').toLowerCase())} · {t("Done")}</Button>:null}
-        <Button
-          aria-label={t("Refresh locations")}
-          icon={<RefreshCw size={16} />}
-          loading={loading}
-          onClick={() => setReloadVersion((current) => current + 1)}
-        />
-        <Button className="workspace-filter-toggle" icon={<Filter size={16}/>} aria-expanded={filtersOpen} aria-controls="workspace-filters" onClick={()=>setFiltersOpen(open=>!open)}>
-          {t("Filters")}</Button>
-        <Space wrap size="small" className="rockdev-command-actions">
-          {draftCount?<Button onClick={()=>openTaskPanel('work')}>{t('{count} drafts',{count:draftCount})}</Button>:null}
-        </Space>
-        {compactLayout?<AppliedFilterChips value={filterState} actions={filterActions}/>:null}
-      </Card>
-      {!compactLayout?<AppliedFilterChips value={filterState} actions={filterActions}/>:null}
-      </div>
       <Drawer id="workspace-filters" title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} placement={compactLayout?'bottom':'right'}
         height="80dvh" width={420} forceRender><ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/></Drawer>
 
@@ -2075,8 +2028,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`)}>{choice.name}{accessPathChoices.filter(other=>other.name===choice.name).length>1?` · ${t('Route {value1}',{value1:accessPathChoices.filter(other=>other.name===choice.name).indexOf(choice)+1})}`:''}
           {choice.preferred?` · ${t('Preferred')}`:''}</Button>)}</Space>
       </Modal>
-      <div ref={mapWorkspace} className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}>
-        {mainView==='browse'||browseVisited?<div className="explore-list" hidden={mainView!=='browse'}>
+      <ExplorerWorkspace workspaceRef={mapWorkspace}
+        className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}
+        view={mainView==='map'?'map':'list'} onView={value=>changeMainView(value==='map'?'map':'browse')}
+        query={query} onQuery={value=>{setQuery(value);if(compactLayout)setLegendOpen(false);setCanvasTool('BROWSE');
+          if(mainView==='map'){openPanel('search',{next:{searching:true}});setWorkspace('places');openPanelFull();}else closePanel();}}
+        loading={loading} onRefresh={()=>setReloadVersion(current=>current+1)} filtersOpen={filtersOpen} onFilters={()=>setFiltersOpen(open=>!open)}
+        leading={!compactLayout?<Button className="workspace-menu-toggle" type="text" icon={<Menu size={20}/>} aria-label={t('Menu')}
+          aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>setMenuOpen(open=>!open)}/>:null}
+        actions={<>{canvasTool!=='BROWSE'?<Button type="primary" onClick={()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');}}>{t(canvasTool.replaceAll('_',' ').toLowerCase())} · {t('Done')}</Button>:null}
+          {draftCount?<Button onClick={()=>openTaskPanel('work')}>{t('{count} drafts',{count:draftCount})}</Button>:null}</>}
+        chips={<AppliedFilterChips value={filterState} actions={filterActions}/>}
+        list={<>        {mainView==='browse'||browseVisited?<div className="explore-list" hidden={mainView!=='browse'}>
           <ExploreQuickViews value={quickView} onChange={chooseQuickView}/>
           {mainView==='browse'?<div className="workspace-inline-notices">{globalNotices}</div>:null}
           {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
@@ -2088,7 +2051,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onShowMap={showBrowsePlaceOnMap}
           onOpenCandidate={selectDetectorCandidate}
           onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/></div></div>:null}
-        <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
+</>}
+        map={<>        <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">
                 {inspectingPoint?<Alert className="map-tool-hint" type="info" showIcon message={t('Click the map to inspect a point.')}
@@ -2181,8 +2145,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onTerrainMeasurement={setTerrainMeasurement}
                   onViewportChange={updateViewport}
                 />
-                <div className="workspace-map-controls">
-                <MapToolbar routeAvailable={navigationAvailable}
+                <MapControls toolbar={<MapToolbar routeAvailable={navigationAvailable}
                   threeD={{active:effectiveViewMode!=='DGT_2D',loading:cesiumLoading,unavailableReason:cesiumUnavailableReason,
                     onToggle:()=>changeMapViewMode(effectiveViewMode==='DGT_2D'?'CESIUM_3D':'DGT_2D')}}
                   active={[...(routeOpen?['route' as const]:[]),...(measuring?['measure' as const]:[]),...(inspectingPoint?['inspect' as const]:[])]}
@@ -2191,15 +2154,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     setCanvasTool('BROWSE');setTerrainTool('NONE');setPickingObjects(false);
                     if(tool==='measure'){setInspectingPoint(false);if(measuring)setMeasuring(false);else{setDistancePoints([]);setMeasuring(true);}return;}
                     setMeasuring(false);setInspectingPoint(value=>!value);
-                  }}/>
-                <div className="map-panel-switches">
-                <MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
+                  }}/>} legend={<MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
                   approaches:presentation.overlays.approaches===true,osmTrails:osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10,
                   rockdevTrails:authoredTrails.enabled,roads:osm.layers.roads&&osmPoisAvailable&&(viewport?.zoom??0)>=10,
                   viaFerratas:osm.layers.viaFerratas&&osmTrails.length>0&&(viewport?.zoom??0)>=10,officialRoutes:officialRoutes.enabled,
                   outdoor:Boolean(mapCatalog?.sources.some(source=>'outdoorContract' in source)),pois:osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10,
-                  rasters:visibleRasters,scanCoverage:scanCoverageVisible&&coverageOpacity>0}}/>
-                <MapLegend outdoor={Boolean(mapCatalog?.sources.some(source=>'outdoorContract' in source))} containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
+                  rasters:visibleRasters,scanCoverage:scanCoverageVisible&&coverageOpacity>0}}/>} layers={<MapLegend outdoor={Boolean(mapCatalog?.sources.some(source=>'outdoorContract' in source))} containerColors={containerAppearance.colors} trails={osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10} pois={osm.layers.pois&&osmPoisAvailable&&(viewport?.zoom??0)>=10}
                   credits={<WorkspaceAttribution cesium={effectiveViewMode==='CESIUM_3D'} attributions={mapAttributions} onContainer={setCreditContainer}/>}
                   scanCoverage={scanCoverageVisible&&coverageOpacity>0} candidates={offline.online} places rasters={visibleRasters}
                   controls={{poiCategories:poiPreferences.categories,onPoiCategoryChange:poiPreferences.change,preferenceError:poiPreferences.error,open:legendOpen,onOpenChange:changeLegendOpen,view:mapLegendView,
@@ -2216,9 +2176,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
                       ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
-                    rasters:mapLegendRasters,datasets:<OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}}/>
-                </div>
-                </div>
+                    rasters:mapLegendRasters,datasets:<OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}}/>}/>
                 {/* The route planner floats on its own, outside the narrow map-control column. */}
                 {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection} open={routeOpen} onOpenChange={setRouteOpen}
                   picking={routePick} onPick={setRoutePick}/>:null}
@@ -2251,7 +2209,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
         </section>
 
-        <aside id="workspace-context" className={`rockdev-tool-rail${compactLayout&&scanMapActive?' rockdev-scan-picking':''}`} aria-label={t("Workspace context")} hidden={!panelOpen}
+</>}
+        panels={<>        <aside id="workspace-context" className={`rockdev-tool-rail${compactLayout&&scanMapActive?' rockdev-scan-picking':''}`} aria-label={t("Workspace context")} hidden={!panelOpen}
           data-sheet-detent={sheetDetent}>
           <MobilePanelResizeHandle detent={sheetDetent} canPeek={hasSheetSelection||scanMapActive} onDetentChange={changeMobileSheet}/>
           {compactLayout&&scanMapActive?<div className="discovery-selection-summary">
@@ -2548,8 +2507,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <p>{t('Ranking scores order candidates; they are not probabilities.')}</p>
             </details>:null}/>:null}
 
-        </aside>
-      </div>
+        </aside></>}/>
+
 
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
       <TrailPanel model={authoredTrails} onClosed={closePanel} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
@@ -2793,6 +2752,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
         </Form>
       </Modal>
-    </PanelBackContext.Provider>
+    </PanelBackContext.Provider></ExplorerProvider>
   );
 }

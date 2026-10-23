@@ -1,5 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
+import {createElement} from "react";
+import {renderToStaticMarkup} from "react-dom/server";
+import {MapLayers,ExplorerToolbar} from "@topomare/rockexplorer";
 
 const styles = (await Promise.all(["workspace-layout.css","modernization.css"].map(name=>readFile(new URL(`../src/${name}`, import.meta.url), "utf8")))).join("\n");
 const workspace = await readFile(
@@ -40,8 +43,10 @@ describe("compact map chrome", () => {
     expect(declarationBlock('.workspace-global-notices .ant-btn')).toContain('white-space: normal;');
   });
   it('places OSM roads directly above the independent OSM trails control',()=>{
-    expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeGreaterThan(0);
-    expect(legend.indexOf('aria-label={t("Show OSM roads")}')).toBeLessThan(legend.indexOf('aria-label={t("Show OSM trails")}'));
+    const noop=()=>{};
+    const markup=renderToStaticMarkup(createElement(MapLayers,{controls:{open:true,onOpenChange:noop,view:null,namesEnabled:true,onNamesEnabled:noop,roadsAvailable:true,roadsEnabled:true,onRoadsEnabled:noop,trailsAvailable:true,trailsEnabled:true,onTrailsEnabled:noop,poisEnabled:true,poisAvailable:true,onPoisEnabled:noop,rasters:null}}));
+    expect(markup.indexOf('aria-label="Show OSM roads"')).toBeGreaterThan(0);
+    expect(markup.indexOf('aria-label="Show OSM roads"')).toBeLessThan(markup.indexOf('aria-label="Show OSM trails"'));
     expect(workspace).toContain('roadsEnabled={osm.layers.roads}');
     expect(workspace).toContain('roadsAvailable:osmPoisAvailable');
   });
@@ -61,7 +66,7 @@ describe("compact map chrome", () => {
     expect(toolbar).not.toContain('t("Show busted")');
     expect(toolbar).not.toContain('CharacteristicFilterControl');
     expect(workspace).toContain('<ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/>');
-    expect(workspace).toContain('<AppliedFilterChips value={filterState} actions={filterActions}/>:null}');
+    expect(workspace).toContain('chips={<AppliedFilterChips value={filterState} actions={filterActions}/>}');
     expect(legend).not.toContain('controls.archiveFilter');
     expect(legend).not.toContain("section('characteristics'");
     expect(legend).not.toContain("section('objects'");
@@ -75,10 +80,13 @@ describe("compact map chrome", () => {
 
   it("keeps task navigation separate from contextual content", () => {
     expect(workspace).toContain('<WorkspaceNavigation');
-    // Account actions and the Map/List switch are portaled into the app header, never into the side panel.
-    const header=workspace.slice(workspace.indexOf('{mobileNavigationTarget?createPortal('),workspace.indexOf('<div className="workspace-view-tabs">'));
+    // Account actions stay in the app header. The common toolbar owns both view controls.
+    const header=workspace.slice(workspace.indexOf('{accountTarget?createPortal('),workspace.indexOf('<ExplorerWorkspace'));
     expect(header).toContain('workspace-account-actions');
-    expect(header).toContain('workspace-mobile-view-switch');
+    const noop=()=>{};
+    const toolbar=renderToStaticMarkup(createElement(ExplorerToolbar,{view:'map',onView:noop,query:'',onQuery:noop,onRefresh:noop,filtersOpen:false,onFilters:noop}));
+    expect(toolbar).toContain('aria-label="Views"');
+    expect(toolbar).toMatch(/>Map<.*>List</u);
     const panel = workspace.slice(workspace.indexOf('<aside id="workspace-context"'), workspace.indexOf('</aside>'));
     expect(panel).not.toContain('WorkspaceNavigation');
     expect(workspace).toContain("setWorkspace(section);openPanelFull();");

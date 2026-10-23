@@ -1,3 +1,4 @@
+import {LocationControl} from '@topomare/rockexplorer';
 import {Button} from 'antd';
 import {LocateFixed,LoaderCircle} from 'lucide-react';
 import {useLanguage} from './language.js';
@@ -86,10 +87,7 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
   return <>
     {/* Its offset comes from the map frame's --map-location-bottom, which the Legend and Layers column also keeps clear of. */}
     <div ref={locationControl} className="workspace-location-control" hidden={!active}>
-      <Button className="workspace-location-button" aria-label={t(locationLabel)} title={t(locationLabel)}
-        aria-busy={props.locationStatus==='LOADING'} aria-pressed={props.locationStatus==='READY'} type={props.locationStatus==='READY'?'primary':'default'} onClick={tapLocation}
-        icon={props.locationStatus==='LOADING'?<LoaderCircle size={20} className="location-loading" aria-hidden="true"/>:<LocateFixed size={20} aria-hidden="true"/>}/>
-      <span className="sr-only" role="status" aria-live="polite">{t(locationLabel)}</span>
+      <LocationControl status={props.locationStatus} onClick={tapLocation}/>
     </div>
     <div hidden={shown!=='DGT_2D'} data-map-renderer="maplibre">
       <PlaceMap {...props} buildingsEnabled={false} active={active&&shown==='DGT_2D'}

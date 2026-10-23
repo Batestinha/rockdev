@@ -1,3 +1,4 @@
+import {osmFeatureHit} from '@topomare/rockexplorer/map/osm-feature-hit';
 import {authoredTrailHit,TrailMapInfoSchema} from './trail-map.js';
 import type {GeoJSONSource,Map as MapLibreMap,PointLike} from 'maplibre-gl';
 import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
@@ -46,15 +47,7 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
         activate:()=>context.access?.onPaths([choice])});
     }else if(layer==='rockdev-scan-coverage-fill'){
       hits.push({key:'scan:'+id,kind:'SCAN_CELL',id,name:String(p.name??id),objectType:'Scan cell',stage:String(p.stage??''),geometry:feature.geometry,properties:p});
-    }else if(layer.startsWith('rockdev-outdoor:')){
-      if(/:(roads|trails)(-via-ferrata)?(-surface|-labels)?$/u.test(layer))hits.push(osmMapHit(layer.includes(':roads')?'ROAD':'TRAIL',id,feature.geometry,p));
-      else if(layer.endsWith(':buildings'))hits.push(osmMapHit('BUILDING',id,feature.geometry,p));
-      else if(/:label_(points|lines)-(text|symbols)$/u.test(layer))hits.push(osmMapHit(p.label_group==='roads'?'ROAD':p.label_group==='trails'?'TRAIL':'POI',id,feature.geometry,p));
-      else if(/:(pois|poi-symbols|gates|barriers|natural-lines|waterways|infrastructure|boundaries)$/u.test(layer))hits.push(osmMapHit('POI',id,feature.geometry,p));
-    }else if(layer.endsWith('roads-fill')||layer.endsWith('roads-casing'))hits.push(osmMapHit('ROAD',id,feature.geometry,p));
-    else if(layer.endsWith('trails'))hits.push(osmMapHit('TRAIL',id,feature.geometry,p));
-    else if(layer.endsWith('poi-icons')||layer.endsWith('poi-labels'))hits.push(osmMapHit('POI',id,feature.geometry,p));
-    else if(layer.endsWith('buildings-3d'))hits.push(osmMapHit('BUILDING',id,feature.geometry,p));
+    }else {const hit=osmFeatureHit(feature);if(hit)hits.push(hit);}
   }
   for(const {id,placeId} of leaves){
     if(placeId){const place=places.get(placeId),hit=place?.kind==='SEARCH_AREA'&&placeMapHit(place);if(hit)hits.push(markerHit(hit));}

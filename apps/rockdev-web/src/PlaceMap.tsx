@@ -1,3 +1,4 @@
+import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
 import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapCanvas,useMapRenderer} from '@topomare/rockexplorer';
@@ -32,7 +33,8 @@ import type {
   MapHierarchyExpansion,
   GeographicSearchEntry,
 } from "@topomare/rockdev-contracts";
-import { buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1,OUTDOOR_LAND_COLORS,viaFerrataExpression } from "@topomare/rockdev-contracts";
+import {OUTDOOR_LAND_COLORS, viaFerrataExpression} from '@topomare/rockdev-contracts';
+import {buildMapNodesV1, mapNodeSelectionAncestors, mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import maplibregl, {
   type ExpressionSpecification,
   type GeoJSONSource,
@@ -147,31 +149,7 @@ export function mapPointsGeoJson(
   selectedNodePlaceIds:readonly string[]=[],
   expansion?:MapHierarchyExpansion,
 ): GeoJSON.FeatureCollection {
-  const byId = new Map(places.map(place => [place.placeId, place]));
-  const highlighted=mapNodeSelectionAncestors([...selectedNodePlaceIds,...(selectedPlaceId?[selectedPlaceId]:[])],places);
-  // With a place selected, markers outside its branch (not its ancestors, not inside it) recede so the drill-down reads as context.
-  const insideSelection=(place:RockdevPlaceV4)=>{for(let id:string|null|undefined=place.parentPlaceId,steps=0;id&&steps<16;id=byId.get(id)?.parentPlaceId,steps++)if(id===selectedPlaceId)return true;return false;};
-  return {
-    type: "FeatureCollection",
-    features: buildMapNodesV1(places, zoom,viewport,expansion).flatMap((node) => {
-      const place = node.kind === "PLACE" ? byId.get(node.placeId) : undefined;
-      if (node.kind === "PLACE" && (!place||place.kind==='SEARCH_AREA')) return [];
-      return [{
-        type: "Feature" as const, id: node.key,
-        geometry: {type:"Point" as const, coordinates:node.point},
-        properties: {
-          id: place?.placeId, nodeKey:node.key, nodeKind:node.kind,
-          count:node.immediateMemberCount, name: place?.name ?? `${node.immediateMemberCount} places`,
-          kind: place?.kind, state: place?.lifecycle,
-          priority:place?mapPlacePriority(place,highlighted.has(place.placeId)):0,
-          color:place?lifecyclePresentation[place.lifecycle].color:"#315c3a",
-          iconId:place?mapMarkerImageId(placeMarkerKey(place),place.lifecycle):undefined,
-          selected:node.key===selectedNodeKey || (place && highlighted.has(place.placeId)) || node.children.some(child=>highlighted.has(child.placeId)),
-          dimmed:Boolean(selectedPlaceId&&place&&!highlighted.has(place.placeId)&&!insideSelection(place)),
-        },
-      }];
-    }),
-  };
+  return hierarchyFeatures(places,selectedPlaceId,zoom,(place,selected)=>({priority:mapPlacePriority(place,selected),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),selectedNodeKey,viewport,selectedNodePlaceIds,expansion);
 }
 
 function fannedNodeGeoJson(instance:MapLibreMap,node:MapNodeV1|undefined):GeoJSON.FeatureCollection{

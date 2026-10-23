@@ -1,3 +1,4 @@
+import {twoDPresentation} from '@topomare/rockexplorer/map/two-d-presentation';
 import {MapLayerStateSchema,type MapLayerState,type CharacteristicFilterQueryV2} from '@topomare/rockdev-contracts';
 import type {MapVectorKind,MapVectorStage} from './map-vector-filter.js';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
@@ -27,11 +28,10 @@ export type MapPresentation={
 export function presentWorkspaceMap(props:WorkspaceMapProps):WorkspaceMapProps {
   const presentation=props.presentation;if(!presentation)return props;
   const {accessOverlay,...rest}=props;
-  const overlays=props.mapCatalog?.sources.filter(source=>
-    (presentation.overlays.trails||presentation.overlays.viaFerratas)&&(source.role==='TRAIL_OVERLAY'||'outdoorContract' in source)||presentation.basemap==='TOPOGRAPHIC'&&source.sourceId===TOPO_CONTOUR_SOURCE).map(source=>source.sourceId)??[];
+  const shared=twoDPresentation(props.mapCatalog?.sources??[],presentation.basemap,presentation.underlays,presentation.overlays.trails,presentation.overlays.viaFerratas??presentation.overlays.trails);
   return {...rest,rasterStates:presentation.underlays,roadsEnabled:presentation.overlays.roads,poisEnabled:presentation.overlays.pois,
     trailsEnabled:presentation.overlays.trails,viaFerratasEnabled:presentation.overlays.viaFerratas??presentation.overlays.trails,
-    showScanCoverage:presentation.overlays.scanCoverage,hillshadeEnabled:presentation.basemap==='TOPOGRAPHIC'&&!presentation.underlays.some(layer=>layer.visible&&layer.opacity>=1),overlaySourceIds:overlays,
+    showScanCoverage:presentation.overlays.scanCoverage,...shared,
     ...(accessOverlay&&(presentation.overlays.approaches||props.approachDraft)?{accessOverlay}:{})};
 }
 export function migrateUnderlays(input:unknown,threeD=false):MapLayerState[]{

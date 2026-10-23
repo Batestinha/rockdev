@@ -1,3 +1,4 @@
+import {searchOfflineGeography} from '@topomare/rockexplorer/map/offline-geography';
 import {
   canonicalJson, geographicTextScore, GeographicOfflineRegionSchema, normalizeSearchQuery,
   RockdevSearchQuerySchema, RockdevSearchQueryV6Schema, type GeographicOfflineRegion, type GeographicSearchEntry,
@@ -52,33 +53,6 @@ export async function loadGeographicSearchRegions(): Promise<GeographicOfflineRe
 
 export async function removeGeographicSearchRegions(): Promise<void> { await caches.delete(GEOGRAPHIC_SEARCH_CACHE); }
 
-function distance(entry: GeographicSearchEntry, query: RockdevSearchQuery): number {
-  if (query.longitude === undefined || query.latitude === undefined) return 0;
-  const [lng, lat] = entry.location.coordinates, y = (lat - query.latitude) * 111_320;
-  const x = (lng - query.longitude) * 111_320 * Math.cos(query.latitude * Math.PI / 180);
-  return Math.hypot(x, y);
-}
-
-export function searchDownloadedGeography(raw: unknown, regions: GeographicOfflineRegion[]): RockdevSearchResponse["geographic"] {
-  const query = zSearchQuery.parse(raw);
-  if (regions.length === 0) return { state: "UNAVAILABLE", entries: [], nextCursor: null, snapshot: null,
-    coverage: "UNAVAILABLE", message: "Download a map region to search its places and POIs offline." };
-  const byId = new Map<string, GeographicSearchEntry>();
-  for (const region of [...regions].sort((a, b) => a.snapshot.snapshotAt.localeCompare(b.snapshot.snapshotAt))) {
-    for (const entry of region.entries) byId.set(entry.featureId, entry);
-  }
-  const matches = [...byId.values()].map(entry => ({ entry, score: geographicTextScore(query.q, entry.name, entry.aliases) }))
-    .filter(match => match.score > 0).sort((a, b) => b.score - a.score || b.entry.importance - a.entry.importance ||
-      distance(a.entry, query) - distance(b.entry, query) || a.entry.featureId.localeCompare(b.entry.featureId));
-  const scope = canonicalJson({ q: normalizeSearchQuery(query.q), longitude: query.longitude ?? null,
-    latitude: query.latitude ?? null, regions: regions.map(region => canonicalJson({ snapshotId: region.snapshot.snapshotId,
-      bounds: region.bounds })).sort() });
-  const prefix = `offline:${new IncrementalSha256().update(new TextEncoder().encode(scope)).digestHex()}:`;
-  const cursor = query.geographicCursor;
-  const prior = cursor?.startsWith(prefix) ? cursor.slice(prefix.length) : undefined;
-  const start = prior ? matches.findIndex(match => match.entry.featureId === prior) + 1 : 0;
-  if (cursor && (!prior || start === 0)) throw new Error("Downloaded search changed. Refresh the results.");
-  const entries = matches.slice(start, start + query.limit).map(match => match.entry);
-  return { state: "READY", entries, nextCursor: start + query.limit < matches.length ? `${prefix}${entries.at(-1)!.featureId}` : null,
-    snapshot: null, coverage: "DOWNLOADED", message: `Searching ${regions.length} downloaded map region${regions.length === 1 ? "" : "s"}.` };
+export function searchDownloadedGeography(raw:unknown,regions:GeographicOfflineRegion[]):RockdevSearchResponse['geographic']{
+  return searchOfflineGeography(zSearchQuery.parse(raw),regions);
 }

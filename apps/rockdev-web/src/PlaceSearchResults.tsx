@@ -1,3 +1,4 @@
+import {GeographicResults} from '@topomare/rockexplorer';
 import {AccessibleTag} from './AccessibleTag.js';
 import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
@@ -99,22 +100,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}
-    {actualScope !== "ROCKDEV" ? <section aria-labelledby={`${searchId}-geographic-heading`} style={{ minWidth: 0 }}>
-      <Typography.Title id={`${searchId}-geographic-heading`} level={5}><MapPin size={16}/> {t("Places & POIs")}</Typography.Title>
-      {result?.geographic.message ? <Alert type={result.geographic.state === "UNAVAILABLE" ? "warning" : "info"} message={result.geographic.message}
-        action={result.geographic.state === "UNAVAILABLE" ? <Button onClick={refresh}>{t("Retry")}</Button> : null}/> : null}
-      <List loading={loading} dataSource={result?.geographic.entries ?? []} style={{ maxHeight: 280, overflowY: "auto" }}
-        locale={{ emptyText: result?.geographic.state === "UNAVAILABLE" ? t("Geographic search unavailable.") : t("No places or POIs match.") }}
-        renderItem={entry => <List.Item key={entry.featureId}>
-          <List.Item.Meta title={<Button type="link" onClick={() => onSelectGeographic?.(entry)}>{entry.name}</Button>}
-            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{geographicResultContext(entry,t)}</Typography.Text>
-              <Tag icon={<MapPin size={12}/>}>{t("Map place · OpenStreetMap")}</Tag></Space>}/>
-        </List.Item>}/>
-      {result?.geographic.snapshot ? <Typography.Paragraph type="secondary">
-        {result.geographic.snapshot.attribution} · {t("source snapshot")} {result.geographic.snapshot.snapshotAt.slice(0,10)}
-      </Typography.Paragraph> : null}
-      {pagination("geographic")}
-    </section> : null}
+    {actualScope !== "ROCKDEV" ? <GeographicResults group={result?.geographic} loading={loading} onSelect={entry=>onSelectGeographic?.(entry as GeographicSearchEntry)} onRetry={refresh} footer={pagination('geographic')}/> : null}
     </div>
   </section>;
 }
