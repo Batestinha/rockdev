@@ -358,6 +358,7 @@ export class RockdevBrowseV2Service{
           AND ($10::boolean OR n.stage<>'BUSTED')
           AND ($4='ALL' OR ($4='ACTIVE' AND n.archive_state='ACTIVE') OR ($4='ARCHIVED' AND n.archive_state='ARCHIVED'))
           AND ($8::uuid[] IS NULL OR n.map_place_id=ANY($8::uuid[]))
+          AND ($12::text IS NULL OR n.parent_node_id=$12)
           AND ($9::text IS NULL OR EXISTS(SELECT 1 FROM cursor_node anchor WHERE ${after}))
           AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements($7::jsonb) f WHERE f->>'scope' IN ('PLACE','PROBLEM','BOTH')
             AND NOT (
@@ -399,7 +400,7 @@ export class RockdevBrowseV2Service{
       FROM filtered n ORDER BY ${order} OFFSET $6 LIMIT $5
     `,[query.q,query.kind??null,query.stage??null,query.archive,query.limit+1,position.offset,
       JSON.stringify(descriptors(query.characteristicFilters)),mapPlaceIds??null,position.after,
-      shouldIncludeBusted(query.includeBusted,query.stage),query.records??"ALL"]);
+      shouldIncludeBusted(query.includeBusted,query.stage),query.records??"ALL",query.parentNodeId??null]);
       await client.query('COMMIT');
     } catch(error) {
       await client.query('ROLLBACK').catch(()=>undefined);

@@ -26,7 +26,9 @@ export function eligibleClosures(places:readonly Place[],isRoot:(p:Place)=>boole
 const seedPredicates=(roots:RootSelection)=>roots==='STAGE'?["lifecycle='DEVELOPMENT_ADVANCED'","standalone_lifecycle='DEVELOPMENT_ADVANCED'"]:
   roots==='APPROVED'?["id IN(SELECT container_place_id FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND container_place_id IS NOT NULL)",
     "id IN(SELECT boulder_id FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND boulder_id IS NOT NULL)"]:['id=ANY($1::uuid[])','id=ANY($1::uuid[])'];
-/** Captures the projection closure for a root selection. Nodes carry `publication` (null for context); v1 strips it. */
+/** Display extents include automatic/provisional container footprints, just as
+ * the Rockdev map does. Reviewed spatial facts and analytical data are unchanged.
+ * Captures the projection closure for a root selection. Nodes carry `publication` (null for context); v1 strips it. */
 export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'):Promise<ProjectionNodeV2[]>{
   const [containerSeed,boulderSeed]=seedPredicates(roots),seedIds=typeof roots==='object'?[[...roots.placeIds]]:[];
   const approvals=new Map<string,ProjectionApprovalV2>();
@@ -34,7 +36,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
     approvals.set(r.place_id,{approvalId:r.approval_id,approvedRevision:Number(r.approved_revision),approvedAt:new Date(r.approved_at).toISOString(),origin:r.origin});
   const places=(await client.query<Place>(`WITH RECURSIVE seeds AS (
     SELECT id,parent_id,kind::text,name,lifecycle::text,ST_AsGeoJSON(label_point)::jsonb geometry,
-      CASE WHEN footprint_mode='CURATED' THEN ST_AsGeoJSON(footprint)::jsonb END extent,
+      ST_AsGeoJSON(footprint)::jsonb extent,
       aggregate_revision,updated_at,source_kind::text source,false scanner_derived,
       (tombstoned_at IS NOT NULL OR catalog_archived_at IS NOT NULL OR lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(id,NULL)) retired
     FROM rockdev.development_place_containers WHERE ${containerSeed}
@@ -45,7 +47,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
   ), closure AS (
     SELECT * FROM seeds UNION
     SELECT p.id,p.parent_id,p.kind::text,p.name,p.lifecycle::text,ST_AsGeoJSON(p.label_point)::jsonb,
-      CASE WHEN p.footprint_mode='CURATED' THEN ST_AsGeoJSON(p.footprint)::jsonb END,
+      ST_AsGeoJSON(p.footprint)::jsonb,
       p.aggregate_revision,p.updated_at,p.source_kind::text,false,
       (p.tombstoned_at IS NOT NULL OR p.catalog_archived_at IS NOT NULL OR p.lifecycle IN('BUSTED','ARCHIVED') OR rockdev.product_place_is_quarantined(p.id,NULL))
     FROM rockdev.development_place_containers p JOIN closure child ON child.parent_id=p.id

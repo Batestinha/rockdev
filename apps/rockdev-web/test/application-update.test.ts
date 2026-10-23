@@ -24,12 +24,13 @@ function browser() {
   });
   const serviceWorker = Object.assign(new EventTarget(), {
     controller: active as Worker | null,
+    ready:Promise.resolve(registration),
     register: vi.fn(async () => registration),
   });
   const navigator = { serviceWorker, onLine: true };
   const reload = vi.fn();
   const window = Object.assign(new EventTarget(), { location: { reload }, setInterval, clearInterval });
-  const document = Object.assign(new EventTarget(), { visibilityState: "visible" });
+  const document = Object.assign(new EventTarget(), { visibilityState: "visible",querySelector:()=>null });
   vi.stubGlobal("navigator", navigator);
   vi.stubGlobal("window", window);
   vi.stubGlobal("document", document);
@@ -48,6 +49,8 @@ describe("Rockdev application updates", () => {
     const notify = vi.fn();
     updates.subscribeToRockdevApplicationUpdates(notify);
     updates.initializeRockdevApplicationUpdates();
+    expect(state.serviceWorker.register).not.toHaveBeenCalled();
+    state.window.dispatchEvent(new Event('rockexplorer:first-useful-map'));
     await settle();
     expect(state.serviceWorker.register).toHaveBeenCalledWith("/sw.js", { scope: "/", updateViaCache: "none" });
     const replacement = new Worker(); replacement.state = "installing";
@@ -64,6 +67,7 @@ describe("Rockdev application updates", () => {
     const state = browser();
     const updates = await import("../src/application-update.js");
     updates.initializeRockdevApplicationUpdates();
+    state.window.dispatchEvent(new Event('rockexplorer:first-useful-map'));
     const notify = vi.fn(); updates.subscribeToRockdevApplicationUpdates(notify);
     state.serviceWorker.controller = new Worker();
     state.serviceWorker.dispatchEvent(new Event("controllerchange"));
@@ -77,6 +81,7 @@ describe("Rockdev application updates", () => {
     const updates = await import("../src/application-update.js");
     const notify = vi.fn(); updates.subscribeToRockdevApplicationUpdates(notify);
     updates.initializeRockdevApplicationUpdates();
+    state.window.dispatchEvent(new Event('rockexplorer:first-useful-map'));
     state.serviceWorker.controller = new Worker();
     state.serviceWorker.dispatchEvent(new Event("controllerchange"));
     await settle();
@@ -91,7 +96,8 @@ describe("Rockdev application updates", () => {
     state.registration.waiting = first;
     const updates = await import("../src/application-update.js");
     const notify = vi.fn(); updates.subscribeToRockdevApplicationUpdates(notify);
-    updates.initializeRockdevApplicationUpdates(); await settle();
+    updates.initializeRockdevApplicationUpdates();
+    state.window.dispatchEvent(new Event('rockexplorer:first-useful-map')); await settle();
     expect(notify).not.toHaveBeenCalled();
     state.registration.waiting = null; state.registration.active = first;
     state.serviceWorker.controller = first;
@@ -173,6 +179,7 @@ describe("Rockdev application updates", () => {
     const state = browser(); state.navigator.onLine = false;
     const updates = await import("../src/application-update.js");
     updates.initializeRockdevApplicationUpdates();
+    state.window.dispatchEvent(new Event('rockexplorer:first-useful-map'));
     await expect(updates.updateRockdevApplication()).rejects.toThrow("Connect to the internet");
     expect(state.serviceWorker.register).not.toHaveBeenCalled();
     expect(state.reload).not.toHaveBeenCalled();
@@ -181,7 +188,8 @@ describe("Rockdev application updates", () => {
   it("checks long-lived visible tabs and reconnection without polling a hidden tab", async () => {
     const state = browser();
     const updates = await import("../src/application-update.js");
-    const dispose = updates.initializeRockdevApplicationUpdates(); await settle();
+    const dispose = updates.initializeRockdevApplicationUpdates();
+    state.window.dispatchEvent(new Event('rockexplorer:first-useful-map')); await settle();
     expect(state.registration.update).toHaveBeenCalledOnce();
     state.document.visibilityState = "hidden";
     await vi.advanceTimersByTimeAsync(60_000);

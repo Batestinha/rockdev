@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {createElement} from "react";
 import {renderToStaticMarkup} from "react-dom/server";
-import {MapLayers,ExplorerToolbar} from "@topomare/rockexplorer";
+import {MapLayers,ExplorerToolbar,ExplorerPanelHost} from "@topomare/rockexplorer";
 
 const styles = (await Promise.all(["workspace-layout.css","modernization.css"].map(name=>readFile(new URL(`../src/${name}`, import.meta.url), "utf8")))).join("\n");
 const workspace = await readFile(
@@ -75,7 +75,7 @@ describe("compact map chrome", () => {
   it("never hides the live rock-type raster behind the offline feature flag", () => {
     expect(mapLayers).not.toContain('VITE_ROCKDEV_OFFLINE_FIELD_ENABLED');
     expect(mapLayers).not.toContain("filter(layer=>fieldToolsEnabled||layer.id!=='lneg-rock-types')");
-    expect(mapLayers).toContain('workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256)');
+    expect(mapLayers).toContain('workspaceRasterLayers(catalog?.layers??[],imageryCatalog,sourceSha256)');
   });
 
   it("keeps task navigation separate from contextual content", () => {
@@ -87,7 +87,8 @@ describe("compact map chrome", () => {
     const toolbar=renderToStaticMarkup(createElement(ExplorerToolbar,{view:'map',onView:noop,query:'',onQuery:noop,onRefresh:noop,filtersOpen:false,onFilters:noop}));
     expect(toolbar).toContain('aria-label="Views"');
     expect(toolbar).toMatch(/>Map<.*>List</u);
-    const panel = workspace.slice(workspace.indexOf('<aside id="workspace-context"'), workspace.indexOf('</aside>'));
+    const panel = workspace.slice(workspace.indexOf('<ExplorerPanelHost'), workspace.indexOf('</ExplorerPanelHost>'));
+    expect(renderToStaticMarkup(createElement(ExplorerPanelHost,{open:true}))).toContain('id="workspace-context"');
     expect(panel).not.toContain('WorkspaceNavigation');
     expect(workspace).toContain("setWorkspace(section);openPanelFull();");
     expect(workspace).toContain('canAdmin={bootstrap?.capabilities.canAdmin===true}');

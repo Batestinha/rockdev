@@ -1,3 +1,4 @@
+import {afterExplorerReady,prepareShellInBackground,ensureOfflineShell} from '@topomare/rockexplorer/map/offline-preparation';
 const UPDATE_TIMEOUT_MS = 30_000;
 const UPDATE_CHECK_INTERVAL_MS = 60_000;
 const listeners = new Set<() => void>();
@@ -39,6 +40,7 @@ function registerApplication(): Promise<ServiceWorkerRegistration> {
         // A first install can briefly be waiting in Firefox while this tab is
         // still uncontrolled. It is an update only if another worker exists.
         if (value.waiting && replacesControlledWorker(value.waiting)) announceUpdate();
+        prepareShellInBackground(value);
         return value;
       }).catch((error: unknown) => { registration = undefined; throw error; });
   }
@@ -69,8 +71,9 @@ export function initializeRockdevApplicationUpdates(): () => void {
   window.addEventListener("online", check);
   document.addEventListener("visibilitychange", check);
   const interval = window.setInterval(check, UPDATE_CHECK_INTERVAL_MS);
-  check();
+  const stopInitial=afterExplorerReady(check);
   stop = () => {
+    stopInitial();
     window.clearInterval(interval);
     navigator.serviceWorker.removeEventListener("controllerchange", controlled);
     window.removeEventListener("online", check);
@@ -140,4 +143,8 @@ export function updateRockdevApplication(): Promise<void> {
     throw new Error("Rockdev could not download its update. Try again while online. Your saved field work is preserved.", { cause: error });
   }).finally(() => { clearTimeout(timer); });
   return updating;
+}
+
+export async function prepareOfflineApplication(){
+  if(import.meta.env.PROD&&'serviceWorker' in navigator)await ensureOfflineShell(await registerApplication());
 }

@@ -1,3 +1,4 @@
+import {runLazyMapRetentionChecks} from './lazy-map-retention-checks.mjs';
 import {authoredTrailsFixture,runAuthoredTrailsChecks} from './authored-trails-browser-checks.mjs';
 // Diagnostic full production UI with owned geometry and synthetic API data.
 // Every external request is intercepted; no account, token or paid admission.
@@ -58,7 +59,8 @@ const navigationRoute=navigationTesting?await navigationPortugalFixture():undefi
 const trailTesting=retention&&process.env.ROCKDEV_TEST_AUTHORED_TRAILS==='1',trailFixture=trailTesting?authoredTrailsFixture():undefined;
 const legendTesting=retention&&process.env.ROCKDEV_TEST_OUTDOOR_LEGEND==='1';
 const locationTesting=retention&&process.env.ROCKDEV_TEST_LOCATION==='1';
-const providerTesting=retention&&process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1';
+const lazyRetention=retention&&process.env.ROCKDEV_TEST_LAZY_RETENTION==='1';
+const providerTesting=retention&&(process.env.ROCKDEV_TEST_PROVIDER_SELECTION==='1'||lazyRetention);
 const refiningTerrain=providerTesting&&process.env.ROCKDEV_TEST_REFINING_TERRAIN==='1';
 let fixtureAdmin=retention;
 assert(['firefox','chromium'].includes(browserName));
@@ -237,6 +239,8 @@ try{
     }else if(navigationTesting){
       await runWorkspaceNavigationChecks(page,{functional,output,setNavigationFailure:status=>{navigationFailure=status;},
         setGeolocation:position=>context.setGeolocation(position)});
+    }else if(lazyRetention){
+      await runLazyMapRetentionChecks(page,{functional,checks,counts:()=>({...startCounts})});
     }else if(providerTesting){
       await runMapProviderChecks(page,{functional,checks,counts:()=>({...startCounts}),setBudgetZero:()=>{budgetZero=true;},
         ...(refiningTerrain?{refineTerrain:async()=>{

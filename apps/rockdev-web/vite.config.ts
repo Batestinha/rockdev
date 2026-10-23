@@ -1,3 +1,4 @@
+import {coreOfflineAssets} from '@topomare/rockexplorer/map/offline-manifest';
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
@@ -103,11 +104,15 @@ export default defineConfig(({ mode,command }) => {
           globPatterns: [...ROCKDEV_OFFLINE_ASSET_GLOBS],
           globIgnores: ['map-assets/fonts/NotoSans-Regular.ttf','map-assets/fonts/NotoSans-Italic.ttf','drawpile-auth/**','cesium/**','assets/cesium-scene-*.js','assets/CesiumPlaceMap-*.js'],
           maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
+          manifestTransforms:[async entries=>{
+            const core=coreOfflineAssets(JSON.parse(readFileSync('dist/.vite/manifest.json','utf8')));
+            return {manifest:entries.map(entry=>({...entry,core:core.has(entry.url)||/display-terrain-worker-/.test(entry.url)||entry.url.startsWith('icons/')})),warnings:[]};
+          }],
         },
       }),
     ],
     define:{CESIUM_BASE_URL:JSON.stringify('/cesium/')},
-    build:{rollupOptions:{output:{onlyExplicitManualChunks:true,manualChunks(id){
+    build:{manifest:true,rollupOptions:{output:{onlyExplicitManualChunks:true,manualChunks(id){
       if(/node_modules\/(?:@cesium\/|cesium\/)/u.test(id))return 'cesium-scene';
     }}}},
     server: {

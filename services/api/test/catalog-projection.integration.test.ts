@@ -68,6 +68,11 @@ describe.skipIf(!url)('automatic projection against PostGIS',()=>{
       const initial=await snapshot(),ids=initial.nodes.map(n=>n.id);
       expect(ids).toEqual(expect.arrayContaining([region,area,sector,first,second]));
       expect(ids).not.toContain(unfinished);expect(new Set(ids).size).toBe(ids.length);
+      for(const id of [region,area,sector]){
+        const boundary=initial.nodes.find(n=>n.id===id)?.extent;
+        expect(boundary, 'automatic container boundary '+id).not.toBeNull();
+        expect(['Polygon','MultiPolygon']).toContain((boundary as {type:string}).type);
+      }
       expect(initial.nodes.find(n=>n.id===area)?.rootIds).toEqual(expect.arrayContaining([first,second]));
       expect(initial.nodes.find(n=>n.id===first)?.media).toEqual(expect.arrayContaining([expect.objectContaining({kind:'PHOTO',status:'READY'}),expect.objectContaining({kind:'TOPO',status:'PENDING'})]));
       expect(ids).toContain(problems.get(first));

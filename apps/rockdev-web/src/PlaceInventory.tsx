@@ -2,7 +2,7 @@ import {UndrawnProblemDetails} from './UndrawnProblemDetails.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {Alert,Button,Space,Typography} from "antd";
-import {ExplorerProvider,ListView,explorerTree,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
+import {ExplorerProvider,ListView,useExplorerBrowse,explorerTree,type ExplorerDataSource,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
 import "@topomare/rockexplorer/styles.css";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,
   type RockdevBrowseNodeV2,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
@@ -100,15 +100,22 @@ export function PlaceInventory(props:Props){
       characteristicFilters,limit:100,...(cursor?{cursor}:{})},signal);
     return {items:page.nodes,nextCursor:page.nextCursor};
   },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters]);
-  const loadPlaces=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("PLACES",cursor,signal),[loadRecords]);
   const loadCandidates=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("CANDIDATES",cursor,signal),[loadRecords]);
-  const places=useBrowsePage(loadPlaces,online,props.active??true,refreshVersion);
+  const records=useMemo(()=>new Map<string,RockdevBrowseNodeV2>(),[kind,stage,includeBusted,archive,characteristicFilters,query,mode,sort]);
+  const dataSource=useMemo<ExplorerDataSource>(()=>({browse:async({query:q,mode,sort,parentId,cursor,signal})=>{
+    const page=await loadUnifiedBrowse({records:'PLACES',mode:mode.toUpperCase(),q,kind,stage,includeBusted,archive,
+      sort:sort==='last-edit'?'LAST_EDIT_DESC':sort==='grade'?'GRADE_ASC':'PATH_ASC',characteristicFilters,limit:100,
+      ...(parentId?{parentNodeId:parentId}:{}),...(cursor?{cursor}:{})},signal);
+    if(!signal.aborted)for(const node of page.nodes)records.set(node.nodeId,node);
+    return {nodes:page.nodes.map(node=>explorerInventoryNode(node,props.draftIds)),nextCursor:page.nextCursor};
+  }}),[records,kind,stage,includeBusted,archive,characteristicFilters,props.draftIds]);
+  const places=useExplorerBrowse(dataSource,{query,mode,sort},online&&(props.active??true),refreshVersion);
   const candidates=useBrowsePage(loadCandidates,online,props.active??true,refreshVersion);
-  const onlineRows=useMemo(()=>places.items||candidates.items?[...(places.items??[]),...(candidates.items??[])].sort((a,b)=>{
+  const onlineRows=useMemo(()=>places.nodes||candidates.items?[...(places.nodes?.flatMap(node=>records.has(node.id)?[records.get(node.id)!]:[])??[]),...(candidates.items??[])].sort((a,b)=>{
     if(sort==='last-edit')return b.lastEditedAt.localeCompare(a.lastEditedAt)||a.nodeId.localeCompare(b.nodeId);
     if(sort==='grade'&&a.grade!==b.grade)return a.grade===null?1:b.grade===null?-1:a.grade.localeCompare(b.grade);
     return a.path.map(p=>p.kind==='BRANCH'?'~ '+p.name:p.name).join('/').localeCompare(b.path.map(p=>p.kind==='BRANCH'?'~ '+p.name:p.name).join('/'))||a.nodeId.localeCompare(b.nodeId);
-  }):undefined,[places.items,candidates.items,sort]);
+  }):undefined,[places.nodes,candidates.items,sort]);
   const {error,next,loading,loadMore,retry}=places;
   const offlineRows=useMemo(()=>!online&&!unavailable?offlineBrowseNodes(props):[],[props,online,unavailable]);
   const offlineParents=useMemo(()=>{
@@ -137,7 +144,8 @@ export function PlaceInventory(props:Props){
     isSelected={node=>Boolean(byId.get(node.id)&&isSelected(byId.get(node.id)!))}
     onOpen={node=>{const record=byId.get(node.id);if(record){if(record.kind==='PROBLEM'&&!record.photoId&&record.problemId)setProblemId(record.problemId);else if(["PHOTO","PROBLEM"].includes(record.kind)&&record.mapPlaceId)props.onShowMedia(record.mapPlaceId);else open(record);}}}
     onShowMap={props.onShowMap} onShowMedia={props.onShowMedia} mediaLabel="Media and editing"
-    {...(next?{onLoadMore:loadMore,onLoadChildren:()=>loadMore()}:{})}
+    {...(next?{onLoadMore:loadMore}:{})}
+    {...(online?{expandedIds:places.expandedIds,onExpandedIds:places.setExpandedIds,onLoadChildren:places.loadChildren,childHasMore:places.childHasMore}:{})}
     columns={[{key:'geology',title:t('Geology'),render:node=>online&&node.mapTargetId?<GeologyCell placeId={node.mapTargetId}/>:"—"}]}
     footer={candidates.next?<Button loading={candidates.loading} onClick={candidates.loadMore}>{t('Load more opportunities')}</Button>:null}
     notice={<>{candidates.loading?<Typography.Paragraph role="status" type="secondary">{t('Loading unreviewed opportunities…')}</Typography.Paragraph>:null}

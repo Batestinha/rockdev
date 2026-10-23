@@ -10,6 +10,7 @@ export const ROCKDEV_BROWSE_PAGE_V2_CONTRACT="topomare.rockdev.browse-page.v2" a
 export const RockdevBrowseQueryV2Schema=z.object({
   mode:z.enum(["TREE","FLAT"]).default("TREE"),
   records:z.enum(["ALL","PLACES","CANDIDATES"]).optional(),
+  parentNodeId:z.string().regex(/^(?:place|photo|problem|candidate):[0-9a-f-]{36}$|^branch:(?:ungrouped|candidates)$/u).optional(),
   q:z.string().trim().max(240).default(""),
   kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA","LOW_CLIFF","CLIFF_TO_APRON","PHOTO","PROBLEM","CANDIDATE"]).optional(),
   stage:z.string().trim().min(1).max(80).optional(),

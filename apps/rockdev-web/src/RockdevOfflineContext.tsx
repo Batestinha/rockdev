@@ -1,3 +1,4 @@
+import {prepareOfflineApplication} from './application-update.js';
 import type {ApproachEditorDraft} from './approach-editor-draft.js';
 import type {PathTrack} from '@topomare/rockdev-contracts';
 import {RockdevOfflineSyncBatchV12Schema,RockdevOfflineTrailOperationSchema,OfflineTrailSelectionSchema,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
@@ -312,6 +313,8 @@ export function RockdevOfflineProvider({
   const cacheWorkspace = useCallback(async () => {
     if (!storeRef.current || !navigator.onLine) return;
     const store=storeRef.current;
+    await prepareOfflineApplication();
+    if(storeRef.current!==store)return;
     const saved=await store.loadSnapshot();
     const ids=(saved?.workspace.schemaVersion===15||saved?.workspace.schemaVersion===16)?saved.workspace.trails.selectedIds:[];
     const [workspace,permit]=await Promise.all([loadOfflineWorkspace(undefined,16,ids),store.currentDeviceId().then(async deviceId=>{

@@ -1,3 +1,4 @@
+import {ListQuickViews} from '@topomare/rockexplorer';
 import {Alert,Button,Empty,List,Segmented,Space,Tag,Typography} from 'antd';
 import type {WorkItemV1} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
@@ -8,9 +9,9 @@ export type QuickView='all'|'recent'|'started'|'advanced'|'needs-photos'|'incomp
 /** Work-oriented entry points into the List; the full hierarchy remains the All places view. */
 export function ExploreQuickViews({value,onChange}:{value:QuickView;onChange:(view:QuickView)=>void}){
   const {t}=useLanguage();
-  return <Segmented className="explore-quick-views" aria-label={t('List views')} value={value} onChange={view=>onChange(view as QuickView)} options={[
-    {value:'all',label:t('All places')},{value:'recent',label:t('Recently edited')},{value:'started',label:t('Development started')},
-    {value:'advanced',label:t('Development advanced')},{value:'needs-photos',label:t('Needs photos')},{value:'incomplete-topos',label:t('Incomplete topos')}]}/>;
+  return <ListQuickViews value={value} onChange={onChange} extra={[
+    {value:'started',label:'Development started'},{value:'advanced',label:'Development advanced'},
+    {value:'needs-photos',label:'Needs photos'},{value:'incomplete-topos',label:'Incomplete topos'}]}/>;
 }
 
 /** Places from the work feed that need photos or have unfinished topos. */

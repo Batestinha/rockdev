@@ -46,6 +46,14 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
       const all=await browse.page({mode:"FLAT",archive:"ALL",limit:100,characteristicFilters:[]});
       expect(all.nodes.filter(node=>node.nodeId===`place:${boulder}`)).toHaveLength(1);
       expect(all.nodes.filter(node=>node.kind==="PHOTO")).toHaveLength(1);
+      const children=await browse.page({records:'PLACES',parentNodeId:`place:${boulder}`,characteristicFilters:[]});
+      expect(children.nodes.map(n=>n.nodeId)).toEqual([`photo:${photo.photoId}`]);
+      expect(children.nodes.every(n=>n.parentNodeId===`place:${boulder}`)).toBe(true);
+      const problems=await browse.page({records:'PLACES',parentNodeId:`photo:${photo.photoId}`,limit:1,characteristicFilters:[]});
+      expect(problems.nodes).toHaveLength(1);expect(problems.nextCursor).not.toBeNull();
+      const next=await browse.page({records:'PLACES',parentNodeId:`photo:${photo.photoId}`,limit:1,characteristicFilters:[],cursor:problems.nextCursor});
+      expect(next.nodes).toHaveLength(1);expect(next.nodes[0]!.nodeId).not.toBe(problems.nodes[0]!.nodeId);
+      await expect(browse.page({records:'PLACES',parentNodeId:`place:${other}`,limit:1,characteristicFilters:[],cursor:problems.nextCursor})).rejects.toMatchObject({code:'invalid_cursor'});
       expect(all.nodes.filter(node=>node.kind==="PROBLEM")).toHaveLength(2);
       expect(all.nodes.find(node=>node.nodeId===`candidate:${object}`)?.path.map(part=>part.name))
         .toEqual(["Candidate review","Potential boulder"]);

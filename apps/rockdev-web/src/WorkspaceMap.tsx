@@ -6,7 +6,8 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import type {Map3DCredentialState,Map3DProvider} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {PlaceMap} from './PlaceMap.js';
-import {Retained3DMap} from './Retained3DMap.js';
+import {deferredWorkflow,workflowChunkUrl} from './deferred-workflow.js';
+const Retained3DMap=deferredWorkflow(async()=>({default:(await import('./Retained3DMap.js')).Retained3DMap}),workflowChunkUrl('Retained3DMap'),'Retained3DMap');
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewMode} from './map-view-policy.js';
 import {MapCameraHandoff,type CameraReader} from './map-camera-handoff.js';
 import {presentWorkspaceMap} from './map-presentation.js';
@@ -37,6 +38,8 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
   const initial=useRef(readCamera()),bridge=useRef<MapCameraHandoff|undefined>(undefined);
   bridge.current??=new MapCameraHandoff(viewMode,initial.current??DEFAULT_MAP_CAMERA);
   const [shown,setShown]=useState(viewMode),[request,setRequest]=useState(()=>bridge.current!.snapshot());
+  const visited3D=useRef(new Set<MapViewMode>());
+  if(shown!=='DGT_2D')visited3D.current.add(shown);
   const timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const readers=useMemo(()=>Object.fromEntries((['DGT_2D','CESIUM_3D','GOOGLE_3D'] as const).map(mode=>
     [mode,(reader:CameraReader|undefined)=>bridge.current!.register(mode,reader)])) as Record<MapViewMode,(reader:CameraReader|undefined)=>void>,[]);
@@ -95,20 +98,20 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
         registerCameraReader={readers.DGT_2D} onCameraChange={next=>publish('DGT_2D',next)}/>
     </div>
     <div hidden={shown!=='CESIUM_3D'} data-map-renderer="cesium-ion">
-      <Retained3DMap {...props} onUserCameraGesture={()=>{privateCamera.current=false;}} provider="cesium-ion" {...(cesiumSelectionRevision?{selectionRevision:cesiumSelectionRevision}:{})}
+      {visited3D.current.has('CESIUM_3D')?<Retained3DMap {...props} onUserCameraGesture={()=>{privateCamera.current=false;}} provider="cesium-ion" {...(cesiumSelectionRevision?{selectionRevision:cesiumSelectionRevision}:{})}
         {...(cesiumCredentialStates?{credentialStates:cesiumCredentialStates}:{})}
         active={active&&shown==='CESIUM_3D'} retryRevision={retryRevision} namesEnabled={labelsEnabled}
         cameraRequest={request} registerCameraReader={readers.CESIUM_3D} onCameraChange={next=>publish('CESIUM_3D',next)}
         onAdmissionChange={admitted=>onAdmissionChange('cesium-ion',admitted)} onLoading={onLoading}
-        onFailure={message=>onFailure('cesium-ion',message)}/>
+        onFailure={message=>onFailure('cesium-ion',message)}/>:null}
     </div>
     <div hidden={shown!=='GOOGLE_3D'} data-map-renderer="google-maps">
-      <Retained3DMap {...props} onUserCameraGesture={()=>{privateCamera.current=false;}} provider="google-maps" {...(googleSelectionRevision?{selectionRevision:googleSelectionRevision}:{})}
+      {visited3D.current.has('GOOGLE_3D')?<Retained3DMap {...props} onUserCameraGesture={()=>{privateCamera.current=false;}} provider="google-maps" {...(googleSelectionRevision?{selectionRevision:googleSelectionRevision}:{})}
         {...(googleCredentialStates?{credentialStates:googleCredentialStates}:{})}
         active={active&&shown==='GOOGLE_3D'} retryRevision={retryRevision} namesEnabled={labelsEnabled}
         cameraRequest={request} registerCameraReader={readers.GOOGLE_3D} onCameraChange={next=>publish('GOOGLE_3D',next)}
         onAdmissionChange={admitted=>onAdmissionChange('google-maps',admitted)} onLoading={onLoading}
-        onFailure={message=>onFailure('google-maps',message)}/>
+        onFailure={message=>onFailure('google-maps',message)}/>:null}
     </div>
   </>;
 }

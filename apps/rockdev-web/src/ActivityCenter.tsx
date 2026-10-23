@@ -1,3 +1,4 @@
+import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
 import {useLanguage} from './language.js';
 import {useEffect,useState} from 'react';
 import {Alert,Badge,Button,Drawer,List,Space,Tag,Typography} from 'antd';
@@ -26,9 +27,10 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
   const [items,setItems]=useState<Notification[]>([]),[unread,setUnread]=useState(0),[highWater,setHighWater]=useState(0);
   const [before,setBefore]=useState<number|null>(null),[pageBefore,setPageBefore]=useState<number>(),[version,setVersion]=useState(0);
   const [queuePaused,setQueuePaused]=useState(false),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
-  const work=useWorkFeed(online,true);
+  const ready=useExplorerReady(open);
+  const work=useWorkFeed(online,ready);
   useEffect(()=>{
-    if(!online)return;const ac=new AbortController();let running=false;
+    if(!online||!ready)return;const ac=new AbortController();let running=false;
     const refresh=async()=>{
       if(running||document.visibilityState==='hidden')return;running=true;
       try{
@@ -41,7 +43,7 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
     void refresh();const timer=setInterval(()=>void refresh(),15000);
     const returned=()=>void refresh();document.addEventListener('visibilitychange',returned);
     return()=>{ac.abort();clearInterval(timer);document.removeEventListener('visibilitychange',returned);};
-  },[online,canAdmin,version,pageBefore]);
+  },[online,canAdmin,version,pageBefore,ready]);
   const act=async(task:()=>Promise<unknown>)=>{setBusy(true);try{await task();setVersion(v=>v+1);}
     catch(e){setError(e instanceof Error?e.message:'Could not update activity');}finally{setBusy(false);}};
   const go=(request:Parameters<typeof requestWorkspaceOpen>[0])=>{setOpen(false);requestWorkspaceOpen(request);};

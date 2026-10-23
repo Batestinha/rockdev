@@ -156,7 +156,8 @@ class PortableBundleSource implements Source {
   }
 }
 
-const protocol = new Protocol({ metadata: true });
+// Catalog descriptors already carry layer names, bounds and attribution.
+const protocol = new Protocol({ metadata: false });
 const displayTerrariumArchives=new Set<string>();
 const mapTile:AddProtocolAction=async(request,controller)=>{
   const response=await protocol.tilev4(request,controller);
@@ -166,7 +167,7 @@ const mapTile:AddProtocolAction=async(request,controller)=>{
   if(response.data===null)throw new MapResourceError('HTTP',404);
   const archive=/^pmtiles:\/\/(.+)\/\d+\/\d+\/\d+(?:\.[a-z]+)?$/u.exec(request.url)?.[1];
   if(archive&&displayTerrariumArchives.has(archive)&&response.data instanceof Uint8Array){
-    const image=await displayTerrainImage(response.data);
+    const image=await displayTerrainImage(response.data,controller.signal);
     if(controller.signal.aborted){image.close();abortMapRequest(controller.signal);}
     return {data:image,...(response.cacheControl?{cacheControl:response.cacheControl}:{}),...(response.expires?{expires:response.expires}:{})};
   }

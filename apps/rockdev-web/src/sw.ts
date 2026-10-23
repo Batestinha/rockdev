@@ -1,12 +1,19 @@
 /// <reference lib="webworker" />
-import { addPlugins,cleanupOutdatedCaches, createHandlerBoundToURL, precacheAndRoute, type PrecacheEntry } from "workbox-precaching";
+import {createOfflineShell,type ShellAsset} from '@topomare/rockexplorer/map/offline-shell';
 import { NavigationRoute, registerRoute } from "workbox-routing";
 import { ROCKDEV_NAVIGATION_FALLBACK_DENYLIST } from "./service-worker-policy.js";
 import {isolatedAppResponse} from './service-worker-isolation.js';
 
-declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<PrecacheEntry | string> };
+declare const self: ServiceWorkerGlobalScope & { __WB_MANIFEST: Array<ShellAsset> };
 
-// Register before precache routing: otherwise / and /index.html keep returning
+const assets=self.__WB_MANIFEST;
+const version=assets.find(entry=>entry.url==='index.html')?.revision;
+if(!version)throw Error('Offline shell revision is missing');
+const shell=createOfflineShell({assets,cacheName:'topomare-rockdev-shell-v2-'+version,
+  retainedCachePrefixes:['topomare-rockdev-shell-v2-','workbox-precache-v2-'],normalize:isolatedAppResponse});
+self.addEventListener('install',event=>event.waitUntil(shell.install()));
+
+// Register before asset routing: otherwise / and /index.html keep returning
 // an old application even when the server and API have already been upgraded.
 registerRoute(new NavigationRoute(async (options) => {
   const controller = new AbortController();
@@ -23,18 +30,18 @@ registerRoute(new NavigationRoute(async (options) => {
   } catch {
     // Workbox selects this worker's exact revision, not an arbitrary cached HTML
     // response. API responses and the protected offline workspace are untouched.
-    return isolatedAppResponse(await createHandlerBoundToURL("/index.html")(options));
+    return await shell.match('/index.html')??new Response('Offline application is not prepared',{status:503});
   } finally {
     clearTimeout(timeout);
   }
 }, { denylist: ROCKDEV_NAVIGATION_FALLBACK_DENYLIST }));
 
-addPlugins([{cachedResponseWillBeUsed:async({cachedResponse})=>cachedResponse?isolatedAppResponse(cachedResponse):undefined,
-  fetchDidSucceed:async({response})=>isolatedAppResponse(response)}]);
-precacheAndRoute(self.__WB_MANIFEST);
-cleanupOutdatedCaches();
+registerRoute(({url,request})=>request.method==='GET'&&url.origin===self.location.origin&&shell.has(url.pathname),({request})=>shell.fetch(request));
 
 self.addEventListener("message", (event) => {
+  if(event.data?.type==='ROCKEXPLORER_SHELL_BUSY')shell.pause(Number(event.data.milliseconds)||0);
+  if(event.data?.type==='ROCKEXPLORER_PREPARE_SHELL')event.waitUntil((event.data.explicit?shell.prepare():shell.prepareBackground())
+    .then(()=>event.ports[0]?.postMessage({ready:true}),()=>event.ports[0]?.postMessage({ready:false})));
   if (event.data?.type === "SKIP_WAITING") event.waitUntil(self.skipWaiting());
 });
 self.addEventListener("activate", (event) => {
