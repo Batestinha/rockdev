@@ -12,6 +12,24 @@ const coords=[9,243,196] as const;
 const bounds=tileBounds(...coords);
 async function png(red:number) {return sharp({create:{width:256,height:256,channels:4,background:{r:red,g:0,b:0,alpha:1}}}).png().toBuffer();}
 describe("national imagery delivery",()=>{
+  it('expires queued imagery work during upstream saturation and recovers its capacity',async()=>{
+    const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;
+    catalog.coverage=[{...base,coverage:rectangle([-180,-80,180,80]),hosted:[]}];
+    const bytes=await png(60);let release!:()=>void;
+    const held=new Promise<void>(resolve=>{release=resolve;}),fetcher=vi.fn(async()=>{await held;return new Response(bytes,{headers:{'content-type':'image/png'}});});
+    const service=new NationalTileService(catalog,memory(),{fetch:fetcher as typeof fetch});
+    vi.useFakeTimers({toFake:['setTimeout','clearTimeout','Date']});
+    try{
+      const pending=Array.from({length:5},(_,i)=>service.browserTile('ortofotos',catalog.catalogVersion,9,243+i,196));
+      const outcome=Promise.allSettled(pending);
+      for(let i=0;i<100&&fetcher.mock.calls.length<4;i++)await new Promise(resolve=>setImmediate(resolve));
+      expect(fetcher).toHaveBeenCalledTimes(4);await vi.advanceTimersByTimeAsync(10001);release();
+      const results=await outcome;expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(4);
+      expect(results[4]).toMatchObject({status:'rejected',reason:{code:'tile_capacity_busy',status:429}});
+      expect(fetcher).toHaveBeenCalledTimes(4);
+      await expect(service.browserTile('ortofotos',catalog.catalogVersion,9,250,196)).resolves.toMatchObject({complete:true});
+    }finally{release();vi.useRealTimers();}
+  });
   afterEach(()=>vi.restoreAllMocks());
   it('never requests or records online-only imagery for a pack, while keeping it available in normal browsing',async()=>{
     const catalog=nationalMapCatalog(old),base=nationalCoverageSeed()[0]!;

@@ -146,16 +146,19 @@ export function wmsRequest(source:NonNullable<RockdevCoverageV4["online"]>,z:num
   return url;
 }
 async function boundedImage(response:Response):Promise<Buffer> {
-  if(!response.ok) throw new NationalTileError(`provider_http_${response.status}`,503);
+  if(!response.ok){await response.body?.cancel().catch(()=>undefined);throw new NationalTileError(`provider_http_${response.status}`,503);}
   if(!/^image\/(png|jpeg|webp)(;|$)/iu.test(response.headers.get("content-type")??"")) {
     await response.body?.cancel().catch(()=>undefined);
     throw new NationalTileError(/xml/iu.test(response.headers.get("content-type")??"")?"provider_wms_exception":"provider_image_required",503);
   }
-  if(Number(response.headers.get("content-length"))>MAX_BYTES || !response.body) throw new NationalTileError("provider_response_too_large",503);
+  if(Number(response.headers.get("content-length"))>MAX_BYTES || !response.body){
+    await response.body?.cancel().catch(()=>undefined);throw new NationalTileError("provider_response_too_large",503);
+  }
   const chunks:Uint8Array[]=[]; let size=0; const reader=response.body.getReader();
   try {for(;;) {const item=await reader.read();if(item.done)break;size+=item.value.byteLength;
     if(size>MAX_BYTES) throw new NationalTileError("provider_response_too_large",503);chunks.push(item.value);}}
   catch(error) {await reader.cancel().catch(()=>undefined);throw error;}
+  finally {reader.releaseLock();}
   return Buffer.concat(chunks,size);
 }
 export async function reprojectWms(data:Buffer,crs:string,z:number,x:number,y:number):Promise<Buffer> {
@@ -287,7 +290,12 @@ export class NationalTileService {
     this.pending.set(key,work);return work;
   }
   private async queuedRender(sources:RockdevCoverageV4[],z:number,x:number,y:number,localPublicationRevision:string|undefined,identity:{sourceId:string;sourceVersion:string}):Promise<TileDelivery> {
-    if(this.activeRenders>=4)await new Promise<void>(resolve=>this.renderQueue.push(resolve));
+    if(this.activeRenders>=4)await new Promise<void>((resolve,reject)=>{
+      const ready=()=>{clearTimeout(timer);resolve();};
+      const timer=setTimeout(()=>{const index=this.renderQueue.indexOf(ready);if(index>=0)this.renderQueue.splice(index,1);
+        reject(new NationalTileError('tile_capacity_busy',429));},10000);
+      this.renderQueue.push(ready);
+    });
     else this.activeRenders++;
     try {
       const local=localPublicationRevision===undefined?[]:await this.options.publishedImagery!.candidates(localPublicationRevision,z,x,y);
