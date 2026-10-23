@@ -204,7 +204,12 @@ services:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-cache, volume: { nocopy: true, subpath: national-cache } }
-    networks: [backend, egress, drawpile-auth, drawpile-export-publication]
+    networks:
+      backend:
+        aliases: [rockdev-explorer-api]
+      egress: {}
+      drawpile-auth: {}
+      drawpile-export-publication: {}
     depends_on:
       database: { condition: service_healthy }
       media-gateway: { condition: service_healthy }
@@ -227,7 +232,23 @@ services:
     volumes:
       - { type: volume, source: map-data, target: /usr/share/nginx/html/maps, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, read_only: true, volume: { nocopy: true } }
-    networks: [backend, ingress, map-acquisition]
+    networks:
+      backend: {}
+      ingress: {}
+      map-acquisition: {}
+      explorer-providers:
+        aliases: [rockdev-explorer]
+    secrets:
+      - source: explorer_provider_cert
+        target: explorer-provider-cert
+        uid: "101"
+        gid: "101"
+        mode: "0600"
+      - source: explorer_provider_key
+        target: explorer-provider-key
+        uid: "101"
+        gid: "101"
+        mode: "0600"
     depends_on:
       api: { condition: service_healthy }
       map-acquisition: { condition: service_healthy }
@@ -1355,6 +1376,9 @@ services:
     restart: "no"
 
 networks:
+  explorer-providers:
+    external: true
+    name: topomare-providers-v1
   backend: { internal: true }
   ingress: {}
   egress: {}
@@ -1409,6 +1433,10 @@ volumes:
     name: topomare-rockdev-drawpile-exports-v1
 
 secrets:
+  explorer_provider_cert:
+    file: ${ROCKDEV_EXPLORER_PROVIDER_CERT_FILE:?set private provider public certificate}
+  explorer_provider_key:
+    file: ${ROCKDEV_EXPLORER_PROVIDER_KEY_FILE:?set private provider TLS key}
   rockdb_projection_token:
     file: "${ROCKDEV_PRODUCTION_SECRET_ROOT:?set absolute host secret root}/node/rockdb-projection-token"
   postgres_password:

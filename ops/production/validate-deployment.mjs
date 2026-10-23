@@ -818,7 +818,6 @@ export function renderCompose(
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
     ...(navigationEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.navigation.yaml")] : []),
-    ...(explorerProviderEnabled(parseEnvironment(readFileSync(environmentPath,"utf8")))?["--file",resolve(productionDirectory,"compose.explorer-provider.yaml")]:[]),
     ...(activityEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.activity.yaml")] : []),
     ...composeProfileArguments(dgtEnabled, collaborationEnabled, legacyFieldWritersEnabled),
     "config", "--format", "json"]));

@@ -31,7 +31,7 @@ include problem descriptions and normalized direct characteristics, alongside
 approach characteristics and linked parking. Existing immutable revisions,
 source-import provenance and LiDAR training inputs retain their ownership.
 
-`compose.explorer-provider.yaml` attaches the existing web gateway to the private
+The production Compose manifest attaches the existing web gateway to the private
 provider network under `rockdev-explorer`, with TLS on container port 8443 and no
 published host port. The certificate and key are separate `web` category secrets
 owned by UID/GID 101, mode 0600. The listener allows only the explorer machine
