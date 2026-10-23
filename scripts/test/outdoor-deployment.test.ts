@@ -4,6 +4,7 @@ import {describe,expect,it} from 'vitest';
 import {canonicalJson,RockdevGeospatialDeploymentV5Schema,RockdevGeospatialDeploymentV6Schema,RockdevGeospatialDeploymentV7Schema,
   mapCatalogV4,RockdevMapCatalogV4Schema} from '@topomare/rockdev-contracts';
 import {prepareOutdoorDeployment} from '../prepare-outdoor-deployment.js';
+import {replaceRefreshArchive} from '../lib/refresh-map-manifest.js';
 import {navigationDatasetFixture} from '../tests/navigation-dataset-fixture.js';
 const sha=(value:unknown)=>createHash('sha256').update(canonicalJson(value)).digest('hex');
 const fixture=JSON.parse(await readFile(new URL('../tests/discovery-geospatial-fixture.json',import.meta.url),'utf8'));
@@ -27,6 +28,15 @@ function input(){
     deploymentId:'10000000-0000-4000-8000-000000000010',environment:'STAGING' as const};
 }
 describe('outdoor and routing publication',()=>{
+  it('refreshes basemap coverage bindings and keeps build metadata out of the artifact inventory',()=>{
+    const before=prepareOutdoorDeployment(input()),old=before.artifacts.find(a=>a.sourceId==='portugal-vector')!;
+    const archive={fileName:'portugal-updated.pmtiles',sha256:'1'.repeat(64),byteSize:200,sourceVersion:'protomaps-updated'};
+    const next=replaceRefreshArchive({previous:before,sourceId:'portugal-vector',archive,sourceVersion:archive.sourceVersion,at:'2026-10-23T00:00:00Z',receipt:{source:'fixture'}});
+    expect(next.artifacts.find(a=>a.sourceId==='portugal-vector')).not.toHaveProperty('sourceVersion');
+    expect(next.retiredArtifacts).toContainEqual(old);expect(next.previousManifestSha256).toBe(sha(before));
+    expect(next.catalog.coverage.flatMap(c=>c.hosted).some(h=>h.archiveSha256===old.sha256)).toBe(false);
+    expect(next.catalog.coverage.filter(c=>c.sourceId.startsWith('portugal-vector')).every(c=>c.hosted.every(h=>h.archiveSha256===archive.sha256))).toBe(true);
+  });
   it('replaces a current v7 map and router together while retaining previous offline artifacts',()=>{
     const first=prepareOutdoorDeployment(input());
     const current=RockdevGeospatialDeploymentV7Schema.parse({...first,schemaVersion:7,contract:'topomare.rockdev.geospatial-deployment.v7',

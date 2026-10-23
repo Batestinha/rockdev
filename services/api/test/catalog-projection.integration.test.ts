@@ -37,7 +37,7 @@ describe.skipIf(!url)('automatic projection against PostGIS',()=>{
       const saved=await photos.completeUpload(creator,upload.uploadId,{});
       const drawing=await photos.startTopo(creator,saved.photoId,{expectedBackgroundPixelSha256:'b'.repeat(64)});
       const line=await photos.createLine(creator,drawing.drawingDocumentId,{mutationId:randomUUID(),problemName:'Unfinished drawing',
-        description:'A climbing problem without a verified render',observedAt:new Date().toISOString(),characteristics:[]});
+        description:'A climbing problem without a verified render',observedAt:new Date().toISOString(),characteristics:[{key:'LANDING',valueSchemaVersion:1,value:{stars:2}},{key:'HIGHBALL',valueSchemaVersion:1,value:{heightMetres:6}}]});
       problems.set(id,line.lineId);
       await admin.query("UPDATE rockdev.boulders SET standalone_lifecycle='DEVELOPMENT_ADVANCED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[id]);
     }
@@ -71,6 +71,10 @@ describe.skipIf(!url)('automatic projection against PostGIS',()=>{
       expect(initial.nodes.find(n=>n.id===area)?.rootIds).toEqual(expect.arrayContaining([first,second]));
       expect(initial.nodes.find(n=>n.id===first)?.media).toEqual(expect.arrayContaining([expect.objectContaining({kind:'PHOTO',status:'READY'}),expect.objectContaining({kind:'TOPO',status:'PENDING'})]));
       expect(ids).toContain(problems.get(first));
+      const publishedProblem=initial.nodes.find(n=>n.id===problems.get(first))!;
+      expect(publishedProblem.description).toBe('A climbing problem without a verified render');
+      expect(publishedProblem.details.characteristics).toEqual([{key:'LANDING',valueSchemaVersion:1,resolution:'DIRECT',value:{stars:2}},{key:'HIGHBALL',valueSchemaVersion:1,resolution:'DIRECT',value:{heightMetres:6}}]);
+      expect(initial.nodes.find(n=>n.id===first)!.details.characteristics).toBeUndefined();
       await producer.capture();expect((await snapshot()).revision).toBe(initial.revision);
       await admin.query("UPDATE rockdev.boulders SET standalone_lifecycle='DEVELOPMENT_STARTED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[first]);
       await producer.capture();const next=await snapshot();

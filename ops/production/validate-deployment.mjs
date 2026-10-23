@@ -118,6 +118,7 @@ const imageKeys = [
   "ROCKDEV_OPERATOR_IMAGE",
 ];
 const secretCategories = new Map([
+  ["web", {uid:101,gid:101}],
   ["node", { uid: 62004, gid: 62004 }],
   ["operator", { uid: 0, gid: 0 }],
   ["mergin-backend", { uid: 901, gid: 999 }],
@@ -195,6 +196,7 @@ function activeSteadyServices(environment) {
   return navigationEnabled(environment) ? [...steadyServices, "navigation"] : steadyServices;
 }
 
+const explorerProviderEnabled=environment=>environment.has("ROCKDEV_EXPLORER_PROVIDER_CERT_FILE");
 function navigationEnabled(environment) { return environment.has("ROCKDEV_NAVIGATION_IMAGE"); }
 function activeImageKeys(environment) { return navigationEnabled(environment) ? [...imageKeys, "ROCKDEV_NAVIGATION_IMAGE"] : imageKeys; }
 function activeOperatorServices(environment) { return operatorServices; }
@@ -730,7 +732,7 @@ export function validateRenderedCompose(
     "drawpile-export-database", "drawpile-recording-control",
     "drawpile-recording-database"]) invariant(model.networks?.[name]?.internal === true,
     `network_not_internal:${name}`);
-  invariant(Object.keys(model.networks ?? {}).length === (activityEnabled(environment) ? 15 : 14), "network_count_invalid");
+  invariant(Object.keys(model.networks ?? {}).length === ((activityEnabled(environment) ? 15 : 14)+(explorerProviderEnabled(environment)?1:0)), "network_count_invalid");
   for (const volume of ["database-data", "media-data", "mergin-database-data", "mergin-redis-data",
     "mergin-projects", "drawpile-data", "drawpile-agent-data", "drawpile-export-artifacts",
     "map-data", "map-pack-data", "detector-data", "dgt-acquisition-data"]) {
@@ -769,7 +771,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = dgtEnabled ? 74 : 72;
+  const expectedSecretCount = (dgtEnabled ? 74 : 72)+(explorerProviderEnabled(environment)?2:0);
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");
@@ -787,6 +789,15 @@ export function validateRenderedCompose(
         String(secretMount.gid ?? "0") === String(ownership.gid) &&
         String(secretMount.mode ?? "0444") === "0600", `service_secret_identity_invalid:${serviceName}`);
     }
+  }
+  if(explorerProviderEnabled(environment)){
+    invariant(serviceNetworks(model.services.web).includes("explorer-providers")&&model.networks["explorer-providers"]?.external===true&&model.networks["explorer-providers"].name==="topomare-providers-v1","explorer_provider_network_invalid");
+    invariant(model.services.web.networks["explorer-providers"].aliases.includes("rockdev-explorer")&&model.services.api.networks.backend.aliases.includes("rockdev-explorer-api"),"explorer_provider_alias_invalid");
+    for(const [name,key] of [["explorer_provider_cert","ROCKDEV_EXPLORER_PROVIDER_CERT_FILE"],["explorer_provider_key","ROCKDEV_EXPLORER_PROVIDER_KEY_FILE"]]){
+      invariant(model.secrets[name]?.file===requireEnvironment(environment,key),"explorer_provider_secret_invalid");
+      for(const [service,definition] of Object.entries(model.services))invariant((definition.secrets??[]).filter(s=>s.source===name).length===(service==="web"?1:0),"explorer_provider_secret_scope_invalid");
+    }
+    invariant(!(model.services.web.ports??[]).some(p=>String(p.target)==="8443"),"explorer_provider_port_published");
   }
   validateMerginCommandWorkers(model,environment);
   validateReleaseEnvironment(environment, { allowExample });
@@ -807,6 +818,7 @@ export function renderCompose(
     "--env-file", environmentPath,
     "--file", composePath, "--file", heavyComposePath,
     ...(navigationEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.navigation.yaml")] : []),
+    ...(explorerProviderEnabled(parseEnvironment(readFileSync(environmentPath,"utf8")))?["--file",resolve(productionDirectory,"compose.explorer-provider.yaml")]:[]),
     ...(activityEnabled(parseEnvironment(readFileSync(environmentPath,"utf8"))) ? ["--file",resolve(productionDirectory,"compose.activity.yaml")] : []),
     ...composeProfileArguments(dgtEnabled, collaborationEnabled, legacyFieldWritersEnabled),
     "config", "--format", "json"]));
@@ -932,6 +944,7 @@ export async function validateHostSecretFiles(model, environment) {
   invariant(rootMetadata.isDirectory() && rootMetadata.uid === 0 && rootMetadata.gid === 0 &&
     (rootMetadata.mode & 0o7777) === 0o700, "secret_root_metadata_invalid");
   for (const category of secretCategories.keys()) {
+    if(category==="web"&&!explorerProviderEnabled(environment))continue;
     const categoryPath = join(secretRoot, category);
     let metadata;
     try {
@@ -1033,6 +1046,7 @@ export async function validateHostSecretFiles(model, environment) {
     parseJsonSecret(secretFiles, "geospatial_deployment_manifest"),
     environment,
   );
+  if(explorerProviderEnabled(environment))validateTlsPair(secretFiles,"explorer_provider_cert","explorer_provider_key","rockdev-explorer");
   validateTlsPair(secretFiles, "drawpile_agent_tls_certificate", "drawpile_agent_tls_key",
     "drawpile-command-agent");
   validateTlsPair(secretFiles, "drawpile_server_certificate", "drawpile_server_tls_key",

@@ -11,14 +11,21 @@ export function replaceRefreshArchive(input:{previous:unknown;base?:unknown;sour
   if(previous.schemaVersion!==6&&previous.schemaVersion!==7)throw Error('A current outdoor-aware map manifest is required');
   const source=previous.catalog.sources.find(s=>s.sourceId===input.sourceId);
   if(!source||!('archiveUrl' in source))throw Error('Refresh binding is missing');
-  const artifact={artifactId:input.sourceId+':'+input.archive.sha256,sourceId:input.sourceId,...input.archive,
+  const artifact={artifactId:input.sourceId+':'+input.archive.sha256,sourceId:input.sourceId,
+    fileName:input.archive.fileName,sha256:input.archive.sha256,byteSize:input.archive.byteSize,
     acquisitionUrl:previous.publicMapOrigin+'/acquisition/'+input.archive.fileName};
   const version='refresh-'+sha({previous:previous.catalog.catalogVersion,archive:input.archive,receipt:input.receipt}).slice(0,32);
   const replacement={...source,sourceVersion:input.sourceVersion,archiveUrl:previous.publicMapOrigin+'/maps/'+input.archive.fileName,
     archiveSha256:input.archive.sha256,archiveByteSize:input.archive.byteSize,
     ...(input.sourceSnapshot?{sourceSnapshot:input.sourceSnapshot}:{}),rights:{...source.rights,reviewedAt:input.at,basisSha256:sha(input.receipt)}};
   const current=previous.schemaVersion===7;
+  // Coverage entries share the same hosted bytes as the display source. Keep
+  // those references on the replacement so the retired archive cannot remain
+  // an unbound, accidentally live coverage source.
+  const matches=(archive:{archiveUrl:string;archiveSha256:string;archiveByteSize:number})=>archive.archiveUrl===source.archiveUrl&&archive.archiveSha256===source.archiveSha256&&archive.archiveByteSize===source.archiveByteSize;
   const catalog=(current?RockdevMapCatalogV6Schema:RockdevMapCatalogV5Schema).parse({...previous.catalog,catalogVersion:version,generatedAt:input.at,
+    coverage:previous.catalog.coverage.map(c=>c.hosted.some(matches)?{...c,sourceVersion:input.sourceVersion,hosted:c.hosted.map(a=>matches(a)?{...a,
+      archiveUrl:replacement.archiveUrl,archiveSha256:replacement.archiveSha256,archiveByteSize:replacement.archiveByteSize}:a)}:c),
     sources:reviseOrthophotoMosaicSources(previous.catalog,version).map(s=>s.sourceId===input.sourceId?replacement:s)});
   return (current?RockdevGeospatialDeploymentV7Schema:RockdevGeospatialDeploymentV6Schema).parse({...previous,
     deploymentId:randomUUID(),generatedAt:input.at,previousCatalogVersion:base.catalog.catalogVersion,previousManifestSha256:sha(base),catalog,

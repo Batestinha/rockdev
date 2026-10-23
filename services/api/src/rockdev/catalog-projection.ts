@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,ProjectionNodeV2Schema,ProjectionReceiptV1Schema,ProjectionReceiptV2Schema,
-  ApproachRecordV3Schema,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
+  ApproachRecordV3Schema,CharacteristicMutationValueSchema,approachDistanceCharacteristic,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
   type ProjectionNodeV1,type ProjectionNodeV2,type ProjectionApprovalV2} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
@@ -57,9 +57,6 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       rootIds:[...rootIds].sort(),context:!root,geometry:p.geometry,extent:p.extent,revision:Number(p.aggregate_revision),
       updatedAt:p.updated_at.toISOString(),details:{},media:[],provenance:{source:p.source,scannerDerived:p.scanner_derived}}));}
   const ids=[...nodes.keys()];if(!ids.length)return [];
-  const characteristics=(await client.query(`SELECT coalesce(container_place_id,boulder_id) subject_id,key,payload FROM rockdev.subject_characteristics
-    WHERE status='ACTIVE' AND (container_place_id=ANY($1::uuid[]) OR boulder_id=ANY($1::uuid[])) ORDER BY key`,[ids])).rows;
-  for(const c of characteristics)nodes.get(c.subject_id)!.details[c.key]=c.payload;
   const photos=(await client.query(`SELECT s.id submission_id,s.boulder_id,s.captured_at,s.source_kind,p.id,p.deleted_at,
       b.sha256,b.byte_size,b.mime_type,b.purged_at,p.publication_state
     FROM rockdev.photo_submissions s LEFT JOIN rockdev.protected_photos p ON p.submission_id=s.id
@@ -116,7 +113,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       nodes.set(path.pathId,{id:path.pathId,publication:null,parentId:null,kind:'APPROACH',name:a.name||'Approach',description:path.notes,lifecycle:null,rootIds:roots,context:true,
         geometry:{type:'LineString',coordinates:path.coordinates},extent:null,revision:Math.max(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),
         updatedAt:row.updated_at.toISOString(),details:{approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,
-          characteristics:path.characteristics,preferred:owners.some(o=>o.preferred)},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});
+          characteristics:[...path.characteristics.map(c=>({...c,resolution:'DIRECT'})),...(path.distanceMetres>0?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(path.distanceMetres)}]:[])],preferred:owners.some(o=>o.preferred)},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});
     }
   }
   const parkings=(await client.query(`SELECT p.id,p.name,p.notes,p.capacity,p.provenance,p.aggregate_revision,p.updated_at,
@@ -126,7 +123,15 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
   if(parkings.length>10000)throw new Error('projection_parking_limit_exceeded');
   for(const p of parkings){const roots=parkingRoots.get(p.id)??new Set<string>();for(const id of p.links)for(const root of members.get(id)??[])roots.add(root);
     nodes.set(p.id,{id:p.id,publication:null,parentId:null,kind:'PARKING',name:p.name,description:p.notes??'',lifecycle:null,rootIds:[...roots].sort(),context:true,geometry:p.geometry,
-      extent:null,revision:Number(p.aggregate_revision),updatedAt:p.updated_at.toISOString(),details:{capacity:p.capacity,provenance:p.provenance},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});}
+      extent:null,revision:Number(p.aggregate_revision),updatedAt:p.updated_at.toISOString(),details:{capacity:p.capacity,places:p.links,provenance:p.provenance},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});}
+  // Complete direct values for every published subject, including topo problems.
+  // Never inherit a parent's tide/landing assessment onto its descendants.
+  const characteristics=(await client.query(`SELECT subject_id,key,value_schema_version,payload FROM rockdev.subject_characteristics
+    WHERE status='ACTIVE' AND subject_id=ANY($1::uuid[]) ORDER BY subject_id,key`,[[...nodes.keys()]])).rows;
+  for(const c of characteristics){const node=nodes.get(c.subject_id)!;
+    const value=CharacteristicMutationValueSchema.parse({key:c.key,valueSchemaVersion:c.value_schema_version,value:c.payload});
+    const values=(node.details.characteristics??=[]) as unknown[];values.push({...value,resolution:'DIRECT'});
+  }
   const bindings=(await client.query(`SELECT binding.*,coalesce((SELECT jsonb_agg(jsonb_build_object('sourceSystem','CLIMBING_INGEST',
     'sourceId',head.source_id,'observationId',head.observation_id,'revisionId',head.revision_id) ORDER BY head.sequence)
     FROM rockdev.catalog_import_heads head WHERE head.source_id=binding.source_id AND head.source_subject_id=binding.source_subject_id AND head.active),'[]'::jsonb) inputs

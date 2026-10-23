@@ -66,8 +66,10 @@ export type DisplayTile={bytes:Buffer;detail:number};
 // permission checks below still run before every hit, including empty tiles.
 type DisplayTileCandidate={parts:number;vertices:number;tile:Buffer};
 export class OverlayDisplayTileCache extends MemoryBoundedCache<DisplayTileCandidate>{
-  constructor(){super(128*1024**2,2048,30*60_000);}
+  constructor(){super(64*1024**2,2048,30*60_000);}
 }
+const sharedTileCaches=new WeakMap<object,OverlayDisplayTileCache>();
+export function overlayDisplayTileCache(database:object){let cache=sharedTileCaches.get(database);if(!cache){cache=new OverlayDisplayTileCache();sharedTileCaches.set(database,cache);}return cache;}
 export async function overlayDisplayTile(db:DiscoveryDatabase,raw:unknown,query:unknown={},validate=true,cache?:OverlayDisplayTileCache){
   const p=Tile.parse(raw),q=z.object({detail:z.coerce.number().int().min(0).max(18).optional(),
     budget:z.coerce.number().int().min(128).max(500000).default(50000)}).strict().parse(query);

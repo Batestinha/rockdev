@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
-import {CoordinateContextRequestSchema,IcnfIdentifyRequestSchema,RockdevSearchQuerySchema,NavigationRequestSchema,GeographicOfflineRequestSchema} from '@topomare/rockdev-contracts';
+import {CoordinateContextRequestSchema,IcnfIdentifyRequestSchema,RockdevSearchQuerySchema,NavigationRequestSchema,GeographicOfflineRequestSchema,TrailQuerySchema,trailLines,pathDifficulty} from '@topomare/rockdev-contracts';
+import {RockdevTrailService} from './trail-service.js';
 import type {DatabasePool} from '../database.js';
 import {GeographicSearchService} from './geographic-search-service.js';
 import {NavigationError,type NavigationService} from './navigation-service.js';
@@ -15,6 +16,23 @@ const SearchQuery=z.object({q:z.string().trim().max(240),limit:z.coerce.number()
 export function registerExplorerToolProvider(input:{server:FastifyInstance;pool:DatabasePool;layers:MapLayerService;navigation?:NavigationService;authenticate:(request:FastifyRequest)=>Promise<void>}){
   const base='/v1/providers/rockdb-explorer/tools',opts={onRequest:input.authenticate},search=new GeographicSearchService(input.pool),land=new LandContextService(input.pool),cadastre=new CadastralContextService(input.pool);
   input.server.get(base+'/capabilities',opts,async(_request,reply)=>reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(input.navigation),inspect:true}));
+  const trails=new RockdevTrailService(input.pool);
+  input.server.get(base+'/parkings',opts,async(request,reply)=>{
+    const q=TrailQuerySchema.parse(request.query),b=q.bbox;
+    const rows=await budgetMapRead(input.pool,()=>input.pool.query(`SELECT id,name,notes,capacity,aggregate_revision,ST_AsGeoJSON(location)::jsonb geometry
+      FROM rockdev.access_parkings WHERE tombstoned_at IS NULL AND ($1::uuid IS NULL OR id>$1)
+      AND ($2::float8 IS NULL OR location && ST_MakeEnvelope($2,$3,$4,$5,4326)) ORDER BY id LIMIT $6`,[q.cursor??null,...(b??[null,null,null,null]),q.limit+1]),AbortSignal.timeout(15000));
+    return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-parkings.v1',
+      records:rows.rows.slice(0,q.limit).map(p=>({id:p.id,name:p.name,notes:p.notes??'',capacity:p.capacity===null?null:Number(p.capacity),revision:Number(p.aggregate_revision),geometry:p.geometry})),
+      nextCursor:rows.rows.length>q.limit?rows.rows[q.limit-1]!.id:null});
+  });
+  input.server.get(base+'/trails',opts,async(request,reply)=>{
+    const result=await budgetMapRead(input.pool,()=>trails.list(TrailQuerySchema.parse(request.query)),AbortSignal.timeout(15000));
+    return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-trails.v1',nextCursor:result.nextCursor,
+      records:result.records.map(record=>({id:record.trailId,name:record.name??'Unnamed trail',notes:record.notes,revision:record.revision,
+        parts:record.sections?.length?record.sections.flatMap(section=>section.mode==='FREE'&&section.backing!=='OSM'?[{coordinates:section.coordinates,difficulty:pathDifficulty([section]).difficulty}]:[]):trailLines(record.geometry).map(coordinates=>({coordinates,difficulty:record.difficulty})),
+      }))});
+  });
   input.server.get(base+'/search',opts,async(request,reply)=>{
     const q=SearchQuery.parse(request.query),result=await search.geographic(RockdevSearchQuerySchema.parse({...q,scope:'GEOGRAPHIC'}));
     return reply.header('cache-control','private, no-store').send(result);

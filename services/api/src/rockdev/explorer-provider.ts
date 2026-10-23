@@ -10,9 +10,11 @@ import {z} from 'zod';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
-import type {NationalTileService} from './national-tile-service.js';
+import {NationalTileError,imageryDiagnosticsHeader,type NationalTileService} from './national-tile-service.js';
 import type {MapLayerService} from './map-layer-service.js';
 import type {RockdevMediaGateway} from './photo-service.js';
+import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from './overlay-display-service.js';
+import {budgetOverlayRead} from './map-read-budget.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 const tileParams=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
@@ -24,6 +26,12 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
     if(request.headers.cookie||actual.length!==expected.length||!timingSafeEqual(actual,expected))throw Object.assign(new Error('provider_authentication_required'),{statusCode:401});
   };
   const opts={onRequest:authenticate};
+  const overlayCache=overlayDisplayTileCache(input.pool);
+  const readOverlay=<T>(read:(client:import('pg').PoolClient)=>Promise<T>)=>budgetOverlayRead(input.pool,async()=>{
+    const client=await input.pool.connect();try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=10000');
+      const value=await read(client);await client.query('COMMIT');return value;
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  },AbortSignal.timeout(15000));
   registerExplorerToolProvider({...input,authenticate});
   const allowed=()=>input.catalog?.sources.filter(s=>s.rights.viewAllowed&&('archiveUrl' in s||s.sourceId==='ortofotos'))??[];
   const archiveFor=(source:Extract<NonNullable<typeof input.catalog>['sources'][number],{archiveUrl:string;archiveByteSize:number;archiveSha256:string}>)=>{
@@ -41,6 +49,7 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
   input.server.get(base+'/manifest',opts,async(_request,reply)=>{
     if(!input.catalog)return reply.code(503).send({error:'map_provider_unavailable'});
     const geology=await input.layers.lneg.layer();
+    const overlays=await readOverlay(overlayDisplayCatalog);
     return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.maps-2d-provider.v1',
       revision:input.catalog.catalogVersion,sources:[...await Promise.all(allowed().map(async s=>{
         let labelMetadata;
@@ -60,12 +69,20 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
         labelSchema:'labelSchema' in s?s.labelSchema:undefined,attribution:s.attribution.text,coverage:s.coverage,offlineAllowed:s.rights.offlineAllowed,rights:s.rights};})),
         ...(geology.availability==='READY'?[{id:'lneg-geological-sheets',title:geology.title,revision:'vector-'+geology.revision,
           kind:'raster',role:'GEOLOGY_OVERLAY',minzoom:geology.minimumZoom,maxzoom:geology.maximumZoom,tileSize:256,
-          attribution:geology.provider?.attribution??'© LNEG',coverage:geology.footprint,offlineAllowed:geology.offlineAllowed}]:[])]});
+          attribution:geology.provider?.attribution??'© LNEG',coverage:geology.footprint,offlineAllowed:geology.offlineAllowed}]:[]),
+        ...overlays.layers.filter(l=>l.tiles&&l.snapshotId&&l.displayReleaseId&&l.featureCount>0&&['READY','STALE'].includes(l.status)).map(l=>({
+          id:l.id,title:l.title,revision:l.displayReleaseId,kind:'vector',role:'THEMATIC_OVERLAY',minzoom:0,maxzoom:18,tileSize:256,sourceLayer:'objects',
+          attribution:l.attribution,coverage:null,offlineAllowed:false,
+          overlay:{key:l.key,color:l.color,status:l.status,snapshotId:l.snapshotId,featureCount:l.featureCount,sourceUrl:l.sourceUrl,metadataUrl:l.metadataUrl,license:l.license,acquiredAt:l.acquiredAt,sourceDate:l.sourceDate},
+        }))]});
   });
   input.server.get(base+'/tiles/:id/:revision/:z/:x/:y',opts,async(request,reply)=>{
     const p=tileParams.parse(request.params);if(p.x>=2**p.z||p.y>=2**p.z)return reply.code(400).send({error:'invalid_tile'});
-    let bytes:Buffer|undefined,type='image/png';
-    if(p.id==='lneg-geological-sheets'){
+    let bytes:Buffer|undefined,type='image/png',complete=true;
+    if(z.string().uuid().safeParse(p.id).success&&z.string().uuid().safeParse(p.revision).success){
+      const tile=await readOverlay(db=>overlayDisplayTile(db,{sourceId:p.id,releaseId:p.revision,z:p.z,x:p.x,y:p.y},{budget:500000},true,overlayCache));
+      bytes=tile.bytes;type='application/x-protobuf';reply.header('x-rockdev-map-detail',String(tile.detail));
+    }else if(p.id==='lneg-geological-sheets'){
       const revision=/^vector-([0-9]{1,18})$/u.exec(p.revision)?.[1];
       if(!revision)return reply.code(404).send({error:'map_revision_unavailable'});
       bytes=await geologyVectorPng(await input.layers.geology.vectorTile({z:p.z,x:p.x,y:p.y},revision));
@@ -78,11 +95,16 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
         const archive=archiveFor(source);
         const tile=await archive.getZxy(p.z,p.x,p.y);if(tile)bytes=Buffer.from(tile.data);
         if(source.kind.startsWith('VECTOR'))type='application/x-protobuf';
-      }else if(source.sourceId==='ortofotos'&&input.tiles){const tile=await input.tiles.browserTile(source.sourceId,source.sourceVersion,p.z,p.x,p.y);
-        if(!tile.complete)return reply.code(503).header('retry-after','60').send({error:'imagery_temporarily_incomplete'});bytes=tile.bytes;}
+      }else if(source.sourceId==='ortofotos'&&input.tiles){
+        try{const tile=await input.tiles.browserTile(source.sourceId,source.sourceVersion,p.z,p.x,p.y);
+          complete=tile.complete;bytes=tile.bytes;
+          if(tile.diagnostics)reply.header('x-rockdev-imagery-diagnostics',imageryDiagnosticsHeader(tile.diagnostics));
+          if(!complete)reply.header('retry-after','60');
+        }catch(error){if(error instanceof NationalTileError)return reply.code(error.status).header('cache-control','private, no-store').header('retry-after','60').send({error:error.code});throw error;}
+      }
     }
     if(!bytes)return reply.code(204).send();
-    return reply.type(type).header('cache-control','private, max-age=86400').header('x-content-sha256',createHash('sha256').update(bytes).digest('hex')).send(bytes);
+    return reply.type(type).header('x-rockdev-imagery',complete?'complete':'partial').header('cache-control',complete?'private, max-age=86400':'private, no-store').header('x-content-sha256',createHash('sha256').update(bytes).digest('hex')).send(bytes);
   });
   const navigationDatasets=()=>input.catalog&&'navigationDatasets' in input.catalog?input.catalog.navigationDatasets:[];
   input.server.get(base+'/navigation',opts,async(_request,reply)=>reply.header('cache-control','private, no-store').send(navigationDatasets()));

@@ -3,7 +3,7 @@ import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
 import {datasetRefreshStatus,requestDatasetCheck} from './dataset-refresh-service.js';
 import {LandContextService,LandOverlayDetailError,landDatasetStatus,requestLandRefresh} from './land-context-service.js';
 import {LandOverlayService,isLandOverlay,landOverlayCatalog} from './land-overlay-service.js';
-import {overlayDisplayCatalog,overlayDisplayTile,OverlayDisplayTileCache} from './overlay-display-service.js';
+import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from './overlay-display-service.js';
 import {CadastralContextService} from './cadastral-context-service.js';
 import {LegacyCadastralContextService} from './legacy-cadastral-context-service.js';
 import {scanningPlanStatus,scanningPreviewCells} from './scanning-plan-service.js';
@@ -155,7 +155,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('get','/v2/rockdev/overlays','rockdev.view',async(_request,reply)=>{
     reply.header('cache-control','private, no-store');return selectionRead(overlayDisplayCatalog);
   });
-  const displayTileCache=new OverlayDisplayTileCache();
+  const displayTileCache=overlayDisplayTileCache(pool);
   route('get','/v2/rockdev/overlays/:sourceId/:releaseId/tiles/:z/:x/:y.mvt','rockdev.view',async(request,reply)=>cameraRead(reply,signal=>
     budgetOverlayRead(pool,async()=>{const tile=await selectionRead(db=>overlayDisplayTile(db,request.params,request.query,true,displayTileCache));
       return reply.header('cache-control','private, no-store').header('x-rockdev-map-detail',String(tile.detail)).type('application/vnd.mapbox-vector-tile').send(tile.bytes);},signal)));

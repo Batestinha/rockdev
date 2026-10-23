@@ -1,0 +1,31 @@
+# Private HTTPS transport reuses the existing web gateway and its resource limits.
+# Browser and machine authorization boundaries remain independent.
+services:
+  api:
+    networks:
+      backend:
+        aliases: [rockdev-explorer-api]
+  web:
+    networks:
+      explorer-providers:
+        aliases: [rockdev-explorer]
+    secrets:
+      - source: explorer_provider_cert
+        target: explorer-provider-cert
+        uid: "101"
+        gid: "101"
+        mode: "0600"
+      - source: explorer_provider_key
+        target: explorer-provider-key
+        uid: "101"
+        gid: "101"
+        mode: "0600"
+networks:
+  explorer-providers:
+    external: true
+    name: topomare-providers-v1
+secrets:
+  explorer_provider_cert:
+    file: ${ROCKDEV_EXPLORER_PROVIDER_CERT_FILE:?set private provider public certificate}
+  explorer_provider_key:
+    file: ${ROCKDEV_EXPLORER_PROVIDER_KEY_FILE:?set private provider TLS key}
