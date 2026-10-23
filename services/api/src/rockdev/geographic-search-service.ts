@@ -35,7 +35,7 @@ function readCursor(cursor: string | undefined, snapshotId: string, scope: strin
 
 /** Called within the API's rockdev.view authorization boundary; the Rockdev branch retains domain authorization. */
 export class GeographicSearchService {
-  constructor(private readonly pool:DatabasePool,private readonly places:Pick<RockdevPlaceService,"browse"|"browseV3">) {}
+  constructor(private readonly pool:DatabasePool,private readonly places?:Pick<RockdevPlaceService,"browse"|"browseV3">) {}
 
   async search(actorUserId: string, raw: unknown): Promise<RockdevSearchResponse> {
     const query = RockdevSearchQuerySchema.parse(raw);
@@ -43,7 +43,7 @@ export class GeographicSearchService {
       rockdev: { state: "NOT_REQUESTED", entries: [], nextCursor: null, message: null },
       geographic: { state: "NOT_REQUESTED", entries: [], nextCursor: null, message: null, snapshot: null, coverage: "UNAVAILABLE" } };
     const branches = await Promise.allSettled([
-      query.scope === "GEOGRAPHIC" ? Promise.resolve(undefined) : this.places.browse(actorUserId, "SEARCH", {
+      query.scope === "GEOGRAPHIC" ? Promise.resolve(undefined) : this.places!.browse(actorUserId, "SEARCH", {
         q: query.q, includeArchived: query.includeArchived, limit: query.limit,
         ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}),
         ...(query.kind ? { kind: query.kind } : {}), ...(query.lifecycle ? { lifecycle: query.lifecycle } : {}),
@@ -73,7 +73,7 @@ export class GeographicSearchService {
       rockdev:{state:"NOT_REQUESTED",entries:[],nextCursor:null,message:null},
       geographic:{state:"NOT_REQUESTED",entries:[],nextCursor:null,message:null,snapshot:null,coverage:"UNAVAILABLE"}};
     const branches=await Promise.allSettled([
-      query.scope==="GEOGRAPHIC"?Promise.resolve(undefined):this.places.browseV3(actorUserId,"SEARCH",{
+      query.scope==="GEOGRAPHIC"?Promise.resolve(undefined):this.places!.browseV3(actorUserId,"SEARCH",{
         q:query.q,includeArchived:query.includeArchived,limit:query.limit,characteristicFilters:query.characteristicFilters,
         ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}),
         ...(query.kind?{kind:query.kind}:{}),...(query.lifecycle?{lifecycle:query.lifecycle}:{}),
@@ -97,7 +97,7 @@ export class GeographicSearchService {
     return RockdevSearchResponseV6Schema.parse(result);
   }
 
-  private async geographic(query: RockdevSearchQuery): Promise<RockdevSearchResponse["geographic"]> {
+  async geographic(query: RockdevSearchQuery): Promise<RockdevSearchResponse["geographic"]> {
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");

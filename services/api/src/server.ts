@@ -841,7 +841,7 @@ export function createServer(input: {
       });
     }));
 
-  registerExplorerProvider({server,pool:input.pool,token:input.catalogEvidenceToken,layers:mapLayers,...(publicMapCatalog?{catalog:publicMapCatalog}:{}),...(input.nationalMap?{archiveRoot:input.nationalMap.archiveRoot}:{}),...(nationalTiles?{tiles:nationalTiles}:{}),...(input.rockdevMediaGateway?{media:input.rockdevMediaGateway}:{})});
+  registerExplorerProvider({server,pool:input.pool,token:input.catalogEvidenceToken,...(navigation?{navigation}:{}),layers:mapLayers,...(publicMapCatalog?{catalog:publicMapCatalog}:{}),...(input.nationalMap?{archiveRoot:input.nationalMap.archiveRoot}:{}),...(nationalTiles?{tiles:nationalTiles}:{}),...(input.rockdevMediaGateway?{media:input.rockdevMediaGateway}:{})});
   registerMapLayerRoutes({server,pool:input.pool,service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{

@@ -1,3 +1,5 @@
+import {registerExplorerToolProvider} from './explorer-tool-provider.js';
+import type {NavigationService} from './navigation-service.js';
 import {geologyVectorPng} from '@topomare/rockdev-map-delivery';
 import {createHash,timingSafeEqual} from 'node:crypto';
 import {constants} from 'node:fs';
@@ -15,13 +17,14 @@ const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 const tileParams=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
 export function registerExplorerProvider(input:{server:FastifyInstance;pool:DatabasePool;token:string;catalog?:RockdevNationalMapCatalog;
-  archiveRoot?:string;tiles?:NationalTileService;layers:MapLayerService;media?:RockdevMediaGateway}){
+  archiveRoot?:string;tiles?:NationalTileService;layers:MapLayerService;media?:RockdevMediaGateway;navigation?:NavigationService}){
   const base='/v1/providers/rockdb-explorer',archives=new Map<string,PMTiles>();
   const authenticate=async(request:FastifyRequest)=>{
     const actual=Buffer.from(request.headers.authorization??''),expected=Buffer.from(`Bearer ${input.token}`);
     if(request.headers.cookie||actual.length!==expected.length||!timingSafeEqual(actual,expected))throw Object.assign(new Error('provider_authentication_required'),{statusCode:401});
   };
   const opts={onRequest:authenticate};
+  registerExplorerToolProvider({...input,authenticate});
   const allowed=()=>input.catalog?.sources.filter(s=>s.rights.viewAllowed&&('archiveUrl' in s||s.sourceId==='ortofotos'))??[];
   const archiveFor=(source:Extract<NonNullable<typeof input.catalog>['sources'][number],{archiveUrl:string;archiveByteSize:number;archiveSha256:string}>)=>{
     if(!input.archiveRoot)throw Error('map_archive_unavailable');
@@ -51,7 +54,8 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
         revision:'archiveSha256' in s?s.archiveSha256:s.sourceVersion,
         kind:s.kind==='RASTER_DEM_PMTILES'?'dem':s.kind.startsWith('VECTOR')?'vector':'raster',role:s.role,
         minzoom:s.minimumZoom,maxzoom:s.maximumZoom,tileSize:'tileSize' in s?s.tileSize:256,
-        encoding:'encoding' in s?s.encoding:undefined,sourceLayer:'sourceLayer' in s?s.sourceLayer:undefined,
+        encoding:'encoding' in s?s.encoding:undefined,
+        resolutionClass:'resolutionClass' in s?s.resolutionClass:undefined,nativeResolutionMetres:'nativeResolutionMetres' in s?s.nativeResolutionMetres:undefined,terrainPurpose:'terrainPurpose' in s?s.terrainPurpose:undefined,sourceLayer:'sourceLayer' in s?s.sourceLayer:undefined,
         vectorSchema:'vectorSchema' in s?s.vectorSchema:undefined,outdoorContract:'outdoorContract' in s?s.outdoorContract:undefined,
         labelSchema:'labelSchema' in s?s.labelSchema:undefined,attribution:s.attribution.text,coverage:s.coverage,offlineAllowed:s.rights.offlineAllowed,rights:s.rights};})),
         ...(geology.availability==='READY'?[{id:'lneg-geological-sheets',title:geology.title,revision:'vector-'+geology.revision,
@@ -79,6 +83,25 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
     }
     if(!bytes)return reply.code(204).send();
     return reply.type(type).header('cache-control','private, max-age=86400').header('x-content-sha256',createHash('sha256').update(bytes).digest('hex')).send(bytes);
+  });
+  const navigationDatasets=()=>input.catalog&&'navigationDatasets' in input.catalog?input.catalog.navigationDatasets:[];
+  input.server.get(base+'/navigation',opts,async(_request,reply)=>reply.header('cache-control','private, no-store').send(navigationDatasets()));
+  let navigationReads=0;
+  input.server.get(base+'/navigation/:sha/:index',opts,async(request,reply)=>{
+    const {sha,index}=z.object({sha:Hash,index:z.coerce.number().int().min(0).max(8191)}).strict().parse(request.params);
+    const dataset=navigationDatasets().find(d=>d.bundle.sha256===sha),asset=dataset?.assets[index];
+    if(!dataset||!asset||!input.archiveRoot)return reply.code(404).send({error:'navigation_asset_unavailable'});
+    if(navigationReads>=2)return reply.code(429).header('retry-after','1').send({error:'navigation_busy'});
+    navigationReads++;
+    try{
+      const file=join(input.archiveRoot,'navigation-'+sha+'.nav'),handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+      try{
+        const stat=await handle.stat();if(!stat.isFile()||stat.size!==dataset.bundle.byteSize)throw Error('navigation_bundle_size_mismatch');
+        const offset=dataset.assets.slice(0,index).reduce((n,a)=>n+a.byteSize,0),bytes=Buffer.alloc(asset.byteSize);
+        if((await handle.read(bytes,0,bytes.length,offset)).bytesRead!==bytes.length||createHash('sha256').update(bytes).digest('hex')!==asset.sha256)throw Error('navigation_asset_integrity');
+        return reply.header('cache-control','private, no-store').header('x-content-sha256',asset.sha256).type('application/octet-stream').send(bytes);
+      }finally{await handle.close();}
+    }finally{navigationReads--;}
   });
   input.server.get(base+'/media/:sha256',opts,async(request,reply)=>{
     const sha=Hash.parse((request.params as {sha256:string}).sha256);
