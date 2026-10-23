@@ -1,3 +1,4 @@
+import {TopoCard,ProblemDetails,MediaGroups} from '@topomare/rockexplorer';
 import {ExistingProblemPicker} from './ExistingProblemPicker.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
 import type {
@@ -78,30 +79,22 @@ function ProblemCard({ problem, number, busy, onEdit, onResume, onArchive, onRes
 }) {
   const {t,tm}=useLanguage();
   const name=number&&!problem.problemName?.trim()?t("Problem {number}",{number}):problem.presentationName;
-  return <Card size="small" className="topo-problem-details" aria-label={name}>
-    <Space direction="vertical" className="site-detail-stack" size="small">
-      <Space wrap>{number&&problem.problemName?.trim()?<Tag color="gold">{number}</Tag>:null}<Typography.Text strong>{name}</Typography.Text>
-        {problem.gradeValue ? <Tag color="blue">{t("Font")} {problem.gradeValue}</Tag> : null}
-        {problem.archiveState === "ARCHIVED" ? <Tag>{t("Archived")}</Tag> : null}
-        {problem.archiveState === "ACTIVE" && !problem.complete ? <Tag color="warning">{t("Draft")}</Tag> : null}
-        {problem.catalogState === "ATTENTION_REQUIRED" ? <Tag color="warning">{t("Sync needs curator attention")}</Tag> : null}
-      </Space>
-      <Typography.Paragraph className="problem-constraints">{problem.description}</Typography.Paragraph>
-      <CharacteristicTags values={problem.characteristics} />
-      {problem.editorLease.state === "HELD" ? <Typography.Text type="secondary">
+  return <ProblemDetails id={problem.id} name={name} number={number} grade={problem.gradeValue?`${t('Font')} ${problem.gradeValue}`:undefined}
+    description={problem.description} characteristics={problem.characteristics}
+    badges={<>{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
+      {problem.archiveState==='ACTIVE'&&!problem.complete?<Tag color="warning">{t('Draft')}</Tag>:null}
+      {problem.catalogState==='ATTENTION_REQUIRED'?<Tag color="warning">{t('Sync needs curator attention')}</Tag>:null}</>}
+    notice={<>      {problem.editorLease.state === "HELD" ? <Typography.Text type="secondary">
         {t("{name} is editing this problem.",{name:problem.editorLease.editorDisplayName ?? t("Another person")})}
       </Typography.Text> : null}
-      <Space wrap>
-        {problem.archiveState==="ACTIVE"&&!problem.complete&&problem.capabilities.canEditProblem?<Button icon={<PenLine size={15}/>} disabled={busy} onClick={onResume}>{t("Resume drawing")}</Button>:null}
+</>} actions={<>        {problem.archiveState==="ACTIVE"&&!problem.complete&&problem.capabilities.canEditProblem?<Button icon={<PenLine size={15}/>} disabled={busy} onClick={onResume}>{t("Resume drawing")}</Button>:null}
         {problem.archiveState === "ACTIVE" && problem.capabilities.canEditProblem ?
           <Button icon={<PenLine size={15} />} disabled={busy} onClick={onEdit}>{t("Edit problem")}</Button> : null}
         {problem.archiveState === "ACTIVE" && problem.capabilities.canArchiveProblem ?
           <Button danger icon={<Archive size={15} />} disabled={busy} onClick={onArchive}>{t("Archive problem")}</Button> : null}
         {problem.archiveState === "ARCHIVED" && problem.capabilities.canRestoreProblem ?
           <Button icon={<RotateCcw size={15} />} disabled={busy} onClick={onRestore}>{t("Restore problem")}</Button> : null}
-      </Space>
-    </Space>
-  </Card>;
+</>}/>;
 }
 
 export function RockdevMediaPanel({
@@ -385,24 +378,21 @@ export function RockdevMediaPanel({
       window.history.pushState({}, "", url); window.dispatchEvent(new PopStateEvent("popstate"));
     }}>{t("Browse archived problems")}</Button> : null}
     {!media ? null : media.boulders.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No boulders have been accepted for this location.")} /> :
-      <Collapse {...(compact || media.scopeKind === "BOULDER" ? { defaultActiveKey: media.boulders.map((boulder) => boulder.id) } : {})}
-        items={media.boulders.map((boulder) => ({ key: boulder.id,
-          label: <Space wrap><Mountain size={17} /><span>{boulder.name}</span><Tag>{t("{count} photos",{count:boulder.photos.length})}</Tag></Space>,
-          children: <Space direction="vertical" size="middle" className="site-detail-stack">
+      <MediaGroups expanded={compact || media.scopeKind === "BOULDER"}
+        groups={media.boulders.map((boulder) => ({ id: boulder.id,name:boulder.name,count:boulder.photos.length,
+          content: <Space direction="vertical" size="middle" className="site-detail-stack">
             {boulder.notes ? <Typography.Paragraph>{boulder.notes}</Typography.Paragraph> : null}
             {boulder.characteristics.length ? <CharacteristicTags values={boulder.characteristics as CharacteristicReadValue[]} /> : null}
             <BoulderPhotoUploads boulderId={boulder.id} canAdd={media.capabilities.canAddPhoto}
               available={media.acceptsNewBoulderMedia} photos={[]} />
             {boulder.photos.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No photos yet.")} /> :
-              boulder.photos.map((photo) => <Card key={photo.id} size="small" className="photo-card">
-                <div className="photo-card-grid">
-                  <div className="photo-preview-controls">
+              boulder.photos.map((photo) => <TopoCard key={photo.id} preview={<>
                   <TopoPreview photoId={photo.id} alt={t("Topo preview for {name}",{name:boulder.name})}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
                     updating={photo.drawing?.previewUpdating ?? false}
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
                       photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")} />
-                <Space wrap className="photo-card-actions">
+                </>} actions={<>
                   {photo.canAddProblem ?
                     <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => void addProblem(photo.id, photo.drawing)}>{t("Add problem")}</Button> : null}
@@ -422,9 +412,7 @@ export function RockdevMediaPanel({
                     <Button icon={<ImagePlus size={16} />} disabled={busy}
                       onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}>
                       {t("Replace photo")}</Button> : null}
-                </Space>
-                  </div>
-                  <Space direction="vertical" className="site-detail-stack">
+                </>} problems={<>
                     {photo.drawing?<Space wrap><Tag color="green">{t('{count} completed problems',{count:photo.drawing.completedProblemCount})}</Tag>
                       <Tag>{t('{count} drafts',{count:photo.drawing.draftProblemCount})}</Tag></Space>:null}
                     {photo.drawing?.problems.toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map((problem) =>
@@ -437,9 +425,7 @@ export function RockdevMediaPanel({
                       onRestore={() => setArchiveTarget({ id: problem.id, restore: true })} />)}
                     {photo.drawing && !photo.hasTopo ? <Typography.Text type="secondary">{t("No active problems yet.")}</Typography.Text> : null}
                     {photo.drawing?.state === "PENDING_PROVISION" ? <Typography.Text type="secondary">{t("Preparing topo…")}</Typography.Text> : null}
-                  </Space>
-                </div>
-              </Card>)}
+                  </>}/>)}
           </Space>,
         }))} />}
 

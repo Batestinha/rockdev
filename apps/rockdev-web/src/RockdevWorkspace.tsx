@@ -1,3 +1,5 @@
+import {PlaceSections} from '@topomare/rockexplorer';
+import {accessSectorId} from '@topomare/rockexplorer/map/access-visibility';
 import {ExplorerWorkspace,ExplorerProvider,MapControls,ExplorerPanelHost} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
 import {DiscoverySourcesPanel} from './DiscoverySourcesPanel.js';
@@ -1108,7 +1110,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [accessPathChoices,setAccessPathChoices]=useState<WorkspaceAccessPathChoice[]>([]);
   const [accessFitRevision,setAccessFitRevision]=useState(0);
   useEffect(()=>{
-    setAccessPathChoices([]);const sectorId=selectedPlace?.kind==='SECTOR'?selectedPlace.placeId:undefined;
+    setAccessPathChoices([]);const sectorId=accessSectorId(selectedPlace?{id:selectedPlace.placeId,kind:selectedPlace.kind}:undefined);
     if(!sectorId){setSelectedSectorAccess(undefined);return;}
     if(!offline.online){
       const workspace=offline.snapshot?.workspace;if((workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15)){setSelectedSectorAccess(undefined);return;}
@@ -1129,7 +1131,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const openAccessCard=useCallback((id:string)=>{setAccessPathChoices([]);
     if(selectedPlace?.kind==='SECTOR')openSectorPaths.current(selectedPlace,id);},[selectedPlace?.placeId,selectedPlace?.kind,selectedPlace?.name]);
   const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>{
-    const access=selectedSectorAccess,sectorId=selectedPlace?.kind==='SECTOR'?selectedPlace.placeId:undefined;if(!access||!sectorId)return;
+    const access=selectedSectorAccess,sectorId=accessSectorId(selectedPlace?{id:selectedPlace.placeId,kind:selectedPlace.kind}:undefined);if(!access||!sectorId||access.placeId!==sectorId)return;
     const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>();
     for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>
       value.sectorId===sectorId&&!value.retiredAt)){
@@ -2542,11 +2544,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)}/>:null}
             {selectedPlace.kind!=='BOULDER'?<PlaceChildList children={visibleSelectedChildren} onSelect={selectMapPlace}
               onHighlight={place=>setHighlightedHit(place?placeMapHit(place):undefined)}/>:null}
-            <SectionNavigation label={t('Place sections')} active={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)} items={[
-              {key:'overview',label:t('Overview')},
-              ...(selectedPlace.kind==='SECTOR'?[{key:'access',label:t('Access & approach')}]:[]),
-              ...((selectedPlace.kind==='SECTOR'||selectedPlace.kind==='BOULDER')?[{key:'media',label:t('Photos & Topos')}]:[]),
-              {key:'sync',label:t('Sync')},{key:'rockdb',label:'RockDB'}]}/>
+            <PlaceSections kind={selectedPlace.kind} active={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)}
+              extra={[{key:'sync',label:t('Sync')},{key:'rockdb',label:'RockDB'}]}/>
             {placeTab==='overview'?<>
             <Card size="small" title={t("Place summary")} extra={<Dropdown trigger={['click']} menu={{items:[
               {key:'rename',label:t('Rename'),icon:<Pencil size={15}/>,disabled:!canRenamePlace(selectedPlace)},
