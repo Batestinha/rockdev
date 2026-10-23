@@ -141,7 +141,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
   const fileFor=(item:Alternative)=>{const parking=parkings.find(value=>value.parkingId===item.approach.parkingId);
     return exportApproachGpx(item.approach,place.placeId,item.path.pathId,parking);};
   const attempt=(action:()=>Promise<unknown>)=>void action().catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));
-  return <Space direction="vertical" style={{width:'100%'}}>
+  return <Space direction="vertical" className="shared-approach-panel" style={{width:'100%'}}>
     {error?<Alert type="error" showIcon message={tm(error)} action={retry&&online?<Button size="small" onClick={()=>attempt(()=>submit(retry))}>{t('Retry original edit')}</Button>:undefined}/>:null}
     {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
     {drafts?.issues.length?<Alert type="warning" message={t('Some saved approach drafts need comparison')} description={drafts.issues.map(issue=>issue.message).join(' ')}/>:null}
@@ -165,9 +165,9 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           preset:'PARKING',subject:{kind:'PARKING',id:parking.parkingId}}})}>{t('Add to OpenStreetMap')}</Button>:null}</Space></Card>;})}</WorkflowSection>
     <WorkflowSection title={t('Approaches')} description={t('Compare paths by effort, section difficulty and observed exposure.')}>
     {place.kind==='SECTOR'&&!loading&&!alternatives.length?<Empty description={t('No approaches saved for this Sector.')}/>:null}
-    {place.kind==='SECTOR'&&alternatives.length?<Space wrap>{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>
-      {key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}<Select mode="multiple" style={{minWidth:170}}
-        placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</Space>:null}
+    {place.kind==='SECTOR'&&alternatives.length?<div className="approach-filter-grid">{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>
+      <span>{key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}</span><Select mode="multiple" style={{width:'100%'}}
+        placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</div>:null}
     {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
     {visible.map(item=><Card id={`access-path-${item.approach.approachId}-${item.path.pathId}`} size="small" key={associationKey(item.owner)} title={<Space wrap>{item.approach.name||t('Unnamed approach')}{item.approach.paths.filter(path=>!path.retiredAt).length>1?<Tag>{t('Route {value1}',{value1:item.approach.paths.filter(path=>!path.retiredAt).findIndex(path=>path.pathId===item.path.pathId)+1})}</Tag>:null}
       {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}<Tag>{item.owner.preferenceTier===null?t('Unranked'):t('Tier {value1}',{value1:item.owner.preferenceTier})}</Tag></Space>}>

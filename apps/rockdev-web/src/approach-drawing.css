@@ -11,3 +11,13 @@
 .approach-drawing-editor .drawing-sections { padding-left:20px; }
 .approach-drawing-editor .ant-segmented-item-label { padding-inline:8px; }
 .approach-drawing-editor .ant-space-item { min-width:0; max-width:100%; }
+.shared-approach-panel > .ant-space-item { min-width:0; max-width:100%; }
+.shared-approach-panel .ant-card-head { padding-block:10px; }
+.shared-approach-panel .ant-card-head-wrapper { display:flex; flex-wrap:wrap; align-items:flex-start; gap:8px; }
+.shared-approach-panel .ant-card-head-title { flex:1 1 100%; min-width:0; white-space:normal; overflow-wrap:anywhere; }
+.shared-approach-panel .ant-card-extra { flex:0 1 100%; min-width:0; margin-inline-start:0; }
+.shared-approach-panel .ant-card-extra .ant-space { max-width:100%; }
+.shared-approach-panel .ant-btn { height:auto; min-height:32px; white-space:normal; }
+.shared-approach-panel .ant-btn > span { min-width:0; overflow-wrap:anywhere; }
+.approach-filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:10px; }
+.approach-filter-grid label { display:grid; gap:4px; min-width:0; }

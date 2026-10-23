@@ -1139,7 +1139,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1});
       return;
     }
-    const controller=new AbortController();setSelectedSectorAccess(undefined);
+    const controller=new AbortController();
+    // Keep the selected sector's access visible while its replacement loads.
+    // Changing sectors still clears immediately through the placeId guard.
+    setSelectedSectorAccess(current=>current?.placeId===sectorId?current:undefined);
     void loadSharedPlaceAccess(sectorId,controller.signal).then(value=>{if(!controller.signal.aborted)setSelectedSectorAccess(value);})
       .catch(()=>{if(!controller.signal.aborted)setSelectedSectorAccess(undefined);});return()=>controller.abort();
   },[selectedPlace?.placeId,selectedPlace?.kind,offline.online,offline.snapshot,offline.queue,offline.actorId,reloadVersion]);

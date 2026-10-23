@@ -373,6 +373,8 @@ export function PlaceMap({
   const container = useRef<HTMLDivElement>(null);
   const pickInput=useMapPickInput(container);
   const map = useRef<MapLibreMap | null>(null);
+  const accessDisplay=useRef<ReturnType<typeof attachAccessPresentation>|undefined>(undefined);
+  const accessDisplayMap=useRef<MapLibreMap|undefined>(undefined);
   const labels=useRef(t);labels.current=t;
   useEffect(()=>{if(map.current)localizeMapControls(map.current.getContainer(),t);},[t]);
   useEffect(()=>{
@@ -718,6 +720,7 @@ export function PlaceMap({
     return () => {
       hitDispatch.cancel();
       releaseRasterRecovery();releaseClusterImages();
+      if(accessDisplayMap.current===instance){accessDisplay.current?.dispose();accessDisplay.current=undefined;accessDisplayMap.current=undefined;}
       nativeThematic.current?.dispose();nativeThematic.current=undefined;
       loaded.current = false;
       draftMarkerInstance.current?.remove();
@@ -855,11 +858,12 @@ export function PlaceMap({
     return()=>{for(const handle of handles)handle.remove();};
   },[approachDraft,mapRevision]);
 
-  const accessDisplay=useRef<ReturnType<typeof attachAccessPresentation>|undefined>(undefined);
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current)return;
-    const display=attachAccessPresentation(instance);accessDisplay.current=display;
-    return()=>{display.dispose();if(accessDisplay.current===display)accessDisplay.current=undefined;};
+    // Label inspection can revise the style without replacing the map. Keep
+    // keyed parking DOM alive through those revisions; dispose with the map.
+    if(accessDisplayMap.current!==instance){accessDisplay.current?.dispose();
+      accessDisplay.current=attachAccessPresentation(instance);accessDisplayMap.current=instance;}
   },[mapRevision]);
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current)return;
