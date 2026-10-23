@@ -18,9 +18,10 @@ export function drawingSource(section:ApproachSection,existing:ReadonlySet<strin
 }
 /** Metres along existing paths (OSM or RockDev) and metres of new drawing, including the unfinished part. */
 export function drawingSummary(sections:readonly ApproachSection[],active:readonly ApproachCoordinate[],existing:ReadonlySet<string>=new Set()){
-  let followed=0,fresh=approachLength([...active]);
-  for(const section of sections){const metres=approachLength(section.coordinates);if(['OSM','ROCKDEV'].includes(drawingSource(section,existing)))followed+=metres;else fresh+=metres;}
-  return {followed,fresh};
+  let followed=0,fresh=approachLength([...active]),connectors=0;
+  for(const section of sections){const metres=approachLength(section.coordinates),source=drawingSource(section,existing);
+    if(['OSM','ROCKDEV'].includes(source))followed+=metres;else if(source==='CONNECTOR')connectors+=metres;else fresh+=metres;}
+  return {followed,fresh,connectors};
 }
 /** The RockDev trail point nearest a tap, if close enough to mean it. */
 export function rockdevVertex(sections:readonly PathNetworkSection[],point:ApproachCoordinate,maximumMetres=ROCKDEV_SNAP_METRES){

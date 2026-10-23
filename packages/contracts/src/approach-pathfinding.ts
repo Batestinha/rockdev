@@ -3,7 +3,8 @@ import {approachLength,approachMetres,joinApproachCoordinates,sameApproachPositi
   type ApproachCoordinate,type ApproachEdgeStep,type ApproachNetworkEdge,type ApproachNetworkShard} from './approach-network.js';
 
 export class ApproachSnapError extends Error{
-  constructor(readonly code:'MISSING_COVERAGE'|'NO_EDGE_WITHIN_RADIUS'|'DISCONNECTED'|'SEARCH_LIMIT',message:string){super(message);}
+  constructor(readonly code:'MISSING_COVERAGE'|'NO_EDGE_WITHIN_RADIUS'|'DISCONNECTED'|'SEARCH_LIMIT',message:string,
+    readonly anchorIndex?:number,readonly distanceMetres?:number){super(message);}
 }
 type Projection={edge:ApproachNetworkEdge;fraction:number;coordinate:ApproachCoordinate;distance:number};
 function cumulative(edge:ApproachNetworkEdge):number[]{const d=[0];for(let i=1;i<edge.coordinates.length;i++)d.push(d.at(-1)!+approachMetres(edge.coordinates[i-1]!,edge.coordinates[i]!));return d;}
@@ -27,10 +28,10 @@ function closest(point:ApproachCoordinate,edges:readonly ApproachNetworkEdge[],r
       const ax=(a[0]-point[0])*scaleX,ay=(a[1]-point[1])*scaleY,dx=(b[0]-a[0])*scaleX,dy=(b[1]-a[1])*scaleY;
       const t=Math.max(0,Math.min(1,(dx*dx+dy*dy)===0?0:-(ax*dx+ay*dy)/(dx*dx+dy*dy)));
       const coordinate=interpolate(a,b,t),distance=approachMetres(point,coordinate),fraction=(d[i-1]!+(d[i]!-d[i-1]!)*t)/total;
-      if(distance<=radius&&(!best||distance<best.distance-1e-6||Math.abs(distance-best.distance)<=1e-6&&edge.edgeId<best.edge.edgeId))best={edge,fraction,coordinate,distance};
+      if(!best||distance<best.distance-1e-6||Math.abs(distance-best.distance)<=1e-6&&edge.edgeId<best.edge.edgeId)best={edge,fraction,coordinate,distance};
     }
   }
-  if(!best)throw new ApproachSnapError('NO_EDGE_WITHIN_RADIUS',`No pedestrian path or road within ${radius} metres. Add a Free section or adjust the radius.`);
+  if(!best||best.distance>radius)throw new ApproachSnapError('NO_EDGE_WITHIN_RADIUS',`No pedestrian path or road within ${radius} metres. Add a Free section or adjust the radius.`,undefined,best?.distance);
   return best;
 }
 type Arc={to:string;cost:number;step:ApproachEdgeStep};
@@ -87,14 +88,22 @@ export function snapApproach(shards:readonly ApproachNetworkShard[],anchors:read
     if(byId.size>Math.min(options.maximumEdges??150_000,150_000))throw new ApproachSnapError('SEARCH_LIMIT','This network selection is too large. Save or edit a smaller area.');
   const edges=[...byId.values()].sort((a,b)=>a.edgeId<b.edgeId?-1:a.edgeId>b.edgeId?1:0),steps:ApproachEdgeStep[]=[];
   const connectors:{mode:'FREE';coordinates:ApproachCoordinate[]}[]=[],parts:ApproachCoordinate[][]=[];
-  const projected=anchors.map(point=>{
+  const projected=anchors.map((point,index)=>{
     if(!shards.some(s=>point[0]>=s.bounds[0]&&point[0]<=s.bounds[2]&&point[1]>=s.bounds[1]&&point[1]<=s.bounds[3]))
-      throw new ApproachSnapError('MISSING_COVERAGE','Network coverage is missing for this anchor. Save the required area or add a Free section.');
-    return closest(point,edges,radiusMetres);
+      throw new ApproachSnapError('MISSING_COVERAGE','Network coverage is missing for this anchor. Save the required area or add a Free section.',index);
+    try{return closest(point,edges,radiusMetres);}catch(error){
+      if(error instanceof ApproachSnapError)throw new ApproachSnapError(error.code,error.message,index,error.distanceMetres);
+      throw error;
+    }
   });
   for(let i=1;i<anchors.length;i++){
     const a=projected[i-1]!,b=projected[i]!,start=anchors[i-1]!,end=anchors[i]!;
-    const connected=shortest(edges,a,b,Math.min(options.maximumVisitedNodes??100_000,100_000));steps.push(...connected);
+    let connected:ApproachEdgeStep[];
+    try{connected=shortest(edges,a,b,Math.min(options.maximumVisitedNodes??100_000,100_000));}catch(error){
+      if(error instanceof ApproachSnapError)throw new ApproachSnapError(error.code,error.message,i,error.distanceMetres);
+      throw error;
+    }
+    steps.push(...connected);
     const before:[ApproachCoordinate,ApproachCoordinate]=[start,a.coordinate],after:[ApproachCoordinate,ApproachCoordinate]=[b.coordinate,end];
     const needsBefore=i===1&&(start[0]!==a.coordinate[0]||start[1]!==a.coordinate[1]);
     const needsAfter=i===anchors.length-1&&(end[0]!==b.coordinate[0]||end[1]!==b.coordinate[1]);

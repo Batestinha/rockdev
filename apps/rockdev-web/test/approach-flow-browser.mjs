@@ -38,16 +38,14 @@ try{
      await page.evaluate(()=>window.accessFixture.map.jumpTo({center:[-9.090908793066546,38.4403602456028],zoom:18}));
      const point=await page.evaluate(()=>{const m=window.accessFixture.map,p=m.project(m.getCenter());return {x:p.x,y:p.y};});
      await page.locator('canvas.maplibregl-canvas').click({position:point});
-     await panel.getByText('A waypoint is too far from a mapped path. Move it closer or increase the matching distance.',{exact:true}).waitFor();
+     await panel.getByText(/Point 8: no routable path within 25 m/).waitFor();
      assert.equal(await page.evaluate(()=>window.accessFixture.history.present.anchors.length),anchors.length+1);
      assert(await panel.getByRole('button',{name:'Review path',exact:true}).isDisabled());
      await panel.getByRole('button',{name:'Undo',exact:true}).click();
      await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Review path'&&!b.disabled));
      await panel.getByRole('button',{name:'Locate path',exact:true}).click();await page.waitForFunction(()=>!window.accessFixture.map.isMoving());
     }
-    const connect=panel.getByRole('button',{name:/Connect to sector boundary/});await connect.waitFor();await connect.click();
-    await page.waitForFunction(()=>window.accessFixture.history.present.sections.some(s=>s.mode==='FOLLOW'));
-    const drawing=await page.evaluate(()=>window.accessFixture.history.present);assert(drawing.sections[0].coordinates.length>20);assert(drawing.sections[0].steps.length>20);
+    const connect=panel.getByRole('button',{name:/Connect to sector boundary/});if(await connect.isVisible())await connect.click();
     const labels=await page.locator('[data-approach-vertex]').allTextContents();assert.equal(new Set(labels).size,labels.length,'Repeated waypoint numbers');
     await panel.getByRole('button',{name:'Review path',exact:true}).click();
     assert(await panel.getByRole('button',{name:'Save approach',exact:true}).isVisible());
@@ -58,6 +56,7 @@ try{
     const fit=await panel.evaluate(e=>({width:e.clientWidth,scroll:e.scrollWidth}));assert(fit.scroll<=fit.width+2,'Side panel overflow');
     await page.screenshot({path:path.join(output,`${viewport.width}-${rough?'rough':'precise'}-review.png`)});
     await panel.getByRole('button',{name:'Save approach',exact:true}).click();await panel.waitFor({state:'hidden'});
+    const drawing=await page.evaluate(()=>({sections:window.accessFixture.saved.at(-1)}));assert(drawing.sections[0].coordinates.length>20);assert(drawing.sections[0].steps.length>20);
     reports.push({viewport,rough,points:clicked.length,routedSteps:drawing.sections[0].steps.length,continuousNumbers:true,reviewLocked:true,passed:true});
    }
    assert.deepEqual(errors,[]);

@@ -1,10 +1,29 @@
 import {describe,it,expect} from 'vitest';
 import {approachLength,type ApproachCoordinate} from '@topomare/rockdev-contracts';
 import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
-  redoApproachDrawing,undoApproachDrawing,approachSnapRadiusRing,attachApproachDrawingStart} from '../src/approach-drawing.js';
+  redoApproachDrawing,undoApproachDrawing,approachSnapRadiusRing,attachApproachDrawingStart,setDirectParkingConnection,keepMatchedPrefix} from '../src/approach-drawing.js';
 import {runApproachWorker} from '../src/approach-network-worker-core.js';
 import {authoringNetworkFixture} from './approach-network-fixture.js';
 describe('mixed approach drawing',()=>{
+  it('starts routing at the first clicked point, preserves later points, and undoes the parking connector atomically',()=>{
+    const parking:ApproachCoordinate=[-9,38],first:ApproachCoordinate=[-8.999,38],second:ApproachCoordinate=[-8.998,38];
+    let h=approachDrawingHistory(parking);h=addApproachAnchor(h,first);h=addApproachAnchor(h,second);
+    const direct=setDirectParkingConnection(h,true);
+    expect(direct.present.sections[0]?.coordinates).toEqual([parking,first]);
+    expect(direct.present.sections[0]?.mode==='FREE'&&direct.present.sections[0].path?.classification).toBe('OFF_PATH');
+    expect(direct.present.anchors).toEqual([first,second]);expect(undoApproachDrawing(direct).present).toEqual(h.present);
+    expect(setDirectParkingConnection(direct,false).present.anchors).toEqual([parking,first,second]);
+    const ready=setDirectParkingConnection(approachDrawingHistory(parking),true),clicked=addApproachAnchor(ready,first);
+    expect(clicked.present.anchors).toEqual([first]);expect(undoApproachDrawing(clicked).present).toEqual(ready.present);
+  });
+  it('preserves a routed prefix when a missing final section is drawn manually',async()=>{
+    const network=authoringNetworkFixture(),start:ApproachCoordinate=[-9.085,38.445],end:ApproachCoordinate=[-9.084,38.445],final:ApproachCoordinate=[-9.084,38.444];
+    let h=approachDrawingHistory(start);h=addApproachAnchor(h,end);h=addApproachAnchor(h,final);
+    const result=await runApproachWorker({requestId:crypto.randomUUID(),network:network.selection.binding,manifest:network.manifest,anchors:[start,end],radiusMetres:25},[{shardId:network.shard.shardId,blob:new Blob([network.bytes])}]);
+    const tail=keepMatchedPrefix(h,result.section);expect(tail.present.sections).toEqual([result.section]);expect(tail.present.anchors).toEqual([end,final]);
+    expect(completeApproachDrawing(commitApproachSection(tail,'FREE').present,start,final)).toHaveLength(2);
+    expect(undoApproachDrawing(tail).present).toEqual(h.present);
+  });
   it('attaches optional parking without replacing an unfinished path or claiming a physical trail',()=>{
     let h=approachDrawingHistory(undefined);h=addApproachAnchor(h,[-9,38]);h=addApproachAnchor(h,[-8.999,38]);
     const attached=attachApproachDrawingStart(h,[-9.001,38]);expect(attached.present.anchors).toEqual(h.present.anchors);

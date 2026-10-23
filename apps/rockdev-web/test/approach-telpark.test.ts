@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {describe,it,expect} from 'vitest';
-import {ApproachNetworkShardSchema,snapApproach,approachMetres,type ApproachCoordinate} from '@topomare/rockdev-contracts';
+import {ApproachNetworkShardSchema,ApproachSnapError,snapApproach,approachMetres,type ApproachCoordinate} from '@topomare/rockdev-contracts';
 import {approachPointNumbers} from '../src/approach-point-numbers.js';
 const fixture=JSON.parse(readFileSync(new URL('./fixtures/telpark-california.json',import.meta.url),'utf8'));
 const shard=ApproachNetworkShardSchema.parse(fixture.shard),waypoints=fixture.waypoints as ApproachCoordinate[];
@@ -17,5 +17,10 @@ describe('Telpark to Praia da Califórnia, retained OSM network',()=>{
     const anchors:ApproachCoordinate[]=[fixture.parking,fixture.boundary];expect(()=>snapApproach([shard],anchors,25)).toThrow(/within 25 metres/);
     const result=snapApproach([shard],anchors,100),end=result.connectors.at(-1)!;
     expect(approachMetres(end.coordinates[0]!,end.coordinates[1]!)).toBeGreaterThan(59);expect(end.coordinates.at(-1)).toEqual(fixture.boundary);
+  });
+  it('identifies the actual failing waypoint and measured distance, rather than blaming the last click',()=>{
+    try{snapApproach([shard],[...waypoints,fixture.boundary,waypoints.at(-1)!],25);throw Error('Expected a missing mapped connection');}
+    catch(error){expect(error).toBeInstanceOf(ApproachSnapError);const failure=error as ApproachSnapError;
+      expect(failure.anchorIndex).toBe(waypoints.length);expect(failure.distanceMetres).toBeGreaterThan(59);expect(failure.distanceMetres).toBeLessThan(61);}
   });
 });

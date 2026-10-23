@@ -21,3 +21,11 @@
 .shared-approach-panel .ant-btn > span { min-width:0; overflow-wrap:anywhere; }
 .approach-filter-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr)); gap:10px; }
 .approach-filter-grid label { display:grid; gap:4px; min-width:0; }
+.workspace-approach-editor .ant-alert { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:start; gap:8px; }
+.workspace-approach-editor .ant-alert-icon { margin:3px 0 0; }
+.workspace-approach-editor .ant-alert-content { min-width:0; grid-column:2; }
+.workspace-approach-editor .ant-alert-action { grid-column:2; min-width:0; margin:0; }
+.workspace-approach-editor .ant-alert-action .ant-space { width:100%; }
+.workspace-approach-editor .ant-alert-action .ant-btn { max-width:100%; height:auto; white-space:normal; }
+.approach-parking-connection { display:grid; gap:6px; }
+.approach-parking-connection>span { font-size:13px; line-height:1.5; }

@@ -3,8 +3,8 @@ import {PathEvidenceForm} from './PathEvidenceForm.js';
 import {PathTrackPanel} from './PathTrackPanel.js';
 import {useLanguage} from './language.js';
 import {useContext,useEffect,useRef,useState} from 'react';
-import {Alert,Button,Segmented,Select,Space,Tag,Typography} from 'antd';
-import {approachLength,nearestSectorBorder,type PathSectionMetadata,type ApproachCoordinate,type ApproachNetworkBindingSchema,type ApproachSection,type ApproachFollowSectionSchema,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {Alert,Button,Checkbox,Segmented,Select,Space,Tag,Typography} from 'antd';
+import {ApproachSnapError,approachLength,approachReachesSector,nearestSectorBorder,type PathSectionMetadata,type ApproachCoordinate,type ApproachNetworkBindingSchema,type ApproachSection,type ApproachFollowSectionSchema,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
 import {ApproachMap} from './ApproachMap.js';
 import {approachPointNumbers} from './approach-point-numbers.js';
@@ -12,8 +12,8 @@ import './approach-drawing.css';
 import {ApproachNetworkClient,loadCurrentApproachNetwork} from './approach-network-client.js';
 import {PathAuthoringContext} from './path-authoring-context.js';
 import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
-  redoApproachDrawing,undoApproachDrawing,changeApproachDrawing,type ApproachDrawingHistory} from './approach-drawing.js';
-import {FOLLOW_TOLERANCE_METRES,drawingSource,drawingSummary,type DrawingSource} from './approach-auto-drawing.js';
+  redoApproachDrawing,undoApproachDrawing,changeApproachDrawing,setDirectParkingConnection,keepMatchedPrefix,type ApproachDrawingHistory} from './approach-drawing.js';
+import {drawingSource,drawingSummary,type DrawingSource} from './approach-auto-drawing.js';
 const SOURCE_LABEL:Record<DrawingSource,string>={OSM:'Mapped path · OSM',ROCKDEV:'RockDev trail',NEW:'New · RockDev trail',CONNECTOR:'Connector'};
 
 /** Points are recorded synchronously, in click order. Following paths is an explicit
@@ -42,6 +42,8 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const effectiveNetwork=network??loadedNetwork;
   useEffect(()=>{if(!online||network)return;const abort=new AbortController();void loadCurrentApproachNetwork(abort.signal).then(setLoadedNetwork).catch(()=>undefined);return()=>abort.abort();},[online,network]);
   const [retry,setRetry]=useState(0);
+  const [matchFailure,setMatchFailure]=useState<ApproachSnapError>();
+  const [localizedError,setLocalizedError]=useState<string>();
   const [radius,setRadius]=useState(initialRadius),[preview,setCandidate]=useState<z.infer<typeof ApproachFollowSectionSchema>>(),[classifying,setClassifying]=useState(false),
     [routing,setRouting]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState<string>(),[selected,setSelected]=useState(0),[insert,setInsert]=useState(false),[review,setReview]=useState(false),[details,setDetails]=useState(false);
   const reviewed=useRef<ApproachDrawingHistory|undefined>(undefined);
@@ -52,21 +54,30 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const anchorKey=JSON.stringify(history.present.anchors),networkKey=JSON.stringify(effectiveNetwork);
   const candidate=preview&&JSON.stringify(preview.anchors)===anchorKey&&preview.radiusMetres===radius&&preview.network.manifestSha256===effectiveNetwork?.manifestSha256?preview:undefined;
   useEffect(()=>{
-    const current=++generation.current,controller=new AbortController();setCandidate(undefined);setRouting(false);setError(undefined);
+    const current=++generation.current,controller=new AbortController();setCandidate(undefined);setRouting(false);setError(undefined);setMatchFailure(undefined);setLocalizedError(undefined);
     if(mode!=='FOLLOW'||history.present.anchors.length<2)return;
     if(!effectiveNetwork){setError('Mapped paths are unavailable. Your points are kept. Retry when coverage is available or choose Draw points.');return;}
     setRouting(true);setError(undefined);
     const timer=setTimeout(()=>{client.current??=new ApproachNetworkClient();
       void client.current.snap(effectiveNetwork,history.present.anchors,radius,controller.signal).then(result=>{
         if(mounted.current&&generation.current===current)setCandidate(result.section);
-      }).catch(cause=>{if(mounted.current&&generation.current===current&&!controller.signal.aborted)
-        setError(cause&&typeof cause==='object'&&'code' in cause&&cause.code==='NO_EDGE_WITHIN_RADIUS'?'A waypoint is too far from a mapped path. Move it closer or increase the matching distance.':cause&&typeof cause==='object'&&'code' in cause&&cause.code==='DISCONNECTED'?'These paths do not connect. Add a waypoint on another path or draw the missing section.':'Could not match paths. Your points are kept. Retry or choose Draw points.');
+      }).catch(cause=>{if(mounted.current&&generation.current===current&&!controller.signal.aborted){
+        const failure=cause instanceof ApproachSnapError?cause:undefined,index=failure?.anchorIndex;
+        setMatchFailure(failure);if(index!==undefined)setSelected(index);
+        const number=index===undefined?undefined:approachPointNumbers(history.present).active[index];
+        setLocalizedError(failure?.code==='NO_EDGE_WITHIN_RADIUS'&&number!==undefined?
+          failure.distanceMetres!==undefined?t('Point {number}: no routable path within {radius} m. The nearest is {distance} m away.',{number,radius,distance:Math.ceil(failure.distanceMetres)}):t('Point {number}: no routable path within {radius} m.',{number,radius}):
+          failure?.code==='DISCONNECTED'&&number!==undefined?t('No mapped connection to point {number}. Draw the missing section or move this point.',{number}):
+          failure?.code==='MISSING_COVERAGE'&&number!==undefined?t('Routing coverage is missing at point {number}. Your points are kept.',{number}):
+          t('Could not match paths. Your points are kept. Retry or choose Draw points.'));
+      }
       }).finally(()=>{if(mounted.current&&generation.current===current)setRouting(false);});},180);
     return()=>{clearTimeout(timer);controller.abort();};
   },[anchorKey,networkKey,radius,mode,retry]);
   const revisedPath=(path:PathSectionMetadata)=>{const initial=initialSections.find(v=>v.mode==='FREE'&&v.path?.segmentId===path.segmentId);
     return {...path,revision:initial?.mode==='FREE'&&initial.path?initial.path.revision+1:path.revision};};
   const change=(action:(h:ApproachDrawingHistory)=>ApproachDrawingHistory)=>{
+    setLocalizedError(undefined);setMatchFailure(undefined);
     try{const next=action(currentHistory.current);currentHistory.current=next;setHistory(next);setError(undefined);}catch(e){setError(e instanceof Error?e.message:String(e));}
   };
   const metadata=():PathSectionMetadata=>({schemaVersion:1,segmentId:crypto.randomUUID(),revision:1,classification:'UNVERIFIED',
@@ -88,20 +99,39 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     d.sections.splice(index,1,{mode:'FREE',coordinates:[a,b],path:{...metadata(),sources:(authoring.sources??[authoring.source]).map(v=>({...v,recordedAt:new Date().toISOString()}))}});}));
   const followMapped=async(index:number)=>{const expected=currentHistory.current,s=expected.present.sections[index];if(!s||s.mode!=='FREE'||!effectiveNetwork)return;setClassifying(true);
     try{client.current??=new ApproachNetworkClient();const anchors=s.coordinates.length<=128?s.coordinates:[s.coordinates[0]!,s.coordinates.at(-1)!];
-      const result=await client.current.snap(effectiveNetwork,anchors,FOLLOW_TOLERANCE_METRES);
+      const result=await client.current.snap(effectiveNetwork,anchors,radius);
       if(!mounted.current||currentHistory.current!==expected)return;
-      change(h=>changeApproachDrawing(h,d=>{d.sections.splice(index,1,{...result.section,radiusMetres:FOLLOW_TOLERANCE_METRES});}));}
+      change(h=>changeApproachDrawing(h,d=>{d.sections.splice(index,1,result.section);}));}
     catch(e){setError(e instanceof Error?e.message:'No mapped path follows this section.');}finally{if(mounted.current)setClassifying(false);}};
   const finishActive=(h=currentHistory.current)=>{if(h.present.anchors.length<2)return h;
     const currentMode=h.present.mode??'FREE';
     if(currentMode==='FREE'&&!h.present.activePath)h={...h,present:{...h.present,activePath:metadata()}};
     return commitApproachSection(h,currentMode,candidate);};
-  const switchMode=(nextMode:'FREE'|'FOLLOW')=>{setInsert(false);change(h=>changeApproachDrawing(h,d=>{d.mode=nextMode;}));};
+  const switchMode=async(nextMode:'FREE'|'FOLLOW')=>{
+    if(nextMode===mode)return;
+    const expected=currentHistory.current;setInsert(false);setClassifying(true);
+    try{
+      let next=expected;
+      if(expected.present.anchors.length>1){
+        if(mode==='FREE'||candidate)next=finishActive(expected);
+        else if(nextMode==='FREE'&&effectiveNetwork&&matchFailure?.anchorIndex!==undefined&&matchFailure.anchorIndex>=2){
+          // Preserve the already routable prefix when just the last part is missing.
+          client.current??=new ApproachNetworkClient();
+          const prefix=await client.current.snap(effectiveNetwork,expected.present.anchors.slice(0,matchFailure.anchorIndex),radius);
+          if(!mounted.current||currentHistory.current!==expected)return;
+          next=keepMatchedPrefix(expected,prefix.section);
+        }
+      }
+      const changed=changeApproachDrawing(next,d=>{d.mode=nextMode;if(nextMode==='FREE'&&d.anchors.length>1)freePath(d);});
+      change(()=>({...changed,past:[...expected.past.slice(-49),expected.present]}));
+    }catch(cause){if(mounted.current){setLocalizedError(undefined);setError(cause instanceof Error?cause.message:String(cause));}}
+    finally{if(mounted.current)setClassifying(false);}
+  };
   const reviewPath=()=>{try{
     const completed=finishActive();completeApproachDrawing(completed.present,start,end);
     const last=completed.present.sections.at(-1)!.coordinates.at(-1)!;
-    if(sectorBoundary&&nearestSectorBorder(sectorBoundary.footprint,last).distanceMetres>.02)
-      throw Error('Connect the last point to the sector boundary before reviewing.');
+    if(sectorBoundary&&!approachReachesSector(sectorBoundary.footprint,last))
+      throw Error('Finish inside the sector or on its boundary before reviewing.');
     reviewed.current=completed;setError(undefined);setInsert(false);setReview(true);
   }catch(e){setError(e instanceof Error?e.message:String(e));}};
   const connectEnd=(point:ApproachCoordinate)=>change(h=>{
@@ -113,7 +143,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   });
   const save=async()=>{setSaving(true);setError(undefined);
     try{const completed=reviewed.current??finishActive(),sections=completeApproachDrawing(completed.present,start,end),last=sections.at(-1)!.coordinates.at(-1)!;
-      if(sectorBoundary&&nearestSectorBorder(sectorBoundary.footprint,last).distanceMetres>.02)throw Error('Finish the approach on the selected sector boundary before saving.');
+      if(sectorBoundary&&!approachReachesSector(sectorBoundary.footprint,last))throw Error('Finish inside the sector or on its boundary before reviewing.');
       await onSave(sections);}
     catch(e){if(mounted.current)setError(e instanceof Error?e.message:String(e));}
     finally{if(mounted.current)setSaving(false);}
@@ -123,17 +153,25 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const numbering=approachPointNumbers(history.present),busy=saving||classifying;
   const canReview=coordinates.length>=2&&!busy&&!routing&&(mode!=='FOLLOW'||active.length<2||Boolean(candidate));
   const sectorJoin=sectorBoundary&&coordinates.length?nearestSectorBorder(sectorBoundary.footprint,coordinates.at(-1)!):undefined;
+  const reachedSector=sectorBoundary&&coordinates.length>0&&approachReachesSector(sectorBoundary.footprint,coordinates.at(-1)!);
+  const parkingEditable=history.present.sections.length===0||history.present.sections.length===1&&history.present.directParking;
   return <Space direction="vertical" className="approach-drawing-editor" style={{width:'100%'}}>
-    {error?<Alert type="warning" showIcon message={tm(error)} action={mode==='FOLLOW'&&!review?<Button size="small" disabled={routing} onClick={()=>setRetry(value=>value+1)}>{t('Retry path matching')}</Button>:undefined}/>:null}
+    {error||localizedError?<Alert className="approach-drawing-error" type="warning" showIcon message={localizedError??tm(error!)} action={mode==='FOLLOW'&&!review?<Space wrap>
+      <Button size="small" disabled={routing||busy} onClick={()=>setRetry(value=>value+1)}>{t('Retry path matching')}</Button>
+      {matchFailure?<Button size="small" disabled={routing||busy} onClick={()=>void switchMode('FREE')}>{t('Draw missing section')}</Button>:null}
+    </Space>:undefined}/>:null}
     <div className="approach-drawing-status" aria-live="polite">
       <strong>{t(review?'3. Review and save':coordinates.length?'2. Draw the walking path':'1. Choose the starting point')}</strong>
       <span>{t(review?'Check the orange path on the map. Nothing is saved until you confirm.':insert?'Click the map to insert a point after the selected number.':mode==='FOLLOW'?'Click along the paths you want to use. Rough waypoints are matched to nearby walkable paths.':'Each click adds the next numbered point. Drag a point to adjust it.')}</span>
     </div>
     {!review?<>
+      {start&&purpose==='approach'?<div className="approach-parking-connection"><Checkbox checked={history.present.directParking===true} disabled={busy||!parkingEditable}
+        onChange={event=>change(h=>setDirectParkingConnection(h,event.target.checked))}>{t('Straight connection from parking')}</Checkbox>
+        <span>{t('Dashed: parking to your first point. Path matching starts there; the internal route is not mapped.')}</span></div>:null}
       <Segmented block aria-label={t('Drawing mode')} value={mode} disabled={busy}
         options={[{value:'FOLLOW',label:t('Follow paths')},{value:'FREE',label:t('Draw points')}]}
-        onChange={value=>switchMode(value as 'FREE'|'FOLLOW')}/>
-      <span className="approach-drawing-legend"><i aria-hidden="true"/>{t('Orange: your path · dashed: preview')}</span>
+        onChange={value=>void switchMode(value as 'FREE'|'FOLLOW')}/>
+      <span className="approach-drawing-legend"><i aria-hidden="true"/>{t('Orange: approach · dotted: parking connection')}</span>
       {mode==='FOLLOW'?<label className="approach-snap-distance">{t('Match paths within')}
         <Select aria-label={t('Path matching distance')} value={radius} disabled={busy} options={[...new Set([10,25,50,100,radius])].sort((a,b)=>a-b).map(value=>({value,label:`${value} m`}))}
           onChange={value=>{setRadius(value);void onRadiusSave?.(value).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));}}/>
@@ -163,6 +201,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     {insert?<Typography.Text role="status">{t('Click the map to insert the next point.')}</Typography.Text>:null}
     {routing||classifying?<Typography.Text role="status">{t('Finding the mapped path…')}</Typography.Text>:null}
     <Typography.Text role="status" className="drawing-summary">{t('{followed} on existing paths · {fresh} new',{followed:metresLabel(summary.followed),fresh:metresLabel(summary.fresh)})}</Typography.Text>
+    {summary.connectors>0?<Typography.Text type="secondary">{t('{distance} of diagrammatic connections · internal route not mapped',{distance:metresLabel(summary.connectors)})}</Typography.Text>:null}
     {!review?<details className="approach-extra-details" open={details} onToggle={event=>setDetails(event.currentTarget.open)}><summary>{t('Path sections and details')}</summary>{details?<>
     <Button disabled={!canReview||active.length<2} onClick={()=>change(h=>finishActive(h))}>{t('Start another section')}</Button>
     {history.present.sections.length?<ol className="drawing-sections" aria-label={t('Drawn sections')}>{history.present.sections.map((section,index)=>{const source=drawingSource(section,existing);
@@ -193,12 +232,12 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     })}/>
     </>:null}</details>:null}
     {sectorBoundary?<div className="approach-destination"><strong>{t('Destination')}: {sectorBoundary.name}</strong>
-      <span>{t(sectorJoin&&sectorJoin.distanceMetres<=.02?'Connected to sector boundary':'Finish on the sector boundary, or use the connection button below.')}</span></div>:null}
+      <span>{t(reachedSector?'Destination reached':'Finish inside the sector or on its boundary.')}</span></div>:null}
     <div className="approach-drawing-actions">
       {review?<><Button disabled={busy} onClick={()=>setReview(false)}>{t('Continue drawing')}</Button>
         <Button type="primary" loading={saving} disabled={disabled||busy||routing} onClick={()=>void save()}>{t(purpose==='trail'?(online?'Save trail':'Save on this device'):'Save approach')}</Button></>:<>
         {end?<Button disabled={!canReview} onClick={()=>connectEnd(end)}>{t('Connect to shared endpoint')}</Button>:null}
-        {sectorJoin&&sectorJoin.distanceMetres>.02?<Button disabled={!canReview} onClick={()=>connectEnd(sectorJoin.coordinate)}>{t('Connect to sector boundary')} · {metresLabel(sectorJoin.distanceMetres)}</Button>:null}
+        {sectorJoin&&!reachedSector?<Button disabled={!canReview} onClick={()=>connectEnd(sectorJoin.coordinate)}>{t('Connect to sector boundary')} · {metresLabel(sectorJoin.distanceMetres)}</Button>:null}
         <Button type="primary" disabled={!canReview||disabled} onClick={reviewPath}>{t('Review path')}</Button>
       </>}
     </div>

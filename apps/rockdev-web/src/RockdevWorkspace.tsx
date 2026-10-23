@@ -1,3 +1,4 @@
+import {approachConnectorRanges} from '@topomare/rockdev-contracts';
 const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
@@ -1161,7 +1162,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         const coordinates=joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),signature=JSON.stringify(coordinates),retained=lines.get(signature);
         if(retained){retained.preferred||=owner.preferred;if(!retained.choices.some(value=>
           `${value.approachId}:${value.pathId}`===`${choice.approachId}:${choice.pathId}`))retained.choices.push(choice);}
-        else lines.set(signature,{lineId:`access-line-${lines.size}`,coordinates,preferred:owner.preferred,choices:[choice]});}
+        else lines.set(signature,{lineId:`access-line-${lines.size}`,coordinates,connectorRanges:approachConnectorRanges(segment.sections),preferred:owner.preferred,choices:[choice]});}
     }
     return {sectorId,parkings:access.parkings.filter(value=>!value.tombstonedAt).map(value=>({parkingId:value.parkingId,name:value.name,coordinate:value.location.coordinates})),
       lines:[...lines.values()],onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`),onPaths:choices=>{

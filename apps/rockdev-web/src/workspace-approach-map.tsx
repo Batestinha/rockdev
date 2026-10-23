@@ -21,7 +21,7 @@ export type WorkspaceAccessPathChoice={approachId:string;pathId:string;name:stri
 export type WorkspaceAccessOverlay={
   sectorId:string;
   parkings:{parkingId:string;name:string;coordinate:ApproachCoordinate}[];
-  lines:{lineId:string;coordinates:ApproachCoordinate[];preferred:boolean;choices:WorkspaceAccessPathChoice[]}[];
+  lines:{lineId:string;coordinates:ApproachCoordinate[];connectorRanges?:[number,number][];preferred:boolean;choices:WorkspaceAccessPathChoice[]}[];
   onParking:(parkingId:string)=>void;onPaths:(choices:WorkspaceAccessPathChoice[])=>void;
 };
 export const WorkspaceApproachMapContext=createContext<((value:WorkspaceMapEditing|undefined)=>void)|undefined>(undefined);
@@ -31,7 +31,10 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   const line=(kind:string,coordinates:ApproachCoordinate[],mode='FREE',color?:string,source?:string)=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode,...(color?{color}:{}),...(source?{source}:{})},geometry:{type:'LineString',coordinates}});};
   const existing=new Set(state.existing??[]);
   // One presentation for the complete edited path; provenance stays in the panel.
-  state.drawing?.sections.forEach(section=>line('section',section.coordinates,section.mode,'#ff9e3d',drawingSource(section,existing).toLowerCase()));
+  state.drawing?.sections.forEach(section=>{
+    const source=drawingSource(section,existing).toLowerCase();line('section',section.coordinates,section.mode,'#ff9e3d',source);
+    if(source==='connector')features.push({type:'Feature',properties:{kind:'connector-end'},geometry:{type:'Point',coordinates:section.coordinates.at(-1)!}});
+  });
   if(state.drawing&&state.free)line('anchors',state.drawing.anchors,'FREE','#ff9e3d','new');
   if(state.candidate)line('candidate',state.candidate.coordinates,state.candidate.mode,'#ff9e3d');
   for(const coordinates of state.comparisonPaths??[])line('candidate',coordinates);

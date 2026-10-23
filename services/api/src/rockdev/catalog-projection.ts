@@ -1,6 +1,6 @@
 import {createHash,randomUUID} from 'node:crypto';
 import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,ProjectionNodeV2Schema,ProjectionReceiptV1Schema,ProjectionReceiptV2Schema,
-  ApproachRecordV3Schema,CharacteristicMutationValueSchema,approachDistanceCharacteristic,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
+  ApproachRecordV3Schema,approachConnectorRanges,CharacteristicMutationValueSchema,approachDistanceCharacteristic,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
   type ProjectionNodeV1,type ProjectionNodeV2,type ProjectionApprovalV2} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
@@ -114,7 +114,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       if(a.parkingId){const pr=parkingRoots.get(a.parkingId)??new Set<string>();roots.forEach(r=>pr.add(r));parkingRoots.set(a.parkingId,pr);}
       nodes.set(path.pathId,{id:path.pathId,publication:null,parentId:null,kind:'APPROACH',name:a.name||'Approach',description:path.notes,lifecycle:null,rootIds:roots,context:true,
         geometry:{type:'LineString',coordinates:path.coordinates},extent:null,revision:Math.max(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),
-        updatedAt:row.updated_at.toISOString(),details:{approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,
+        updatedAt:row.updated_at.toISOString(),details:{connectorRanges:approachConnectorRanges(path.segmentIds.flatMap(id=>a.segments.find(s=>s.segmentId===id)!.sections)),approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,
           characteristics:[...path.characteristics.map(c=>({...c,resolution:'DIRECT'})),...(path.distanceMetres>0?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(path.distanceMetres)}]:[])],preferred:owners.some(o=>o.preferred)},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});
     }
   }

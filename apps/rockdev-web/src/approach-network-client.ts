@@ -9,7 +9,7 @@ const NETWORK_CACHE='topomare-rockdev-authoring-network-v1';
 const binding=z.object({network:ApproachNetworkBindingSchema.nullable()}).strict();
 const reply=z.discriminatedUnion('type',[
   z.object({type:z.literal('COMPLETE'),requestId:z.string().uuid(),section:ApproachFollowSectionSchema,distanceMetres:z.number().finite().nonnegative()}).strict(),
-  z.object({type:z.literal('ERROR'),requestId:z.string().uuid(),code:z.enum(['MISSING_COVERAGE','NO_EDGE_WITHIN_RADIUS','DISCONNECTED','SEARCH_LIMIT','INVALID_NETWORK']),message:z.string().max(2000)}).strict(),
+  z.object({type:z.literal('ERROR'),requestId:z.string().uuid(),code:z.enum(['MISSING_COVERAGE','NO_EDGE_WITHIN_RADIUS','DISCONNECTED','SEARCH_LIMIT','INVALID_NETWORK']),message:z.string().max(2000),anchorIndex:z.number().int().min(0).max(127).optional(),distanceMetres:z.number().finite().nonnegative().optional()}).strict(),
 ]);
 async function boundedBytes(response:Response,maximum:number){
   if(!response.ok)throw new ApproachSnapError('MISSING_COVERAGE','Network coverage is unavailable. Keep the draft and restore its saved area, or choose Free.');
@@ -85,7 +85,7 @@ export class ApproachNetworkClient{
       if(!result.success){this.failAll(new Error('The authoring worker returned an invalid response'));return;}
       const request=this.pending.get(result.data.requestId);if(!request)return;this.pending.delete(result.data.requestId);
       if(result.data.type==='COMPLETE')request.resolve(result.data);
-      else request.reject(result.data.code==='INVALID_NETWORK'?new Error(result.data.message):new ApproachSnapError(result.data.code,result.data.message));
+      else request.reject(result.data.code==='INVALID_NETWORK'?new Error(result.data.message):new ApproachSnapError(result.data.code,result.data.message,result.data.anchorIndex,result.data.distanceMetres));
     };
     this.worker.onerror=()=>this.failAll(new Error('The authoring worker failed. Keep the draft and retry.'));
   }

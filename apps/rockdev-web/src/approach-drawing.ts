@@ -2,7 +2,7 @@ import {ApproachCoordinateSchema,ApproachSectionSchema,ApproachFollowSectionSche
   type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
 import {z} from 'zod';
 import {PathSectionMetadataSchema,UuidSchema,PathTopologySchema} from '@topomare/rockdev-contracts';
-export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),activePath:PathSectionMetadataSchema.optional(),anchorNodeIds:z.array(UuidSchema).max(4096).optional(),activeOsm:PathTopologySchema.shape.osm}).strict();
+export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),directParking:z.boolean().optional(),activePath:PathSectionMetadataSchema.optional(),anchorNodeIds:z.array(UuidSchema).max(4096).optional(),activeOsm:PathTopologySchema.shape.osm}).strict();
 export type ApproachDrawing=z.infer<typeof ApproachDrawingSchema>;
 export const ApproachDrawingHistorySchema=z.object({past:z.array(ApproachDrawingSchema).max(50),present:ApproachDrawingSchema,future:z.array(ApproachDrawingSchema).max(50)}).strict();
 export type ApproachDrawingHistory=z.infer<typeof ApproachDrawingHistorySchema>;
@@ -23,6 +23,36 @@ export function undoApproachDrawing(h:ApproachDrawingHistory):ApproachDrawingHis
 export function redoApproachDrawing(h:ApproachDrawingHistory):ApproachDrawingHistory{
   if(!h.future.length)return h;return {past:[...h.past,h.present],present:h.future[0]!,future:h.future.slice(1)};
 }
+function applyDirectParking(draft:ApproachDrawing){
+  if(!draft.directParking||draft.sections.length||draft.anchors.length<2)return;
+  const [parking,first]=draft.anchors;
+  draft.sections.push({mode:'FREE',coordinates:[parking!,first!],path:{schemaVersion:1,segmentId:crypto.randomUUID(),revision:1,classification:'OFF_PATH',
+    sources:[{sourceId:'parking-attachment',edition:'original',kind:'UNKNOWN',permission:'UNKNOWN',recordedAt:new Date().toISOString()}],
+    evidence:{method:'UNKNOWN',notes:'Diagrammatic parking connection; the internal walking route is not mapped.',photoIds:[]},attributes:{},derivedFrom:[]},
+    topology:{nodeIds:draft.anchorNodeIds!.slice(0,2)}});
+  draft.anchors=draft.anchors.slice(1);draft.anchorNodeIds=draft.anchorNodeIds!.slice(1);delete draft.activeOsm;delete draft.activePath;
+}
+/** Exclude only the selected parking connection from routing; keep all clicked
+ * waypoints and their order. One Undo restores the entire operation. */
+export function setDirectParkingConnection(h:ApproachDrawingHistory,enabled:boolean){
+  return changeApproachDrawing(h,draft=>{
+    const first=draft.sections[0];
+    if(draft.sections.length){
+      if(enabled||draft.sections.length!==1||first?.mode!=='FREE'||!first.path?.sources.some(s=>s.sourceId==='parking-attachment'))
+        throw Error('Undo the later sections before changing the parking connection.');
+      draft.anchors=[first.coordinates[0]!,...draft.anchors];
+      draft.anchorNodeIds=[first.topology?.nodeIds[0]??crypto.randomUUID(),...draft.anchorNodeIds!];draft.sections=[];
+    }
+    draft.directParking=enabled;applyDirectParking(draft);
+  });
+}
+export function keepMatchedPrefix(h:ApproachDrawingHistory,prefix:z.infer<typeof ApproachFollowSectionSchema>){
+  const count=prefix.anchors.length;
+  if(count<2||count>=h.present.anchors.length||JSON.stringify(prefix.anchors)!==JSON.stringify(h.present.anchors.slice(0,count)))
+    throw Error('The matched path no longer agrees with these points.');
+  return changeApproachDrawing(h,draft=>{draft.sections.push(ApproachFollowSectionSchema.parse(prefix));
+    draft.anchors=draft.anchors.slice(count-1);draft.anchorNodeIds=draft.anchorNodeIds!.slice(count-1);draft.mode='FREE';delete draft.activePath;delete draft.activeOsm;});
+}
 export function attachApproachDrawingStart(h:ApproachDrawingHistory,coordinate:ApproachCoordinate){
   const first=h.present.sections[0]?.coordinates[0]??h.present.anchors[0];
   if(first&&sameApproachCoordinate(first,coordinate))return h;
@@ -37,7 +67,7 @@ export function attachApproachDrawingStart(h:ApproachDrawingHistory,coordinate:A
 }
 export function addApproachAnchor(h:ApproachDrawingHistory,coordinate:ApproachCoordinate){
   ApproachCoordinateSchema.parse(coordinate);if(h.present.anchors.length&&sameApproachCoordinate(h.present.anchors.at(-1)!,coordinate))return h;
-  return changeApproachDrawing(h,draft=>{const loop=draft.anchors.length>2&&sameApproachCoordinate(draft.anchors[0]!,coordinate);draft.anchors.push(coordinate);draft.anchorNodeIds!.push(loop?draft.anchorNodeIds![0]!:crypto.randomUUID());if(draft.activeOsm)draft.activeOsm.nodeIds.push(loop?draft.activeOsm.nodeIds[0]!:null);});
+  return changeApproachDrawing(h,draft=>{const loop=draft.anchors.length>2&&sameApproachCoordinate(draft.anchors[0]!,coordinate);draft.anchors.push(coordinate);draft.anchorNodeIds!.push(loop?draft.anchorNodeIds![0]!:crypto.randomUUID());if(draft.activeOsm)draft.activeOsm.nodeIds.push(loop?draft.activeOsm.nodeIds[0]!:null);applyDirectParking(draft);});
 }
 export function commitApproachSection(h:ApproachDrawingHistory,mode:'FREE'|'FOLLOW',candidate?:z.infer<typeof ApproachFollowSectionSchema>){
   if(h.present.anchors.length<2)throw Error('Choose the next path point on the map.');
@@ -66,7 +96,7 @@ export function dragFreeApproachVertex(h:ApproachDrawingHistory,sectionIndex:num
       finalVertex=allowFinalEndpoint&&sectionIndex===draft.sections.length-1&&vertexIndex===lastVertex;
     if(!section||section.mode!=='FREE'||vertexIndex<0||vertexIndex===0&&(!allowStart||sectionIndex>0)||vertexIndex>=section.coordinates.length-1&&!finalVertex)
       throw Error('Shared endpoints and Follow vertices stay fixed. Edit an interior Free vertex.');
-    section.coordinates[vertexIndex]=coordinate;if(finalVertex&&draft.anchors.length===1)draft.anchors[0]=coordinate;
+    section.coordinates[vertexIndex]=coordinate;if(finalVertex&&draft.anchors.length)draft.anchors[0]=coordinate;
   });
 }
 export function approachSnapRadiusRing(center:ApproachCoordinate,radiusMetres:number):ApproachCoordinate[]{

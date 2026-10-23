@@ -869,7 +869,7 @@ export function PlaceMap({
     const instance=map.current;if(!instance||!loaded.current)return;
     accessDisplay.current?.update({
       parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,coordinate:p.coordinate})),
-      lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,coordinates:line.coordinates,preferred:line.preferred,name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
+      lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
     },{interactive:!approachDraft,parkingLabel:t('Parking'),onParking:parking=>{
       if(mapHitsRef.current)hitDispatch.dispatch(instance,instance.project(parking.coordinate),()=>hitContext.current,collection=>{
         if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);

@@ -91,5 +91,5 @@ const style=document.createElement('style');style.textContent=`
   .fixture-map{min-width:0;height:100%}.fixture-map .site-map-surface{height:100%}.fixture-map .maplibregl-map{height:100%;min-height:0}aside{overflow:auto;padding:8px}
   @media(max-width:600px){.access-browser-fixture{display:flex;flex-direction:column}.fixture-map{height:45vh;flex:none}aside{flex:1;min-height:0}}
 `;document.head.append(style);
-publishPreferences({language:'en'});
+publishPreferences({language:new URLSearchParams(location.search).get('lang')==='pt'?'pt':'en'});
 createRoot(document.getElementById('root')!).render(<LanguageProvider><RockdevOfflineProvider session={{authenticated:true,user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic access fixture'}}}><Fixture/></RockdevOfflineProvider></LanguageProvider>);
