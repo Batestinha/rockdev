@@ -16,13 +16,7 @@ import type {AuthoredTrailsModel} from './use-authored-trails.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
 import {themedConfirm} from './antd-feedback.js';
 
-export function TrailLegend({model,onOpen}:{model:AuthoredTrailsModel;onOpen:()=>void}){
-  const {t,tm}=useLanguage();return <>
-    <div className="map-tool-toggle"><Typography.Text>{t('Rockdev trails')}</Typography.Text>
-      <Switch aria-label={t('Show Rockdev trails')} checked={model.enabled} onChange={model.toggle}/></div>
-    <Button type="link" size="small" onClick={onOpen}>{t('Browse Rockdev trails')}</Button>
-  </>;
-}
+export {TrailLegend} from './TrailLegend.js';
 function TrailComparison({label,record}:{label:string;record:TrailRecord}){
   const {t,tm}=useLanguage();return <div><strong>{t(label)}</strong><p>{record.name||t('Unnamed trail')} · {record.difficulty??t('Difficulty unknown')} · {Math.round(record.distanceMetres)} m</p>
     <p>{record.notes||t('No notes')}</p></div>;

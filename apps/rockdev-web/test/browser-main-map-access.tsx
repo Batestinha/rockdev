@@ -1,3 +1,4 @@
+import telpark from './fixtures/telpark-california.json';
 import {RockdevOfflineProvider} from '../src/RockdevOfflineContext.js';
 // Isolated regression fixture: the actual map and editors, with no live account.
 import {useMemo,useState} from 'react';
@@ -20,7 +21,7 @@ import '../src/styles.css';
 
 const center:ApproachCoordinate=[-9.09,38.44];
 const fixture={map:undefined as maplibregl.Map|undefined,maps:0,errors:[] as string[],saved:[] as ApproachSection[][],
-  point:undefined as ApproachCoordinate|undefined,editing:false,parkingClicks:[] as string[],pathClicks:[] as string[][],
+  telpark,point:undefined as ApproachCoordinate|undefined,editing:false,parkingClicks:[] as string[],pathClicks:[] as string[][],
   history:undefined as ApproachDrawingHistory|undefined,visibleChildren:0,snap:snapApproach,
   overlaySector:'sector-a',activate:(_active:boolean)=>{},handoff:(_camera:MapCamera)=>{}};
 const rememberHistory=(history:ApproachDrawingHistory)=>{fixture.history=history;};
@@ -34,7 +35,7 @@ function Fixture(){
   const [active,setActive]=useState(true),[camera,setCamera]=useState({center,zoom:17,bearing:0,revision:1});
   const [visibleChildren,setVisibleChildren]=useState(0);fixture.visibleChildren=visibleChildren;
   fixture.activate=setActive;fixture.handoff=value=>setCamera(previous=>({...value,revision:previous.revision+1}));
-  const [mapEditing,setMapEditing]=useState<WorkspaceMapEditing>(),[tool,setTool]=useState<'parking'|'path'>();
+  const [mapEditing,setMapEditing]=useState<WorkspaceMapEditing>(),[tool,setTool]=useState<'parking'|'path'|'telpark'>();
   const [point,setPoint]=useState<ApproachCoordinate>(),[saved,setSaved]=useState<ApproachSection[]>([]),[sector,setSector]=useState<'a'|'b'|'none'>('a'),
     [fitRevision,setFitRevision]=useState(0);
   const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>sector==='none'?undefined:{
@@ -65,13 +66,17 @@ function Fixture(){
       {visibleChildren?<>Visible places{Array.from({length:visibleChildren},(_,i)=><span key={i}>Place {i+1}</span>)}</>:null}
       <WorkspaceApproachMapContext.Provider value={setMapEditing}>
       {!tool?<><Button onClick={()=>{setPoint(undefined);setTool('parking');}}>Add parking</Button>
-        <Button onClick={()=>setTool('path')}>Draw approach</Button>
+        <Button onClick={()=>setTool('path')}>Draw approach</Button><Button onClick={()=>{setCamera({center:[-9.0925,38.4412],zoom:17,bearing:0,revision:camera.revision+1});setTool('telpark');}}>Draw Telpark route</Button>
         <Button onClick={()=>setFitRevision(value=>value+1)}>Show all access</Button>
         <Button onClick={()=>setSector('b')}>Open Sector B</Button><Button onClick={()=>setSector('none')}>Close selection</Button></>:null}
       {tool==='parking'?<ApproachEditorSurface open title="Place parking"
         onCancel={cancel} onOk={cancel} okText="Save" okButtonProps={{disabled:!point}}>
         <ApproachMap online={false} center={center} endpoints={point?[{id:'point',name:'Selected position',coordinate:point}]:[]} onPick={setPoint}/>
         <output aria-label="Selected coordinate">{JSON.stringify(point)}</output>
+      </ApproachEditorSurface>:null}
+      {tool==='telpark'?<ApproachEditorSurface open title="Telpark to Praia da Califórnia" onCancel={cancel} footer={null}>
+        <ApproachDrawingEditor online={false} network={telpark.network} start={telpark.parking as ApproachCoordinate} sectorBoundary={{name:'Praia da Califórnia',footprint:telpark.sector as GeoJSON.Polygon}} onHistory={rememberHistory}
+          onSave={async sections=>{fixture.saved.push(sections);cancel();}}/>
       </ApproachEditorSurface>:null}
       {tool==='path'?<ApproachEditorSurface open title="Draw a complete Sector approach" onCancel={cancel} footer={null}>
         <ApproachDrawingEditor online={false} network={null} start={center} initialSections={saved} onHistory={rememberHistory}

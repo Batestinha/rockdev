@@ -1,0 +1,13 @@
+.approach-drawing-editor { min-width:0; }
+.approach-drawing-status,.approach-destination { display:grid; gap:6px; padding:12px; border-radius:8px; background:var(--tm-surface-raised,#213d31); }
+.approach-drawing-status span,.approach-destination span { font-size:13px; line-height:1.5; }
+.approach-drawing-legend { display:flex; gap:8px; align-items:center; font-size:12px; }
+.approach-drawing-legend i { display:block; width:28px; height:4px; background:#ff9e3d; border:1px solid #fff; }
+.approach-snap-distance { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.approach-point-tools summary,.approach-extra-details summary { cursor:pointer; padding:8px 0; font-weight:600; }
+.approach-extra-details>.ant-space { margin-top:8px; }
+.approach-drawing-actions { display:flex; flex-wrap:wrap; gap:8px; padding:12px 0 4px; }
+.approach-drawing-actions .ant-btn { white-space:normal; height:auto; min-height:36px; }
+.approach-drawing-editor .drawing-sections { padding-left:20px; }
+.approach-drawing-editor .ant-segmented-item-label { padding-inline:8px; }
+.approach-drawing-editor .ant-space-item { min-width:0; max-width:100%; }

@@ -7,7 +7,7 @@ import {RockdevHistoricalApproachV3Schema,type ApproachCoordinate,type ApproachS
 import type {z} from 'zod';
 import {ApproachMap} from './ApproachMap.js';
 import {SectorPicker} from './ApproachOwnersEditor.js';
-import {CharacteristicTags} from './TopoProblemDetails.js';
+import {CharacteristicTags} from '@topomare/rockexplorer';
 import {loadSharedPlaceAccess,submitSharedApproachOperation} from './shared-access-api.js';
 
 /** Historical Boulder routes stay visible as source evidence. Reassignment

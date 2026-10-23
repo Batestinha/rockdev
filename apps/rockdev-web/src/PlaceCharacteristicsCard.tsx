@@ -5,7 +5,7 @@ import {useEffect,useRef,useState} from 'react';
 import {commitField,focusField,readField,releaseField} from './collaboration-api.js';
 import {useLanguage} from './language.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
-import {CharacteristicTags} from './TopoProblemDetails.js';
+import {CharacteristicTags} from '@topomare/rockexplorer';
 
 interface TideFields {enabled:boolean;heightMetres?:number;referenceStation?:string}
 

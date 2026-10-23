@@ -1,3 +1,4 @@
+import {approachDraftLayers} from './approach-draft-layers.js';
 import {updateHitHighlight} from '@topomare/rockexplorer/map/hit-highlight';
 import {attachAccessPresentation} from '@topomare/rockexplorer/map/access-presentation';
 import {updateContainerFootprints} from '@topomare/rockexplorer/map/container-footprints';
@@ -830,12 +831,7 @@ export function PlaceMap({
     let source=instance.getSource('rockdev-approach-draft') as GeoJSONSource|undefined;
     if(!source&&approachDraft){
       instance.addSource('rockdev-approach-draft',{type:'geojson',data:approachDraft.data});
-      instance.addLayer({id:'rockdev-approach-radius',type:'fill',source:'rockdev-approach-draft',filter:['==',['get','kind'],'radius'],paint:{'fill-color':'#37886c','fill-opacity':.16}});
-      instance.addLayer({id:'rockdev-approach-sector',type:'line',source:'rockdev-approach-draft',filter:['==',['get','kind'],'sector'],paint:{'line-color':'#57725d','line-width':2,'line-dasharray':[3,2]}});
-      instance.addLayer({id:'rockdev-approach-lines',type:'line',source:'rockdev-approach-draft',filter:['all',['in',['get','kind'],['literal',['section','anchors','candidate']]],['!=',['get','source'],'new']],paint:{
-        'line-color':['coalesce',['get','color'],['match',['get','kind'],'candidate','#d18b28','anchors','#777777',['match',['get','mode'],'FOLLOW','#2879a2','#276c48']]],'line-width':['match',['get','kind'],'candidate',5,3]}});
-      instance.addLayer({id:'rockdev-approach-new',type:'line',source:'rockdev-approach-draft',filter:['all',['in',['get','kind'],['literal',['section','anchors']]],['==',['get','source'],'new']],
-        paint:{'line-color':['coalesce',['get','color'],'#d9822b'],'line-width':3.5,'line-dasharray':[2,1.5]}});
+      for(const layer of approachDraftLayers('rockdev-approach-draft','rockdev-approach-'))instance.addLayer(layer);
       source=instance.getSource('rockdev-approach-draft') as GeoJSONSource;
     }
     source?.setData(approachDraft?.data??{type:'FeatureCollection',features:[]});
@@ -845,7 +841,7 @@ export function PlaceMap({
       button.title=vertex.label;button.setAttribute('aria-label',vertex.label);button.textContent=vertex.text??(vertex.drag?'•':'◉');
       if(vertex.text){button.classList.add('trail-map-point');button.classList.toggle('is-selected',!!vertex.selected);}
       const marker=new maplibregl.Marker({element:button,draggable:Boolean(vertex.drag)}).setLngLat(vertex.coordinate).addTo(instance);handles.push(marker);
-      button.addEventListener('click',event=>{event.stopPropagation();if(vertex.drag)approachDraft?.onSelectVertex?.(vertex.drag.vertex);});
+      button.addEventListener('click',event=>{event.stopPropagation();if(vertex.drag)approachDraft?.onSelectVertex?.(vertex.drag.vertex,vertex.drag.section);});
       const drag=vertex.drag;
       if(drag){marker.on('dragend',()=>{const p=marker.getLngLat();approachDrag.current?.(drag.section,drag.vertex,[p.lng,p.lat]);});
         button.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key))return;

@@ -252,7 +252,7 @@ export class CesiumSceneOverlays {
         const p=feature.properties??{},g=feature.geometry,key='geometry:'+i,stroke=typeof p.color==='string'?p.color:p.kind==='candidate'?'#eab308':p.kind==='radius'?'#06b6d4':'#7c3aed';
         if(g.type==='Point')this.marker(source,key,g.coordinates,String(p.name??p.kind),this.glyph(
           p.index===undefined?'•':String(Number(p.index)+1),p.selected?'#facc15':'#fffdf7'),p.selected?28:22);
-        else if(g.type==='LineString')this.line(source,key,g.coordinates,stroke,3,p.kind==='anchors'||p.kind==='candidate');
+        else if(g.type==='LineString')this.line(source,key,g.coordinates,stroke,3,p.kind==='candidate');
         else if(g.type==='Polygon'||g.type==='MultiPolygon')this.area(source,key,g,stroke,.12,2);
       });
       this.line(source,'profile',profile,'#d4380d',3,true);

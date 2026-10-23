@@ -1,3 +1,6 @@
+const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
+const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
+const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
 import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
 import {ListSurface,PlaceSections} from '@topomare/rockexplorer';
 import {accessSectorId} from '@topomare/rockexplorer/map/access-visibility';
@@ -149,11 +152,11 @@ import { WorkspaceAttribution } from "./WorkspaceAttribution.js";
 import {OfficialRoutesLegend} from './OfficialRoutesLegend.js';
 import {AuthorityRouteDetails} from './AuthorityRouteDetails.js';
 import {useAuthoredTrails} from './use-authored-trails.js';
-import {TrailPanel,TrailLegend} from './TrailPanel.js';
+import {TrailLegend} from './TrailLegend.js';
 import type {OsmIntent} from './OsmWorkspace.js';
 const OsmWorkspace=deferredWorkflow(async()=>({default:(await import('./OsmWorkspace.js')).OsmWorkspace}),workflowChunkUrl('OsmWorkspace'),'OsmWorkspace');
-import {parseOsmObjectReference} from './OsmObjectEditor.js';
-import {SectorPicker} from './ApproachOwnersEditor.js';
+import {parseOsmObjectReference} from './osm-object-reference.js';
+
 import {useAuthorityRoutes} from './use-authority-routes.js';
 import { MapLayerControl, type TerrainTool } from "./MapLayerControl.js";
 import {
@@ -166,7 +169,7 @@ import {
 } from "./PlaceMap.js";
 import {PublicationPanel,StagePublicationNotice,usePublicationStatus} from "./PublicationPanel.js";
 
-import { RockdevAccessPanel } from "./RockdevAccessPanel.js";
+
 import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
 import {CollaborativePlaceName} from "./CollaborativePlaceName.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
@@ -233,6 +236,11 @@ import {
 import {themedConfirm} from './antd-feedback.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 import {PlaceBreadcrumb,PlaceChildList,placeAncestry} from './PlaceHierarchyNavigation.js';
+
+function TrailPanel(props:import('react').ComponentProps<typeof LazyTrailPanel>){
+  const visited=useRef(false);if(props.model.open)visited.current=true;
+  return visited.current?<LazyTrailPanel {...props}/>:null;
+}
 
 const states: RockdevPlaceLifecycle[] = [
   "POTENTIAL_UNVISITED",

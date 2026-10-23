@@ -9,7 +9,7 @@ const engine=process.env.ROCKDEV_BROWSER_ENGINE??'chromium';
 assert(['chromium','firefox','webkit'].includes(engine));
 const assetsDirectory=process.env.ROCKDEV_ACCESS_FIXTURE_ASSETS;
 if(assetsDirectory)assert.equal(path.resolve(assetsDirectory),assetsDirectory);
-const assets=assetsDirectory?new Map(await Promise.all(['fixture.js','fixture.css'].map(async name=>
+const assets=assetsDirectory?new Map(await Promise.all(['fixture.js','fixture.css','approach-network-worker.ts'].map(async name=>
   [name,await readFile(path.join(assetsDirectory,name))]))):
   await (await import('./build-access-browser-fixture.mjs')).buildAccessBrowserFixture(root);
 const scratch=await mkdtemp(path.join(tmpdir(),'rockdev-main-map-access-')),reports=[];
@@ -84,7 +84,7 @@ try{
       await parkingPanel.getByRole('button',{name:'Cancel',exact:true}).click();await page.waitForFunction(()=>!window.accessFixture.editing);
       assert.equal(await page.locator('[data-approach-vertex]').count(),0);checks.push('Parking placement uses the existing map and cancel removes its handles');
       await page.getByRole('button',{name:'Draw approach',exact:true}).click();const panel=page.getByRole('region',{name:'Draw a complete Sector approach',exact:true});
-      await panel.waitFor();await singleMap();
+      await panel.waitFor();await singleMap();await panel.getByText('Draw points',{exact:true}).click();
       const initialArrival=await click(30,30);await page.getByRole('button',{name:'Path point 2',exact:true}).waitFor();
       const drawingBeforeZoom=await page.evaluate(()=>window.accessFixture.history);
       for(const zoom of [18,16,17]){
@@ -96,17 +96,17 @@ try{
       checks.push('Zoom and changing visible child places preserve the drawing and undo history');
       await panel.getByRole('button',{name:'Undo',exact:true}).click();await page.getByRole('button',{name:'Path point 2',exact:true}).waitFor({state:'hidden'});
       await panel.getByRole('button',{name:'Redo',exact:true}).click();await page.getByRole('button',{name:'Path point 2',exact:true}).press('ArrowRight');
-      await panel.getByRole('button',{name:'Finish section and continue',exact:true}).click();
+      await panel.getByText('Path sections and details',{exact:true}).click();await panel.getByRole('button',{name:'Start another section',exact:true}).click();
       const vertex=page.getByRole('button',{name:'Path point 2: drag or use arrow keys',exact:true});await vertex.waitFor();
       const b=await vertex.boundingBox();assert(b);await page.mouse.move(b.x+b.width/2,b.y+b.height/2);await page.mouse.down();
       await page.mouse.move(b.x+b.width/2+15,b.y+b.height/2+10,{steps:8});await page.mouse.up();
-      await panel.getByRole('button',{name:'Save complete path',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.saved.length===1);
+      await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.saved.length===1);
       const saved=(await state()).saved[0];assert.deepEqual(saved[0].coordinates[0],[-9.09,38.44]);
       assert.notDeepEqual(saved[0].coordinates.at(-1),initialArrival);assert.equal(saved[0].coordinates.length,2);
       checks.push('Free drawing, undo/redo, keyboard and pointer editing retain the parking start and arbitrary final endpoint');
       await page.getByRole('button',{name:'Draw approach',exact:true}).click();await vertex.waitFor();await singleMap();
       await vertex.press('ArrowLeft');await panel.getByRole('button',{name:'Undo',exact:true}).click();
-      await panel.getByRole('button',{name:'Save complete path',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.saved.length===2);
+      await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();await page.waitForFunction(()=>window.accessFixture.saved.length===2);
       assert.deepEqual((await state()).saved[1],saved);checks.push('Existing path reopens and vertex-edit undo preserves saved geometry and facts');
       await singleMap();assert.deepEqual(errors,[]);assert.deepEqual((await state()).errors,[]);
       await page.evaluate(()=>{const f=window.accessFixture;f.retired=f.map;f.retiredGl=f.map.painter.context.gl;f.activate(false);});

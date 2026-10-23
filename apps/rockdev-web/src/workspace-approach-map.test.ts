@@ -18,4 +18,16 @@ describe('main-map access editing geometry',()=>{
     const value=approachMapDraft({center:[-9,38],readOnly:true,free:true,drawing:{sections:[{mode:'FREE',coordinates:[[-9,38],[-8.995,38],[-8.99,38]]}],anchors:[[-8.99,38],[-8.98,38]]}});
     expect(value.vertices.every(v=>!v.drag)).toBe(true);
   });
+  it('numbers one continuous path across committed sections and the active end',()=>{
+    const a:[number,number]=[-9,38],b:[number,number]=[-8.999,38],c:[number,number]=[-8.998,38],d:[number,number]=[-8.997,38];
+    const value=approachMapDraft({center:a,free:true,freeFinalEndpoint:true,drawing:{sections:[{mode:'FREE',coordinates:[a,b]},{mode:'FREE',coordinates:[b,c]}],anchors:[c,d]}});
+    expect(value.vertices.map(v=>v.text)).toEqual(['1','2','3','4']);
+    expect(value.vertices.map(v=>v.coordinate)).toEqual([a,b,c,d]);
+    expect(new Set(value.vertices.map(v=>v.text)).size).toBe(value.vertices.length);
+  });
+  it('lets users drag Follow waypoints while preserving the fixed parking start',()=>{
+    const value=approachMapDraft({center:[-9,38],free:false,drawing:{sections:[],mode:'FOLLOW',anchors:[[-9,38],[-8.999,38],[-8.998,38]]}});
+    expect(value.vertices.filter(v=>v.drag).map(v=>v.drag)).toEqual([{section:-1,vertex:1},{section:-1,vertex:2}]);
+  });
+
 });

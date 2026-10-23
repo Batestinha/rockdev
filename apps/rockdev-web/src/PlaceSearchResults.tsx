@@ -11,7 +11,7 @@ import { MapPin, Mountain } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
 import { loadOfflineSearch, loadSearch } from "./search-api.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
-import {CharacteristicTags} from "./TopoProblemDetails.js";
+import {CharacteristicTags} from "@topomare/rockexplorer";
 import {useLanguage} from "./language.js";
 
 const territoryLabel = { MAINLAND: "Mainland Portugal", MADEIRA: "Madeira", AZORES: "Azores" };

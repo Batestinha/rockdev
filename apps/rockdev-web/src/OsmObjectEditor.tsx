@@ -1,3 +1,5 @@
+import {parseOsmObjectReference} from './osm-object-reference.js';
+export {parseOsmObjectReference} from './osm-object-reference.js';
 import {useCallback,useContext,useEffect,useMemo,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Input,InputNumber,Modal,Select,Space,Steps,Switch,Table,Tag,Typography} from 'antd';
 import {Trash2} from 'lucide-react';
@@ -14,12 +16,6 @@ const ObjectSchema=z.object({origin:z.string(),element:OsmElementSchema,title:z.
   relations:z.number(),ways:z.number(),pending:z.array(z.string())});
 type LiveObject=z.infer<typeof ObjectSchema>;
 type WayNode={ref?:number;coordinate:[number,number];moved?:boolean};
-/** Accepts node/123, w123, an id with a chosen type, or an openstreetmap.org link. */
-export function parseOsmObjectReference(value:string,fallback:'node'|'way'='way'):{type:'node'|'way';id:number}|undefined{
-  const text=value.trim(),link=/(node|way)\/(\d+)/iu.exec(text)??/^([nw])\s*(\d+)$/iu.exec(text),plain=/^(\d+)$/u.exec(text);
-  const type=link?(link[1]!.toLowerCase().startsWith('n')?'node':'way'):fallback,id=Number(link?link[2]:plain?.[1]);
-  return Number.isSafeInteger(id)&&id>0&&(link||plain)?{type,id}:undefined;
-}
 const KNOWN:Record<string,readonly string[]|'text'|'number'>={name:'text',highway:['path','footway','steps','track','pedestrian','bridleway','service','unclassified','residential'],
   sac_scale:PATH_SAC_SCALES,surface:['ground','dirt','rock','gravel','sand','asphalt','paved','concrete','wood','grass'],trail_visibility:['excellent','good','intermediate','bad','horrible','no'],
   access:['yes','permissive','private','no','destination','customers'],foot:['yes','designated','permissive','private','no'],width:'number',step_count:'number',

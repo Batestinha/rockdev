@@ -10,7 +10,8 @@ export async function buildAccessBrowserFixture(root=path.resolve(import.meta.di
     plugins:[{name:'unused-fixture-workers',setup(builder){builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-worker'}));
       builder.onLoad({filter:/.*/,namespace:'unused-worker'},()=>({contents:'export default class UnusedWorker {}',loader:'js'}));}}],
     define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'}});
-  return new Map(built.outputFiles.map(file=>[path.basename(file.path),file.contents]));
+  const worker=await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/src/approach-network-worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',define:{'process.env.NODE_ENV':'"production"'}});
+  return new Map([...built.outputFiles.map(file=>[path.basename(file.path),file.contents]),['approach-network-worker.ts',worker.outputFiles[0].contents]]);
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
   const output=process.argv[2];assert(output&&output===path.resolve(output),'An absolute new output directory is required');
