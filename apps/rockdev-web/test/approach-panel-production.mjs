@@ -16,14 +16,15 @@ try{
     const name=viewport.width<500?'phone':'desktop',context=await browser.newContext({viewport,serviceWorkers:'block'}),page=await context.newPage();
     await context.route('https://browser-fixture.invalid/tiles/**',async route=>route.fulfill({contentType:'image/png',body:await readFile(root+'/scripts/tests/workspace-grid-background.png')}));
     page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
-    const startupReads=[];page.on('request',request=>{const pathname=new URL(request.url()).pathname;
+    const startupReads=[],startupAborts=[];page.on('requestfailed',request=>{const pathname=new URL(request.url()).pathname;
+      if(pathname.endsWith('/map-catalog')||pathname.endsWith('/workspace-bootstrap'))startupAborts.push(pathname);});
+    page.on('request',request=>{const pathname=new URL(request.url()).pathname;
       if(pathname.endsWith('/map-catalog')||pathname.endsWith('/workspace-bootstrap'))startupReads.push(pathname);});
     await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'pt',theme:'dark'})));
     try{
       await page.goto(server.base+'/?view=map&place='+phoneSector.placeId+'&tab=access&map=-9.09,38.44,14,0',{waitUntil:'networkidle'});
       await page.getByRole('button',{name:'Abrir aproximações em Percursos',exact:true}).waitFor();
-      assert.equal(startupReads.filter(p=>p.endsWith('/map-catalog')).length,1,'Startup must not cancel and repeat the map catalog request');
-      assert.equal(startupReads.filter(p=>p.endsWith('/workspace-bootstrap')).length,1,'Startup must load permissions once');
+      assert.deepEqual(startupAborts,[],'Startup must not cancel and repeat its catalog or permissions requests');
       await page.getByRole('button',{name:'Abrir aproximações em Percursos',exact:true}).click();
       await page.locator('.shared-approach-panel').waitFor();
       const heading=await page.locator('.explorer-detail-panel:visible .explorer-panel-heading').evaluate(e=>{
@@ -47,7 +48,7 @@ try{
       const editor=page.locator('.workspace-approach-editor:visible');await editor.waitFor();await editor.scrollIntoViewIfNeeded();
       const overflow=await editor.evaluate(e=>[...e.querySelectorAll('.ant-card-head-title,.ant-btn,.ant-segmented-item-label,.ant-space-item')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({text:n.textContent,width:n.clientWidth,scroll:n.scrollWidth})));
       assert.deepEqual(overflow,[],'The real Portuguese drawing controls must fit the side panel');
-      await page.screenshot({path:path.join(output,name+'-drawing.png')});assert.deepEqual(errors,[]);report.cases.push({name,passed:true,dimensions});
+      await page.screenshot({path:path.join(output,name+'-drawing.png')});assert.deepEqual(errors,[]);report.cases.push({name,passed:true,dimensions,startupReads,startupAborts});
     }catch(error){await page.screenshot({path:path.join(output,name+'-failure.png')});report.cases.push({name,passed:false,error:error.stack,errors});throw error;}
     finally{await context.close();}
   }

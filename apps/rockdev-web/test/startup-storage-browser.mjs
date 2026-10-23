@@ -54,7 +54,7 @@ try{
       await page.goto(base+'/?view=map&tab=overview',{waitUntil:'domcontentloaded'});
       await page.getByText('Startup fixture',{exact:true}).waitFor();
       await page.getByText('map data request failed (502)',{exact:true}).waitFor();
-      await page.locator('.workspace-top-bar').waitFor();
+      await page.locator('[data-explorer-toolbar]').waitFor();
       // Finish bootstrap reads before testing a fresh document. Interrupting
       // them mid-response can produce WebKit teardown access-control errors.
       await page.waitForLoadState('networkidle');
