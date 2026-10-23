@@ -21,9 +21,14 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
   const [catalog,setCatalog]=useState<MapLayerCatalog>(),[states,setStates]=useState(()=>savedLayers());
   const [threeDStates,setThreeDStates]=useState(()=>savedLayers(true));
   const [frozenRevision,setFrozenRevision]=useState(0);
+  const [error,setError]=useState<string>();
   const rockTypes=useRockTypeSelection();
-  const layers=useMemo(()=>workspaceRasterLayers(catalog?.layers??[],mapCatalog,sourceSha256)
-    .filter(layer=>layer.id!=='lneg-rock-types'),[catalog?.layers,mapCatalog,sourceSha256,online,frozenRevision]);
+  // The published layer catalog supplies the local imagery revision. Do not
+  // request the national mosaic first and then request the same viewport again
+  // when that revision arrives. The independent vector basemap stays immediate.
+  const imageryCatalog=!online||catalog||error?mapCatalog:undefined;
+  const layers=useMemo(()=>workspaceRasterLayers(catalog?.layers??[],imageryCatalog,sourceSha256)
+    .filter(layer=>layer.id!=='lneg-rock-types'),[catalog?.layers,imageryCatalog,sourceSha256,online,frozenRevision]);
   useEffect(()=>{startTransition(()=>setStates(current=>{
     const fresh=layers.filter(l=>!current.some(s=>s.id===l.id));
     return fresh.length?[...current,...fresh.map(layer=>({...defaultRasterState(layer),visible:layer.id==='discovery-imagery'}))]:current;
@@ -35,7 +40,7 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
     const fresh=layers.filter(layer=>!current.some(state=>state.id===layer.id));
     return fresh.length?[...current,...fresh.map(layer=>({...defaultRasterState(layer,true),visible:layer.id==='discovery-imagery'}))]:current;
   }));},[layers]);
-  const [error,setError]=useState<string>(),[inspection,setInspection]=useState<MapLayerInspection>();
+  const [inspection,setInspection]=useState<MapLayerInspection>();
   const [inspecting,setInspecting]=useState(false),[inspectLayer,setInspectLayer]=useState<string>();
   const pending=useRef<AbortController|undefined>(undefined);
   const west=Math.max(-32,viewport?.west??0),east=Math.min(-6,viewport?.east??0),south=Math.max(30,viewport?.south??0),north=Math.min(43,viewport?.north??0);
