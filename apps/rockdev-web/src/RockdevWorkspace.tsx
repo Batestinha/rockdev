@@ -430,7 +430,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   };
   const [reloadVersion, setReloadVersion] = useState(0);
   const refreshPlaces = useCallback(() => setReloadVersion(current => current + 1), []);
-  useEffect(()=>{refreshPlaces();},[language,refreshPlaces]);
+  const loadedLanguage=useRef(language);
+  useEffect(()=>{if(loadedLanguage.current!==language){loadedLanguage.current=language;refreshPlaces();}},[language,refreshPlaces]);
   const [createOpen, setCreateOpen] = useState(false);
   const [createMutationId, setCreateMutationId] = useState<string>();
   const [proposalMethod,setProposalMethod]=useState<'coordinates'|'map'|'photo'|'location'>('map');

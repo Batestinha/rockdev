@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const workbox = vi.hoisted(() => ({
   routes: [] as Array<{ handler: (options: {request:Request}) => Promise<Response>; options: { denylist: RegExp[] } }>,
-  assets: undefined as undefined|((options:{request:Request})=>Promise<Response>), network: vi.fn(),
+  assets: undefined as undefined|((options:{request:Request;event:{waitUntil:(promise:Promise<unknown>)=>void}})=>Promise<Response>), network: vi.fn(),
 }));
 vi.mock("workbox-routing", () => ({
   registerRoute: (route: typeof workbox.routes[number]|unknown,handler?:typeof workbox.assets) => {
@@ -70,11 +70,18 @@ describe("Rockdev service worker navigation and activation", () => {
     const {entries}=await loadWorker();
     const response=new Response('current artifact',{headers:{'Content-Type':'text/javascript','Cache-Control':'no-store'}});
     if(cached)entries.set('/assets/current-abcdefgh.js',response);else workbox.network.mockResolvedValue(response);
-    const result=await workbox.assets!({request:new Request('https://rockdev.example/assets/current-abcdefgh.js')});
+    const pending:Promise<unknown>[]=[];
+    const waitUntil=vi.fn((promise:Promise<unknown>)=>{pending.push(promise);});
+    const result=await workbox.assets!({request:new Request('https://rockdev.example/assets/current-abcdefgh.js'),event:{waitUntil}});
+    await Promise.all(pending);
     expect(await result.text()).toBe('current artifact');
     expect(result.headers.get('Cross-Origin-Embedder-Policy')).toBe('require-corp');
     expect(result.headers.get('Cache-Control')).toBe('no-store');
     if(cached)expect(workbox.network).not.toHaveBeenCalled();
+    else {
+      expect(waitUntil).toHaveBeenCalledOnce();
+      expect(await entries.get('/assets/current-abcdefgh.js')?.text()).toBe('current artifact');
+    }
   });
 
   it("waits for an explicit activation request and never force-navigates any tab", async () => {

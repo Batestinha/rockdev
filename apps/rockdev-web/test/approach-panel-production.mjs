@@ -16,9 +16,14 @@ try{
     const name=viewport.width<500?'phone':'desktop',context=await browser.newContext({viewport,serviceWorkers:'block'}),page=await context.newPage();
     await context.route('https://browser-fixture.invalid/tiles/**',async route=>route.fulfill({contentType:'image/png',body:await readFile(root+'/scripts/tests/workspace-grid-background.png')}));
     page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+    const startupReads=[];page.on('request',request=>{const pathname=new URL(request.url()).pathname;
+      if(pathname.endsWith('/map-catalog')||pathname.endsWith('/workspace-bootstrap'))startupReads.push(pathname);});
     await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'pt',theme:'dark'})));
     try{
       await page.goto(server.base+'/?view=map&place='+phoneSector.placeId+'&tab=access&map=-9.09,38.44,14,0',{waitUntil:'networkidle'});
+      await page.getByRole('button',{name:'Abrir aproximações em Percursos',exact:true}).waitFor();
+      assert.equal(startupReads.filter(p=>p.endsWith('/map-catalog')).length,1,'Startup must not cancel and repeat the map catalog request');
+      assert.equal(startupReads.filter(p=>p.endsWith('/workspace-bootstrap')).length,1,'Startup must load permissions once');
       await page.getByRole('button',{name:'Abrir aproximações em Percursos',exact:true}).click();
       await page.locator('.shared-approach-panel').waitFor();
       const heading=await page.locator('.explorer-detail-panel:visible .explorer-panel-heading').evaluate(e=>{

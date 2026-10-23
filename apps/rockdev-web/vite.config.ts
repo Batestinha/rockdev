@@ -25,6 +25,7 @@ export default defineConfig(({ mode,command }) => {
   const rockdevTarget = environment.ROCKDEV_DEV_API_PROXY_TARGET ?? "http://127.0.0.1:3300";
   const platformTarget =
     environment.ROCKDEV_DEV_PLATFORM_PROXY_TARGET ?? "http://127.0.0.1:3200";
+  let startupModules:Set<string>|undefined;
 
   return {
     worker:{format:'es'},
@@ -112,8 +113,19 @@ export default defineConfig(({ mode,command }) => {
       }),
     ],
     define:{CESIUM_BASE_URL:JSON.stringify('/cesium/')},
-    build:{manifest:true,rollupOptions:{output:{onlyExplicitManualChunks:true,manualChunks(id){
+    build:{manifest:true,rollupOptions:{output:{onlyExplicitManualChunks:true,manualChunks(id,{getModuleInfo}){
       if(/node_modules\/(?:@cesium\/|cesium\/)/u.test(id))return 'cesium-scene';
+      // Keep exactly the existing static startup graph together. Shared imports
+      // otherwise split it into dozens of requests before authentication/map
+      // startup. Dynamic authoring, admin and 3D workflows stay deferred.
+      if(!startupModules){startupModules=new Set<string>();
+        const visit=(moduleId:string)=>{if(startupModules!.has(moduleId))return;
+          const module=getModuleInfo(moduleId);if(!module)return;startupModules!.add(moduleId);
+          module.importedIds.forEach(visit);
+        };
+        visit(fileURLToPath(new URL('./src/main.tsx',import.meta.url)));
+      }
+      if(startupModules.has(id))return 'rockdev-core';
     }}}},
     server: {
       host: "127.0.0.1",
