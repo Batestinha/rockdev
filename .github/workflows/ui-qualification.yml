@@ -164,6 +164,13 @@ jobs:
           node apps/rockdev-web/test/offline-replacement-browser.mjs
       - name: Main map and approach editor
         run: node apps/rockdev-web/test/main-map-access-browser.mjs
+      - name: Routed approaches and unmapped parking connections
+        if: matrix.engine == 'chromium'
+        run: |
+          APPROACH_EVIDENCE="$GITHUB_WORKSPACE/ui-qualification-evidence/approach-flow" \
+            node apps/rockdev-web/test/approach-flow-browser.mjs
+          APPROACH_EVIDENCE="$GITHUB_WORKSPACE/ui-qualification-evidence/approach-gaps" \
+            node apps/rockdev-web/test/approach-gap-browser.mjs
       - name: Portuguese approach panel and long navigation labels
         if: matrix.engine == 'chromium'
         run: |
