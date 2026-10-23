@@ -113,7 +113,8 @@ try{
         }
         if(url.pathname.endsWith('/preview-authorization'))return send({photoId,previewKind:'PHOTO',sha256:sha,url:origin+'/fixture.png',expiresAt:time});
         if(url.pathname.endsWith('/read-authorization'))return send({url:origin+'/fixture.png',sha256:sha,expiresAt:time});
-        if(url.pathname===`/api/v7/rockdev/drawing-documents/${drawingId}/problems`){added=true;
+        if(url.pathname===`/api/v7/rockdev/drawing-documents/${drawingId}/problems`){
+          assert.equal(request.postDataJSON().problemName,null,'Add problem starts an unnamed draft');added=true;
           return send({problemId:newProblemId,stableCode:'R0002',presentationName:'New draft',metadataRevision:1,replayed:false},201);}
         if(url.pathname.endsWith('/replacements')||url.pathname===`/api/v1/rockdev/photo-replacements/${replacementId}`)
           return send({schemaVersion:1,replacementId,sourcePhotoId:photoId,state:'REDRAWING',candidatePhotoId:replacementPhotoId,candidateDrawingId:id(10),
@@ -179,11 +180,10 @@ try{
         }
         launchMode='ready';checks.push('held leases and cancelled provisioning preserve drafts; late launch leases are released');
         await page.getByRole('button',{name:'Add problem',exact:true}).click();
-        await page.getByRole('dialog',{name:'Add problem',exact:true}).getByLabel('Problem name (optional)').fill('New draft');
-        await page.getByRole('button',{name:'Save and open topo editor',exact:true}).click();
+        // The stable eebd40c flow opens a lightweight draft immediately.
         editor=await waitForEmbeddedDrawpile(page,monitor);
         assert.equal(await editor.locator('body').getAttribute('data-problem'),newProblemId);
-        await finishEmbeddedDrawpile(page,editor,newProblemId,monitor);checks.push('new problem saves and opens inline');
+        await finishEmbeddedDrawpile(page,editor,newProblemId,monitor);checks.push('new unnamed draft opens inline immediately, matching eebd40c');
         await page.getByRole('button',{name:'Replace photo',exact:true}).click();
         await page.getByRole('button',{name:'Start replacement',exact:true}).click();
         await page.getByRole('button',{name:'Replacement draft',exact:true}).click();
