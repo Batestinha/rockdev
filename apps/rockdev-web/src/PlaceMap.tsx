@@ -1,3 +1,4 @@
+import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
 import {NativeThematicLayers} from './native-thematic-layers.js';
@@ -189,16 +190,15 @@ function markerScale(selected: number, other = selected): ExpressionSpecificatio
 const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
 
 function installMarkerImages(instance: MapLibreMap, replace = false) {
-  const put = (id: string, image: () => ImageData) => {
-    if (!instance.hasImage(id)) instance.addImage(id, image(), { pixelRatio: 2 });
-    else if (replace) instance.updateImage(id, image());
-  };
+  const factories=new Map<string,()=>ImageData>();
+  const put = (id: string, image: () => ImageData) => {factories.set(id,image);};
   for (const artwork of placeArtworkKeys)
     for (const status of Object.keys(candidateStatusPresentation) as DiscoveryMapMarker["status"][])
       put(discoveryMarkerImageId(artwork, status), () => discoveryMarkerImage(artwork, status));
   for (const kind of mapMarkerKinds)
     for (const lifecycle of Object.keys(lifecyclePresentation) as Array<keyof typeof lifecyclePresentation>)
       put(mapMarkerImageId(kind, lifecycle), () => markerImage(kind, lifecycle));
+  installDemandImages(instance,factories,replace);
 }
 
 function addInteractiveLayers(
