@@ -137,6 +137,12 @@ jobs:
           mkdir ui-qualification-evidence
           npm --workspace @topomare/rockdev-web run build -- --outDir "$RUNNER_TEMP/rockdev-ui-build"
           ln -s "$RUNNER_TEMP/rockdev-ui-build" apps/rockdev-web/dist
+      - name: Start Firefox software-rendered display
+        if: matrix.engine == 'firefox'
+        run: |
+          Xvfb :99 -screen 0 1440x1000x24 -nolisten tcp > "$RUNNER_TEMP/rockdev-ui-xvfb.log" 2>&1 &
+          printf '%s\n' "$!" > "$RUNNER_TEMP/rockdev-ui-xvfb.pid"
+          printf 'DISPLAY=:99\nROCKDEV_BROWSER_HEADED=1\nLIBGL_ALWAYS_SOFTWARE=1\n' >> "$GITHUB_ENV"
       - name: Production entry, roles, layouts and automated accessibility
         run: node --import tsx scripts/tests/ui-qualification-browser.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/app"
       - name: Shared design system and retained workflow navigation
@@ -205,6 +211,13 @@ jobs:
           name: ui-browser-${{ matrix.engine }}
           path: ui-qualification-evidence/
           retention-days: 30
+      - name: Stop owned Firefox display
+        if: always() && matrix.engine == 'firefox'
+        run: |
+          if test -f "$RUNNER_TEMP/rockdev-ui-xvfb.pid"; then
+            kill "$(cat "$RUNNER_TEMP/rockdev-ui-xvfb.pid")"
+            rm -f "$RUNNER_TEMP/rockdev-ui-xvfb.pid" "$RUNNER_TEMP/rockdev-ui-xvfb.log"
+          fi
       - name: Remove owned build, browser and dependency directories
         if: always()
         run: |
