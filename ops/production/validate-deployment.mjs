@@ -193,7 +193,7 @@ function dgtAcquisitionEnabled(environment) {
 }
 
 function activeSteadyServices(environment) {
-  return navigationEnabled(environment) ? [...steadyServices, "navigation"] : steadyServices;
+  return navigationEnabled(environment)&&!environment.has('ROCKEXPLORER_PROVIDER_ORIGIN') ? [...steadyServices, "navigation"] : steadyServices;
 }
 
 const explorerProviderEnabled=environment=>environment.has("ROCKDEV_EXPLORER_PROVIDER_CERT_FILE");
@@ -374,6 +374,10 @@ export function validateMerginCommandWorkers(model,environment) {
 
 export function validateNavigationBoundary(model, environment) {
   const enabled = navigationEnabled(environment), service = model.services?.navigation;
+  if(environment.has('ROCKEXPLORER_PROVIDER_ORIGIN')){
+    invariant(!service&&!model.services.api.depends_on?.navigation&&!model.services.api.environment.ROCKDEV_NAVIGATION_ORIGIN&&
+      (!enabled||model.services.api.environment.ROCKDEV_OFFLINE_NAVIGATION_ENABLED==='true'&&model.services.api.environment.ROCKDEV_OUTDOOR_MAP_ENABLED==='true'),'navigation_boundary_invalid');return;
+  }
   invariant(Boolean(service) === enabled, "navigation_service_flag_mismatch");
   if (!enabled) return;
   invariant(service.image === environment.get("ROCKDEV_NAVIGATION_IMAGE") &&
@@ -386,10 +390,9 @@ export function validateNavigationBoundary(model, environment) {
     model.networks?.backend?.internal === true && (service.ports ?? []).length === 0 &&
     (service.volumes ?? []).length === 0 && (service.secrets ?? []).length === 0 &&
     JSON.stringify(service.command) === JSON.stringify(["valhalla_service", "/graph/config.json", "2"]) &&
-    model.services.api.environment.ROCKDEV_NAVIGATION_ORIGIN === "http://navigation:8002" &&
+    model.services.api.environment.ROCKDEV_NAVIGATION_ORIGIN === "http://navigation:8002" && model.services.api.depends_on.navigation.condition === "service_healthy" &&
     model.services.api.environment.ROCKDEV_OFFLINE_NAVIGATION_ENABLED === "true" &&
-    model.services.api.environment.ROCKDEV_OUTDOOR_MAP_ENABLED === "true" &&
-    model.services.api.depends_on.navigation.condition === "service_healthy",
+    model.services.api.environment.ROCKDEV_OUTDOOR_MAP_ENABLED === "true",
   "navigation_boundary_invalid");
 }
 
@@ -561,7 +564,7 @@ export function validateRenderedCompose(
   const mapPackWorker = model.services["map-pack-worker"];
   invariant(
     mapPackWorker.image === requireEnvironment(environment, "ROCKDEV_MAP_PACK_WORKER_IMAGE") &&
-    JSON.stringify(serviceNetworks(mapPackWorker)) === JSON.stringify(["backend", "egress"]) &&
+    JSON.stringify(serviceNetworks(mapPackWorker)) === JSON.stringify(["backend", "egress", "explorer-providers"]) &&
     JSON.stringify(mapPackWorker.profiles) === JSON.stringify(["heavy"]) &&
     mapPackWorker.environment?.ROCKDEV_MAP_PACK_DATABASE_URL_FILE ===
       "/run/secrets/database-url" &&
@@ -576,6 +579,13 @@ export function validateRenderedCompose(
       secret.source === "map_pack_worker_database_url" && secret.target === "database-url"),
     "map_pack_worker_boundary_invalid",
   );
+  for(const name of ['api','map-pack-worker']){
+    const shared=model.services[name];invariant(shared.environment.ROCKEXPLORER_PROVIDER_ORIGIN===environment.get('ROCKEXPLORER_PROVIDER_ORIGIN')&&
+      shared.environment.ROCKEXPLORER_PROVIDER_TOKEN_FILE==='/run/secrets/geography-provider-token'&&shared.environment.NODE_EXTRA_CA_CERTS==='/run/secrets/geography-provider-ca'&&
+      serviceNetworks(shared).includes('explorer-providers')&&shared.secrets.some(s=>s.source==='geography_provider_token'&&s.target==='geography-provider-token')&&
+      shared.secrets.some(s=>s.source==='geography_provider_ca'&&s.target==='geography-provider-ca'),'shared_geography_boundary_invalid');
+  }
+  invariant(model.networks['explorer-providers']?.external===true&&model.networks['explorer-providers'].name==='topomare-providers-v1','shared_geography_network_invalid');
   const detectorWorker = model.services["terrain-detector-worker"];
   invariant(
     detectorWorker.image ===
@@ -774,7 +784,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = (dgtEnabled ? 74 : 72)+(explorerProviderEnabled(environment)?2:0);
+  const expectedSecretCount = (dgtEnabled ? 76 : 74)+(explorerProviderEnabled(environment)?2:0);
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");

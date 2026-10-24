@@ -1,14 +1,12 @@
-# Merge with compose.yaml after installing the immutable graph image.
-# The router is private to the Rockdev backend; API authorization stays at /v4.
+# Rockexplorer owns active navigation. Retain the old image as an explicitly
+# selected rollback capability; normal core deployments never start it.
 services:
   api:
-    depends_on:
-      navigation: { condition: service_healthy }
     environment:
-      ROCKDEV_NAVIGATION_ORIGIN: http://navigation:8002
       ROCKDEV_OUTDOOR_MAP_ENABLED: "true"
       ROCKDEV_OFFLINE_NAVIGATION_ENABLED: "true"
   navigation:
+    profiles: [legacy-navigation]
     image: ${ROCKDEV_NAVIGATION_IMAGE:?set the qualified digest-pinned navigation image}
     pull_policy: always
     command: [valhalla_service, /graph/config.json, "2"]

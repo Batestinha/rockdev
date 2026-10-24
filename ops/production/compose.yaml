@@ -417,7 +417,7 @@ services:
       - { type: volume, source: dgt-acquisition-data, target: /var/lib/rockdev-dgt-acquisition, volume: { nocopy: true } }
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
-    networks: [backend, egress, explorer-providers]
+    networks: [backend, egress]
     depends_on:
       api: { condition: service_healthy }
     healthcheck:
