@@ -5,6 +5,7 @@ import {resolve,join} from 'node:path';
 import * as playwright from 'playwright-core';
 import {productionFixture} from './production-fixture.mjs';
 import {waitForConnectedWorkspace} from './connected-header.mjs';
+import {isolatedBrowserHeaders} from '../tests/workspace-drawpile-boundary.mjs';
 const [buildArg,outputArg]=process.argv.slice(2);assert(buildArg&&outputArg);
 const build=resolve(buildArg),output=resolve(outputArg);await mkdir(output,{mode:0o700});
 const reports=[];
@@ -16,7 +17,7 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
     const context=await browser.newContext({viewport:{width,height:900},hasTouch:width<600,serviceWorkers:'block'});
     await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'light',language:'en'})));
     await context.route('**/*',async route=>{const url=new URL(route.request().url());if(url.origin===fixture.base)return route.continue();
-      if(url.hostname==='browser-fixture.invalid'&&url.pathname.startsWith('/tiles/'))return route.fulfill({contentType:'image/png',body:await readFile('scripts/tests/workspace-grid-background.png'),headers:{'access-control-allow-origin':'*'}});return route.abort();});
+      if(url.hostname==='browser-fixture.invalid'&&url.pathname.startsWith('/tiles/'))return route.fulfill({contentType:'image/png',body:await readFile('scripts/tests/workspace-grid-background.png'),headers:isolatedBrowserHeaders});return route.abort();});
     const page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',error=>report.errors.push(error.message));
     const activate=async locator=>{
       if(width>=600)return locator.click();
@@ -33,7 +34,10 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
     const task=async name=>{
       if(name==='Administration'){if(width<600)await activate(page.locator('.app-shell-account-trigger'));
         return activate(page.locator('.workspace-account-actions').getByRole('button',{name,exact:true}));}
-      if(width<600){await activate(page.locator('.workspace-mobile-menu-toggle'));await page.locator('#workspace-menu[data-open="true"]').waitFor();await page.waitForTimeout(300);}
+      if(!await page.locator('#workspace-menu[data-open="true"]').count()){
+        await activate(page.locator(width<600?'.workspace-mobile-menu-toggle':'.workspace-menu-toggle'));
+        await page.locator('#workspace-menu[data-open="true"]').waitFor();
+      }
       return activate(page.locator('.workspace-task-rail').getByRole('button',{name,exact:true}));
     };
     const explore=async name=>width<600?activate(page.locator('.explorer-mobile-navigation .rockexplorer-views-nav').getByText(name,{exact:true})):activate(page.locator('[data-explorer-toolbar] .rockexplorer-views-nav').getByRole('button',{name,exact:true}));
@@ -87,11 +91,14 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
       await step('admin-section-history-and-mount-retention',async()=>{
         await task('Administration');await page.locator('.workflow-admin-section[aria-label="Providers and diagnostics"]').waitFor();
         const providers=page.locator('.workflow-admin-section[aria-label="Providers and diagnostics"]');
-        if(width>800)assert((await page.locator('#workspace-context').boundingBox()).width>=width*.4,'Administration needs a broad editing surface');
+        const surface=await page.locator('#workspace-context').evaluate(element=>({width:element.clientWidth,scroll:element.scrollWidth}));
+        assert(surface.width>=(width>800?width*.4:300)&&surface.scroll<=surface.width+2,'Administration must fit its editing surface without horizontal overflow: '+JSON.stringify(surface));
         await providers.evaluate(element=>element.dataset.qualificationIdentity='retained');
-        const datasetReads=Promise.all(['/api/v1/rockdev/dataset-refresh','/api/v2/rockdev/land-datasets'].map(path=>page.waitForResponse(response=>new URL(response.url()).pathname===path)));
-        await activate(page.locator('.workflow-admin-navigation').getByRole('button',{name:'Datasets',exact:true}));
-        for(const response of await datasetReads)assert.equal(response.status(),200);
+        const [responses]=await Promise.all([
+          Promise.all(['/api/v1/rockdev/dataset-refresh','/api/v2/rockdev/land-datasets'].map(path=>page.waitForResponse(response=>new URL(response.url()).pathname===path))),
+          activate(page.locator('.workflow-admin-navigation').getByRole('button',{name:'Datasets and acquisition',exact:true})),
+        ]);
+        for(const response of responses)assert.equal(response.status(),200);
         await page.getByRole('textbox',{name:'Source label',exact:true}).fill('Retained dataset draft');
         await page.waitForURL('**adminView=datasets*');await page.goBack();
         await providers.waitFor({state:'visible'});assert.equal(await providers.getAttribute('data-qualification-identity'),'retained');
@@ -111,7 +118,8 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
         await navigate(fixture.base+'/?place='+place);
         await page.getByRole('button',{name:'Close selection',exact:true}).waitFor();
         await task('Administration');await page.locator('.workspace-administration').waitFor({state:'visible'});
-        await explore('Map');await page.getByRole('button',{name:'Close selection',exact:true}).waitFor();
+        await activate(page.locator('.workspace-panel-back'));
+        await page.getByRole('button',{name:'Close selection',exact:true}).waitFor();
         await page.waitForURL(url=>url.searchParams.get('place')===place&&!url.searchParams.has('panel'));
       });
       await step('inspector-resize-and-phone-navigation-clearance',async()=>{

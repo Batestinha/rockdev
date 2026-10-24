@@ -104,6 +104,9 @@ button,input,select,textarea { font:inherit; }
   .rockdev-map-workspace:has(> .rockdev-tool-rail:not([hidden]) > .workspace-administration:not([hidden])):not(:has(> .rockdev-tool-rail > .workspace-detail-panel:not([hidden]))),
   .rockdev-map-workspace:has(.workspace-detail-panel[data-expanded="true"]:not([hidden])) { grid-template-columns:minmax(0,1fr) minmax(352px,58%); }
   .rockdev-tool-rail:has(.workflow-admin-section:not([hidden])) { scroll-padding-top:120px; }
+  /* Administration needs its retained editing width inside the shared host.
+     Opening a place over it still uses the explorer's normal inspector width. */
+  .rockexplorer-workspace .explorer-panel-host:has(> .workspace-administration:not([hidden])):not(:has(> .explorer-detail-panel:not([hidden]))) { width:58%; scroll-padding-top:120px; }
   .rockdev-map-legend { border:1px solid var(--rd-border); border-radius:12px; box-shadow:0 4px 18px #10271b18; }
 }
 
