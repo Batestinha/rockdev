@@ -1,0 +1,10 @@
+services:
+  api:
+    environment:
+      ROCKDEV_GEOGRAPHY_PROFILE_FILE: /run/geography/profile.json
+    volumes:
+      - type: bind
+        source: ${ROCKDEV_GEOGRAPHY_PROFILE_FILE:?set an absolute profile file}
+        target: /run/geography/profile.json
+        read_only: true
+        bind: {create_host_path: false}

@@ -1,3 +1,5 @@
+import {geographyProfile} from './rockdev/geography-profile.js';
+import {publicGeography} from '@topomare/rockdev-contracts';
 import {CatalogImportConflictError,type CatalogSourceImporter} from './rockdev/catalog-source-importer.js';
 import {undrawnProblems} from './rockdev/undrawn-problems.js';
 import {osmPublicPayload} from './rockdev/osm-public-payload.js';
@@ -516,6 +518,7 @@ export function createServer(input: {
       return reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
   });
   server.setErrorHandler((error, _request, reply) => {
+    if(error&&typeof error==='object'&&'constraint' in error&&error.constraint==='rockdev_working_geography')return reply.code(422).send({error:'outside_working_coverage',message:'This location is outside the configured working area.'});
     if (error instanceof ZodError) {
       return reply.code(400).send({ error: "invalid_request", issues: error.issues });
     }
@@ -845,6 +848,7 @@ export function createServer(input: {
   registerExplorerProvider({server,pool:input.pool,token:input.catalogEvidenceToken,...(navigation?{navigation}:{}),layers:mapLayers,...(publicMapCatalog?{catalog:publicMapCatalog}:{}),...(input.nationalMap?{archiveRoot:input.nationalMap.archiveRoot}:{}),...(nationalTiles?{tiles:nationalTiles}:{}),...(input.rockdevMediaGateway?{media:input.rockdevMediaGateway}:{})});
   registerMapLayerRoutes({server,pool:input.pool,service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
+  server.get('/v1/rockdev/geography',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{const p=geographyProfile();if(!p)return reply.code(503).send({error:'geography_not_configured'});return publicGeography(p);}));
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
     return reply.header('cache-control','private, no-store').send(publicMapCatalog);

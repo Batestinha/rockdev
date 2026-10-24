@@ -70,8 +70,8 @@ describe("Google camera handoff", () => {
     expect(viewport.east - viewport.west).toBeGreaterThan(10);
     expect(Object.values(viewport).every(Number.isFinite)).toBe(true);
   });
-  it("clips broad place queries to the supported national extent",()=>{
-    expect(clipRockdevNationalViewport({west:-180,south:-85,east:180,north:85,zoom:2})).toEqual({west:-32.5,south:28.5,east:-5.2,north:43,zoom:2});
-    expect(clipRockdevNationalViewport({west:10,south:40,east:20,north:50,zoom:6})).toBeUndefined();
+  it("accepts configured regions outside Portugal without a camera fence",()=>{
+    expect(clipRockdevNationalViewport({west:-180,south:-85,east:180,north:85,zoom:2})).toEqual({west:-180,south:-85,east:180,north:85,zoom:2});
+    expect(clipRockdevNationalViewport({west:10,south:40,east:20,north:50,zoom:6})).toEqual({west:10,south:40,east:20,north:50,zoom:6});
   });
 });

@@ -34,7 +34,7 @@ describe('Telpark western promenade after the October footway update',()=>{
   expect(result.coordinates.at(-1)).toEqual(anchors.at(-1));
   expect(result.steps.some(step=>step.edgeId.includes('163223310'))).toBe(true);
   // The unmapped building interior remains an explicit free connector, never a detour around the building.
-  const numbering=approachPointNumbers({sections:[{mode:'FREE',coordinates:[promenade.parking,anchors[0]],path:{classification:'OFF_PATH'}} as never],anchors});
+  const numbering=approachPointNumbers({sections:[{mode:'FREE',coordinates:[promenade.parking,anchors[0]],path:{classification:'OFF_PATH',sources:[]}} as never],anchors});
   expect(numbering.count).toBe(5);expect(numbering.active).toEqual([2,3,4,5]);
  });
 });

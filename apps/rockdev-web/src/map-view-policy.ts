@@ -2,19 +2,18 @@ export type MapViewMode = "DGT_2D" | "CESIUM_3D" | "GOOGLE_3D";
 export interface MapCamera { center: [number, number]; zoom: number; bearing: number; tilt?:number }
 export interface MapCameraRequest extends MapCamera { revision: number; origin?:'LOCATION'|'USER' }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
-export const MAINLAND_MAP_BOUNDS: [[number, number], [number, number]] = [[-9.56, 36.95], [-6.18, 42.16]];
-export const ROCKDEV_NATIONAL_BOUNDS = {west:-32.5,south:28.5,east:-5.2,north:43} as const;
+const MAP_QUERY_BOUNDS = {west:-180,south:-85.05112878,east:180,north:85.05112878} as const;
 export function clipRockdevNationalViewport(viewport:MapViewport):MapViewport|undefined {
   const clipped={
-    west:Math.max(viewport.west,ROCKDEV_NATIONAL_BOUNDS.west),
-    south:Math.max(viewport.south,ROCKDEV_NATIONAL_BOUNDS.south),
-    east:Math.min(viewport.east,ROCKDEV_NATIONAL_BOUNDS.east),
-    north:Math.min(viewport.north,ROCKDEV_NATIONAL_BOUNDS.north),
+    west:Math.max(viewport.west,MAP_QUERY_BOUNDS.west),
+    south:Math.max(viewport.south,MAP_QUERY_BOUNDS.south),
+    east:Math.min(viewport.east,MAP_QUERY_BOUNDS.east),
+    north:Math.min(viewport.north,MAP_QUERY_BOUNDS.north),
     zoom:viewport.zoom,
   };
   return clipped.east>clipped.west&&clipped.north>clipped.south?clipped:undefined;
 }
-export const DEFAULT_MAP_CAMERA: MapCamera = { center: [-7.87, 39.60], zoom: 6, bearing: 0 };
+export const DEFAULT_MAP_CAMERA: MapCamera = { center: [0, 20], zoom: 2, bearing: 0 };
 // A deliberate reveal from the written inventory takes precedence over a saved URL camera.
 // Switching 2D/3D later preserves the camera rather than re-centering a stale selection.
 export const preserveCameraHandoffSelection=(previousReveal:number,currentReveal:number)=>previousReveal===currentReveal;

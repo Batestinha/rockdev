@@ -1,6 +1,6 @@
 import type {MapLayerDescriptor, MapLayerState, RockdevCurrentMapCatalog, RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {mapLibreRasterSource} from './map-catalog-api.js';
-import {TOPO_TERRAIN_SOURCE,TOPO_CONTOUR_SOURCE,type MapBasemap} from './map-presentation.js';
+import {type MapBasemap} from './map-presentation.js';
 
 // These are the display layers. Analysis products remain available to the
 // detector and evidence inspection, but are not map overlays.
@@ -9,15 +9,15 @@ export const WORKSPACE_RASTER_IDS = new Set([
 ]);
 export function workspaceDisplayCatalog<T extends RockdevCurrentMapCatalog>(catalog:T):T {
   const roles=new Set(['IMAGERY_BASEMAP','TRAIL_OVERLAY','VECTOR_BASEMAP']);
-  return {...catalog,sources:catalog.sources.filter(source=>roles.has(source.role)||source.sourceId===TOPO_CONTOUR_SOURCE||
-    source.sourceId===TOPO_TERRAIN_SOURCE&&source.kind==='RASTER_DEM_PMTILES'&&'terrainPurpose' in source&&source.terrainPurpose==='VISUALIZATION')} as T;
+  return {...catalog,sources:catalog.sources.filter(source=>roles.has(source.role)||source.role==='LIDAR_CONTOURS'||
+    source.role==='LIDAR_DEM'&&source.kind==='RASTER_DEM_PMTILES'&&'terrainPurpose' in source&&source.terrainPurpose==='VISUALIZATION')} as T;
 }
 /** Credit only the active presentation, independently of imagery visibility.
  * A paid renderer does not display the local vector/terrain basemap. */
 export function workspaceMapAttributions(catalog:RockdevCurrentMapCatalog|undefined,basemap:MapBasemap,
   localBasemap:boolean,osmOverlays:boolean,visibleLayers:readonly MapLayerDescriptor[]):{text:string;url:string}[] {
   const sources=localBasemap?catalog?.sources.filter(source=>source.role==='VECTOR_BASEMAP'||
-    basemap==='TOPOGRAPHIC'&&(source.sourceId===TOPO_TERRAIN_SOURCE||source.sourceId===TOPO_CONTOUR_SOURCE))??[]:[];
+    basemap==='TOPOGRAPHIC'&&(source.role==='LIDAR_DEM'||source.role==='LIDAR_CONTOURS'))??[]:[];
   const credits=[...sources.map(source=>source.attribution),
     ...(osmOverlays?[{text:'© OpenStreetMap contributors',url:'https://www.openstreetmap.org/copyright'}]:[]),
     ...visibleLayers.flatMap(layer=>layer.provider?[{text:layer.provider.attribution,url:layer.provider.url}]:
@@ -28,7 +28,7 @@ export function workspaceOfflineSourceIds(catalog:RockdevMapCatalog,visibleLayer
   const imageryVisible=visibleLayers.some(layer=>layer.id==='ortofotos');
   return catalog.sources.filter(source=>source.role==='VECTOR_BASEMAP'||
     trails&&source.role==='TRAIL_OVERLAY'||imageryVisible&&source.sourceId==='ortofotos'||
-    basemap==='TOPOGRAPHIC'&&(source.sourceId===TOPO_TERRAIN_SOURCE||source.sourceId===TOPO_CONTOUR_SOURCE)).map(source=>source.sourceId);
+    basemap==='TOPOGRAPHIC'&&(source.role==='LIDAR_DEM'||source.role==='LIDAR_CONTOURS')).map(source=>source.sourceId);
 }
 export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],catalog?:RockdevMapCatalog,evidenceSource?:string):MapLayerDescriptor[] {
   const source=catalog?.sources.find(s=>s.sourceId==='ortofotos');

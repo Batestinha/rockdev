@@ -6,7 +6,8 @@
   "composeFiles": [
     "ops/production/compose.yaml",
     "ops/production/compose.navigation.yaml",
-    "ops/production/compose.activity.yaml"
+    "ops/production/compose.activity.yaml",
+    "ops/production/compose.geography.yaml"
   ],
   "composeProfiles": [
     "core"

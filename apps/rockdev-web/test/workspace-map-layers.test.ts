@@ -14,8 +14,8 @@ describe('workspace LiDAR layers',()=>{
     const osm={text:'© OpenStreetMap contributors',url:'https://www.openstreetmap.org/copyright'};
     const terrain={text:'DGT MDT10m2024 · CC BY 4.0',url:'https://example.test/terrain'};
     const catalog={sources:[{sourceId:'base',role:'VECTOR_BASEMAP',attribution:osm},
-      {sourceId:'dgt-mainland-topographic-terrain',attribution:terrain},
-      {sourceId:'dgt-mainland-topographic-contours',attribution:terrain}]} as any;
+      {sourceId:'configured-terrain',role:'LIDAR_DEM',attribution:terrain},
+      {sourceId:'configured-contours',role:'LIDAR_CONTOURS',attribution:terrain}]} as any;
     expect(workspaceMapAttributions(catalog,'TOPOGRAPHIC',true,true,[])).toEqual([osm,terrain]);
     expect(workspaceMapAttributions(catalog,'PLAIN',true,false,[])).toEqual([osm]);
     expect(workspaceMapAttributions(catalog,'TOPOGRAPHIC',false,true,[])).toEqual([osm]);
@@ -77,12 +77,12 @@ describe('workspace LiDAR layers',()=>{
     expect(visible.map(item=>item.id)).toEqual(['discovery-imagery']);
     expect(defaultRasterState(visible[0]!).visible).toBe(false);
   });
-  it('excludes analysis and retired terrain sources from renderer residency',()=>{
+  it('selects configured contour roles and excludes analysis terrain from renderer residency',()=>{
     const catalog={schemaVersion:4,catalogVersion:'test',sources:[
       {sourceId:'base',role:'VECTOR_BASEMAP'},{sourceId:'dem',role:'LIDAR_DEM'},
       {sourceId:'slope',role:'LIDAR_SLOPE'},{sourceId:'contours',role:'LIDAR_CONTOURS'},
       {sourceId:'analysis-only',role:'ANALYSIS'},
     ]} as any;
-    expect(workspaceDisplayCatalog(catalog).sources.map((source:any)=>source.sourceId)).toEqual(['base']);
+    expect(workspaceDisplayCatalog(catalog).sources.map((source:any)=>source.sourceId)).toEqual(['base','contours']);
   });
 });

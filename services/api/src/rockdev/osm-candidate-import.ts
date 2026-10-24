@@ -1,3 +1,4 @@
+import {workingAreaContains} from './geography-profile.js';
 import {CandidateImportRecordSchema,type CandidateImportRecord} from '@topomare/rockdev-contracts';
 import {z} from 'zod';
 
@@ -19,8 +20,7 @@ export const OSM_CANDIDATE_OUTPUTS={direct:{scope:'DIRECT'},bedrock:{scope:'AREA
 const KEPT_TAGS=['natural','name','alt_name','ele','height','climbing','sport','rock','geological','description'] as const;
 
 type Point=[number,number];
-const inPortugal=([lng,lat]:Point)=>(lng>=-10&&lng<=-6&&lat>=36.7&&lat<=42.4)||
-  (lng>=-17.5&&lng<=-15.5&&lat>=29.3&&lat<=33.3)||(lng>=-31.5&&lng<=-24.5&&lat>=36.5&&lat<=40);
+
 
 /** Planar area of a lon/lat ring in square metres, projected at its own latitude. */
 function ringArea(ring:readonly Point[]) {
@@ -47,7 +47,7 @@ export type OsmCandidateConversion={records:CandidateImportRecord[];skipped:Reco
 type Skip=keyof OsmCandidateConversion['skipped'];
 
 /** Convert one extracted OSM feature line into a candidate record, or say why it is not one. */
-function osmCandidateRecord(line:string):CandidateImportRecord|Skip|null {
+function osmCandidateRecord(line:string,contains=workingAreaContains):CandidateImportRecord|Skip|null {
   if(!line.trim())return null;
   let json:unknown;try{json=JSON.parse(line);}catch{return 'invalid';}
   const parsed=Feature.safeParse(json);
@@ -58,14 +58,14 @@ function osmCandidateRecord(line:string):CandidateImportRecord|Skip|null {
   const common={recordKey:feature.id,label:(tags.name??LABELS[natural]!).slice(0,200),recordUrl:`https://www.openstreetmap.org/${feature.id}`,scoreAdjustment:0,details};
   if(feature.geometry.type==='Point'){
     if(natural==='bare_rock')return 'tag';
-    if(!inPortugal(feature.geometry.coordinates))return 'territory';
+    if(!contains(feature.geometry.coordinates))return 'territory';
     return CandidateImportRecordSchema.parse({...common,...OSM_CANDIDATE_OUTPUTS.direct,location:feature.geometry,footprint:null,uncertaintyMetres:POINT_UNCERTAINTY_METRES});
   }
   if(natural==='cave_entrance')return 'tag';
   const polygons=feature.geometry.coordinates as Point[][][];
   const polygon=polygons.reduce((best,next)=>polygonArea(next)>polygonArea(best)?next:best);
   const area=polygonArea(polygon),location=labelPoint(polygon);
-  if(!inPortugal(location))return 'territory';
+  if(!contains(location))return 'territory';
   const footprint={type:'Polygon',coordinates:polygon};
   if(natural==='bare_rock'){
     if(area<BEDROCK_AREA_SQUARE_METRES.minimum||area>BEDROCK_AREA_SQUARE_METRES.maximum)return 'size';
@@ -79,11 +79,11 @@ function osmCandidateRecord(line:string):CandidateImportRecord|Skip|null {
  * Stream extracted OSM features as candidate records. Unnamed features are kept; OSM identity is the record key,
  * and a repeated identity keeps its first record. `skipped` fills in as the stream is read.
  */
-export function osmCandidateRecordStream(lines:Iterable<string>|AsyncIterable<string>) {
+export function osmCandidateRecordStream(lines:Iterable<string>|AsyncIterable<string>,contains=workingAreaContains) {
   const skipped:OsmCandidateConversion['skipped']={territory:0,size:0,tag:0,invalid:0},keys=new Set<string>();
   async function* records(){
     for await(const line of lines){
-      const result=osmCandidateRecord(line);
+      const result=osmCandidateRecord(line,contains);
       if(result===null)continue;
       if(typeof result==='string'){skipped[result]++;continue;}
       if(keys.has(result.recordKey)){skipped.invalid++;continue;}
@@ -94,10 +94,10 @@ export function osmCandidateRecordStream(lines:Iterable<string>|AsyncIterable<st
 }
 
 /** Convert extracted OSM features held in memory. */
-export function osmCandidateRecords(lines:Iterable<string>):OsmCandidateConversion {
+export function osmCandidateRecords(lines:Iterable<string>,contains=workingAreaContains):OsmCandidateConversion {
   const records:CandidateImportRecord[]=[],skipped={territory:0,size:0,tag:0,invalid:0},keys=new Set<string>();
   for(const line of lines){
-    const result=osmCandidateRecord(line);
+    const result=osmCandidateRecord(line,contains);
     if(result===null)continue;
     if(typeof result==='string'){skipped[result]++;continue;}
     if(keys.has(result.recordKey)){skipped.invalid++;continue;}

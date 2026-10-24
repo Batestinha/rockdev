@@ -28,6 +28,7 @@ function fixture(archived: boolean, hasDrawing = true) {
     if (sql.includes("FROM rockdev.topo_lines line")) return { rows: [{ topo_line_id: problem,
       archived_at: archived ? new Date(time) : null, archive_reason: archived ? "History" : null,
       active_lease_name: null, launch_pending: false, catalog_problem_entity_id: null }] };
+    if (sql.includes("current_problem_numbers")) return {rows:[{problem_id:problem,number:1}]};
     if (sql.includes("JOIN rockdev.drawing_revisions revision")) return { rows: [] };
     throw new Error(`unexpected query: ${sql}`);
   } };

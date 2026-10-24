@@ -57,7 +57,7 @@ import {containerFootprintGeoJson} from './map-hierarchy-context.js';
 import {CONTAINER_BOUNDARY_CASING,mapHitHighlightColor} from './container-footprint-style.js';
 import {attachMapLibreRasterRecovery} from './maplibre-raster-recovery.js';
 import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
-import { DEFAULT_MAP_CAMERA, MAINLAND_MAP_BOUNDS, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
+import { DEFAULT_MAP_CAMERA, preserveCameraHandoffSelection, type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import type { TerrainTool } from "./MapLayerControl.js";
 import { installPersistentPmtilesProtocol } from "./offline-pmtiles.js";
 import {
@@ -476,11 +476,9 @@ export function PlaceMap({
     return {options:{
       style: catalogStyle(mapCatalog, baseSourceId, overlaySourceIds, terrainActive, online, annotationsRef.current, hillshadeRef.current),
       center: initialView.center, zoom: initialView.zoom,
-      ...(!overviewInitialized.current ? { bounds: MAINLAND_MAP_BOUNDS, fitBoundsOptions: { padding: 36 } } : {}),
       bearing: initialView.bearing, pitch: terrainActive ? initialView.pitch : 0,
       maxPitch: terrainActive ? 55 : 0,
       attributionControl: false,
-      maxBounds: [[-32.5, 28.5], [-5.2, 43]] as LngLatBoundsLike,
     },attach:instance=>{
     // Retain the fitted camera even if StrictMode or a catalog refresh replaces
     // the map before its first style-load event.

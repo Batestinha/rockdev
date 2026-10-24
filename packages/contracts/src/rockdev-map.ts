@@ -864,7 +864,7 @@ export type RockdevGeospatialDeploymentV3 = z.infer<
 
 // Coverage is a data-provider boundary, independent of the optional place tree.
 export const RockdevCoverageStateSchema = z.enum(["UNAVAILABLE", "QUEUED", "PROCESSING", "READY", "FAILED"]);
-export const RockdevTerritorySchema = z.enum(["MAINLAND", "MADEIRA", "AZORES"]);
+export const RockdevTerritorySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u);
 export const RockdevCoverageV4Schema = z.object({
   sourceId: NonEmptyIdentifierSchema,
   sourceVersion: NonEmptyIdentifierSchema,
@@ -918,7 +918,7 @@ export type RockdevCoverageV4 = z.infer<typeof RockdevCoverageV4Schema>;
 export const RockdevCoverageResponseV4Schema=z.object({
   schemaVersion:z.literal(4),contract:z.literal("topomare.rockdev.coverage.v4"),catalogVersion:NonEmptyIdentifierSchema,
   coverage:z.array(RockdevCoverageV4Schema).max(10000),
-  controls:z.array(z.object({territory:RockdevTerritorySchema,paused:z.boolean(),priority:z.number().int().min(0).max(100)}).strict()).max(3),
+  controls:z.array(z.object({territory:RockdevTerritorySchema,paused:z.boolean(),priority:z.number().int().min(0).max(100)}).strict()).max(1000),
   health:z.array(z.object({source_id:NonEmptyIdentifierSchema,last_success_at:IsoDateTimeSchema.nullable(),last_failure_at:IsoDateTimeSchema.nullable(),
     failure_code:z.string().max(120).nullable(),retry_after:IsoDateTimeSchema.nullable()}).strict()).max(10000),
 }).strict();
@@ -932,7 +932,7 @@ const CoverageWorkCountsSchema=z.object({
 export const RockdevCoverageStatusV4Schema=z.object({
   schemaVersion:z.literal(4),contract:z.literal('topomare.rockdev.coverage-status.v4'),catalogVersion:NonEmptyIdentifierSchema,
   controls:RockdevCoverageResponseV4Schema.shape.controls,health:RockdevCoverageResponseV4Schema.shape.health,
-  territories:z.array(CoverageWorkCountsSchema.extend({territory:RockdevTerritorySchema})).max(3),
+  territories:z.array(CoverageWorkCountsSchema.extend({territory:RockdevTerritorySchema})).max(1000),
   acquisition:CoverageWorkCountsSchema.extend({unavailable:z.number().int().nonnegative()}),
   viewport:z.object({state:z.enum(['UNCONFIGURED','QUEUED','ACQUIRING','SCANNING','PROCESSED','PAUSED']),
     total:z.number().int().nonnegative(),completed:z.number().int().nonnegative(),

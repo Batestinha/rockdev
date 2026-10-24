@@ -78,6 +78,7 @@ const EnvironmentSchema = z
     ROCKDEV_OUTDOOR_MAP_ENABLED:z.enum(['true','false']).default('false').transform(value=>value==='true'),
     ROCKDEV_OFFLINE_NAVIGATION_ENABLED:z.enum(['true','false']).default('false').transform(value=>value==='true'),
     ROCKDEV_NAVIGATION_ORIGIN:z.string().url().refine(value=>{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash;}).optional(),
+    ROCKDEV_GEOGRAPHY_PROFILE_FILE:z.string().min(1).optional(),
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_MAP_CACHE_ROOT: z.string().refine(value=>isAbsolute(value)&&value!=="/", "map cache must use a scoped absolute path").optional(),
     ROCKDEV_DISCOVERY_TOKEN_FILE: z.string().min(1).optional(),
@@ -128,6 +129,7 @@ export interface ApiConfig {
   };
   drawpileActivityToken?: string;
   drawpileExternalAuth?: { origin: string; group: string; keyId: string; privateKey: string };
+  geographyProfileFile?: string;
   mapCatalogFile?: string;
   navigationOrigin?:string;
   outdoorMapEnabled:boolean;
@@ -271,6 +273,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_OUTDOOR_MAP_ENABLED:environment.ROCKDEV_OUTDOOR_MAP_ENABLED,
     ROCKDEV_OFFLINE_NAVIGATION_ENABLED:environment.ROCKDEV_OFFLINE_NAVIGATION_ENABLED,
     ROCKDEV_NAVIGATION_ORIGIN:environment.ROCKDEV_NAVIGATION_ORIGIN,
+    ROCKDEV_GEOGRAPHY_PROFILE_FILE:environment.ROCKDEV_GEOGRAPHY_PROFILE_FILE,
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_MAP_CACHE_ROOT: environment.ROCKDEV_MAP_CACHE_ROOT,
     ROCKDEV_DISCOVERY_TOKEN_FILE: environment.ROCKDEV_DISCOVERY_TOKEN_FILE,
@@ -466,6 +469,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
         privateKey: signingKey,
       },
     } : {}),
+    ...(parsed.ROCKDEV_GEOGRAPHY_PROFILE_FILE?{geographyProfileFile:parsed.ROCKDEV_GEOGRAPHY_PROFILE_FILE}:{}),
     ...(parsed.ROCKDEV_MAP_CATALOG_FILE ? {
       mapCatalogFile: parsed.ROCKDEV_MAP_CATALOG_FILE,
     } : {}),

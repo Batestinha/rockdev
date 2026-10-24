@@ -1,3 +1,6 @@
+import {createHash} from 'node:crypto';
+import {geographyProfile,workingAreaContains} from './geography-profile.js';
+import {ScopedFactFeedSchema} from '@topomare/rockdev-contracts';
 import {randomUUID} from 'node:crypto';
 import {SpatialFactFeedV1Schema,RockdbApiBaseUrlSchema,type ReviewedFactRevisionV1} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
@@ -18,26 +21,41 @@ export class CatalogSourceImporter {
   constructor(private readonly pool:DatabasePool,origin:string,private readonly token:string){this.origin=RockdbApiBaseUrlSchema.parse(origin).replace(/\/$/u,'');}
   /** Commit the cursor with its receipts. Resume the same watermark after interruption. */
   async receivePage(){
+    const profile=geographyProfile(),scopeRevision=profile?createHash('sha256').update(JSON.stringify(profile.workingArea)).digest('hex'):undefined;
+    if(scopeRevision)await this.pool.query('UPDATE rockdev.catalog_import_state SET after_sequence=0,through_sequence=NULL,geography_revision=$1 WHERE singleton AND geography_revision IS DISTINCT FROM $1',[scopeRevision]);
     const state=(await this.pool.query<{after_sequence:string;through_sequence:string|null}>('SELECT * FROM rockdev.catalog_import_state WHERE singleton')).rows[0]!;
     const after=Number(state.after_sequence),through=state.through_sequence===null?undefined:Number(state.through_sequence);
     const query=new URLSearchParams({after:String(after),limit:'25',...(through!==undefined?{through:String(through)}:{})});
-    const feed=SpatialFactFeedV1Schema.parse(await boundedFactJson(await fetch(`${this.origin}/v1/rockdev-projections/source-facts?${query}`,{
-      headers:{authorization:`Bearer ${this.token}`},redirect:'error',signal:AbortSignal.timeout(30000)}),64*1024*1024));
+    const response=await fetch(`${this.origin}/${profile?'v2':'v1'}/rockdev-projections/source-facts${profile?'':'?'+query}`,{
+      ...(profile?{method:'POST',body:JSON.stringify({after,...(through===undefined?{}:{through}),limit:25,scope:profile.workingArea,scopeRevision})}:{}),
+      headers:{authorization:`Bearer ${this.token}`,...(profile?{'content-type':'application/json'}:{})},redirect:'error',signal:AbortSignal.timeout(30000)});
+    const raw=await boundedFactJson(response,64*1024*1024);
+    const scoped=profile?ScopedFactFeedSchema.parse(raw):undefined;
+    if(scoped&&scoped.scopeRevision!==scopeRevision)throw Error('catalog_import_scope_mismatch');
+    const feed=scoped??SpatialFactFeedV1Schema.parse(raw);
+    const hydration=scoped?.hydration??[];
+    if(hydration.some(item=>item.sequence>feed.through||item.sourceSystem!=='CLIMBING_INGEST'||item.fact&&(item.fact.visibility==='PRIVATE'||item.fact.revisionId!==item.revisionId||item.fact.observationId!==item.observationId)))throw Error('catalog_import_invalid_hydration');
     if(through!==undefined&&feed.through!==through||feed.nextAfter<after||feed.nextAfter>feed.through||
       feed.hasMore&&(feed.nextAfter<=after||feed.nextAfter>=feed.through)||!feed.hasMore&&feed.nextAfter!==feed.through||
       feed.items.some((item,index)=>item.fact&&(item.fact.visibility==='PRIVATE'||item.fact.revisionId!==item.revisionId||item.fact.observationId!==item.observationId)||item.sourceSystem!=='CLIMBING_INGEST'||item.sequence<=after||item.sequence>feed.nextAfter||index>0&&item.sequence<=feed.items[index-1]!.sequence))throw Error('catalog_import_invalid_cursor');
     return discoveryTransaction(this.pool,async c=>{
       const current=(await c.query('SELECT * FROM rockdev.catalog_import_state WHERE singleton FOR UPDATE')).rows[0];
       if(Number(current.after_sequence)!==after||current.through_sequence!==state.through_sequence)return true;
-      for(const item of feed.items){
+      const received=[...new Map([...hydration,...feed.items].map(item=>[item.sequence,item])).values()].sort((a,b)=>a.sequence-b.sequence);
+      for(const item of received){
         const digest=discoveryDigest(item),old=(await c.query<{source_subject_id:string|null}>('SELECT source_subject_id FROM rockdev.catalog_import_heads WHERE source_id=$1 AND observation_id=$2',[item.sourceId,item.observationId])).rows[0];
         const inserted=await c.query(`INSERT INTO rockdev.catalog_import_receipts(sequence,source_id,observation_id,revision_id,payload,sha256)
           VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(sequence) DO NOTHING`,[item.sequence,item.sourceId,item.observationId,item.revisionId,JSON.stringify(item),digest]);
-        if(!inserted.rowCount&&(await c.query('SELECT sha256 FROM rockdev.catalog_import_receipts WHERE sequence=$1',[item.sequence])).rows[0]?.sha256!==digest)throw Error('catalog_import_receipt_mismatch');
+        if(!inserted.rowCount){const receipt=(await c.query('SELECT sha256,payload FROM rockdev.catalog_import_receipts WHERE sequence=$1',[item.sequence])).rows[0];
+          // Visibility is an authorization overlay; it may redact a previously delivered immutable revision.
+          if(receipt?.sha256!==digest){const prior=receipt?.payload;
+            if(!prior||prior.sourceId!==item.sourceId||prior.observationId!==item.observationId||prior.revisionId!==item.revisionId||prior.receivedAt!==item.receivedAt||prior.fact&&item.fact&&discoveryDigest(prior.fact)!==discoveryDigest(item.fact))throw Error('catalog_import_receipt_mismatch');
+          }
+        }
         const subject=item.fact?.sourceSubjectId??old?.source_subject_id??null;
         await c.query(`INSERT INTO rockdev.catalog_import_heads(source_id,observation_id,source_subject_id,revision_id,sequence,fact,active)
           VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(source_id,observation_id) DO UPDATE SET source_subject_id=excluded.source_subject_id,
-          revision_id=excluded.revision_id,sequence=excluded.sequence,fact=excluded.fact,active=excluded.active`,
+          revision_id=excluded.revision_id,sequence=excluded.sequence,fact=excluded.fact,active=excluded.active WHERE catalog_import_heads.sequence<=excluded.sequence`,
           [item.sourceId,item.observationId,subject,item.revisionId,item.sequence,item.fact?JSON.stringify(item.fact):null,Boolean(item.fact?.operation==='upsert')]);
         for(const id of new Set([subject,old?.source_subject_id].filter((id):id is string=>Boolean(id))))await c.query(`INSERT INTO rockdev.catalog_import_queue(source_id,source_subject_id,sequence)
           VALUES($1,$2,$3) ON CONFLICT(source_id,source_subject_id) DO UPDATE SET sequence=greatest(catalog_import_queue.sequence,excluded.sequence)`,[item.sourceId,id,item.sequence]);
@@ -57,6 +75,40 @@ export class CatalogSourceImporter {
       const subject=catalogSubject(entry.source_id,entry.source_subject_id,rows.map(row=>({...row,sequence:Number(row.sequence)})));
       let created=false;
       let binding=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2 FOR UPDATE',[entry.source_id,entry.source_subject_id])).rows[0];
+      const profile=geographyProfile();
+      if(profile&&!subject.withdrawn){
+        let point=subject.values.location?.coordinates;
+        if(!point&&subject.sourceParentId){
+          const visited=new Set([entry.source_subject_id]);let parentId:string|null=subject.sourceParentId;
+          while(parentId&&!visited.has(parentId)&&visited.size<32){visited.add(parentId);
+            const parents=(await c.query<{sequence:string;fact:ReviewedFactRevisionV1}>(`SELECT sequence,fact FROM rockdev.catalog_import_heads WHERE source_id=$1 AND source_subject_id=$2 AND active ORDER BY sequence`,[entry.source_id,parentId])).rows;
+            const parent=catalogSubject(entry.source_id,parentId,parents.map(row=>({...row,sequence:Number(row.sequence)})));
+            point=parent.values.location?.coordinates;if(point)break;parentId=parent.sourceParentId;
+          }
+        }
+        if(!point&&['REGION','AREA','SECTOR'].includes(subject.kind??'')){
+          // Keep coordinate-less parent context only when a located descendant belongs to this workspace.
+          const inside=(await c.query(`WITH RECURSIVE descendants(subject) AS (SELECT $2::text UNION
+            SELECT h.source_subject_id FROM rockdev.catalog_import_heads h JOIN descendants d ON
+              coalesce(h.fact#>>'{value,targetSourceSubjectId}',h.fact#>>'{value,subject,parentSourceSubjectId}')=d.subject
+            WHERE h.source_id=$1 AND h.active), shapes AS (
+              SELECT ST_SetSRID(ST_GeomFromGeoJSON(h.fact#>'{value,normalized,geometry}'),4326) shape
+              FROM rockdev.catalog_import_heads h JOIN descendants d ON h.source_subject_id=d.subject
+              WHERE h.source_id=$1 AND h.active AND h.fact->>'field'='spatial_observation'
+                AND h.fact#>>'{value,role}' IN ('subject_position','area_reference')
+                AND h.fact#>'{value,normalized,geometry}'<>'null'::jsonb)
+            SELECT ST_X(ST_PointOnSurface(shape)) x,ST_Y(ST_PointOnSurface(shape)) y FROM shapes
+            WHERE rockdev.configured_working_area() IS NULL OR ST_Covers(rockdev.configured_working_area(),shape) LIMIT 1`,[entry.source_id,entry.source_subject_id])).rows[0];
+          if(inside)point=[Number(inside.x),Number(inside.y)];
+        }
+        const status=point?(workingAreaContains(point)?'INSIDE':'OUTSIDE'):'UNLOCATED';
+        await c.query(`INSERT INTO rockdev.catalog_import_scope_status(source_id,source_subject_id,profile_revision,status,sequence) VALUES($1,$2,$3,$4,$5)
+          ON CONFLICT(source_id,source_subject_id) DO UPDATE SET profile_revision=excluded.profile_revision,status=excluded.status,sequence=excluded.sequence,updated_at=clock_timestamp()`,[entry.source_id,entry.source_subject_id,profile.revision,status,entry.sequence]);
+        if(status!=='INSIDE'){
+          await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
+          continue;
+        }
+      }
       if(!binding&&!subject.withdrawn&&subject.kind){
         await this.create(c,subject.id,subject.kind,subject.values);created=true;
         await c.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,baseline,scanner_derived,visibility,sequence,source_parent_subject_id)
@@ -69,8 +121,9 @@ export class CatalogSourceImporter {
         (id,source_id,source_subject_id,field,sequence,incoming_value) VALUES($1,$2,$3,'unsupportedSubject',$4,$5) ON CONFLICT DO NOTHING`,
         [randomUUID(),entry.source_id,entry.source_subject_id,entry.sequence,JSON.stringify(rows.map(r=>r.fact.subjectKind))]);
       if(created)await c.query(`INSERT INTO rockdev.catalog_import_queue(source_id,source_subject_id,sequence)
-        SELECT source_id,source_subject_id,greatest(sequence,$3) FROM rockdev.catalog_source_bindings
-        WHERE source_id=$1 AND source_parent_subject_id=$2
+        SELECT source_id,source_subject_id,max(greatest(sequence,$3)) FROM rockdev.catalog_import_heads
+        WHERE source_id=$1 AND active AND (fact#>>'{value,targetSourceSubjectId}'=$2 OR fact#>>'{value,subject,parentSourceSubjectId}'=$2)
+        GROUP BY source_id,source_subject_id
         ON CONFLICT(source_id,source_subject_id) DO UPDATE SET sequence=greatest(catalog_import_queue.sequence,excluded.sequence)`,[entry.source_id,entry.source_subject_id,entry.sequence]);
       if(binding){
         const current=await this.current(c,binding);

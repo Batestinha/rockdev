@@ -3,7 +3,8 @@ import {z} from 'zod';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {ApproachSectionSchema,PathNetworkUpsertSchema,type PathNetworkEdit,type PathNetworkSection,ApproachNetworkBindingSchema,ApproachNetworkManifestSchema,ApproachSnapError,
   approachNetworkShardsForAnchors,canonicalJson,type ApproachCoordinate,type ApproachNetworkManifest} from '@topomare/rockdev-contracts';
-import {ApproachWorkerInputSchema,approachBytesDigest,verifyApproachShardBlob,type ApproachWorkerInput} from './approach-network-worker-core.js';
+import {ApproachWorkerInputSchema,type ApproachWorkerInput} from './approach-network-worker-core.js';
+import {ApproachGradeReader} from './approach-grade-reader.js';
 import {approachEdgeKey,type ApproachSection,type ApproachNetworkEdge} from '@topomare/rockdev-contracts';
 import {savedApproachNetwork,savedApproachShard} from './approach-network-offline.js';
 const NETWORK_CACHE='topomare-rockdev-authoring-network-v1';
@@ -25,12 +26,17 @@ async function boundedBytes(response:Response,maximum:number){
 }
 const decode=(bytes:Uint8Array):unknown=>JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));
 const cacheKey=(sha:string)=>new Request(`${location.origin}/__rockdev_authoring_network/${sha}.json`);
+async function bytesDigest(bytes:Uint8Array){
+  const digest=await crypto.subtle.digest('SHA-256',bytes.slice().buffer);
+  return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
 async function frozenBytes(path:string,sha:string,maximum:number,signal?:AbortSignal){
   const cache=await caches.open(NETWORK_CACHE),key=cacheKey(sha),saved=await cache.match(key);
-  if(saved){const bytes=await boundedBytes(saved,maximum);if(approachBytesDigest(bytes)===sha)return bytes;await cache.delete(key);}
+  if(saved){const bytes=await boundedBytes(saved,maximum);if(await bytesDigest(bytes)===sha){signal?.throwIfAborted();return bytes;}await cache.delete(key);}
   const bytes=await boundedBytes(await apiRequest(path,{cache:'no-store',redirect:'error',
     signal:signal?AbortSignal.any([signal,AbortSignal.timeout(30_000)]):AbortSignal.timeout(30_000)}),maximum);
-  if(approachBytesDigest(bytes)!==sha)throw Error('Authoring network checksum differs from its pinned release');
+  if(await bytesDigest(bytes)!==sha)throw Error('Authoring network checksum differs from its pinned release');
+  signal?.throwIfAborted();
   // Cache OSM bytes only. Never persist authentication headers or responses.
   await cache.put(key,new Response(bytes,{headers:{'content-type':'application/json'}}));return bytes;
 }
@@ -42,11 +48,13 @@ export async function loadApproachManifest(network:z.infer<typeof ApproachNetwor
   ApproachNetworkBindingSchema.parse(network);
   const saved=savedApproachNetwork(network.manifestSha256);if(saved)return saved;
   const manifest=ApproachNetworkManifestSchema.parse(decode(await frozenBytes(`/v3/rockdev/access/networks/${encodeURIComponent(network.releaseId)}/manifest`,network.manifestSha256,8*1024**2,signal)));
-  if(manifest.releaseId!==network.releaseId||approachBytesDigest(new TextEncoder().encode(canonicalJson(manifest)))!==network.manifestSha256)
+  if(manifest.releaseId!==network.releaseId||await bytesDigest(new TextEncoder().encode(canonicalJson(manifest)))!==network.manifestSha256)
     throw Error('Authoring network manifest differs from its binding');return manifest;
 }
 /** Resolve grades from each section's retained release, never the latest OSM snapshot. */
 export async function loadApproachGradeEdges(sections:readonly ApproachSection[],online:boolean,signal:AbortSignal){
+  let reader:ApproachGradeReader|undefined;
+  try{
   const edges=new Map<string,ApproachNetworkEdge>(),read=new Set<string>();let bytes=0;
   const wantedByRelease=new Map<string,Set<string>>();
   for(const section of sections)if(section.mode==='FOLLOW'){
@@ -66,7 +74,8 @@ export async function loadApproachGradeEdges(sections:readonly ApproachSection[]
         const blob=saved??(online?new Blob([await frozenBytes(`/v3/rockdev/access/networks/${encodeURIComponent(section.network.releaseId)}/shards/${encodeURIComponent(descriptor.shardId)}`,
           descriptor.sha256,descriptor.byteSize,signal)],{type:'application/json'}):undefined);
         if(!blob)continue;
-        for(const edge of (await verifyApproachShardBlob(manifest,descriptor.shardId,blob)).edges){
+        reader??=new ApproachGradeReader();
+        for(const edge of await reader.read(manifest,descriptor.shardId,blob,wanted,signal)){
           // Keep all traversed edges needed by this or another section in the same release.
           if(wanted.has(edge.edgeId))
             edges.set(approachEdgeKey(section.network.releaseId,section.network.manifestSha256,edge.edgeId),edge);
@@ -75,6 +84,7 @@ export async function loadApproachGradeEdges(sections:readonly ApproachSection[]
     }catch{signal.throwIfAborted();/* Missing evidence remains explicitly ungraded. */}
   }
   return edges;
+  }finally{reader?.dispose();}
 }
 export class ApproachNetworkClient{
   private readonly worker=new Worker(new URL('./approach-network-worker.ts',import.meta.url),{type:'module'});

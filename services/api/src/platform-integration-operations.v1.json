@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "e3a7468da136b41a4d34d8afae86c3a4480bcea34d9b968d288acbd8cb2a4354",
+  "catalogueSha256": "de3a5c4630ad081b7bfc0104a511760ed21cfed1d15de2efe1351ec445d519bf",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3467,6 +3467,12 @@
       "parameterPatterns": {
         "boulderId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
+    },
+    {
+      "id": "rockdev.get.v1.geography",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography",
+      "parameterPatterns": {}
     }
   ]
 }

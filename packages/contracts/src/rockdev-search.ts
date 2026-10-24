@@ -6,16 +6,16 @@ import {PlaceCharacteristicFilterQuerySchema} from "./characteristics.js";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 export { normalizeSearchText, normalizeSearchQuery, geographicTextScore } from "./search-text.js";
 
-export const GeographicTerritorySchema = z.enum(["MAINLAND", "MADEIRA", "AZORES"]);
+export const GeographicTerritorySchema = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u);
 export const GeographicBoundsSchema = z.object({
-  west: z.coerce.number().min(-32.5).max(-5.2), south: z.coerce.number().min(28.5).max(43),
-  east: z.coerce.number().min(-32.5).max(-5.2), north: z.coerce.number().min(28.5).max(43),
+  west: z.coerce.number().min(-180).max(180), south: z.coerce.number().min(-90).max(90),
+  east: z.coerce.number().min(-180).max(180), north: z.coerce.number().min(-90).max(90),
 }).strict().refine(b => b.west < b.east && b.south < b.north, "Invalid geographic extent");
 export const GeographicSearchSnapshotSchema = z.object({
   snapshotId: z.string().min(1).max(255), sourceUrl: z.string().url().max(2048),
   sourceSha256: Sha256Schema, snapshotAt: IsoDateTimeSchema,
   license: z.string().min(1).max(240), attribution: z.string().min(1).max(500),
-  territories: z.array(GeographicTerritorySchema).min(1).max(3).refine(items => new Set(items).size === items.length, "Geographic territories must be unique"),
+  territories: z.array(GeographicTerritorySchema).min(1).max(1000).refine(items => new Set(items).size === items.length, "Geographic territories must be unique"),
 }).strict();
 export type GeographicSearchSnapshot = z.infer<typeof GeographicSearchSnapshotSchema>;
 export const GeographicSearchEntrySchema = z.object({

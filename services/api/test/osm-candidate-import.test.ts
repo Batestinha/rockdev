@@ -1,3 +1,7 @@
+import {readFileSync} from 'node:fs';
+import {GeographyProfileSchema,geographyContains} from '@topomare/rockdev-contracts';
+const profile=GeographyProfileSchema.parse(JSON.parse(readFileSync(new URL('../../../ops/geography/portugal.json',import.meta.url),'utf8')));
+const contains=(point:readonly [number,number])=>geographyContains(profile.workingArea,point);
 import {describe,expect,it} from 'vitest';
 import {osmCandidateRecords} from '../src/rockdev/osm-candidate-import.js';
 
@@ -15,7 +19,7 @@ describe('OSM rock and cave candidates',()=>{
       line('node/6',{natural:'stone'},{type:'Point',coordinates:[2.1,41.4]}),
       line('node/7',{natural:'peak'},{type:'Point',coordinates:[-8,40]}),
       '',
-    ]);
+    ],contains);
     expect(records.map(r=>[r.recordKey,r.scope,r.label,r.scope==='AREA'?r.areaType:null])).toEqual([
       ['node/1','DIRECT','Pedra Bolideira',null],['node/2','DIRECT','Gruta',null],['way/3','DIRECT','Rocha',null],['way/4','AREA','Rocha exposta','EXPOSED_BEDROCK']]);
     expect(records[0]).toMatchObject({recordUrl:'https://www.openstreetmap.org/node/1',footprint:null,uncertaintyMetres:10,details:{natural:'stone',name:'Pedra Bolideira'}});

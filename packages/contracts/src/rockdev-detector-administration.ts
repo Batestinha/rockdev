@@ -81,7 +81,7 @@ export const RockdevDetectorStatusV3ResponseSchema = z.object({
 export type RockdevDetectorStatusV3Response = z.infer<typeof RockdevDetectorStatusV3ResponseSchema>;
 export const RockdevDetectorStatusV4ResponseSchema = RockdevDetectorStatusV3ResponseSchema.extend({
   schemaVersion:z.literal(4),contract:z.literal("topomare.rockdev.detector-status.v4"),
-  territories:z.array(z.object({territory:z.enum(["MAINLAND","MADEIRA","AZORES"]),paused:z.boolean(),priority:z.number().int(),
+  territories:z.array(z.object({territory:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u),paused:z.boolean(),priority:z.number().int(),
     total:Count,completed:Count,active:Count,failed:Count}).strict()).length(3),
 }).strict();
 export type RockdevDetectorStatusV4Response=z.infer<typeof RockdevDetectorStatusV4ResponseSchema>;

@@ -1,3 +1,4 @@
+import {useGeographyProfile} from './geography-profile.js';
 import {LocationControl} from '@topomare/rockexplorer';
 import {Button} from 'antd';
 import {LocateFixed,LoaderCircle} from 'lucide-react';
@@ -8,7 +9,7 @@ import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {PlaceMap} from './PlaceMap.js';
 import {deferredWorkflow,workflowChunkUrl} from './deferred-workflow.js';
 const Retained3DMap=deferredWorkflow(async()=>({default:(await import('./Retained3DMap.js')).Retained3DMap}),workflowChunkUrl('Retained3DMap'),'Retained3DMap');
-import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewMode} from './map-view-policy.js';
+import {type MapCamera,type MapViewMode} from './map-view-policy.js';
 import {MapCameraHandoff,type CameraReader} from './map-camera-handoff.js';
 import {presentWorkspaceMap} from './map-presentation.js';
 
@@ -18,9 +19,9 @@ function readCamera():MapCamera|undefined {
   if([lng,lat,zoom,bearing].every(n=>n!==undefined&&Number.isFinite(n))&&Math.abs(lng!)<=180&&Math.abs(lat!)<=85&&zoom!>=0&&zoom!<=22)
     return {center:[lng!,lat!],zoom:zoom!,bearing:bearing!};
 }
-export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSelectionRevision,retryRevision=0,
+function ConfiguredWorkspaceMap({configuredCamera,viewMode,active,cesiumSelectionRevision,googleSelectionRevision,retryRevision=0,
   cesiumCredentialStates,googleCredentialStates,labelsEnabled,onLoading,onFailure,onAdmissionChange,...rawProps}:WorkspaceMapProps&{
-    viewMode:MapViewMode;active:boolean;cesiumSelectionRevision?:number;googleSelectionRevision?:number;retryRevision?:number;labelsEnabled:boolean;
+    configuredCamera:MapCamera;viewMode:MapViewMode;active:boolean;cesiumSelectionRevision?:number;googleSelectionRevision?:number;retryRevision?:number;labelsEnabled:boolean;
     cesiumCredentialStates?:readonly Map3DCredentialState[];googleCredentialStates?:readonly Map3DCredentialState[];
     onLoading:(loading:boolean)=>void;onFailure:(provider:Map3DProvider,message:string)=>void;
     onAdmissionChange:(provider:Map3DProvider,admitted:boolean)=>void;
@@ -36,7 +37,7 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
   const navigationFollow=useRef(false);navigationFollow.current=!!props.navigation?.follow;
   const lastPointer=useRef<{x:number;y:number}|undefined>(undefined);
   const initial=useRef(readCamera()),bridge=useRef<MapCameraHandoff|undefined>(undefined);
-  bridge.current??=new MapCameraHandoff(viewMode,initial.current??DEFAULT_MAP_CAMERA);
+  bridge.current??=new MapCameraHandoff(viewMode,initial.current??configuredCamera);
   const [shown,setShown]=useState(viewMode),[request,setRequest]=useState(()=>bridge.current!.snapshot());
   const visited3D=useRef(new Set<MapViewMode>());
   if(shown!=='DGT_2D')visited3D.current.add(shown);
@@ -94,7 +95,7 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
     </div>
     <div hidden={shown!=='DGT_2D'} data-map-renderer="maplibre">
       <PlaceMap {...props} buildingsEnabled={false} active={active&&shown==='DGT_2D'}
-        {...(request.revision>0||initial.current?{cameraRequest:request}:{})}
+        cameraRequest={request}
         registerCameraReader={readers.DGT_2D} onCameraChange={next=>publish('DGT_2D',next)}/>
     </div>
     <div hidden={shown!=='CESIUM_3D'} data-map-renderer="cesium-ion">
@@ -114,4 +115,10 @@ export function WorkspaceMap({viewMode,active,cesiumSelectionRevision,googleSele
         onFailure={message=>onFailure('google-maps',message)}/>:null}
     </div>
   </>;
+}
+
+export function WorkspaceMap(props:Omit<Parameters<typeof ConfiguredWorkspaceMap>[0],'configuredCamera'>){
+  const {profile,error}=useGeographyProfile(),{t,tm}=useLanguage();
+  if(!profile)return <div role="status">{error?tm(error):t('Loading map coverage…')}</div>;
+  return <ConfiguredWorkspaceMap {...props} configuredCamera={profile.initialCamera}/>;
 }

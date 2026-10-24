@@ -1,3 +1,4 @@
+import {geographyProfile} from './geography-profile.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdir,open,readFile,rm,rmdir,statfs,realpath} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
@@ -91,12 +92,12 @@ export async function runDiscoveryImport(pool:DatabasePool,deps:Dependencies):Pr
         const parsed=parseEspeleoPtKml(await readFile(path,'utf8'));records=parsed.records;recordCount=parsed.records.length;sourceSha256=binding.sha256;
         invalid=parsed.skipped;if(invalid)errors.push(`${invalid} source records could not be imported.`);
       }else{
-        sourceUrl='https://download.geofabrik.de/europe/portugal-latest.osm.pbf';
+        sourceUrl=geographyProfile()?.imports?.osmUrl??'';if(!sourceUrl)throw Error('OSM import source is not configured');
         const checksum=await fetcher(sourceUrl+'.md5',{signal,redirect:'error'});if(!checksum.ok)throw Error('OSM checksum unavailable.');
         if(!checksum.body)throw Error('OSM checksum unavailable.');
         let checksumText='',checksumBytes=0;for await(const part of checksum.body){checksumBytes+=part.byteLength;if(checksumBytes>1024)throw Error('OSM checksum exceeds its bound.');checksumText+=Buffer.from(part).toString('utf8');}
         const md5=checksumText.match(/^([a-f0-9]{32})\s/u)?.[1];if(!md5)throw Error('OSM checksum invalid.');
-        const path=join(work,'portugal.osm.pbf'),binding=await download(sourceUrl,path,1024**3);if(binding.md5!==md5)throw Error('OSM changed during acquisition. Retry the update.');
+        const path=join(work,'region.osm.pbf'),binding=await download(sourceUrl,path,1024**3);if(binding.md5!==md5)throw Error('OSM changed during acquisition. Retry the update.');
         await update('Extracting OpenStreetMap opportunities');
         const output=join(work,'features.geojsonl'),receipt=join(work,'receipt.json');
         await new Promise<void>((done,fail)=>{const child=spawn(deps.python??'/opt/geospatial/bin/python',[join(deps.scripts,'extract-osm-candidates.py'),

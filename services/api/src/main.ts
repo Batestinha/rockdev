@@ -1,3 +1,4 @@
+import {activateGeographyProfile,loadGeographyProfile} from './rockdev/geography-profile.js';
 import {CatalogSourceImporter,startCatalogSourceImports} from './rockdev/catalog-source-importer.js';
 import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalog-projection.js';
 import {HttpPlatformOsm} from './platform-osm.js';
@@ -37,6 +38,7 @@ import { createServer } from "./server.js";
 
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
+if(config.geographyProfileFile)await activateGeographyProfile(pool,await loadGeographyProfile(config.geographyProfileFile));
 const platformServiceToken = new PlatformClientCredentialsTokenProvider({
   issuer: config.platformAuthorization.issuer,
   clientId: config.platformAuthorization.clientId,

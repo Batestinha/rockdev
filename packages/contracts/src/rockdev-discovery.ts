@@ -186,7 +186,7 @@ export const DiscoveryPublishSchema = z.object({ jobId: UuidSchema, leaseId: Uui
 }).strict();
 export const DiscoverySourceRegistrationSchema = z.object({
   source: DiscoveryRasterSourceSchema, modality: DiscoveryModalitySchema,
-  territory: z.enum(["MAINLAND", "MADEIRA", "AZORES"]), geography: RockdevGeoJsonPolygonSchema,
+  territory: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u), geography: RockdevGeoJsonPolygonSchema,
   priority: z.number().int().min(0).max(100).default(0),
 }).strict();
 export type DiscoverySourceRegistration = z.infer<typeof DiscoverySourceRegistrationSchema>;
@@ -304,7 +304,7 @@ export const DiscoveryLearningStatusSchema = z.object({
 }).strict();
 export const DiscoveryStatusSchema = z.object({ schemaVersion: z.literal(5), contract: z.literal("topomare.rockdev.discovery-status.v5"),
   kinds: z.array(DiscoveryKindSchema), sources: z.array(z.object({ sourceId:z.string(),modality:DiscoveryModalitySchema,
-    territory:z.enum(["MAINLAND","MADEIRA","AZORES"]),resolutionMetres:z.number(),createdAt:IsoDateTimeSchema }).strict()).max(1000),
+    territory:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u),resolutionMetres:z.number(),createdAt:IsoDateTimeSchema }).strict()).max(1000),
   queued: z.number().int().nonnegative(), completed: z.number().int().nonnegative(), failed: z.number().int().nonnegative(),
   candidateCount:z.number().int().nonnegative(),excludedCount:z.number().int().nonnegative(),
   learning:z.array(DiscoveryLearningStatusSchema).min(1).max(2).superRefine((items,context)=>{
