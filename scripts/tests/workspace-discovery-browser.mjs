@@ -1185,9 +1185,11 @@ try {
   assert.equal(reviews.length,2);assert.deepEqual(reviews[0].body,reviews[1].body,'A retry changed its review identity');
   assert.equal(reviews[1].body.lifecycle,'POTENTIAL_UNVISITED');
   assert(!('reason' in reviews[1].body));
-  await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getStyle().sources['rockdev-detector-candidates'].data.features.length===2"));
   assert(await evaluate("document.querySelector('.explorer-detail-panel:not([hidden])').innerText.includes('Potential · Human')"));
   await button('Open place');
+  // The accepted candidate can stay visible while its evidence is selected.
+  // Opening the saved place removes that temporary context marker.
+  await eventually(()=>evaluate("(async()=>{const data=await window.workspaceDiscoveryFixture.map.getSource('rockdev-detector-candidates').getData();return data.features.length===2;})()"));
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('tab')==='media'"));
   await eventually(()=>evaluate("(()=>{const tab=[...document.querySelectorAll('.rockexplorer-sections button')].find(e=>e.textContent==='Overview');if(!tab)return false;tab.click();return true;})()"));
   await eventually(()=>evaluate("!![...document.querySelectorAll('button')].find(e=>e.textContent==='Open discovery evidence')"));
