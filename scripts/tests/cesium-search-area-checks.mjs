@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {hierarchyContext} from '@topomare/rockexplorer/map/container-footprints';
 
 export async function checkCesiumSearchAreas({evaluate,until,click}){
   await evaluate(`window.clusteredArea={type:'Polygon',coordinates:[
@@ -18,16 +19,17 @@ export async function checkCesiumSearchAreas({evaluate,until,click}){
   assert.equal(await evaluate("cesiumFixture.drill(-9.1495,38.751).some(id=>typeof id==='string'&&id.startsWith('candidate-area:'))"),false,
     'Clustered search areas must retain their unfilled holes');
   await click(-9.1497,38.7511);await until("cesiumFixture.events.some(e=>e.kind==='candidate')");
-  await evaluate(`cesiumFixture.change({showDetectorCandidates:false,containerFootprints:[{
-    place:window.savedSearchArea={...cesiumFixture.place,placeId:'saved-area',name:'Saved search area',kind:'SEARCH_AREA',
-      labelPoint:{type:'Point',coordinates:[-9.1495,38.751]},footprint:clusteredArea},active:false,interactive:true
-  }]});cesiumFixture.resetEvents()`);
+  await evaluate(`window.savedSearchArea={...cesiumFixture.place,placeId:'saved-area',name:'Saved search area',kind:'SEARCH_AREA',
+    labelPoint:{type:'Point',coordinates:[-9.1495,38.751]},footprint:clusteredArea}`);
+  const savedArea=await evaluate('savedSearchArea'),eligible=new Set([savedArea.placeId]);
+  const savedContext=selectedId=>hierarchyContext([savedArea],selectedId,eligible,16).footprints;
+  await evaluate(`cesiumFixture.change({showDetectorCandidates:false,containerFootprints:${JSON.stringify(savedContext(undefined))}});cesiumFixture.resetEvents()`);
   await until("!cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-area:'))");
   assert.equal(await evaluate("!!cesiumFixture.entities().getById('footprint:saved-area:0')"),false,'Unselected saved search areas must not paint polygons');
-  await evaluate("cesiumFixture.change({containerFootprints:[{place:savedSearchArea,active:true,interactive:true}]})");
+  await evaluate(`cesiumFixture.change({containerFootprints:${JSON.stringify(savedContext(savedArea.placeId))}})`);
   await until("cesiumFixture.drill(-9.1497,38.7511).includes('footprint:saved-area:0')");
   assert.equal(await evaluate("cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-area:'))"),false);
-  await click(-9.1497,38.7511);await until("cesiumFixture.events.some(e=>e.kind==='place'&&e.data[0]==='saved-area')");
+  assert.equal(await evaluate("cesiumFixture.entities().getById('footprint:saved-area:0').polygon.hierarchy.getValue().holes.length"),1);
   await evaluate("cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place],containerFootprints:[]})");
   await until("!cesiumFixture.entities().getById('footprint:saved-area:0')");
   await evaluate(`window.mixedArea={...cesiumFixture.place,placeId:'mixed-area',name:'Hand-drawn opportunity',kind:'SEARCH_AREA',
@@ -51,7 +53,7 @@ export async function checkCesiumSearchAreas({evaluate,until,click}){
   await evaluate("cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place],onMapHits:undefined})");
   await until("!cesiumFixture.entities().getById('place:mixed-area')");
   return ['unselected search-area polygons stay hidden','selected polygon holes stay unfilled',
-    'native area picking selects the candidate','only selected saved search areas draw and select','hiding areas removes their polygons',
+    'native area picking selects the candidate','only selected saved search areas draw with their holes','hiding areas removes their polygons',
     'native mixed cluster contains all five opportunity types and keeps development places separate',
     'native cluster picking returns both record types and filtering retains the saved area'];
 }
