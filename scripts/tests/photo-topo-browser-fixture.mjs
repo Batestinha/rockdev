@@ -14,6 +14,7 @@ export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
   let lostCompletion = false;
   return { places, writes, async handle(requestId, request) {
     const path = new URL(request.url).pathname;
+    if (path === '/api/v1/rockdev/problems/without-drawing') { await fulfill(requestId,{problems:[]}); return true; }
     if (path === '/__photo_fixture__/image') { await fulfill(requestId, raster, 200, 'image/png'); return true; }
     if (path === '/drawpile/') { await fulfill(requestId, Buffer.from('<p>Local Drawpile boundary</p>'), 200, 'text/html'); return true; }
     let match = path.match(/^\/api\/v[67]\/rockdev\/places\/([^/]+)\/media$/u);
@@ -70,7 +71,7 @@ export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
     }
     match = path.match(/^\/api\/v1\/rockdev\/photos\/([^/]+)\/read-authorization$/u);
     if (match) { await fulfill(requestId,{sha256:photos.get(match[1]).record.blobSha256,url:`${base}/__photo_fixture__/image`,expiresAt:'2099-09-18T12:00:00.000Z'}); return true; }
-    match = path.match(/^\/api\/v6\/rockdev\/photos\/([^/]+)\/preview-authorization$/u);
+    match = path.match(/^\/api\/v[67]\/rockdev\/photos\/([^/]+)\/preview-authorization$/u);
     if (match) { await fulfill(requestId,{photoId:match[1],previewKind:'PHOTO',sha256:photos.get(match[1]).record.blobSha256,
       url:`${base}/__photo_fixture__/image`,expiresAt:'2099-09-18T12:00:00.000Z'}); return true; }
     match = path.match(/^\/api\/v[67]\/rockdev\/photos\/([^/]+)\/problems$/u);

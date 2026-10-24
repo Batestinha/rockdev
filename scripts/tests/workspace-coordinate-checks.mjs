@@ -1,6 +1,16 @@
 import assert from 'node:assert/strict';
+import {LAND_OVERLAYS} from '@topomare/rockdev-contracts';
 import {coordinateReads,landTileReads,landTileModes} from './workspace-coordinate-fixture.mjs';
 export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}){
+  // Native MVT layers render in MapLibre workers; they no longer copy land
+  // polygons into the application's transient GeoJSON source.
+  const landRendered=(kind,category,color)=>evaluate(`(()=>{
+    const map=window.workspaceDiscoveryFixture.map;
+    const source=Object.entries(map.getStyle().sources).find(([,s])=>s.type==='vector'&&s.tiles?.some(url=>url.includes(${JSON.stringify(LAND_OVERLAYS[kind].id)})))?.[0];
+    if(!source||!map.isSourceLoaded(source)||!map.getLayer(source+'-fill'))return false;
+    return JSON.stringify(map.getPaintProperty(source+'-fill','fill-color')).includes(${JSON.stringify(color)})&&
+      map.queryRenderedFeatures({layers:[source+'-fill']}).some(f=>f.properties.category===${JSON.stringify(category)});
+  })()`);
   const context=async(lon=-9.09,lat=38.44)=>{
     await evaluate(`(()=>{const m=window.workspaceDiscoveryFixture.map;m.fire('contextmenu',{lngLat:{lng:${lon},lat:${lat}},point:m.project([${lon},${lat}]),preventDefault(){},originalEvent:{preventDefault(){}}});})()`);
     await eventually(()=>evaluate("!!document.querySelector('.map-context-menu')"));
@@ -36,7 +46,7 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getZoom()===9&&!window.workspaceDiscoveryFixture.map.isMoving()"));
   await evaluate("new Promise(resolve=>setTimeout(resolve,350))");
   await toggle('Land classification');
-  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#a6a052');})()"));
+  await eventually(()=>landRendered('classification','6','#a6a052'));
   // Land overlays render at every zoom from their detail levels, so a toggle never moves the camera.
   const unmoved="window.workspaceDiscoveryFixture.map.getZoom()===9&&Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lng+9.09)<1e-8&&Math.abs(window.workspaceDiscoveryFixture.map.getCenter().lat-38.44)<1e-8";
   assert(await evaluate(unmoved),'Turning on land classification must not move the map');
@@ -44,7 +54,8 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({zoom:9})");
   await evaluate("new Promise(resolve=>setTimeout(resolve,350))");
   await toggle('Land ownership');
-  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787')&&!d.features.some(f=>f.properties.color==='#a6a052');})()"));
+  await eventually(()=>landRendered('ownership','COMMUNAL','#3fa787'));
+  assert(!await landRendered('classification','6','#a6a052'),'Disabled classification must not remain rendered');
   assert(await evaluate(unmoved),'Turning on land ownership must not move the map');
   assert(landTileReads.some(r=>r.kind==='classification'&&r.zoom<=9)&&landTileReads.some(r=>r.kind==='ownership'&&r.zoom<=9),'Land tiles must load at the overview zoom');
   await record('land-toggles-render-at-overview-without-moving-the-map',true,{tileReads:landTileReads.slice()});
@@ -54,7 +65,7 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('Map layer could not load.')"));
   landTileModes.ownership='ready';
   await evaluate("[...document.querySelectorAll('.thematic-layer-panel button')].find(b=>b.innerText==='Retry').click()");
-  await eventually(()=>evaluate("(async()=>{const d=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return d.features.some(f=>f.properties.color==='#3fa787');})()"));
+  await eventually(()=>landRendered('ownership','COMMUNAL','#3fa787'));
   await record('land-layer-zoom-action-empty-coverage-and-retry',true);
   for(const theme of ['dark','light']){
     await evaluate(`(()=>{document.cookie='topomare-ui-preferences-v1='+encodeURIComponent(JSON.stringify({version:1,theme:${JSON.stringify(theme)},language:'en'}))+'; Path=/';window.dispatchEvent(new Event('focus'));})()`);

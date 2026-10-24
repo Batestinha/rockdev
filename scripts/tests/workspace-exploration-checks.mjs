@@ -23,34 +23,34 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     };
     const back=language==='pt'?'Voltar à lista':'Back to list';
     const switchView=async view=>{
-      if(phone)await named(view==='map'?'Mapa':'Lista','.explorer-mobile-navigation .rockexplorer-views-nav button');
+      if(phone)await named(view==='map'?'Mapa':'Lista','[data-explorer-toolbar] .rockexplorer-views-nav button');
       else await named(view==='map'?'Map':'List','[data-explorer-toolbar] .rockexplorer-views-nav button');
       await eventually(()=>evaluate(`new URLSearchParams(location.search).get('view')===${JSON.stringify(view)}`));
     };
     const row=phone?`.explorer-inventory-mobile-card[data-node-id="place:${target.placeId}"]`:`.explorer-inventory-desktop-table tr[data-node-id="place:${target.placeId}"]`;
     const count=()=>evaluate(phone?"document.querySelectorAll('.explorer-inventory-mobile-card').length":"document.querySelectorAll('.explorer-inventory-desktop-table tbody tr[data-node-id]').length");
-    const search='.rockdev-command-bar input[maxlength="240"]';
-    if(phone)await activate('.workspace-mobile-search');
+    const search='.rockexplorer-toolbar input[maxlength="240"]';
+
     await activate(search);
     await cdp('Input.insertText',{text:' boulder'});
     await eventually(()=>evaluate("new URLSearchParams(location.search).get('q')==='Fixture boulder'"));
     assert.equal(await evaluate("new URLSearchParams(location.search).get('view')"),'browse','Searching List must retain the list view');
-    if(phone)await activate('.workspace-mobile-search-close');
+
     await eventually(async()=>await count()===18);
     await named(phone?'Carregar mais resultados':'Load more results');
     await eventually(async()=>await count()===36);
     await evaluate("window.__explorationList=document.querySelector('.rockexplorer-list-surface');undefined");
     await activate(row+' button.ant-btn-link');
-    await eventually(()=>evaluate(`document.querySelector('.workspace-detail-panel:not([hidden])')?.getAttribute('aria-label')===${JSON.stringify(target.name)}`));
+    await eventually(()=>evaluate(`document.querySelector('.explorer-detail-panel:not([hidden])')?.getAttribute('aria-label')===${JSON.stringify(target.name)}`));
     assert(await evaluate(`document.querySelector(${JSON.stringify(row)})?.getAttribute(${JSON.stringify(phone?'data-selected':'aria-selected')})==='true'`));
-    assert(await evaluate(`document.querySelector('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions button').textContent===${JSON.stringify(back)}`));
+    assert(await evaluate(`document.querySelector('.explorer-detail-panel:not([hidden]) .explorer-panel-back').textContent===${JSON.stringify(back)}`));
     await record(prefix+'-search-paging-selection',true);
     const beforeEdit=reads();
-    await activate('.workspace-detail-panel:not([hidden]) .ant-dropdown-trigger');
+    await activate('.explorer-detail-panel:not([hidden]) .ant-dropdown-trigger');
     await eventually(()=>evaluate("!!document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')"));
     if(fixtureRole==='viewer'){
       assert(await evaluate("document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item').getAttribute('aria-disabled')==='true'"));
-      await activate('.workspace-detail-panel:not([hidden]) .ant-dropdown-trigger');
+      await activate('.explorer-detail-panel:not([hidden]) .ant-dropdown-trigger');
       assert(!exploration.requests.some(r=>r.method==='PATCH'),'Viewer must not send name writes');
     }else{
       await activate('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item:first-child');
@@ -75,19 +75,19 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     await switchView('browse');await eventually(async()=>await count()===36);
     assert.equal(reads(),beforeSwitch,'View switching must reuse loaded pages');
     assert(Math.abs(await evaluate("document.querySelector('.rockexplorer-list-surface-body').scrollTop")-scroll)<3,'View switching moved the list');
-    await named(back,'.workspace-detail-panel:not([hidden]) button');
+    await named(back,'.explorer-detail-panel:not([hidden]) button');
     await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
     assert(await evaluate("document.activeElement.closest('.rockexplorer-list-surface')!==null"),'Return must restore keyboard focus to the retained list');
     // Locate is a deliberate view change. Its Back action retains the list as
     // the origin even after an actual browser Back/Forward or a map URL update.
     await named(phone?'Mostrar no mapa':'Show on map',row+' button');
     await eventually(()=>evaluate("new URLSearchParams(location.search).get('view')==='map'&&!!document.querySelector('canvas.maplibregl-canvas')"));
-    await named(back,'.workspace-detail-panel:not([hidden]) button');
+    await named(back,'.explorer-detail-panel:not([hidden]) button');
     await eventually(()=>evaluate("new URLSearchParams(location.search).get('view')==='browse'&&!new URLSearchParams(location.search).has('place')"));
     const historyLength=await evaluate('history.length');
     await evaluate('history.back()');
     await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(target.placeId)}&&new URLSearchParams(location.search).get('view')==='map'`));
-    await eventually(()=>evaluate(`document.querySelector('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions button')?.textContent===${JSON.stringify(back)}`));
+    await eventually(()=>evaluate(`document.querySelector('.explorer-detail-panel:not([hidden]) .explorer-panel-back')?.textContent===${JSON.stringify(back)}`));
     await evaluate('history.forward()');
     await eventually(()=>evaluate("new URLSearchParams(location.search).get('view')==='browse'&&!new URLSearchParams(location.search).has('place')"));
     assert.equal(await evaluate('history.length'),historyLength,'Back/Forward must not create new navigation entries');

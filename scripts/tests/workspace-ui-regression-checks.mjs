@@ -23,7 +23,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     // second explicit action; neither action may silently count for the other.
     // Modes (Discovery, Administration) close from the panel chrome; tool and selection panels from their X.
     for(let attempt=0;attempt<2&&!await hidden();attempt++){
-      await evaluate(`(()=>{document.querySelectorAll('[data-regression-close]').forEach(e=>e.removeAttribute('data-regression-close'));const visible=e=>e.getClientRects().length;const button=[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions button[aria-label="Close selection"]')].find(visible)??[...document.querySelectorAll('#workspace-context .workspace-mode-close')].find(visible);if(!button)throw Error('No visible close control');button.dataset.regressionClose='true';window.regressionClosingControl=button;})()`);
+      await evaluate(`(()=>{document.querySelectorAll('[data-regression-close]').forEach(e=>e.removeAttribute('data-regression-close'));const visible=e=>e.getClientRects().length;const button=[...document.querySelectorAll('.explorer-detail-panel:not([hidden]) .explorer-panel-heading-actions button[aria-label="Close selection"]')].find(visible)??[...document.querySelectorAll('#workspace-context .workspace-mode-close')].find(visible);if(!button)throw Error('No visible close control');button.dataset.regressionClose='true';window.regressionClosingControl=button;})()`);
       await click('[data-regression-close]');
       await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden||!window.regressionClosingControl.getClientRects().length"));
     }
@@ -38,7 +38,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   const allRows='.manual-scanning-selections article[data-scan-request]';
   const reload=async()=>{const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
     await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!document.querySelector('.manual-scanning-selections')`));
-    await named('Scans','.discovery-navigation button');
+    await named('LiDAR scanning','.discovery-navigation[aria-label="Discovery tasks"] button');
     await eventually(()=>evaluate(`document.querySelectorAll('${rows}').length>=2`));};
   const rowNames=()=>evaluate(`[...document.querySelectorAll('${rows}>strong')].map(e=>e.textContent)`);
   const rowButton=async(name,label)=>{
@@ -56,7 +56,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   };
   await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.getLayer('rockdev-places')"));
   await launch('Discovery');
-  await named('Scans','.discovery-navigation button');
+  await named('LiDAR scanning','.discovery-navigation[aria-label="Discovery tasks"] button');
   await eventually(()=>evaluate(`document.querySelectorAll('${rows}').length===2`));
   const chrome=await evaluate(`(()=>{const p=document.querySelector('#workspace-context'),nav=document.querySelector('.workspace-task-rail');return {
     labels:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.textContent.trim()),heights:[...nav.querySelectorAll('button[data-destination]')].map(b=>b.getBoundingClientRect().height),
@@ -74,7 +74,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     assert.equal(await evaluate(`document.querySelector('.workspace-task-rail [aria-current="page"],.workspace-account-actions [aria-current="page"]')?.textContent.trim()`),section);
   }
   await record('chrome-actions-reopen-correct-panel-content',true);
-  await named('Scans','.discovery-navigation button');
+  await named('LiDAR scanning','.discovery-navigation[aria-label="Discovery tasks"] button');
   assert.equal(await evaluate("document.querySelectorAll('.scanning-ordered-queue,.priority-rules').length"),0,
     'The retired automatic-plan UI must not be mistaken for the current selection queue');
   assert.equal(await evaluate("[...document.querySelectorAll('.manual-scanning-selections > details')].find(e=>e.querySelector('summary').textContent==='History (1)')?.open"),false);

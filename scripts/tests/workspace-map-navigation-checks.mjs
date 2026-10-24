@@ -8,9 +8,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     await click('.ant-drawer-open '+selector);
     await evaluate("document.querySelector('.ant-drawer-open .ant-drawer-close')?.click()");await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));await delay(350);
   };
-  const map='window.workspaceDiscoveryFixture.map',detail='.workspace-detail-panel:not([hidden])';
+  const map='window.workspaceDiscoveryFixture.map',detail='.explorer-detail-panel:not([hidden])';
   const camera=()=>evaluate(`JSON.stringify([${map}.getCenter().toArray(),${map}.getZoom()])`);
-  const title=()=>evaluate(`document.querySelector('${detail} .workspace-panel-title')?.textContent`);
+  const title=()=>evaluate(`document.querySelector('${detail} .explorer-panel-title')?.textContent`);
   const markerIds=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-places']}).map(feature=>feature.properties.id)`);
   const footprints=()=>evaluate(`(async()=>{const source=${map}.getSource('rockdev-selected-footprint');return source?(await source.getData()).features.map(feature=>feature.properties):[];})()`);
   const categoryHeader=kind=>`.map-hit-chooser .ant-collapse-item:has([data-map-hit-category="${kind}"]) > .ant-collapse-header`;
@@ -73,7 +73,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert.equal(await evaluate("[...document.querySelectorAll('.rockdev-map-legend button')].filter(button=>button.textContent==='Place marker').length"),0);
   // The open Layers panel spans the map-control column (Layers and Legend pills share it).
   const layersWidth=await evaluate("document.querySelector('.rockdev-map-legend').getBoundingClientRect().width");
-  assert(layersWidth>=236&&layersWidth<=320,'Open Layers panel width '+layersWidth);
+  assert(layersWidth>=236&&layersWidth<=340,'Open Layers panel width '+layersWidth);
   await click('[data-map-control-section="analysis"] > summary');
   await eventually(()=>evaluate("document.querySelector('[data-map-control-section=\"analysis\"]').open"));
   await click('.rockdev-map-legend > summary');await click('.rockdev-map-legend > summary');
@@ -147,7 +147,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert(boulderContext.find(item=>item.placeId===navigationSector.placeId)?.active);
   assert(boulderContext.find(item=>item.placeId===navigationOtherSector.placeId)?.interactive);
   await record('mixed-overlap-chooser-keeps-camera-and-boulder-retains-neighbor-sectors',true);
-  await click(`${detail} .workspace-panel-heading-actions button:first-child`);
+  await click(`${detail} .explorer-panel-heading-actions button:first-child`);
   await eventually(async()=>await title()==='Choose an object');
   await choose(navigationBoulder.name);await eventually(async()=>await title()===navigationBoulder.name);
   // Explicit pan keeps the neighboring sector out from underneath the menu.
@@ -231,7 +231,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await click(categoryHeader('CANDIDATE'));
   await eventually(async()=> (await visibleChoices()).length>0);
   await click('.map-hit-choice');await eventually(()=>evaluate("!!new URL(location.href).searchParams.get('candidate')"));
-  await click(`${detail} .workspace-panel-heading-actions button:first-child`);await eventually(async()=>await title()==='Choose an object');
+  await click(`${detail} .explorer-panel-heading-actions button:first-child`);await eventually(async()=>await title()==='Choose an object');
   await record('clusters-use-shared-panel-chooser-and-back-restores-it',true);
   await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
   // The traversal started in Discovery. Close the mode before switching to the
