@@ -9,6 +9,7 @@ export type ApproachDrawingHistory=z.infer<typeof ApproachDrawingHistorySchema>;
 export const sameApproachCoordinate=(a:ApproachCoordinate,b:ApproachCoordinate)=>a[0]===b[0]&&a[1]===b[1];
 export function approachDrawingHistory(start:ApproachCoordinate|undefined,sections:ApproachSection[]=[]):ApproachDrawingHistory{
   const last=sections.at(-1);return {past:[],present:{sections:structuredClone(sections),anchors:last?[last.coordinates.at(-1)!]:start?[start]:[],
+    ...(sections[0]?.mode==='FREE'&&sections[0].path?.sources.some(s=>s.sourceId==='parking-attachment')?{directParking:true}:{}),
     ...(last?.mode==='FREE'&&last.topology?{anchorNodeIds:[last.topology.nodeIds.at(-1)!]}:{})},future:[]};
 }
 export function changeApproachDrawing(history:ApproachDrawingHistory,change:(draft:ApproachDrawing)=>void):ApproachDrawingHistory{

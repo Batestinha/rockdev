@@ -5,11 +5,12 @@ import {approachPointNumbers} from './approach-point-numbers.js';
 import type {ApproachDrawing} from './approach-drawing.js';
 import {approachSnapRadiusRing} from './approach-drawing.js';
 import {drawingSource} from './approach-auto-drawing.js';
+import {savedPointMovable} from './approach-point-editing.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
 import {useLanguage} from './language.js';
 
 export type ApproachMapState={
-  center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;selectedPoint?:number;
+  center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;selectedPoint?:number;selectedSection?:number;
   comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;free?:boolean;radiusMetres?:number;
   reviewLabels?:{start:string;end:string};
   endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;freeStart?:boolean;
@@ -49,16 +50,16 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   state.drawing?.sections.forEach((section,sectionIndex)=>{
     const points=section.mode==='FOLLOW'?section.anchors:section.coordinates;
     points.forEach((coordinate,vertex)=>{
-      const number=numbering!.sections[sectionIndex]![vertex]!,editable=!state.readOnly&&section.mode==='FREE'&&!section.traversal&&
-        (vertex>0||state.freeStart&&sectionIndex===0)&&(vertex<points.length-1||state.freeFinalEndpoint&&sectionIndex===state.drawing!.sections.length-1);
+      const number=numbering!.sections[sectionIndex]![vertex]!,editable=!state.readOnly&&savedPointMovable(state.drawing!,sectionIndex,vertex,!!state.freeStart,!!state.freeFinalEndpoint);
       add({id:`section:${sectionIndex}:${vertex}`,coordinate,text:String(number),label:`Path point ${number}${editable?': drag or use arrow keys':''}`,
+        selected:state.selectedSection===sectionIndex&&state.selectedPoint===vertex,
         ...(editable?{drag:{section:sectionIndex,vertex}}:{})});
     });
   });
   state.drawing?.anchors.forEach((coordinate,vertex)=>{
     if(vertex>1&&vertex===state.drawing!.anchors.length-1&&coordinate[0]===state.drawing!.anchors[0]![0]&&coordinate[1]===state.drawing!.anchors[0]![1])return;
     const number=numbering!.active[vertex]!;
-    add({id:`anchor:${vertex}`,coordinate,text:String(number),label:`Path point ${number}`,selected:state.selectedPoint===vertex,
+    add({id:`anchor:${vertex}`,coordinate,text:String(number),label:`Path point ${number}`,selected:(state.selectedSection??-1)===-1&&state.selectedPoint===vertex,
       ...(!state.readOnly&&(vertex>0||state.freeStart&&!state.drawing?.sections.length)?{drag:{section:-1,vertex}}:{})});
   });
   // Endpoint names do not cover the numbered handle at the same coordinate.
@@ -76,7 +77,7 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
 
 export function WorkspaceApproachMapControls({onMapChange,onPick,onDrag,onSelectPoint,...state}:ApproachMapState&{
   onMapChange:(value:WorkspaceMapEditing|undefined)=>void;
-  onSelectPoint?:(index:number)=>void;onPick:(coordinate:ApproachCoordinate)=>void;onDrag?:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void;
+  onSelectPoint?:(index:number,section?:number)=>void;onPick:(coordinate:ApproachCoordinate)=>void;onDrag?:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void;
 }){
   const {t}=useLanguage(),callbacks=useRef({onPick,onDrag,onSelectPoint});callbacks.current={onPick,onDrag,onSelectPoint};
   // Callback and array identities change on panel renders. Publish only actual
@@ -85,7 +86,7 @@ export function WorkspaceApproachMapControls({onMapChange,onPick,onDrag,onSelect
   const [frame,setFrame]=useState<WorkspaceMapEditing['geometryFrame']>(),[error,setError]=useState<string>();
   useEffect(()=>{
     onMapChange({coordinatePicking:true,onCoordinatePick:(lng,lat)=>{if(!stable.readOnly)callbacks.current.onPick([lng,lat]);},
-      approachDraft:{...approachMapDraft(stable),onDrag:(section,vertex,coordinate)=>callbacks.current.onDrag?.(section,vertex,coordinate),onSelectVertex:(index,section)=>{if(section===-1)callbacks.current.onSelectPoint?.(index);}},
+      approachDraft:{...approachMapDraft(stable),onDrag:(section,vertex,coordinate)=>callbacks.current.onDrag?.(section,vertex,coordinate),onSelectVertex:(index,section)=>callbacks.current.onSelectPoint?.(index,section)},
       ...(frame?{geometryFrame:frame}:{})});
   },[stable,frame,onMapChange]);
   useEffect(()=>()=>onMapChange(undefined),[onMapChange]);

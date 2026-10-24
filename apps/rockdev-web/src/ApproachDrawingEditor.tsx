@@ -16,6 +16,7 @@ import {PathAuthoringContext} from './path-authoring-context.js';
 import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
   redoApproachDrawing,undoApproachDrawing,changeApproachDrawing,setDirectParkingConnection,commitMatchedApproach,type ApproachDrawingHistory} from './approach-drawing.js';
 import {drawingSource,drawingSummary,type DrawingSource} from './approach-auto-drawing.js';
+import {editSavedApproachPoint,sectionPoints,type SavedPointEdit} from './approach-point-editing.js';
 const SOURCE_LABEL:Record<DrawingSource,string>={OSM:'Mapped path · OSM',ROCKDEV:'RockDev trail',NEW:'New · RockDev trail',CONNECTOR:'Connector'};
 
 /** Points are recorded synchronously, in click order. Following paths is an explicit
@@ -42,6 +43,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   // Native map callbacks can arrive before React renders the previous click.
   // Advance the history synchronously so rapid points are never overwritten.
   const currentHistory=useRef(history);
+  const [selectedSection,setSelectedSection]=useState(-1);
   const mode=history.present.mode??'FREE';
   const [loadedNetwork,setLoadedNetwork]=useState<z.infer<typeof ApproachNetworkBindingSchema>|null>(null);
   const effectiveNetwork=network??loadedNetwork;
@@ -90,12 +92,27 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     sources:(authoring.sources??[authoring.source]).map(s=>({...s,recordedAt:new Date().toISOString()})),evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]});
   const freePath=(d:import('./approach-drawing.js').ApproachDrawing)=>{d.activePath=revisedPath(d.activePath??metadata());
     for(const source of authoring.sources??[authoring.source])if(!d.activePath.sources.some(s=>s.sourceId===source.sourceId&&s.edition===source.edition))d.activePath.sources.push({...source,recordedAt:new Date().toISOString()});};
-  const insertPoint=(coordinate:ApproachCoordinate)=>change(h=>{const next=changeApproachDrawing(h,d=>{const index=Math.min(selected+1,d.anchors.length);d.anchors.splice(index,0,coordinate);d.anchorNodeIds!.splice(index,0,crypto.randomUUID());d.activeOsm?.nodeIds.splice(index,0,null);freePath(d);});
+  const insertPoint=(coordinate:ApproachCoordinate)=>change(h=>{const next=changeApproachDrawing(h,d=>{const index=Math.min(selected+1,d.anchors.length);d.anchors.splice(index,0,coordinate);d.anchorNodeIds!.splice(index,0,crypto.randomUUID());d.activeOsm?.nodeIds.splice(index,0,null);if(mode==='FREE')freePath(d);});
     setSelected(selected+1);setInsert(false);return next;});
+  const editSaved=async(edit:SavedPointEdit)=>{
+    const expected=currentHistory.current;if(saving||review||classifying)return;
+    setClassifying(true);setInsert(false);setError(undefined);
+    try{
+      const next=await editSavedApproachPoint(expected,edit,{allowStart:!start,allowEnd:!end,
+        match:async(anchors,pathEdits)=>{if(!effectiveNetwork)throw Error('Mapped paths are unavailable. Your points are kept. Retry when coverage is available or choose Draw points.');
+          client.current??=new ApproachNetworkClient(retainedPaths);return client.current.snap(effectiveNetwork,anchors,radius,undefined,pathEdits);},
+        revise:section=>{section.path=revisedPath(section.path??metadata());
+          for(const source of authoring.sources??[authoring.source])if(!section.path.sources.some(s=>s.sourceId===source.sourceId&&s.edition===source.edition))section.path.sources.push({...source,recordedAt:new Date().toISOString()});},
+      });
+      if(mounted.current&&currentHistory.current===expected){change(()=>next);setSelectedSection(-1);setSelected(0);}
+    }catch(cause){if(mounted.current)setError(cause instanceof Error?cause.message:String(cause));}
+    finally{if(mounted.current)setClassifying(false);}
+  };
   const existing=new Set(initialSections.flatMap(s=>s.mode==='FREE'&&s.path?[s.path.segmentId]:[]));
   const pick=(coordinate:ApproachCoordinate)=>{
     if(saving||review||classifying)return;
-    if(insert){insertPoint(coordinate);return;}
+    if(insert){if(selectedChoice&&selectedChoice.section>=0)void editSaved({...selectedChoice,kind:'insert',coordinate});else insertPoint(coordinate);return;}
+    setSelectedSection(-1);
     change(h=>{const next=addApproachAnchor(h,coordinate);if(next===h)return h;
       if(next.present.mode!=='FOLLOW'&&next.present.anchors.length>=2)freePath(next.present);
       setSelected(next.present.anchors.length-1);return next;});
@@ -159,6 +176,14 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const coordinates=[...history.present.sections.flatMap(s=>s.coordinates),...history.present.anchors];
   const active=history.present.anchors,summary=drawingSummary([...history.present.sections,...(mode==='FOLLOW'&&matched?matched.sections:[])],mode==='FOLLOW'?[]:active,existing);
   const numbering=approachPointNumbers(history.present),busy=saving||classifying;
+  const pointChoices:{value:string;label:string;section:number;vertex:number;last:number}[]=[];
+  history.present.sections.forEach((section,index)=>sectionPoints(section).forEach((_coordinate,vertex)=>{
+    const number=numbering.sections[index]![vertex]!,value={value:`${index}:${vertex}`,label:t('Point {number}',{number}),section:index,vertex,last:sectionPoints(section).length-1};
+    if(vertex===0&&index>0)pointChoices[pointChoices.length-1]=value;else pointChoices.push(value);
+  }));
+  active.forEach((_p,vertex)=>{if(vertex===0&&history.present.sections.length)return;pointChoices.push({value:`-1:${vertex}`,label:t('Point {number}',{number:numbering.active[vertex]!}),section:-1,vertex,last:active.length-1});});
+  const selectedChoice=pointChoices.find(p=>p.value===`${selectedSection}:${selected}`)??pointChoices.at(-1);
+  const selectPoint=(index:number,section=-1)=>{setSelected(index);setSelectedSection(section);setInsert(false);};
   const canReview=coordinates.length>=2&&!busy&&!routing&&(mode!=='FOLLOW'||active.length<2||Boolean(candidate));
   const sectorJoin=sectorBoundary&&coordinates.length?nearestSectorBorder(sectorBoundary.footprint,coordinates.at(-1)!):undefined;
   const reachedSector=sectorBoundary&&coordinates.length>0&&approachReachesSector(sectorBoundary.footprint,coordinates.at(-1)!);
@@ -170,7 +195,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     </Space>:undefined}/>:null}
     <div className="approach-drawing-status" aria-live="polite">
       <strong>{t(review?'3. Review and save':coordinates.length?'2. Draw the walking path':'1. Choose the starting point')}</strong>
-      <span>{t(review?'Check the orange path on the map. Nothing is saved until you confirm.':insert?'Click the map to insert a point after the selected number.':mode==='FOLLOW'?'Click along the paths you want to use. Rough waypoints are matched to nearby walkable paths.':'Each click adds the next numbered point. Drag a point to adjust it.')}</span>
+      <span>{t(review?'Check the orange path on the map. Nothing is saved until you confirm.':insert?'Click the map to insert a point after the selected number.':initialSections.length?'Drag a numbered point to adjust the route. Existing paths are matched again. Parking stays fixed.':mode==='FOLLOW'?'Click along the paths you want to use. Rough waypoints are matched to nearby walkable paths.':'Each click adds the next numbered point. Drag a point to adjust it.')}</span>
     </div>
     {!review?<>
       {start&&purpose==='approach'?<div className="approach-parking-connection"><Checkbox checked={history.present.directParking===true} disabled={busy||!parkingEditable}
@@ -187,10 +212,10 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
       <Space wrap><Button disabled={!history.past.length||busy} onClick={()=>{setInsert(false);change(undoApproachDrawing);}}>{t('Undo')}</Button>
         <Button disabled={!history.future.length||busy} onClick={()=>{setInsert(false);change(redoApproachDrawing);}}>{t('Redo')}</Button></Space>
     </>:null}
-    <ApproachMap {...(catalog?{catalog}:{})} online={online} center={start??coordinates[0]??[-9,38.5]} drawing={review?reviewed.current!.present:history.present} readOnly={busy||review} selectedPoint={selected} onSelectPoint={setSelected}
+    <ApproachMap {...(catalog?{catalog}:{})} online={online} center={start??coordinates[0]??[-9,38.5]} drawing={review?reviewed.current!.present:history.present} readOnly={busy||review} selectedPoint={selectedChoice?.vertex??selected} selectedSection={selectedChoice?.section??selectedSection} onSelectPoint={selectPoint}
       {...(!review&&candidate?{candidate}:{})} {...(review?{reviewLabels:{start:t('Start'),end:t('Destination')}}:{})} {...(sectorBoundary?{footprint:sectorBoundary.footprint}:{})} free={mode==='FREE'} freeFinalEndpoint={!end} freeStart={!start} existing={[...existing]}
       endpoints={[...(start?[{id:'start',name:'Parking start',coordinate:start}]:[]),...(end?[{id:'end',name:'Shared join',coordinate:end}]:[])]}
-      onPick={pick} onDrag={(section,vertex,coordinate)=>change(h=>{
+      onPick={pick} onDrag={(section,vertex,coordinate)=>{if(section>=0){void editSaved({section,vertex,coordinate,kind:'move'});return;}change(h=>{
         const next=dragFreeApproachVertex(h,section,vertex,coordinate,!end,!start);
         if(section===-1&&next.present.activePath){next.present.activePath=revisedPath(next.present.activePath);for(const source of authoring.sources??[authoring.source])if(!next.present.activePath.sources.some(s=>s.sourceId===source.sourceId&&s.edition===source.edition))next.present.activePath.sources.push(source);}
         if(section>=0){const s=next.present.sections[section];if(s?.mode==='FREE'){
@@ -198,12 +223,15 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
           s.path??=metadata();if(previous?.mode==='FREE'&&previous.path)s.path.revision=previous.path.revision+1;
           for(const source of authoring.sources??[authoring.source])if(!s.path.sources.some(v=>v.sourceId===source.sourceId&&v.edition===source.edition))s.path.sources.push(source);
         }}return next;
-      })}/>
-    {!review&&mode==='FREE'&&active.length?<details className="approach-point-tools"><summary>{t('Edit numbered points')}</summary><Space wrap>
-      <Select aria-label={t('Selected path point')} value={Math.min(selected,active.length-1)} onChange={setSelected}
-        options={active.map((_p,i)=>({value:i,label:t('Point {number}',{number:numbering.active[i]!})}))}/>
-      <Button type={insert?'primary':'default'} onClick={()=>setInsert(!insert)}>{t(insert?'Cancel insert':'Insert after point')}</Button>
-      <Button disabled={!!start&&selected===0||!!history.present.sections.length&&selected===0} onClick={()=>change(h=>changeApproachDrawing(h,d=>{const index=Math.min(selected,d.anchors.length-1);d.anchors.splice(index,1);d.anchorNodeIds!.splice(index,1);d.activeOsm?.nodeIds.splice(index,1);if(d.activePath)d.activePath=revisedPath(d.activePath);}))}>{t('Remove point')}</Button>
+      });}}/>
+    {!review&&selectedChoice?<details className="approach-point-tools"><summary>{t('Edit numbered points')}</summary><Space wrap>
+      <Select aria-label={t('Selected path point')} disabled={busy} value={selectedChoice.value} onChange={value=>{const p=pointChoices.find(p=>p.value===value)!;selectPoint(p.vertex,p.section);}}
+        options={pointChoices}/>
+      <Button disabled={busy||selectedChoice.section>=0&&selectedChoice.vertex===selectedChoice.last} type={insert?'primary':'default'} onClick={()=>setInsert(!insert)}>{t(insert?'Cancel insert':'Insert after point')}</Button>
+      <Button disabled={busy||(selectedChoice.section>=0?selectedChoice.vertex===0||selectedChoice.vertex===selectedChoice.last:(!!start||!!history.present.sections.length)&&selectedChoice.vertex===0)} onClick={()=>{
+        if(selectedChoice.section>=0){void editSaved({...selectedChoice,kind:'remove'});return;}
+        change(h=>changeApproachDrawing(h,d=>{const index=selectedChoice.vertex;d.anchors.splice(index,1);d.anchorNodeIds!.splice(index,1);d.activeOsm?.nodeIds.splice(index,1);if(d.activePath)d.activePath=revisedPath(d.activePath);}));
+      }}>{t('Remove point')}</Button>
       {purpose==='trail'?<Button disabled={active.length<3} onClick={()=>{if(active.at(-1)?.[0]===coordinates[0]?.[0]&&active.at(-1)?.[1]===coordinates[0]?.[1])change(h=>changeApproachDrawing(h,d=>{d.anchors.pop();d.anchorNodeIds!.pop();d.activeOsm?.nodeIds.pop();if(d.activePath)d.activePath=revisedPath(d.activePath);}));else pick(coordinates[0]!);}}>{t(active.at(-1)?.[0]===coordinates[0]?.[0]&&active.at(-1)?.[1]===coordinates[0]?.[1]?'Open loop':'Close loop')}</Button>:null}
     </Space></details>:null}
     {insert?<Typography.Text role="status">{t('Click the map to insert the next point.')}</Typography.Text>:null}

@@ -404,27 +404,27 @@ export function RockdevMediaPanel({
                     }))}
                     updating={photo.drawing?.previewUpdating ?? false}
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
-                      photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")} />
-                </>} actions={<>
+                      photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")}
+                    actions={<>
                   {photo.canAddProblem ?
-                    <Button type="primary" icon={<Plus size={16} />} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
-                      onClick={() => void addProblem(photo.id, photo.drawing)}>{t("Add problem")}</Button> : null}
+                    <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add problem")} title={t("Add problem")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
+                      onClick={() => void addProblem(photo.id, photo.drawing)}/> : null}
                   {photo.canAddProblem?<ExistingProblemPicker boulderId={boulder.id} photoId={photo.id} disabled={busy||photo.drawing?.state==='PENDING_PROVISION'}
                     onAttached={async id=>{await reload();await launchEditor(id,photo.id);}}/>:null}
                   {photo.hasTopo && photo.drawing?.capabilities.canOpenEditor ?
-                    <Button icon={<PenLine size={16} />} disabled={busy} onClick={() => {
+                    <Button icon={<PenLine size={16} />} aria-label={t("Open topo editor")} title={t("Open topo editor")} disabled={busy} onClick={() => {
                       // Open on the first unfinished problem; the editor's problem list switches between the rest.
                       const active = photo.drawing!.problems.filter((problem) => problem.archiveState === "ACTIVE")
                         .toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}));
                       const first=active.find(problem=>!problem.complete)??active[0];
                       if(first)void launchEditor(first.id,photo.id);
-                    }}>{t("Open topo editor")}</Button> : null}
-                  {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} disabled={busy}
-                    onClick={() => setDeleteTarget(photo.id)}>{t("Delete photo")}</Button> : null}
+                    }}/> : null}
+                  {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} aria-label={t("Delete photo")} title={t("Delete photo")} disabled={busy}
+                    onClick={() => setDeleteTarget(photo.id)}/> : null}
                   {media.capabilities.canAddPhoto && media.capabilities.canDrawTopo && !includeArchived ?
-                    <Button icon={<ImagePlus size={16} />} disabled={busy}
-                      onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}>
-                      {t("Replace photo")}</Button> : null}
+                    <Button icon={<ImagePlus size={16} />} aria-label={t("Replace photo")} title={t("Replace photo")} disabled={busy}
+                      onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}/>: null}
+                </>}/>
                 </>} problems={<>
                     {photo.drawing?<Space wrap><Tag color="green">{t('{count} completed problems',{count:photo.drawing.completedProblemCount})}</Tag>
                       <Tag>{t('{count} drafts',{count:photo.drawing.draftProblemCount})}</Tag></Space>:null}
