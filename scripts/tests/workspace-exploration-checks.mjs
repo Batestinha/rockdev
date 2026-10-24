@@ -23,7 +23,7 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     };
     const back=language==='pt'?'Voltar à lista':'Back to list';
     const switchView=async view=>{
-      if(phone)await named(view==='map'?'Mapa':'Lista','[data-explorer-toolbar] .rockexplorer-views-nav button');
+      if(phone)await named(view==='map'?'Mapa':'Lista','.explorer-mobile-navigation .rockexplorer-views-nav button');
       else await named(view==='map'?'Map':'List','[data-explorer-toolbar] .rockexplorer-views-nav button');
       await eventually(()=>evaluate(`new URLSearchParams(location.search).get('view')===${JSON.stringify(view)}`));
     };

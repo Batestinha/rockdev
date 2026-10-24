@@ -37,7 +37,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   const rows='.manual-scanning-selections > article[data-scan-request]';
   const allRows='.manual-scanning-selections article[data-scan-request]';
   const reload=async()=>{const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
-    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!document.querySelector('.manual-scanning-selections')`));
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!document.querySelector('.discovery-navigation[aria-label="Discovery tasks"]')`));
     await named('LiDAR scanning','.discovery-navigation[aria-label="Discovery tasks"] button');
     await eventually(()=>evaluate(`document.querySelectorAll('${rows}').length>=2`));};
   const rowNames=()=>evaluate(`[...document.querySelectorAll('${rows}>strong')].map(e=>e.textContent)`);

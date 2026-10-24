@@ -63,8 +63,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     assert(await mapListSwitchVisible(),'Closing the open tool must return to place browsing');
   };
   const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
-    const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.querySelector(':scope > div > button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
-    return [...(row?.querySelectorAll(':scope > div .explorer-row-actions button')??[])].find(e=>e.getAttribute('aria-label')==='Show on map');})()`);
+    const row=[...document.querySelectorAll('.explorer-tree-row')].find(e=>e.querySelector(':scope > .rockexplorer-tree-heading .rockexplorer-record button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
+    return [...(row?.querySelectorAll(':scope > div .explorer-row-actions button')??[])].find(e=>e.textContent.trim()==='Show on map');})()`);
   const fit=async(name,selector='#workspace-context')=>{
     assert(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.hidden&&e.getBoundingClientRect().height>0;})()`),`${name} must exercise a visible surface`);
     const clipped=await evaluate(`(()=>{const rail=document.querySelector(${JSON.stringify(selector)}),outer=rail.getBoundingClientRect();
