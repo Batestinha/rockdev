@@ -1,3 +1,4 @@
+import {AccessCard} from '@topomare/rockexplorer';
 import {requestWorkspaceOpen} from './workspace-open.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import type {ApproachEditorDraft} from './approach-editor-draft.js';
@@ -34,9 +35,9 @@ type PointEdit={id:string;name:string;coordinate?:ApproachCoordinate;notes:strin
 const associationKey=(value:{approachId:string;pathId:string})=>`${value.approachId}:${value.pathId}`;
 const ownerKey=(value:{sectorId:string;pathId:string})=>`${value.sectorId}:${value.pathId}`;
 
-export function SharedApproachPanel({place,online,canEdit,onChanged,initialAccess,onAccess,onShowAllAccess}:{
+export function SharedApproachPanel({place,online,canEdit,onChanged,initialAccess,onAccess,onShowAllAccess,onRoute}:{
   place:RockdevPlaceV5;online:boolean;canEdit:boolean;onChanged:()=>void;initialAccess?:RockdevAccessPlaceResponseV3;
-  onAccess?:(access:RockdevAccessPlaceResponseV3)=>void;onShowAllAccess?:()=>void;
+  onAccess?:(access:RockdevAccessPlaceResponseV3)=>void;onShowAllAccess?:()=>void;onRoute?:(coordinate:ApproachCoordinate)=>void;
 }){
   const {t,tm}=useLanguage(),offline=useRockdevOffline();
   const [server,setServer]=useState<RockdevAccessPlaceResponseV3|undefined>(initialAccess),[catalog,setCatalog]=useState<RockdevMapCatalog>();
@@ -141,6 +142,40 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
   const fileFor=(item:Alternative)=>{const parking=parkings.find(value=>value.parkingId===item.approach.parkingId);
     return exportApproachGpx(item.approach,place.placeId,item.path.pathId,parking);};
   const attempt=(action:()=>Promise<unknown>)=>void action().catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));
+  const renderApproach=(item:Alternative)=><AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name||t('Unnamed approach')}
+    actions={[
+      {key:'gpx',label:t('Export GPX'),icon:<ArrowDownToLine size={14}/>,onSelect:()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(String(cause));}}},
+      {key:'share',label:t('Share walking path'),icon:<Share2 size={14}/>,onSelect:()=>attempt(async()=>shareApproachFile(fileFor(item)))},
+      ...(editable?[
+        {key:'geometry',label:t('Edit geometry'),icon:<Pencil size={14}/>,onSelect:()=>{setNewPath(undefined);setEditing({approach:item.approach,segmentId:item.path.segmentIds[0]!,selectedOwners:[{sectorId:place.placeId,pathId:item.path.pathId}]});setOpenDrawing(true);}},
+        {key:'details',label:t('Edit details'),onSelect:()=>setDetails({approachId:item.approach.approachId,pathId:item.path.pathId,name:item.approach.name??'',notes:item.path.notes,exposure:item.path.exposure?.rating??null,
+          geometryRevision:item.path.geometryRevision,characteristicsRevision:item.path.characteristicsRevision,
+          ...(item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')?{steepness:item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')!.value.stars}:{}),
+          ...(item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')?{safety:item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')!.value.stars}:{})})},
+        {key:'owners',label:t('Also serves other sectors…'),onSelect:()=>{setMembership(item.approach);setMembershipOpen(true);}},
+        {key:'remove',label:t('Remove from Sector'),danger:true,onSelect:()=>themedConfirm({title:t('Stop using this approach for this sector? Other sectors keep it.'),okText:t('Remove from Sector'),okButtonProps:{danger:true},onOk:()=>removeAssociation(item)})},
+      ]:[])
+    ]}>
+    {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}
+      <ApproachMetrics approach={item.approach} path={item.path} catalog={mapCatalog} online={online}
+        {...(editable?{onRatings:async(values:import('./ApproachMetrics.js').ApproachRatingOverrides)=>{await submit({...common(),kind:'APPROACH_PATH',approachId:item.approach.approachId,pathId:item.path.pathId,selectedSectorIds:[place.placeId],
+          ownerContext:contexts.filter(c=>c.approachId===item.approach.approachId&&c.pathId===item.path.pathId&&c.sectorId===place.placeId),
+          distanceRating:{expectedRevision:values.revision,expectedGeometryRevision:values.geometryRevision,value:values.distance},
+          exposure:{expectedRevision:values.revision,expectedGeometryRevision:values.geometryRevision,value:values.exposure},
+          characteristics:{expectedRevision:values.revision,expectedGeometryRevision:values.geometryRevision,value:[
+            ...item.path.characteristics.filter(c=>c.key==='APPROACH_SAFETY').map(({key,valueSchemaVersion,value})=>({key,valueSchemaVersion,value})),
+            ...(values.steepness?[{key:'APPROACH_STEEPNESS' as const,valueSchemaVersion:1 as const,value:{stars:values.steepness}}]:[])]}});}}:{})}/>
+      {item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}
+      {item.path.sectorBindings?.some(binding=>binding.sectorId===place.placeId&&binding.status==='NEEDS_REVIEW')?<Alert type="warning" message={t('This approach needs to be connected to the sector boundary. Edit its final section and choose Finish on sector boundary.')}/>:null}
+    <details><summary>{t('More route details')}</summary>
+      {editable?<label>{t('Parking attachment (optional)')}<Select allowClear disabled={busy} style={{width:'100%'}} aria-label={t('Saved approach parking attachment')} value={item.approach.parkingId} placeholder={t('No parking attachment')}
+        options={parkings.map(parking=>({value:parking.parkingId,label:parking.name}))} onChange={parkingId=>attempt(()=>submit({...common(),kind:'APPROACH_IDENTITY',approachId:item.approach.approachId,expectedIdentityRevision:item.approach.identityRevision,parkingId:parkingId??null,ownerContext:contexts.filter(context=>context.approachId===item.approach.approachId)}))}/></label>:null}
+      <details className="workspace-management"><summary>{t('Technical details')}</summary><Space direction="vertical" size={2}>
+        <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:item.path.coordinates.at(-1)![1],value2:item.path.coordinates.at(-1)![0]})}</Typography.Text>
+        <Typography.Text type="secondary" copyable={{text:item.path.pathId}}>{t('Path identifier')}: {item.path.pathId}</Typography.Text>
+        <Typography.Text type="secondary">{t('Shared with {count} sectors',{count:new Set(item.approach.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId)).size})}</Typography.Text></Space></details>
+    </details>
+  </AccessCard>;
   return <Space direction="vertical" className="shared-approach-panel" style={{width:'100%'}}>
     {error?<Alert type="error" showIcon message={tm(error)} action={retry&&online?<Button size="small" onClick={()=>attempt(()=>submit(retry))}>{t('Retry original edit')}</Button>:undefined}/>:null}
     {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
@@ -153,45 +188,25 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         <Button disabled={!alternatives.length} onClick={()=>{setTiers(Object.fromEntries(alternatives.map(item=>[associationKey(item.owner),item.owner.preferenceTier])));setRankOpen(true);}}>{t('Order preferences')}</Button></>:null}
     </Space>
     {!online&&!saved?<Alert type="info" message={t('Unlock a current saved workspace with these Sector approaches before editing offline.')}/>:null}
-    <WorkflowSection title={t('Parking and arrival')}>
-    {parkings.map(parking=>{const links=parkingDrivingLinks(parking.location.coordinates);return <Card id={`access-parking-${parking.parkingId}`} size="small" key={parking.parkingId} title={parking.name}
-      extra={editable?<Space wrap><Button size="small" icon={<Pencil size={14}/>} onClick={()=>{setPoint({id:parking.parkingId,name:parking.name,notes:parking.notes??'',coordinate:parking.location.coordinates,revision:parking.aggregateRevision});setOpenPoint(true);}}>{t('Edit')}</Button>
-        <Popconfirm title={t('Retire this parking? Active approaches must be reassigned or retired first.')} onConfirm={()=>attempt(()=>retireParking(parking.parkingId,parking.aggregateRevision))}>
-          <Button size="small" danger icon={<Trash2 size={14}/>} disabled={busy}>{t('Retire parking')}</Button></Popconfirm></Space>:null}>
-      {parking.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{parking.notes}</Typography.Paragraph>:null}
-      <Space wrap><Typography.Text type="secondary">P · {t('Drive to parking:')}</Typography.Text><a href={links.google} target="_blank" rel="noopener noreferrer">{t('Google Maps')}</a>
-        <a href={links.apple} target="_blank" rel="noopener noreferrer">{t('Apple Maps')}</a>
-        {editable&&online?<Button size="small" type="link" onClick={()=>requestWorkspaceOpen({panel:'osm',osmPoint:{coordinate:[parking.location.coordinates[0],parking.location.coordinates[1]],
-          preset:'PARKING',subject:{kind:'PARKING',id:parking.parkingId}}})}>{t('Add to OpenStreetMap')}</Button>:null}</Space></Card>;})}</WorkflowSection>
-    <WorkflowSection title={t('Approaches')} description={t('Compare paths by effort, section difficulty and observed exposure.')}>
-    {place.kind==='SECTOR'&&!loading&&!alternatives.length?<Empty description={t('No approaches saved for this Sector.')}/>:null}
-    {place.kind==='SECTOR'&&alternatives.length?<div className="approach-filter-grid">{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>
-      <span>{key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}</span><Select mode="multiple" style={{width:'100%'}}
-        placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</div>:null}
-    {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
-    {visible.map(item=><Card id={`access-path-${item.approach.approachId}-${item.path.pathId}`} size="small" key={associationKey(item.owner)} title={<Space wrap>{item.approach.name||t('Unnamed approach')}{item.approach.paths.filter(path=>!path.retiredAt).length>1?<Tag>{t('Route {value1}',{value1:item.approach.paths.filter(path=>!path.retiredAt).findIndex(path=>path.pathId===item.path.pathId)+1})}</Tag>:null}
-      {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}<Tag>{item.owner.preferenceTier===null?t('Unranked'):t('Tier {value1}',{value1:item.owner.preferenceTier})}</Tag></Space>}>
-      <ApproachMetrics approach={item.approach} path={item.path} catalog={mapCatalog} online={online}/>
-      <Space wrap>
-        {item.path.characteristics.map(value=><Tag key={value.key} {...(value.status==='NEEDS_REVIEW'?{color:'orange'}:{})}>{value.key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}: {value.value.stars}</Tag>)}</Space>
-      {item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}
-      {item.path.sectorBindings?.some(binding=>binding.sectorId===place.placeId&&binding.status==='NEEDS_REVIEW')?<Alert type="warning" message={t('This approach needs to be connected to the sector boundary. Edit its final section and choose Finish on sector boundary.')}/>:null}
-      {editable?<label>{t('Parking attachment (optional)')}<Select allowClear disabled={busy} style={{width:'100%'}} aria-label={t('Saved approach parking attachment')} value={item.approach.parkingId} placeholder={t('No parking attachment')}
-        options={parkings.map(parking=>({value:parking.parkingId,label:parking.name}))} onChange={parkingId=>attempt(()=>submit({...common(),kind:'APPROACH_IDENTITY',approachId:item.approach.approachId,expectedIdentityRevision:item.approach.identityRevision,parkingId:parkingId??null,ownerContext:contexts.filter(context=>context.approachId===item.approach.approachId)}))}/></label>:null}
-      <details className="workspace-management"><summary>{t('Technical details')}</summary><Space direction="vertical" size={2}>
-        <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:item.path.coordinates.at(-1)![1],value2:item.path.coordinates.at(-1)![0]})}</Typography.Text>
-        <Typography.Text type="secondary" copyable={{text:item.path.pathId}}>{t('Path identifier')}: {item.path.pathId}</Typography.Text>
-        <Typography.Text type="secondary">{t('Shared with {count} sectors',{count:new Set(item.approach.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId)).size})}</Typography.Text></Space></details>
-      <Space wrap><Button icon={<ArrowDownToLine size={14}/>} onClick={()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(cause instanceof Error?cause.message:String(cause));}}}>{t('Export GPX')}</Button>
-        <Button icon={<Share2 size={14}/>} onClick={()=>attempt(async()=>shareApproachFile(fileFor(item)))}>{t('Share walking path')}</Button>
-        {editable?<><Button icon={<Pencil size={14}/>} onClick={()=>{setNewPath(undefined);setEditing({approach:item.approach,segmentId:item.path.segmentIds[0]!,selectedOwners:[{sectorId:place.placeId,pathId:item.path.pathId}]});setOpenDrawing(true);}}>{t('Edit geometry')}</Button>
-          <Button onClick={()=>setDetails({approachId:item.approach.approachId,pathId:item.path.pathId,name:item.approach.name??'',notes:item.path.notes,exposure:item.path.exposure?.rating??null,
-            geometryRevision:item.path.geometryRevision,characteristicsRevision:item.path.characteristicsRevision,
-            ...(item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')?{steepness:item.path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS')!.value.stars}:{}),
-            ...(item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')?{safety:item.path.characteristics.find(value=>value.key==='APPROACH_SAFETY')!.value.stars}:{})})}>{t('Edit details')}</Button>
-          <Button onClick={()=>{setMembership(item.approach);setMembershipOpen(true);}}>{t('Also serves other sectors…')}</Button>
-          <Popconfirm title={t('Stop using this approach for this sector? Other sectors keep it.')} onConfirm={()=>attempt(()=>removeAssociation(item))}><Button danger icon={<Trash2 size={14}/>}>{t('Remove from Sector')}</Button></Popconfirm></>:null}
-      </Space></Card>)}
+    <WorkflowSection title={t('Parking & approaches')}>
+      {alternatives.length>1?<details><summary>{t('Filter approaches')}</summary><div className="approach-filter-grid">{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>
+        <span>{key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}</span><Select mode="multiple" style={{width:'100%'}} placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</div></details>:null}
+      {parkings.map(parking=>{const links=parkingDrivingLinks(parking.location.coordinates);return <AccessCard id={`access-parking-${parking.parkingId}`} key={parking.parkingId} name={parking.name} kind="parking"
+        {...(onRoute?{onRoute:()=>onRoute(parking.location.coordinates)}:{})}
+        actions={editable?[
+          {key:'edit',label:t('Edit'),icon:<Pencil size={14}/>,onSelect:()=>{setPoint({id:parking.parkingId,name:parking.name,notes:parking.notes??'',coordinate:parking.location.coordinates,revision:parking.aggregateRevision});setOpenPoint(true);}},
+          {key:'retire',label:t('Retire parking'),danger:true,disabled:busy,icon:<Trash2 size={14}/>,onSelect:()=>themedConfirm({title:t('Retire this parking? Active approaches must be reassigned or retired first.'),okText:t('Retire parking'),okButtonProps:{danger:true},onOk:()=>retireParking(parking.parkingId,parking.aggregateRevision)})},
+          ...(online?[{key:'osm',label:t('Add to OpenStreetMap'),onSelect:()=>requestWorkspaceOpen({panel:'osm',osmPoint:{coordinate:[parking.location.coordinates[0],parking.location.coordinates[1]],preset:'PARKING',subject:{kind:'PARKING',id:parking.parkingId}}})}]:[])
+        ]:[]}>
+        {parking.notes?<Typography.Paragraph>{parking.notes}</Typography.Paragraph>:null}
+        <details><summary>{t('Other navigation apps')}</summary><Space wrap><a href={links.google} target="_blank" rel="noopener noreferrer">{t('Google Maps')}</a><a href={links.apple} target="_blank" rel="noopener noreferrer">{t('Apple Maps')}</a></Space></details>
+        {visible.filter(item=>item.approach.parkingId===parking.parkingId).map(renderApproach)}
+      </AccessCard>;})}
+      {visible.some(item=>!parkings.some(p=>p.parkingId===item.approach.parkingId))?<AccessCard kind="unassigned" name={t('No parking specified')}>
+        {visible.filter(item=>!parkings.some(p=>p.parkingId===item.approach.parkingId)).map(renderApproach)}
+      </AccessCard>:null}
+      {!loading&&!alternatives.length?<Typography.Text type="secondary">{t('No approaches saved for this Sector.')}</Typography.Text>:null}
+      {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
     </WorkflowSection>
     {server?.historicalRoutes?<HistoricalApproaches records={server.historicalRoutes} online={online} canEdit={canEdit}
       {...(mapCatalog?{catalog:mapCatalog}:{})} onChanged={()=>{void reload();onChanged();}}/>:null}
@@ -256,15 +271,6 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           expectedGeometryRevision:details.geometryRevision,value:details.exposure??null}}:{})});setDetails(undefined);})}>
       {details?<Space direction="vertical" style={{width:'100%'}}><label>{t('Approach name (optional)')}<Input maxLength={240} placeholder={t('Automatic sector name and number')} value={details.name} onChange={event=>setDetails(value=>value?{...value,name:event.target.value}:value)}/></label>
         <label>{t('Sector path notes')}<Input.TextArea maxLength={10000} value={details.notes} onChange={event=>setDetails(value=>value?{...value,notes:event.target.value}:value)}/></label>
-        <label>{t('Exposure')}<Select allowClear aria-label={t('Observed approach exposure')} value={details.exposure??null}
-          options={(['LOW','MODERATE','HIGH'] as const).map(value=>({value,label:t(value==='LOW'?'Low':value==='MODERATE'?'Moderate':'High')}))}
-          onChange={exposure=>setDetails(value=>value?{...value,exposure:exposure??null,exposureReviewed:false,exposureEdited:true}:value)}/></label>
-        <Checkbox checked={details.exposureReviewed??false} onChange={event=>setDetails(value=>value?{...value,exposureReviewed:event.target.checked}:value)}>
-          {t('I reviewed exposure for the current complete path. Clear the rating to record it as unknown.')}</Checkbox>
-        <details><summary>{t('Additional observed ratings')}</summary>
-          <label>{t('Steepness')}<Select allowClear value={details.steepness??null} options={characteristicStarOptions('APPROACH_STEEPNESS')} onChange={steepness=>setDetails(value=>value?{...value,steepness,characteristicsEdited:true}:value)}/></label>
-          <label>{t('Safety')}<Select allowClear value={details.safety??null} options={characteristicStarOptions('APPROACH_SAFETY')} onChange={safety=>setDetails(value=>value?{...value,safety,characteristicsEdited:true}:value)}/></label>
-        </details>
       </Space>:null}
     </Modal>
   </Space>;

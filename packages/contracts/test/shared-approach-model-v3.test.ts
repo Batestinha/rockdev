@@ -59,6 +59,14 @@ describe('entry-free shared approach v3',()=>{
       exposure:{expectedRevision:2,expectedGeometryRevision:2,value:null}}).record;
     expect(cleared.paths[0]!.exposure).toBeNull();expect(cleared.paths[0]!.characteristicsRevision).toBe(3);
   });
+  it('retains distance overrides, rejects stale edits and allows returning to automatic calculation',()=>{
+    const current=fixture(),base={mutationId:id(95),observedAt,selectedSectorIds:[id(40),id(41)],ownerContext:context(current)};
+    const changed=editApproachPathV3(current,id(20),actor,{...base,distanceRating:{expectedRevision:1,expectedGeometryRevision:1,value:1}}).record;
+    expect(changed.paths[0]!.distanceRating).toEqual({stars:1,geometryRevision:1,observedAt,actorUserId:actor});
+    expect(changed.paths[0]!.characteristicsRevision).toBe(2);
+    expect(()=>editApproachPathV3(changed,id(20),actor,{...base,distanceRating:{expectedRevision:1,expectedGeometryRevision:1,value:3}})).toThrow('changed');
+    expect(editApproachPathV3(changed,id(20),actor,{...base,distanceRating:{expectedRevision:2,expectedGeometryRevision:1,value:null}}).record.paths[0]!.distanceRating).toBeNull();
+  });
   it('supports several paths per Sector and several Sectors per path without an entry point',()=>{
     const record=fixture();
     expect(record.owners.filter(owner=>owner.sectorId===id(40))).toHaveLength(2);

@@ -1,5 +1,5 @@
-import type {ProblemReference} from '@topomare/rockexplorer';
-import {TopoCard,ProblemDetails,MediaGroups} from '@topomare/rockexplorer';
+import type {ProblemReference,TopoProblemDetails} from '@topomare/rockexplorer';
+import {TopoCard,MediaGroups} from '@topomare/rockexplorer';
 import {ExistingProblemPicker} from './ExistingProblemPicker.js';
 import {PhotoOrderEditor} from './PhotoOrderEditor.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
@@ -76,27 +76,23 @@ function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boul
   </Card>;
 }
 
-function ProblemCard({ problem, number, references, onReference, busy, onEdit, onResume, onArchive, onRestore }: {
-  problem: RockdevProblemRecordV3; number?:number; references?:readonly ProblemReference[];onReference?:(id:string)=>void;busy: boolean; onEdit: () => void; onResume: () => void; onArchive: () => void; onRestore: () => void;
-}) {
-  const {t,tm}=useLanguage();
-  const name=problem.presentationName;
-  return <ProblemDetails id={problem.id} name={name} number={number} grade={problem.gradeValue?`${t('Font')} ${problem.gradeValue}`:undefined}
-    description={problem.description} references={references} onReference={onReference} characteristics={problem.characteristics}
-    badges={<>{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
+function problemDetails({problem,references,onReference,busy,onEdit,onResume,onArchive,onRestore,t}:{
+  problem:RockdevProblemRecordV3;references:readonly ProblemReference[];onReference:(id:string)=>void;busy:boolean;
+  onEdit:()=>void;onResume:()=>void;onArchive:()=>void;onRestore:()=>void;t:ReturnType<typeof useLanguage>['t'];
+}):TopoProblemDetails{
+  return {id:problem.id,name:problem.presentationName,number:problem.archiveState==='ACTIVE'?problem.number:undefined,
+    grade:problem.gradeValue?`${t('Font')} ${problem.gradeValue}`:undefined,description:problem.description,
+    references,onReference,characteristics:problem.characteristics,
+    badges:<>{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
       {problem.archiveState==='ACTIVE'&&!problem.complete?<Tag color="warning">{t('Draft')}</Tag>:null}
-      {problem.catalogState==='ATTENTION_REQUIRED'?<Tag color="warning">{t('Sync needs curator attention')}</Tag>:null}</>}
-    notice={<>      {problem.editorLease.state === "HELD" ? <Typography.Text type="secondary">
-        {t("{name} is editing this problem.",{name:problem.editorLease.editorDisplayName ?? t("Another person")})}
-      </Typography.Text> : null}
-</>} actions={<>        {problem.archiveState==="ACTIVE"&&!problem.complete&&problem.capabilities.canEditProblem?<Button icon={<PenLine size={15}/>} disabled={busy} onClick={onResume}>{t("Resume drawing")}</Button>:null}
-        {problem.archiveState === "ACTIVE" && problem.capabilities.canEditProblem ?
-          <Button icon={<PenLine size={15} />} disabled={busy} onClick={onEdit}>{t("Edit problem")}</Button> : null}
-        {problem.archiveState === "ACTIVE" && problem.capabilities.canArchiveProblem ?
-          <Button danger icon={<Archive size={15} />} disabled={busy} onClick={onArchive}>{t("Archive problem")}</Button> : null}
-        {problem.archiveState === "ARCHIVED" && problem.capabilities.canRestoreProblem ?
-          <Button icon={<RotateCcw size={15} />} disabled={busy} onClick={onRestore}>{t("Restore problem")}</Button> : null}
-</>}/>;
+      {problem.catalogState==='ATTENTION_REQUIRED'?<Tag color="warning">{t('Sync needs curator attention')}</Tag>:null}</>,
+    notice:problem.editorLease.state==='HELD'?<Typography.Text type="secondary">{t('{name} is editing this problem.',{name:problem.editorLease.editorDisplayName??t('Another person')})}</Typography.Text>:null,
+    menuActions:[
+      ...(problem.archiveState==='ACTIVE'&&!problem.complete&&problem.capabilities.canEditProblem?[{key:'resume',label:t('Resume drawing'),icon:<PenLine size={15}/>,disabled:busy,onSelect:onResume}]:[]),
+      ...(problem.archiveState==='ACTIVE'&&problem.capabilities.canEditProblem?[{key:'edit',label:t('Edit problem'),icon:<PenLine size={15}/>,disabled:busy,onSelect:onEdit}]:[]),
+      ...(problem.archiveState==='ACTIVE'&&problem.capabilities.canArchiveProblem?[{key:'archive',label:t('Archive problem'),icon:<Archive size={15}/>,disabled:busy,danger:true,onSelect:onArchive}]:[]),
+      ...(problem.archiveState==='ARCHIVED'&&problem.capabilities.canRestoreProblem?[{key:'restore',label:t('Restore problem'),icon:<RotateCcw size={15}/>,disabled:busy,onSelect:onRestore}]:[]),
+    ]};
 }
 
 export function RockdevMediaPanel({
@@ -401,6 +397,11 @@ export function RockdevMediaPanel({
               boulder.photos.map((photo) => <TopoCard key={photo.id} preview={<>
                   <TopoPreview photoId={photo.id} alt={t("Topo preview for {name}",{name:boulder.name})}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
+                    problems={photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map(problem=>problemDetails({
+                      problem,references:referencesForPhoto(photo.id),onReference:openReference,busy,t,
+                      onEdit:()=>openProblem(photo.id,photo.drawing!,problem),onResume:()=>void launchEditor(problem.id,photo.id),
+                      onArchive:()=>setArchiveTarget({id:problem.id,restore:false}),onRestore:()=>setArchiveTarget({id:problem.id,restore:true}),
+                    }))}
                     updating={photo.drawing?.previewUpdating ?? false}
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
                       photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")} />
@@ -427,14 +428,6 @@ export function RockdevMediaPanel({
                 </>} problems={<>
                     {photo.drawing?<Space wrap><Tag color="green">{t('{count} completed problems',{count:photo.drawing.completedProblemCount})}</Tag>
                       <Tag>{t('{count} drafts',{count:photo.drawing.draftProblemCount})}</Tag></Space>:null}
-                    {photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map((problem) =>
-                      <ProblemCard key={problem.id} problem={problem} references={referencesForPhoto(photo.id)} onReference={openReference}
-                      {...(problem.archiveState==='ACTIVE'?{number:problem.number??photo.drawing!.problems.filter(candidate=>candidate.archiveState==='ACTIVE'&&
-                        candidate.stableCode.localeCompare(problem.stableCode,undefined,{numeric:true})<=0).length}:{})} busy={busy}
-                      onEdit={() => openProblem(photo.id, photo.drawing!, problem)}
-                      onResume={()=>void launchEditor(problem.id,photo.id)}
-                      onArchive={() => setArchiveTarget({ id: problem.id, restore: false })}
-                      onRestore={() => setArchiveTarget({ id: problem.id, restore: true })} />)}
                     {photo.drawing && !photo.hasTopo ? <Typography.Text type="secondary">{t("No active problems yet.")}</Typography.Text> : null}
                     {photo.drawing?.state === "PENDING_PROVISION" ? <Typography.Text type="secondary">{t("Preparing topo…")}</Typography.Text> : null}
                   </>}/>)}

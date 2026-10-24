@@ -1,6 +1,7 @@
+import {listSharedPaths} from './path-network-api.js';
 import {z} from 'zod';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {ApproachFollowSectionSchema,ApproachNetworkBindingSchema,ApproachNetworkManifestSchema,ApproachSnapError,
+import {ApproachSectionSchema,PathNetworkUpsertSchema,type PathNetworkEdit,type PathNetworkSection,ApproachNetworkBindingSchema,ApproachNetworkManifestSchema,ApproachSnapError,
   approachNetworkShardsForAnchors,canonicalJson,type ApproachCoordinate,type ApproachNetworkManifest} from '@topomare/rockdev-contracts';
 import {ApproachWorkerInputSchema,approachBytesDigest,verifyApproachShardBlob,type ApproachWorkerInput} from './approach-network-worker-core.js';
 import {approachEdgeKey,type ApproachSection,type ApproachNetworkEdge} from '@topomare/rockdev-contracts';
@@ -8,7 +9,7 @@ import {savedApproachNetwork,savedApproachShard} from './approach-network-offlin
 const NETWORK_CACHE='topomare-rockdev-authoring-network-v1';
 const binding=z.object({network:ApproachNetworkBindingSchema.nullable()}).strict();
 const reply=z.discriminatedUnion('type',[
-  z.object({type:z.literal('COMPLETE'),requestId:z.string().uuid(),section:ApproachFollowSectionSchema,distanceMetres:z.number().finite().nonnegative()}).strict(),
+  z.object({type:z.literal('COMPLETE'),requestId:z.string().uuid(),section:ApproachSectionSchema,sections:z.array(ApproachSectionSchema).min(1).max(128),pathEdits:z.array(PathNetworkUpsertSchema).max(128),distanceMetres:z.number().finite().nonnegative()}).strict(),
   z.object({type:z.literal('ERROR'),requestId:z.string().uuid(),code:z.enum(['MISSING_COVERAGE','NO_EDGE_WITHIN_RADIUS','DISCONNECTED','SEARCH_LIMIT','INVALID_NETWORK']),message:z.string().max(2000),anchorIndex:z.number().int().min(0).max(127).optional(),distanceMetres:z.number().finite().nonnegative().optional()}).strict(),
 ]);
 async function boundedBytes(response:Response,maximum:number){
@@ -78,8 +79,16 @@ export async function loadApproachGradeEdges(sections:readonly ApproachSection[]
 export class ApproachNetworkClient{
   private readonly worker=new Worker(new URL('./approach-network-worker.ts',import.meta.url),{type:'module'});
   private disposed=false;
+  private paths?:{center:ApproachCoordinate;value:Promise<PathNetworkSection[]>};
+  private sharedPaths(anchors:ApproachCoordinate[]){
+    if(this.retainedPaths)return Promise.resolve([...this.retainedPaths]);
+    if(!this.paths||anchors.some(p=>Math.abs(p[0]-this.paths!.center[0])>.009||Math.abs(p[1]-this.paths!.center[1])>.009)){
+      const center:ApproachCoordinate=[anchors.reduce((n,p)=>n+p[0],0)/anchors.length,anchors.reduce((n,p)=>n+p[1],0)/anchors.length];
+      this.paths={center,value:listSharedPaths(center).then(page=>{if(page.nextCursor)throw new ApproachSnapError('SEARCH_LIMIT','Too many shared trails nearby. Choose a smaller section.');return page.sections;})};
+    }return this.paths.value;
+  }
   private readonly pending=new Map<string,{resolve:(value:z.infer<typeof reply>&{type:'COMPLETE'})=>void;reject:(error:Error)=>void}>();
-  constructor(){
+  constructor(private readonly retainedPaths?:readonly PathNetworkSection[]){
     this.worker.onmessage=(event:MessageEvent)=>{
       const result=reply.safeParse(event.data);
       if(!result.success){this.failAll(new Error('The authoring worker returned an invalid response'));return;}
@@ -90,9 +99,9 @@ export class ApproachNetworkClient{
     this.worker.onerror=()=>this.failAll(new Error('The authoring worker failed. Keep the draft and retry.'));
   }
   private failAll(error:Error){for(const entry of this.pending.values())entry.reject(error);this.pending.clear();}
-  async snap(network:z.infer<typeof ApproachNetworkBindingSchema>,anchors:ApproachCoordinate[],radiusMetres:number,signal?:AbortSignal){
+  async snap(network:z.infer<typeof ApproachNetworkBindingSchema>,anchors:ApproachCoordinate[],radiusMetres:number,signal?:AbortSignal,pathEdits:PathNetworkEdit['upserts']=[]){
     if(this.disposed)throw Error('The approach editor has closed');
-    const manifest=await loadApproachManifest(network,signal),input:ApproachWorkerInput=ApproachWorkerInputSchema.parse({requestId:crypto.randomUUID(),network,manifest,anchors,radiusMetres});
+    const [manifest,paths]=await Promise.all([loadApproachManifest(network,signal),this.sharedPaths(anchors)]),input:ApproachWorkerInput=ApproachWorkerInputSchema.parse({requestId:crypto.randomUUID(),network,manifest,anchors,radiusMetres,paths,pathEdits});
     const selected=approachNetworkShardsForAnchors(manifest,anchors);
     if(selected.length>256||selected.reduce((sum,s)=>sum+s.byteSize,0)>64*1024**2)
       throw new ApproachSnapError('SEARCH_LIMIT','Split the path into shorter Follow sections or save a smaller area.');

@@ -454,7 +454,7 @@ export class RockdevSharedApproachServiceV3{
     const sectors=[...new Set([...record.owners.map(owner=>owner.sectorId),...(before?.owners.map(owner=>owner.sectorId)??[])])];
     await this.lockSectors(client,sectors,false);const revision=(previousRevision??0)+1;
     if(record.name===null&&(!before||record.identityRevision!==before.identityRevision))record.name=await automaticPathName(client,'APPROACH',record.approachId,
-      record.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId));
+      record.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId),undefined,record.parkingId);
     if(previousRevision)await client.query(`UPDATE rockdev.shared_approaches SET parking_id=$2,record_revision=$3,payload=$4::jsonb,
       retired_at=$5,retirement_reason=$6 WHERE id=$1`,[record.approachId,record.parkingId,revision,canonicalJson(record),record.retiredAt??null,reason??null]);
     else await client.query(`INSERT INTO rockdev.shared_approaches(id,parking_id,payload,created_by,access_schema_version)
@@ -493,7 +493,7 @@ export class RockdevSharedApproachServiceV3{
       // Historical component arrays remain byte-for-byte unchanged. Explicit
       // exposure review creates a new component revision and retains its basis.
       await component('CHARACTERISTICS',path.pathId,path.characteristicsRevision,
-        path.exposure===undefined?values:{characteristics:values,exposure:path.exposure});}
+        path.distanceRating!==undefined?{characteristics:values,...(path.exposure!==undefined?{exposure:path.exposure}:{}),distanceRating:path.distanceRating}:path.exposure===undefined?values:{characteristics:values,exposure:path.exposure});}
     const releaseIds=new Set(record.segments.flatMap(segment=>segment.sections.flatMap((section:ApproachSection)=>section.mode==='FOLLOW'?[section.network.releaseId]:[])));
     for(const releaseId of releaseIds)await client.query(`INSERT INTO rockdev.approach_network_references
       (release_id,reference_kind,reference_id,actor_user_id) VALUES($1,'APPROACH_REVISION',$2,$3) ON CONFLICT DO NOTHING`,

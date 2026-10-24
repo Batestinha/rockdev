@@ -1,12 +1,12 @@
 import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
 import {Typography} from "antd";
-import {ExplorerProvider,TopoViewer,type TopoPresentation} from '@topomare/rockexplorer';
+import {ExplorerProvider,TopoViewer,type TopoPresentation,type TopoProblemDetails} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {authorizeTopoPreview} from "./media-api.js";
 
-export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing }: {
-  photoId: string; alt: string; revisionId?: string; updating: boolean; lineMissing: boolean;
+export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing, problems }: {
+  problems?:readonly TopoProblemDetails[]|undefined;photoId: string; alt: string; revisionId?: string; updating: boolean; lineMissing: boolean;
 }) {
   const {t,tm}=useLanguage();
   const [image, setImage] = useState<{photoId:string;url:string;presentation?:TopoPresentation}>();
@@ -42,7 +42,7 @@ export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing }:
   }, [photoId, revisionId, retry]);
   return <div className="topo-preview">
     <ExplorerProvider t={t}><TopoViewer url={url} alt={alt} error={error?tm(error):undefined}
-      presentation={image?.photoId===photoId?image.presentation:undefined} pending={updating} onRetry={()=>setRetry(value=>value+1)}/></ExplorerProvider>
+      problems={problems} presentation={image?.photoId===photoId?image.presentation:undefined} pending={updating} onRetry={()=>setRetry(value=>value+1)}/></ExplorerProvider>
     {lineMissing ? <Typography.Text type="secondary">{t("No route line is visible yet. Open topo editor to draw it.")}</Typography.Text> : null}
   </div>;
 }

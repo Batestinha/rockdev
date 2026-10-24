@@ -1,3 +1,4 @@
+import {includeAccessBounds} from '@topomare/rockexplorer/map/selection-camera';
 import {approachConnectorRanges} from '@topomare/rockdev-contracts';
 const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
@@ -1224,6 +1225,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectMapHit=useCallback((hit:MapHit)=>{
     setHighlightedHit(undefined);
     if(hit.kind==='AUTHORED_TRAIL'){setPathWorkspaceView('trails');showTrails();authoredTrails.inspect(hit.id);return;}
+    if((hit.kind==='PARKING'||hit.kind==='APPROACH')&&hit.activate){setMapHits(undefined);setMapHitDetail(undefined);hit.activate();return;}
     if(hit.kind==='PLACE'){selectMapPlace(hit.id);return;}
     if(hit.kind==='CANDIDATE'){selectDetectorCandidate(hit.id);return;}
     if(hit.kind==='SCAN_CELL'){navigateMapSelection({kind:'SCAN_CELL',cellId:hit.id,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});return;}
@@ -1390,6 +1392,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{
     if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
     if(selectedPlace.kind==='BOULDER'){setPendingContainerExploreId(undefined);return;}
+    if(selectedPlace.kind==='SECTOR'&&mapContainerContext.accessSectorIds.includes(selectedPlace.placeId)&&!selectedSectorAccess&&!mapAccess.failed.includes(selectedPlace.placeId))return;
     setPendingContainerExploreId(undefined);
     if(!selectedPlace.footprint){setActionStatus(t('Not positioned'));return;}
     const bounds=placeFootprintBounds(selectedPlace),[[west,south],[east,north]]=bounds;
@@ -1398,8 +1401,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind])+1};
     // Fit the footprint without stopping at the reveal threshold (that zoomed the map out when a smaller sibling was chosen);
     // two levels past it keeps tiny sectors from filling the screen.
-    setExploreNode({node,revision:Date.now(),fitBounds:true,maximumZoom:containerExploreMaximumZoom(selectedPlace.kind)});
-  },[pendingContainerExploreId,selectedPlace,selectedPlaceId]);
+    const access=selectedPlace.kind==='SECTOR'?selectedSectorAccess:undefined;
+    const framed=access?includeAccessBounds(node,[...access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates),...access.approaches.filter(a=>!a.retiredAt).flatMap(a=>a.paths.filter(p=>!p.retiredAt&&a.owners.some(o=>o.pathId===p.pathId&&o.sectorId===selectedPlace.placeId&&!o.retiredAt)).flatMap(p=>p.segmentIds.flatMap(id=>a.segments.find(s=>s.segmentId===id)?.sections.flatMap(s=>s.coordinates)??[]))) ]):node;
+    setExploreNode({node:framed,revision:Date.now(),fitBounds:true,maximumZoom:containerExploreMaximumZoom(selectedPlace.kind)});
+  },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess,mapAccess.failed,mapContainerContext.accessSectorIds]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
       matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
@@ -2528,7 +2533,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <RockdevAccessPanel key={`access:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online}
               canEdit={bootstrap?.capabilities.canEditAccess===true} onChanged={refreshPlaces}
               {...(selectedSectorAccess?{sharedAccess:selectedSectorAccess}:{})} onSharedAccess={setSelectedSectorAccess}
-              onShowAllAccess={()=>setAccessFitRevision(value=>value+1)}/>
+              onShowAllAccess={()=>setAccessFitRevision(value=>value+1)}
+              {...(navigationAvailable?{onRoute:(coordinate:[number,number])=>{navigation.controller.stop();navigation.setDestination(coordinate);setRouteOpen(true);}}:{})}/>
           </WorkspaceApproachMapContext.Provider>}:{})}
         onOpenOffline={()=>openTaskPanel('offline')}/>
       </PathAuthoringContext.Provider>

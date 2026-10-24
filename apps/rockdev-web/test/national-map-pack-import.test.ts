@@ -221,6 +221,7 @@ describe("verified national map bundle import",()=>{
       const snapped=await runApproachWorker({requestId:randomUUID(),network:network.selection.binding,
         manifest:network.manifest,anchors:network.shard.edges[0]!.coordinates,radiusMetres:25},
         [{shardId:network.shard.shardId,blob:requireSavedApproachShard(network.selection.binding.manifestSha256,network.shard.shardId)}]);
+      if(snapped.section.mode!=='FOLLOW')throw Error('Expected OSM-only match');
       expect(snapped.section.steps[0]?.edgeId).toBe('osm-way-123-0-1');
       // Switching maps keeps saved releases available for queued authoring work.
       await verifyAndMountNationalMapPack(await bundle(v8),graphFree);

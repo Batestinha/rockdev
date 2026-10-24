@@ -109,7 +109,11 @@ export function editApproachPathV3(current:ApproachRecordV3,pathId:string,actorU
     equalRevision(path.geometryRevision,request.exposure.expectedGeometryRevision,'Exposure geometry basis');
     path.exposure=request.exposure.value===null?null:{rating:request.exposure.value,geometryRevision:path.geometryRevision,
       observedAt:request.observedAt,actorUserId};}
-  if(request.characteristics||request.exposure)path.characteristicsRevision++;
+  if(request.distanceRating){equalRevision(path.characteristicsRevision,request.distanceRating.expectedRevision,'Path distance rating');
+    equalRevision(path.geometryRevision,request.distanceRating.expectedGeometryRevision,'Distance rating geometry basis');
+    path.distanceRating=request.distanceRating.value===null?null:{stars:request.distanceRating.value,geometryRevision:path.geometryRevision,
+      observedAt:request.observedAt,actorUserId};}
+  if(request.characteristics||request.exposure||request.distanceRating)path.characteristicsRevision++;
   return {record:ApproachRecordV3Schema.parse(next),pathId:effectivePathId,...(forkedPathIds[0]?{forkedPathId:forkedPathIds[0]}:{})};
 }
 export function editApproachMembershipV3(current:ApproachRecordV3,actorUserId:string,input:z.infer<typeof ApproachMembershipPatchV3Schema>){

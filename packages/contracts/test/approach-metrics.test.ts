@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {approachElevationPoints,approachElevationSummary,approachGradeSummary,approachEdgeKey,approachLength,
+import {approachExposureStars,approachSteepnessStars,approachElevationPoints,approachElevationSummary,approachGradeSummary,approachEdgeKey,approachLength,
   type ApproachSection,type ApproachNetworkEdge,type PathSectionMetadata} from '../src/index.js';
 const id='00000000-0000-4000-8000-000000000001';
 const metadata=(sacScale?:PathSectionMetadata['attributes']['sacScale']):PathSectionMetadata=>({schemaVersion:1,segmentId:id,revision:1,
@@ -40,6 +40,17 @@ describe('approach effort and SAC evidence',()=>{
     expect(summary).toMatchObject({highestKnownGrade:'T4',complete:false,ungradedSections:1});
     expect(summary.ungradedMetres).toBeCloseTo(approachLength(sections[2]!.coordinates));
     expect(summary.distribution.map(s=>s.grade)).toEqual(['T1','T4']);
+    expect(approachExposureStars(summary)).toBe(1);
+    expect(approachExposureStars(approachGradeSummary([]))).toBeUndefined();
+  });
+  it('rates sustained slopes without mistaking a missing elevation or one noisy sample for a gentle route',()=>{
+    const sample=points(11);
+    const gentle=approachElevationSummary(sample,sample.map(p=>100+p.distanceMetres*.05));
+    const steep=approachElevationSummary(sample,sample.map(p=>100+p.distanceMetres*.2));
+    expect(gentle.steepestGradePercent).toBeCloseTo(5);expect(approachSteepnessStars(gentle)).toBe(3);
+    expect(steep.steepestGradePercent).toBeCloseTo(20);expect(approachSteepnessStars(steep)).toBe(1);
+    expect(approachSteepnessStars(approachElevationSummary(sample,sample.map((p,i)=>i===5?null:100)))).toBeUndefined();
+    expect(approachSteepnessStars(approachElevationSummary(sample,sample.map((p,i)=>i===5?130:100)))).toBe(3);
   });
   it('resolves partial and reverse OSM traversal only against its pinned release',()=>{
     const edge:ApproachNetworkEdge={edgeId:'edge-1',wayId:'1',fromNode:'1',toNode:'2',nodeIds:['1','2'],

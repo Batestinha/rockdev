@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {OptionalPathNameSchema,PatchPathNameSchema} from './path-name.js';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {ApproachCoordinateSchema,ApproachNetworkBindingSchema,ApproachSectionSchema,approachLength,joinApproachCoordinates} from './approach-network.js';
-import {CharacteristicFilterQuerySchema,approachDistanceCharacteristic} from './characteristics.js';
+import {CharacteristicFilterQuerySchema,CharacteristicStarsSchema,approachDistanceCharacteristic} from './characteristics.js';
 import {RockdevParkingRecordSchema,RockdevParkingCreateRequestSchema,RockdevParkingUpdateRequestSchema,
   RockdevAccessRetireRequestSchema,RockdevApproachRouteRecordSchema} from './rockdev-access.js';
 import {ApproachAuthoredCharacteristicSchema,ApproachSegmentInputSchema,ApproachSegmentRecordSchema} from './rockdev-access-v2.js';
@@ -25,6 +25,7 @@ export const ApproachPathRecordV3Schema=ApproachPathInputV3Schema.omit({characte
     status:z.enum(['ACTIVE','NEEDS_REVIEW']),observedAt:IsoDateTimeSchema,actorUserId:UuidSchema}).strict()).max(2),
   retiredAt:IsoDateTimeSchema.optional(),
   exposure:ApproachExposureObservationSchema.nullable().optional(),
+  distanceRating:z.object({stars:CharacteristicStarsSchema,geometryRevision:Revision,observedAt:IsoDateTimeSchema,actorUserId:UuidSchema}).strict().nullable().optional(),
   sectorBindings:z.array(z.object({sectorId:UuidSchema,geometryRevision:Revision,coordinate:ApproachCoordinateSchema,
     status:z.enum(['BOUND','NEEDS_REVIEW'])}).strict()).max(4096).optional(),
 }).strict();
@@ -83,8 +84,9 @@ export const ApproachPathPatchV3Schema=z.object({...Common,selectedSectorIds:Uni
   geometry:z.object({expectedRevision:Revision,segmentIds:UniqueIds}).strict().optional(),
   notes:z.object({expectedRevision:Revision,value:Notes}).strict().optional(),
   characteristics:z.object({expectedRevision:Revision,expectedGeometryRevision:Revision,value:Characteristics}).strict().optional(),
+  distanceRating:z.object({expectedRevision:Revision,expectedGeometryRevision:Revision,value:CharacteristicStarsSchema.nullable()}).strict().optional(),
   exposure:z.object({expectedRevision:Revision,expectedGeometryRevision:Revision,value:ApproachExposureRatingSchema.nullable()}).strict().optional(),
-}).strict().refine(p=>Boolean(p.geometry||p.notes||p.characteristics||p.exposure),'Choose a path component to change');
+}).strict().refine(p=>Boolean(p.geometry||p.notes||p.characteristics||p.exposure||p.distanceRating),'Choose a path component to change');
 export const ApproachMembershipPatchV3Schema=z.object({...Common,expectedMembershipRevision:Revision,owners:Associations,ownerContext:Contexts,
   newSegments:z.array(ApproachSegmentInputSchema).max(2048).default([]),newPaths:z.array(ApproachPathInputV3Schema).max(128).default([]),
   sharedSegmentRevisions:z.array(z.object({segmentId:UuidSchema,expectedRevision:Revision}).strict()).max(128)
@@ -115,7 +117,7 @@ export const ApproachQueryV3Schema=z.object({characteristicFilters:Characteristi
   .refine(q=>q.characteristicFilters.every(f=>['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'].includes(f.key)),
     'Only complete approach path characteristics apply to this query');
 export function matchesApproachPathFiltersV3(path:ApproachPathRecordV3,filters:z.infer<typeof CharacteristicFilterQuerySchema>):boolean{
-  return filters.every(f=>{const value=f.key==='APPROACH_DISTANCE'?approachDistanceCharacteristic(path.distanceMetres):
+  return filters.every(f=>{const value=f.key==='APPROACH_DISTANCE'?(path.distanceRating?.geometryRevision===path.geometryRevision?{stars:path.distanceRating.stars}:approachDistanceCharacteristic(path.distanceMetres)):
     path.characteristics.find(c=>c.key===f.key&&c.status==='ACTIVE'&&c.geometryRevision===path.geometryRevision)?.value;
     return value!==undefined&&(!('acceptedStars' in f)||!f.acceptedStars||f.acceptedStars.includes(value.stars));});
 }

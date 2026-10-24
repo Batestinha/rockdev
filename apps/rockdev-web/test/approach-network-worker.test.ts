@@ -11,6 +11,7 @@ describe('verified browser authoring worker',()=>{
     const expected=snapApproach([f.shard],anchors,25);
     expect(result.section).toMatchObject({coordinates:expected.coordinates,connectors:expected.connectors,steps:expected.steps});
     expect(result.section.coordinates[0]).toEqual(anchors[0]);expect(result.section.coordinates.at(-1)).toEqual(anchors[1]);
+    if(result.section.mode!=='FOLLOW')throw Error('Expected OSM-only match');
     expect(result.section.connectors).toHaveLength(2);
   });
   it('rejects missing coverage, corrupted shards and altered manifests before calculating a path',async()=>{

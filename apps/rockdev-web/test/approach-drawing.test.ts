@@ -20,6 +20,7 @@ describe('mixed approach drawing',()=>{
     const network=authoringNetworkFixture(),start:ApproachCoordinate=[-9.085,38.445],end:ApproachCoordinate=[-9.084,38.445],final:ApproachCoordinate=[-9.084,38.444];
     let h=approachDrawingHistory(start);h=addApproachAnchor(h,end);h=addApproachAnchor(h,final);
     const result=await runApproachWorker({requestId:crypto.randomUUID(),network:network.selection.binding,manifest:network.manifest,anchors:[start,end],radiusMetres:25},[{shardId:network.shard.shardId,blob:new Blob([network.bytes])}]);
+    if(result.section.mode!=='FOLLOW')throw Error('Expected OSM-only match');
     const tail=keepMatchedPrefix(h,result.section);expect(tail.present.sections).toEqual([result.section]);expect(tail.present.anchors).toEqual([end,final]);
     expect(completeApproachDrawing(commitApproachSection(tail,'FREE').present,start,final)).toHaveLength(2);
     expect(undoApproachDrawing(tail).present).toEqual(h.present);
@@ -37,6 +38,7 @@ describe('mixed approach drawing',()=>{
     expect(()=>completeApproachDrawing(h.present,start,end)).toThrow('Commit the current section');
     const preview=await runApproachWorker({requestId:crypto.randomUUID(),network:network.selection.binding,manifest:network.manifest,
       anchors:h.present.anchors,radiusMetres:25},[{shardId:network.shard.shardId,blob:new Blob([network.bytes])}]);
+    if(preview.section.mode!=='FOLLOW')throw Error('Expected OSM-only match');
     h=commitApproachSection(h,'FOLLOW',preview.section);
     const complete=completeApproachDrawing(h.present,start,end);expect(complete.map(s=>s.mode)).toEqual(['FREE','FOLLOW']);
     expect(complete[0]!.coordinates[0]).toEqual(start);expect(complete.at(-1)!.coordinates.at(-1)).toEqual(end);

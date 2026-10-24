@@ -1,10 +1,12 @@
+import {useRockdevOffline} from './RockdevOfflineContext.js';
+import {editSharedPaths} from './path-network-api.js';
 import {SharedPathPicker} from './SharedPathPicker.js';
 import {PathEvidenceForm} from './PathEvidenceForm.js';
 import {PathTrackPanel} from './PathTrackPanel.js';
 import {useLanguage} from './language.js';
 import {useContext,useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Segmented,Select,Space,Tag,Typography} from 'antd';
-import {ApproachSnapError,approachLength,approachReachesSector,nearestSectorBorder,type PathSectionMetadata,type ApproachCoordinate,type ApproachNetworkBindingSchema,type ApproachSection,type ApproachFollowSectionSchema,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {approachComponentIdentity,canonicalJson,ApproachSnapError,approachLength,approachReachesSector,nearestSectorBorder,type PathSectionMetadata,type ApproachCoordinate,type ApproachNetworkBindingSchema,type ApproachSection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
 import {ApproachMap} from './ApproachMap.js';
 import {approachPointNumbers} from './approach-point-numbers.js';
@@ -12,7 +14,7 @@ import './approach-drawing.css';
 import {ApproachNetworkClient,loadCurrentApproachNetwork} from './approach-network-client.js';
 import {PathAuthoringContext} from './path-authoring-context.js';
 import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
-  redoApproachDrawing,undoApproachDrawing,changeApproachDrawing,setDirectParkingConnection,keepMatchedPrefix,type ApproachDrawingHistory} from './approach-drawing.js';
+  redoApproachDrawing,undoApproachDrawing,changeApproachDrawing,setDirectParkingConnection,commitMatchedApproach,type ApproachDrawingHistory} from './approach-drawing.js';
 import {drawingSource,drawingSummary,type DrawingSource} from './approach-auto-drawing.js';
 const SOURCE_LABEL:Record<DrawingSource,string>={OSM:'Mapped path · OSM',ROCKDEV:'RockDev trail',NEW:'New · RockDev trail',CONNECTOR:'Connector'};
 
@@ -28,6 +30,9 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   onHistory?:(history:ApproachDrawingHistory)=>void;onSave:(sections:ApproachSection[])=>Promise<void>;
   onRadiusSave?:(radiusMetres:number)=>Promise<void>;
 }){
+  const offline=useRockdevOffline();
+  const savedWorkspace=offline.snapshot?.workspace;
+  const retainedPaths=!online&&savedWorkspace&&'pathNetwork' in savedWorkspace?savedWorkspace.pathNetwork??[]:undefined;
   const {t,tm}=useLanguage(),authoring=useContext(PathAuthoringContext);
   const [history,setHistory]=useState<ApproachDrawingHistory>(()=>{const h=initialHistory??approachDrawingHistory(start,initialSections),first=h.present.sections[0];
     if(purpose==='trail'&&h.present.sections.length===1&&first?.mode==='FREE'&&!first.traversal&&h.present.anchors.length<=1)
@@ -44,7 +49,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const [retry,setRetry]=useState(0);
   const [matchFailure,setMatchFailure]=useState<ApproachSnapError>();
   const [localizedError,setLocalizedError]=useState<string>();
-  const [radius,setRadius]=useState(initialRadius),[preview,setCandidate]=useState<z.infer<typeof ApproachFollowSectionSchema>>(),[classifying,setClassifying]=useState(false),
+  const [radius,setRadius]=useState(initialRadius),[preview,setCandidate]=useState<Awaited<ReturnType<ApproachNetworkClient['snap']>>&{anchors:ApproachCoordinate[];radiusMetres:number;network:z.infer<typeof ApproachNetworkBindingSchema>}>(),[classifying,setClassifying]=useState(false),
     [routing,setRouting]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState<string>(),[selected,setSelected]=useState(0),[insert,setInsert]=useState(false),[review,setReview]=useState(false),[details,setDetails]=useState(false);
   const reviewed=useRef<ApproachDrawingHistory|undefined>(undefined);
   const client=useRef<ApproachNetworkClient|undefined>(undefined),generation=useRef(0),mounted=useRef(true);
@@ -52,15 +57,16 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;client.current?.dispose();};},[]);
   useEffect(()=>{callbacks.current.onHistory?.(history);},[history]);
   const anchorKey=JSON.stringify(history.present.anchors),networkKey=JSON.stringify(effectiveNetwork);
-  const candidate=preview&&JSON.stringify(preview.anchors)===anchorKey&&preview.radiusMetres===radius&&preview.network.manifestSha256===effectiveNetwork?.manifestSha256?preview:undefined;
+  const matched=preview&&JSON.stringify(preview.anchors)===anchorKey&&preview.radiusMetres===radius&&preview.network.manifestSha256===effectiveNetwork?.manifestSha256?preview:undefined;
+  const candidate=matched?.section;
   useEffect(()=>{
     const current=++generation.current,controller=new AbortController();setCandidate(undefined);setRouting(false);setError(undefined);setMatchFailure(undefined);setLocalizedError(undefined);
     if(mode!=='FOLLOW'||history.present.anchors.length<2)return;
     if(!effectiveNetwork){setError('Mapped paths are unavailable. Your points are kept. Retry when coverage is available or choose Draw points.');return;}
     setRouting(true);setError(undefined);
-    const timer=setTimeout(()=>{client.current??=new ApproachNetworkClient();
-      void client.current.snap(effectiveNetwork,history.present.anchors,radius,controller.signal).then(result=>{
-        if(mounted.current&&generation.current===current)setCandidate(result.section);
+    const timer=setTimeout(()=>{client.current??=new ApproachNetworkClient(retainedPaths);
+      void client.current.snap(effectiveNetwork,history.present.anchors,radius,controller.signal,history.present.pathEdits).then(result=>{
+        if(mounted.current&&generation.current===current)setCandidate({...result,anchors:history.present.anchors,radiusMetres:radius,network:effectiveNetwork});
       }).catch(cause=>{if(mounted.current&&generation.current===current&&!controller.signal.aborted){
         const failure=cause instanceof ApproachSnapError?cause:undefined,index=failure?.anchorIndex;
         setMatchFailure(failure);if(index!==undefined)setSelected(index);
@@ -98,15 +104,16 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const ownLine=(index:number)=>change(h=>changeApproachDrawing(h,d=>{const s=d.sections[index]!,a=s.coordinates[0]!,b=s.coordinates.at(-1)!;
     d.sections.splice(index,1,{mode:'FREE',coordinates:[a,b],path:{...metadata(),sources:(authoring.sources??[authoring.source]).map(v=>({...v,recordedAt:new Date().toISOString()}))}});}));
   const followMapped=async(index:number)=>{const expected=currentHistory.current,s=expected.present.sections[index];if(!s||s.mode!=='FREE'||!effectiveNetwork)return;setClassifying(true);
-    try{client.current??=new ApproachNetworkClient();const anchors=s.coordinates.length<=128?s.coordinates:[s.coordinates[0]!,s.coordinates.at(-1)!];
-      const result=await client.current.snap(effectiveNetwork,anchors,radius);
+    try{client.current??=new ApproachNetworkClient(retainedPaths);const anchors=s.coordinates.length<=128?s.coordinates:[s.coordinates[0]!,s.coordinates.at(-1)!];
+      const result=await client.current.snap(effectiveNetwork,anchors,radius,undefined,expected.present.pathEdits);
       if(!mounted.current||currentHistory.current!==expected)return;
-      change(h=>changeApproachDrawing(h,d=>{d.sections.splice(index,1,result.section);}));}
+      change(h=>changeApproachDrawing(h,d=>{d.sections.splice(index,1,...result.sections);if(JSON.stringify(d.pathEdits)!==JSON.stringify(result.pathEdits))d.pathEditsObservedAt=new Date().toISOString();d.pathEdits=result.pathEdits;}));}
     catch(e){setError(e instanceof Error?e.message:'No mapped path follows this section.');}finally{if(mounted.current)setClassifying(false);}};
   const finishActive=(h=currentHistory.current)=>{if(h.present.anchors.length<2)return h;
     const currentMode=h.present.mode??'FREE';
     if(currentMode==='FREE'&&!h.present.activePath)h={...h,present:{...h.present,activePath:metadata()}};
-    return commitApproachSection(h,currentMode,candidate);};
+    if(currentMode==='FOLLOW'){if(!matched)throw Error('Preview the current path points before committing.');return commitMatchedApproach(h,matched);}
+    return commitApproachSection(h,'FREE');};
   const switchMode=async(nextMode:'FREE'|'FOLLOW')=>{
     if(nextMode===mode)return;
     const expected=currentHistory.current;setInsert(false);setClassifying(true);
@@ -116,10 +123,10 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
         if(mode==='FREE'||candidate)next=finishActive(expected);
         else if(nextMode==='FREE'&&effectiveNetwork&&matchFailure?.anchorIndex!==undefined&&matchFailure.anchorIndex>=2){
           // Preserve the already routable prefix when just the last part is missing.
-          client.current??=new ApproachNetworkClient();
-          const prefix=await client.current.snap(effectiveNetwork,expected.present.anchors.slice(0,matchFailure.anchorIndex),radius);
+          client.current??=new ApproachNetworkClient(retainedPaths);
+          const prefix=await client.current.snap(effectiveNetwork,expected.present.anchors.slice(0,matchFailure.anchorIndex),radius,undefined,expected.present.pathEdits);
           if(!mounted.current||currentHistory.current!==expected)return;
-          next=keepMatchedPrefix(expected,prefix.section);
+          next=commitMatchedApproach(expected,prefix,matchFailure.anchorIndex);
         }
       }
       const changed=changeApproachDrawing(next,d=>{d.mode=nextMode;if(nextMode==='FREE'&&d.anchors.length>1)freePath(d);});
@@ -132,7 +139,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     const last=completed.present.sections.at(-1)!.coordinates.at(-1)!;
     if(sectorBoundary&&!approachReachesSector(sectorBoundary.footprint,last))
       throw Error('Finish inside the sector or on its boundary before reviewing.');
-    reviewed.current=completed;setError(undefined);setInsert(false);setReview(true);
+    change(()=>completed);reviewed.current=completed;setError(undefined);setInsert(false);setReview(true);
   }catch(e){setError(e instanceof Error?e.message:String(e));}};
   const connectEnd=(point:ApproachCoordinate)=>change(h=>{
     const finished=h.present.anchors.length>1?finishActive(h):h;
@@ -144,12 +151,13 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const save=async()=>{setSaving(true);setError(undefined);
     try{const completed=reviewed.current??finishActive(),sections=completeApproachDrawing(completed.present,start,end),last=sections.at(-1)!.coordinates.at(-1)!;
       if(sectorBoundary&&!approachReachesSector(sectorBoundary.footprint,last))throw Error('Finish inside the sector or on its boundary before reviewing.');
+      if(completed.present.pathEdits?.length){const upserts=completed.present.pathEdits;await editSharedPaths({mutationId:approachComponentIdentity(upserts[0]!.metadata.segmentId,'approach-junctions:'+canonicalJson(upserts)),observedAt:completed.present.pathEditsObservedAt??(completed.present.pathEditsObservedAt=new Date().toISOString()),replacements:[],upserts});}
       await onSave(sections);}
     catch(e){if(mounted.current)setError(e instanceof Error?e.message:String(e));}
     finally{if(mounted.current)setSaving(false);}
   };
   const coordinates=[...history.present.sections.flatMap(s=>s.coordinates),...history.present.anchors];
-  const active=history.present.anchors,summary=drawingSummary([...history.present.sections,...(mode==='FOLLOW'&&candidate?[candidate]:[])],mode==='FOLLOW'?[]:active,existing);
+  const active=history.present.anchors,summary=drawingSummary([...history.present.sections,...(mode==='FOLLOW'&&matched?matched.sections:[])],mode==='FOLLOW'?[]:active,existing);
   const numbering=approachPointNumbers(history.present),busy=saving||classifying;
   const canReview=coordinates.length>=2&&!busy&&!routing&&(mode!=='FOLLOW'||active.length<2||Boolean(candidate));
   const sectorJoin=sectorBoundary&&coordinates.length?nearestSectorBorder(sectorBoundary.footprint,coordinates.at(-1)!):undefined;

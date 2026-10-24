@@ -54,9 +54,9 @@ function routeFields(route:RockdevApproachRouteRecord):RouteFields{
       ?{safety:stars(route.characteristics.find(value=>value.key==="APPROACH_SAFETY"))!}:{})};
 }
 
-export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,onSharedAccess,onShowAllAccess}:{
+export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,onSharedAccess,onShowAllAccess,onRoute}:{
   place:RockdevPlaceV5;online:boolean;canEdit:boolean;onChanged:()=>void;sharedAccess?:RockdevAccessPlaceResponseV3;
-  onSharedAccess?:(access:RockdevAccessPlaceResponseV3)=>void;onShowAllAccess?:()=>void;
+  onSharedAccess?:(access:RockdevAccessPlaceResponseV3)=>void;onShowAllAccess?:()=>void;onRoute?:(coordinate:[number,number])=>void;
 }){
   const {t,tm}=useLanguage();
   const [data,setData]=useState<AccessData>();
@@ -175,7 +175,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
   return <Space direction="vertical" size="middle" className="site-detail-stack">
     {error?<Alert type="error" showIcon message={t("Access changes were not saved")} description={tm(error)}/>:null}
     {sharedApproachesEnabled&&supportsAccess?<SharedApproachPanel key={place.placeId} place={place} online={online} canEdit={canEdit} onChanged={onChanged}
-      {...(sharedAccess?{initialAccess:sharedAccess}:{})} {...(onSharedAccess?{onAccess:onSharedAccess}:{})} {...(onShowAllAccess?{onShowAllAccess}:{})}/>:null}
+      {...(sharedAccess?{initialAccess:sharedAccess}:{})} {...(onSharedAccess?{onAccess:onSharedAccess}:{})} {...(onShowAllAccess?{onShowAllAccess}:{})} {...(onRoute?{onRoute}:{})}/>:null}
     {!sharedApproachesEnabled&&!online&&supportsAccess?<Alert type="info" showIcon message={t("Parking and approach geometry are available online. Assigned field-v5 places can still edit characteristics offline.")}/>:null}
     {!sharedApproachesEnabled&&online&&supportsAccess?<>
       <Space wrap>

@@ -127,7 +127,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       if(a.parkingId){const pr=parkingRoots.get(a.parkingId)??new Set<string>();roots.forEach(r=>pr.add(r));parkingRoots.set(a.parkingId,pr);}
       nodes.set(path.pathId,{id:path.pathId,publication:null,parentId:null,kind:'APPROACH',name:a.name||'Approach',description:path.notes,lifecycle:null,rootIds:roots,context:true,
         geometry:{type:'LineString',coordinates:path.coordinates},extent:null,revision:Math.max(path.geometryRevision,path.notesRevision,path.characteristicsRevision,a.membershipRevision,a.identityRevision),
-        updatedAt:row.updated_at.toISOString(),details:{connectorRanges:approachConnectorRanges(path.segmentIds.flatMap(id=>a.segments.find(s=>s.segmentId===id)!.sections)),approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,
+        updatedAt:row.updated_at.toISOString(),details:{connectorRanges:approachConnectorRanges(path.segmentIds.flatMap(id=>a.segments.find(s=>s.segmentId===id)!.sections)),approachId:a.approachId,parkingId:a.parkingId,sectors:owners.map(o=>o.sectorId),distanceMetres:path.distanceMetres,geometryRevision:path.geometryRevision,exposure:path.exposure??null,distanceRating:path.distanceRating??null,
           characteristics:[...path.characteristics.map(c=>({...c,resolution:'DIRECT'})),...(path.distanceMetres>0?[{key:'APPROACH_DISTANCE',valueSchemaVersion:1,resolution:'DERIVED',value:approachDistanceCharacteristic(path.distanceMetres)}]:[])],preferred:owners.some(o=>o.preferred)},media:[],provenance:{source:'ROCKDEV_ACCESS',scannerDerived:false}});
     }
   }

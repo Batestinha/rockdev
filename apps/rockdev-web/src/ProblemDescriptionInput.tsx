@@ -16,14 +16,15 @@ export function ProblemDescriptionInput({id,value='',onChange,references=[],disa
   const active=Math.min(selected,Math.max(0,choices.length-1)),listId=generatedId+'-references';
   const choose=(reference:ProblemReference)=>{
     if(start===null||caret===null)return;
-    const label='@'+reference.name,next=display.text.slice(0,start)+label+' '+display.text.slice(caret);
+    const label=reference.name,next=display.text.slice(0,start)+label+' '+display.text.slice(caret);
     const mentions=editProblemReferenceText(display.text,next,display.mentions);
     mentions.push({id:reference.id,start,end:start+label.length});
     onChange?.(serializeProblemReferences(next,mentions));setCaret(null);
     requestAnimationFrame(()=>{input.current?.focus();input.current?.resizableTextArea?.textArea.setSelectionRange(start+label.length+1,start+label.length+1);});
   };
   return <div style={{width:'100%',minWidth:0}}>
-    <Input.TextArea ref={input} id={id??generatedId} rows={3} value={display.text} disabled={disabled} required={required} aria-required={required}
+    <Typography.Text id={generatedId+'-hint'} type="secondary">{t('Type @ to reference another problem on this boulder.')}</Typography.Text>
+    <Input.TextArea aria-describedby={generatedId+'-hint'} ref={input} id={id??generatedId} rows={3} value={display.text} disabled={disabled} required={required} aria-required={required}
       aria-autocomplete="list" aria-controls={choices.length?listId:undefined} aria-activedescendant={choices.length?listId+'-'+active:undefined}
       onFocus={onFocus} onBlur={event=>{setCaret(null);onBlur?.(event);}}
       onSelect={event=>{setCaret(event.currentTarget.selectionStart);setSelected(0);}}
@@ -38,6 +39,6 @@ export function ProblemDescriptionInput({id,value='',onChange,references=[],disa
         style={{padding:'8px 10px',cursor:'pointer',overflowWrap:'anywhere',background:index===active?'var(--rd-surface-raised,rgba(128,128,128,.15))':undefined}}>
         <strong>{reference.number?`${reference.number}. `:''}{reference.name}</strong>{reference.photoLabel?<div>{reference.photoLabel}</div>:null}
       </div>):<div style={{padding:8}}>{t('No matching problems')}</div>}
-    </div>:<Typography.Text type="secondary">{t('Type @ to reference another problem on this boulder.')}</Typography.Text>}
+    </div>:null}
   </div>;
 }

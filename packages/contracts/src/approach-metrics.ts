@@ -48,7 +48,7 @@ export function approachElevationPoints(coordinates:readonly ApproachCoordinate[
     return {distanceMetres,coordinate:[start[0]+fraction*(end[0]-start[0]),start[1]+fraction*(end[1]-start[1])]};});
 }
 export type ApproachElevationSummary={status:'COMPLETE'|'PARTIAL'|'UNAVAILABLE';ascentMetres:number|null;descentMetres:number|null;
-  sampledFraction:number;sampleSpacingMetres:number;noiseThresholdMetres:number;method:'MEDIAN3_DEADBAND_V1'};
+  meanGradePercent?:number;steepestGradePercent?:number;gradeWindowMetres?:number;sampledFraction:number;sampleSpacingMetres:number;noiseThresholdMetres:number;method:'MEDIAN3_DEADBAND_V1'};
 export function approachElevationSummary(points:readonly ApproachElevationPoint[],heights:readonly (number|null)[],noiseThresholdMetres=3):ApproachElevationSummary {
   if(points.length<2||points.length>2048||points.length!==heights.length||!Number.isFinite(noiseThresholdMetres)||noiseThresholdMetres<0)
     throw Error('Elevation samples must match the bounded path');
@@ -67,5 +67,21 @@ export function approachElevationSummary(points:readonly ApproachElevationPoint[
   for(let i=1;i<smooth.length;i++){const delta=smooth[i]!-last;
     if(Math.abs(delta)<noiseThresholdMetres&&i<smooth.length-1)continue;
     ascentMetres+=Math.max(0,delta);descentMetres+=Math.max(0,-delta);last=smooth[i]!;}
-  return {...common,status:'COMPLETE',ascentMetres,descentMetres};
+  const gradeWindowMetres=Math.max(30,3*common.sampleSpacingMetres);let steepestGradePercent=0,end=1;
+  for(let start=0;start<points.length-1;start++){
+    end=Math.max(end,start+1);while(end<points.length-1&&points[end]!.distanceMetres-points[start]!.distanceMetres<gradeWindowMetres)end++;
+    const span=points[end]!.distanceMetres-points[start]!.distanceMetres;
+    if(span>=Math.min(gradeWindowMetres,total))steepestGradePercent=Math.max(steepestGradePercent,Math.abs(smooth[end]!-smooth[start]!)/span*100);
+  }
+  return {...common,status:'COMPLETE',ascentMetres,descentMetres,meanGradePercent:(ascentMetres+descentMetres)/total*100,steepestGradePercent,gradeWindowMetres};
+}
+
+/** Product estimates, not an official SAC conversion. Preserve the hardest known section. */
+export function approachExposureStars(grades:ApproachGradeSummary):1|2|3|undefined{
+ const rank=grades.highestKnownGrade?Number(grades.highestKnownGrade.slice(1)):grades.highestKnownScale==='strolling'?0:undefined;
+ return rank===undefined?undefined:rank<=1?3:rank<=3?2:1;
+}
+export function approachSteepnessStars(elevation:ApproachElevationSummary|undefined):1|2|3|undefined{
+ const grade=elevation?.steepestGradePercent;
+ return elevation?.status!=='COMPLETE'||grade===undefined?undefined:grade<=8?3:grade<=15?2:1;
 }

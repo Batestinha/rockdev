@@ -1,8 +1,8 @@
 import {ApproachCoordinateSchema,ApproachSectionSchema,ApproachFollowSectionSchema,approachLength,joinApproachCoordinates,
   type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
 import {z} from 'zod';
-import {PathSectionMetadataSchema,UuidSchema,PathTopologySchema} from '@topomare/rockdev-contracts';
-export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),directParking:z.boolean().optional(),activePath:PathSectionMetadataSchema.optional(),anchorNodeIds:z.array(UuidSchema).max(4096).optional(),activeOsm:PathTopologySchema.shape.osm}).strict();
+import {PathNetworkUpsertSchema,PathSectionMetadataSchema,UuidSchema,PathTopologySchema} from '@topomare/rockdev-contracts';
+export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),pathEdits:z.array(PathNetworkUpsertSchema).max(128).optional(),pathEditsObservedAt:z.string().datetime().optional(),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),directParking:z.boolean().optional(),activePath:PathSectionMetadataSchema.optional(),anchorNodeIds:z.array(UuidSchema).max(4096).optional(),activeOsm:PathTopologySchema.shape.osm}).strict();
 export type ApproachDrawing=z.infer<typeof ApproachDrawingSchema>;
 export const ApproachDrawingHistorySchema=z.object({past:z.array(ApproachDrawingSchema).max(50),present:ApproachDrawingSchema,future:z.array(ApproachDrawingSchema).max(50)}).strict();
 export type ApproachDrawingHistory=z.infer<typeof ApproachDrawingHistorySchema>;
@@ -106,4 +106,11 @@ export function approachSnapRadiusRing(center:ApproachCoordinate,radiusMetres:nu
     const lat=Math.asin(Math.sin(latitude)*Math.cos(angular)+Math.cos(latitude)*Math.sin(angular)*Math.cos(bearing));
     const lon=center[0]*Math.PI/180+Math.atan2(Math.sin(bearing)*Math.sin(angular)*Math.cos(latitude),Math.cos(angular)-Math.sin(latitude)*Math.sin(lat));
     ring.push([lon*180/Math.PI,lat*180/Math.PI]);}ring[48]=[...ring[0]!];return ring;
+}
+
+/** Commit exactly the combined preview, retaining shared section identities. */
+export function commitMatchedApproach(h:ApproachDrawingHistory,match:{sections:ApproachSection[];pathEdits:import('@topomare/rockdev-contracts').PathNetworkEdit['upserts']},prefixCount=h.present.anchors.length){
+ const coordinates=joinApproachCoordinates(match.sections.map(s=>s.coordinates));
+ if(!sameApproachCoordinate(coordinates[0]!,h.present.anchors[0]!)||!sameApproachCoordinate(coordinates.at(-1)!,h.present.anchors[prefixCount-1]!))throw Error('Preview the current path points before committing.');
+ return changeApproachDrawing(h,d=>{d.sections.push(...match.sections);if(JSON.stringify(d.pathEdits)!==JSON.stringify(match.pathEdits))d.pathEditsObservedAt=new Date().toISOString();d.pathEdits=match.pathEdits;d.anchors=d.anchors.slice(prefixCount-1);d.anchorNodeIds=d.anchorNodeIds!.slice(prefixCount-1);delete d.activePath;delete d.activeOsm;});
 }

@@ -14,12 +14,12 @@ function position(edge:ApproachNetworkEdge,fraction:number):ApproachCoordinate{
   for(let i=1;i<d.length;i++)if(target<=d[i]!)return interpolate(edge.coordinates[i-1]!,edge.coordinates[i]!,d[i]===d[i-1]?0:(target-d[i-1]!)/(d[i]!-d[i-1]!));
   return edge.coordinates.at(-1)!;
 }
-function fragment(edge:ApproachNetworkEdge,from:number,to:number):ApproachCoordinate[]{
+export function approachEdgeFragment(edge:ApproachNetworkEdge,from:number,to:number):ApproachCoordinate[]{
   const d=cumulative(edge),length=d.at(-1)!,low=Math.min(from,to),high=Math.max(from,to);
   const points=[position(edge,low),...edge.coordinates.filter((_,i)=>d[i]!>low*length&&d[i]!<high*length),position(edge,high)];
   return from<=to?points:points.reverse();
 }
-function closest(point:ApproachCoordinate,edges:readonly ApproachNetworkEdge[],radius:number):Projection{
+export function nearestApproachEdge(point:ApproachCoordinate,edges:readonly ApproachNetworkEdge[],radius:number):Projection{
   let best:Projection|undefined;
   const scaleX=Math.cos(point[1]*Math.PI/180)*Math.PI/180*6_371_008.8,scaleY=Math.PI/180*6_371_008.8;
   for(const edge of edges){const d=cumulative(edge),total=d.at(-1)!;if(!total)continue;
@@ -87,11 +87,12 @@ export function snapApproach(shards:readonly ApproachNetworkShard[],anchors:read
   }
     if(byId.size>Math.min(options.maximumEdges??150_000,150_000))throw new ApproachSnapError('SEARCH_LIMIT','This network selection is too large. Save or edit a smaller area.');
   const edges=[...byId.values()].sort((a,b)=>a.edgeId<b.edgeId?-1:a.edgeId>b.edgeId?1:0),steps:ApproachEdgeStep[]=[];
+  const legs:ApproachEdgeStep[][]=[];
   const connectors:{mode:'FREE';coordinates:ApproachCoordinate[]}[]=[],parts:ApproachCoordinate[][]=[];
   const projected=anchors.map((point,index)=>{
     if(!shards.some(s=>point[0]>=s.bounds[0]&&point[0]<=s.bounds[2]&&point[1]>=s.bounds[1]&&point[1]<=s.bounds[3]))
       throw new ApproachSnapError('MISSING_COVERAGE','Network coverage is missing for this anchor. Save the required area or add a Free section.',index);
-    try{return closest(point,edges,radiusMetres);}catch(error){
+    try{return nearestApproachEdge(point,edges,radiusMetres);}catch(error){
       if(error instanceof ApproachSnapError)throw new ApproachSnapError(error.code,error.message,index,error.distanceMetres);
       throw error;
     }
@@ -103,17 +104,17 @@ export function snapApproach(shards:readonly ApproachNetworkShard[],anchors:read
       if(error instanceof ApproachSnapError)throw new ApproachSnapError(error.code,error.message,i,error.distanceMetres);
       throw error;
     }
-    steps.push(...connected);
+    steps.push(...connected);legs.push(connected);
     const before:[ApproachCoordinate,ApproachCoordinate]=[start,a.coordinate],after:[ApproachCoordinate,ApproachCoordinate]=[b.coordinate,end];
     const needsBefore=i===1&&(start[0]!==a.coordinate[0]||start[1]!==a.coordinate[1]);
     const needsAfter=i===anchors.length-1&&(end[0]!==b.coordinate[0]||end[1]!==b.coordinate[1]);
     if(needsBefore)connectors.push({mode:'FREE',coordinates:before});
     if(needsAfter)connectors.push({mode:'FREE',coordinates:after});
-    const pieces=[...(needsBefore?[before]:[]),...connected.map(step=>fragment(byId.get(step.edgeId)!,step.fromFraction,step.toFraction)),
+    const pieces=[...(needsBefore?[before]:[]),...connected.map(step=>approachEdgeFragment(byId.get(step.edgeId)!,step.fromFraction,step.toFraction)),
       ...(needsAfter?[after]:[])];
     if(!pieces.length)pieces.push([a.coordinate,b.coordinate]);
     // Intermediate anchors choose branches; only endpoints need free connectors.
     parts.push(joinApproachCoordinates(pieces));
   }
-  return {steps,coordinates:joinApproachCoordinates(parts),connectors,distanceMetres:approachLength(joinApproachCoordinates(parts))};
+  return {steps,legs,coordinates:joinApproachCoordinates(parts),connectors,distanceMetres:approachLength(joinApproachCoordinates(parts))};
 }
