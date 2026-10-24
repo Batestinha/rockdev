@@ -55,7 +55,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   // Destinations live in the drawer opened from the app bar's menu button.
   const destination=async key=>{await tap('.workspace-mobile-menu-toggle');await tap(`#workspace-menu [data-destination="${key}"]`);};
   // Home is place browsing: close whatever tool or mode is open. Modes close from the panel chrome, tool and selection panels from their X.
-  const mapListSwitchVisible=()=>evaluate("(()=>{const e=document.querySelector('.workspace-mobile-view-switch');return !!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';})()");
+  const mapListSwitchVisible=()=>evaluate("(()=>{const e=document.querySelector('.explorer-mobile-navigation .rockexplorer-views-nav');return !!e&&e.getClientRects().length>0&&getComputedStyle(e).visibility!=='hidden';})()");
   const closeOpenPanel=()=>tap('open panel close',`(()=>{const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
     return [...document.querySelectorAll('#workspace-context .workspace-mode-close')].find(visible)??[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) .workspace-panel-heading-actions [aria-label="Close selection"]')].find(visible);})()`);
   const home=async()=>{
@@ -64,7 +64,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   };
   const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
     const row=[...document.querySelectorAll('.unified-browse-tree-row')].find(e=>e.querySelector(':scope > div > button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
-    return [...(row?.querySelectorAll(':scope > div .browse-row-actions button')??[])].find(e=>e.getAttribute('aria-label')==='Show on map');})()`);
+    return [...(row?.querySelectorAll(':scope > div .explorer-row-actions button')??[])].find(e=>e.getAttribute('aria-label')==='Show on map');})()`);
   const fit=async(name,selector='#workspace-context')=>{
     assert(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.hidden&&e.getBoundingClientRect().height>0;})()`),`${name} must exercise a visible surface`);
     const clipped=await evaluate(`(()=>{const rail=document.querySelector(${JSON.stringify(selector)}),outer=rail.getBoundingClientRect();
@@ -128,8 +128,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false,'Pinned phone summary did not collapse the legend');
   assert.equal(await evaluate("document.querySelector('.site-map').getBoundingClientRect().height"),legendMapHeight,'Collapsing the phone legend changed map geometry');
   const mapHeight=await evaluate("document.querySelector('.site-map').getBoundingClientRect().height");
-  await home();await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
-  await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
+  await home();await named('List','.explorer-mobile-navigation .rockexplorer-views-nav button');
+  await eventually(()=>evaluate("document.querySelector('.rockexplorer-list-surface')?.innerText.includes('Fixture boulder')"));
   await browsePlace('Fixture boulder');
   await settledSheet('intermediate');
   const intermediateHeight=await panelHeight();
@@ -213,11 +213,11 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   // Exercise a user resizing the task surface before switching views.
   const revealChrome=await handle();await gesture(revealChrome,{x:revealChrome.x,y:revealChrome.y+260});
   await settledSheet('intermediate');
-  await home();await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
+  await home();await named('List','.explorer-mobile-navigation .rockexplorer-views-nav button');
   await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
-  await eventually(()=>evaluate("document.querySelector('.place-inventory')?.innerText.includes('Fixture boulder')"));
+  await eventually(()=>evaluate("document.querySelector('.rockexplorer-list-surface')?.innerText.includes('Fixture boulder')"));
   await record('phone-browse-closes-context-sheet',true);
-  await home();await named('Map','.workspace-mobile-view-switch .ant-segmented-item-label');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
+  await home();await named('Map','.explorer-mobile-navigation .rockexplorer-views-nav button');await eventually(()=>evaluate("!!document.querySelector('.site-map canvas')"));
   if(fixtureRole!=='viewer'){
     await tap('.workspace-mobile-menu-toggle');await named('Add','#workspace-menu .workspace-rail-add button');await named('Add boulder','[role=menuitem]');
     await eventually(()=>evaluate("!!document.querySelector('.create-location-card')"));
@@ -253,8 +253,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   if(!await evaluate("document.querySelector('#workspace-context').hidden")){
     await closeOpenPanel();await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   }
-  await home();await named('List','.workspace-mobile-view-switch .ant-segmented-item-label');
-  await eventually(()=>evaluate(`document.querySelector('.place-inventory')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
+  await home();await named('List','.explorer-mobile-navigation .rockexplorer-views-nav button');
+  await eventually(()=>evaluate(`document.querySelector('.rockexplorer-list-surface')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
   await browsePlace(phoneSector.name);await settledSheet('intermediate');
   await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));
   await named('Access & approach','.section-navigation button');

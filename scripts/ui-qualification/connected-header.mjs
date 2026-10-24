@@ -40,7 +40,7 @@ export async function qualifyCompactHeader(page,options){
   if(options.width>800&&!(options.width<=1000&&options.height<=500))return {compact:false};
   const geometry=await page.evaluate(()=>{
     const header=document.querySelector('.app-shell-header').getBoundingClientRect();
-    const controls=[...document.querySelectorAll('.workspace-mobile-menu-toggle,.workspace-mobile-navigation > button,.app-shell-account-trigger')]
+    const controls=[...document.querySelectorAll('.workspace-mobile-menu-toggle,.explorer-mobile-navigation > button,.app-shell-account-trigger')]
       .map(element=>{const r=element.getBoundingClientRect(),owner=document.querySelector('.app-shell-header').getBoundingClientRect();return {owner:{x:owner.x,y:owner.y,width:owner.width,height:owner.height},label:element.getAttribute('aria-label')??element.textContent.trim(),
         x:r.x,y:r.y,width:r.width,height:r.height,hit:element.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};})
       .filter(r=>r.width>0&&r.height>0);
@@ -60,9 +60,9 @@ export async function qualifyCompactHeader(page,options){
     assert(horizontal<=.5||vertical<=.5,`${x.label} overlaps ${y.label}`);
   }
   const activate=locator=>options.width<600?locator.tap():locator.click();
-  const labels=page.locator('.workspace-mobile-view-switch .ant-segmented-item-label');
+  const labels=page.locator('.explorer-mobile-navigation .rockexplorer-views-nav button');
   await activate(labels.filter({hasText:/^(List|Lista)$/u}));
-  await page.locator('.place-inventory').waitFor({state:'visible'});
+  await page.locator('.rockexplorer-list-surface').waitFor({state:'visible'});
   await activate(labels.filter({hasText:/^(Map|Mapa)$/u}));
   await page.locator('.site-map').waitFor({state:'visible'});
   return {compact:true,...geometry,nativeViewSwitch:true};

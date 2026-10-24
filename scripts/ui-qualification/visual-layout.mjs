@@ -92,10 +92,10 @@ try{
       else{if(discovery.background!==discovery.surface)fail(`Discovery tabs background ${discovery.background} differs from their panel ${discovery.surface}`);
         for(const label of discovery.overflowing)fail(`Discovery tab label overflows: ${label}`);}
       await open('/?view=browse');await shot('list');
-      const switches=await page.evaluate(()=>[...document.querySelectorAll('.workspace-view-tabs,.workspace-mobile-view-switch')].some(element=>{
+      const switches=await page.evaluate(()=>[...document.querySelectorAll('[data-explorer-toolbar] .rockexplorer-views-nav,.explorer-mobile-navigation .rockexplorer-views-nav')].some(element=>{
         const r=element.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(element).visibility!=='hidden';}));
       if(!switches)fail('no Map/List switch is visible');
-      const topBar=await page.evaluate(()=>{const bar=document.querySelector('.workspace-top-bar');if(!bar||getComputedStyle(bar).display==='contents')return [];
+      const topBar=await page.evaluate(()=>{const bar=document.querySelector('[data-explorer-toolbar]');if(!bar||getComputedStyle(bar).display==='contents')return [];
         const b=bar.getBoundingClientRect();return [...bar.querySelectorAll('button,input')].filter(element=>{const r=element.getBoundingClientRect();
           return r.width&&(r.right>b.right+1||r.bottom>b.bottom+1);}).map(element=>element.getAttribute('aria-label')||element.textContent.trim().slice(0,40));});
       for(const label of topBar)fail(`top bar control overflows: ${label}`);

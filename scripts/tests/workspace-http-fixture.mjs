@@ -186,6 +186,8 @@ async function intercept({ requestId, request }) {
     requests.push({ path, query: url.search, online, summary, mismatch: mismatch ?? null });
     if (!online) return await cdp("Fetch.failRequest", { requestId, errorReason: "InternetDisconnected" });
     if(path==='/api/health/live')return await fulfill(requestId,{ok:true});
+    if(path==='/api/v1/rockdev/work-feed')return await fulfill(requestId,{contract:'rockdev.work-feed.v1',generatedAt:'2026-10-22T12:00:00Z',items:[],limited:false});
+    if(path==='/api/v1/rockdev/discovery/sources')return await fulfill(requestId,{schemaVersion:1,sources:[]});
     if(path==='/api/v2/rockdev/maps/3d/configuration')return await fulfill(requestId,Map3DConfigurationSchema.parse({schemaVersion:2,
       providers:['cesium-ion','google-maps'].map(provider=>({provider,selectionRevision:1,available:false,accounts:[],budget:{provider,
         verified:false,allowed:false,reason:'UNVERIFIED',monthlyLimit:0,monthlyUsed:0,monthlyRemaining:0,todayRelease:0,carriedBalance:0,availableToday:0,developmentUsed:0}}))}));

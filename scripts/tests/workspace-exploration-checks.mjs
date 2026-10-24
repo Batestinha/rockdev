@@ -10,7 +10,7 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     await evaluate(`(()=>{const value=JSON.stringify({version:1,language:${JSON.stringify(language)},theme:${JSON.stringify(theme)}});localStorage.setItem('topomare-ui-preferences-v1',value);document.cookie='topomare-ui-preferences-v1='+encodeURIComponent(value)+'; Path=/';})()`);
     const url=`${base}/${entry}?${phone?'phone&':''}view=browse&mode=flat&sort=grade&q=Fixture&kind=BOULDER&map=-9.09066,38.44043,17,0`;
     await cdp('Page.navigate',{url});
-    await eventually(()=>evaluate(`performance.timeOrigin!==${previousOrigin}&&document.documentElement.lang===${JSON.stringify(language==='pt'?'pt-PT':'en')}&&document.querySelector('.place-inventory:not([hidden])')?.innerText.includes('Fixture boulder 01')`));
+    await eventually(()=>evaluate(`performance.timeOrigin!==${previousOrigin}&&document.documentElement.lang===${JSON.stringify(language==='pt'?'pt-PT':'en')}&&document.querySelector('.rockexplorer-list-surface:not([hidden])')?.innerText.includes('Fixture boulder 01')`));
     const activate=async selector=>{
       if(!phone)return click(selector);
       return tapSelector(selector);
@@ -23,12 +23,12 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     };
     const back=language==='pt'?'Voltar à lista':'Back to list';
     const switchView=async view=>{
-      if(phone)await named(view==='map'?'Mapa':'Lista','.workspace-mobile-view-switch .ant-segmented-item-label');
-      else await named(view==='map'?'Map':'List','.workspace-view-tabs .section-navigation button');
+      if(phone)await named(view==='map'?'Mapa':'Lista','.explorer-mobile-navigation .rockexplorer-views-nav button');
+      else await named(view==='map'?'Map':'List','[data-explorer-toolbar] .rockexplorer-views-nav button');
       await eventually(()=>evaluate(`new URLSearchParams(location.search).get('view')===${JSON.stringify(view)}`));
     };
-    const row=phone?`.place-inventory-mobile-card[data-node-id="place:${target.placeId}"]`:`.place-inventory-desktop-table tr[data-node-id="place:${target.placeId}"]`;
-    const count=()=>evaluate(phone?"document.querySelectorAll('.place-inventory-mobile-card').length":"document.querySelectorAll('.place-inventory-desktop-table tbody tr[data-node-id]').length");
+    const row=phone?`.explorer-inventory-mobile-card[data-node-id="place:${target.placeId}"]`:`.explorer-inventory-desktop-table tr[data-node-id="place:${target.placeId}"]`;
+    const count=()=>evaluate(phone?"document.querySelectorAll('.explorer-inventory-mobile-card').length":"document.querySelectorAll('.explorer-inventory-desktop-table tbody tr[data-node-id]').length");
     const search='.rockdev-command-bar input[maxlength="240"]';
     if(phone)await activate('.workspace-mobile-search');
     await activate(search);
@@ -39,7 +39,7 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     await eventually(async()=>await count()===18);
     await named(phone?'Carregar mais resultados':'Load more results');
     await eventually(async()=>await count()===36);
-    await evaluate("window.__explorationList=document.querySelector('.place-inventory');undefined");
+    await evaluate("window.__explorationList=document.querySelector('.rockexplorer-list-surface');undefined");
     await activate(row+' button.ant-btn-link');
     await eventually(()=>evaluate(`document.querySelector('.workspace-detail-panel:not([hidden])')?.getAttribute('aria-label')===${JSON.stringify(target.name)}`));
     assert(await evaluate(`document.querySelector(${JSON.stringify(row)})?.getAttribute(${JSON.stringify(phone?'data-selected':'aria-selected')})==='true'`));
@@ -69,15 +69,15 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
       assert.equal(target.name,name);
     }
     await record(prefix+'-permissions-and-edit-keeps-loaded-pages',true);
-    const beforeSwitch=reads(),scroll=await evaluate("document.querySelector('.place-inventory-body').scrollTop");
+    const beforeSwitch=reads(),scroll=await evaluate("document.querySelector('.rockexplorer-list-surface-body').scrollTop");
     await switchView('map');await eventually(()=>evaluate("!!document.querySelector('canvas.maplibregl-canvas')"));
-    assert(await evaluate("document.querySelector('.place-inventory')===window.__explorationList&&document.querySelector('.place-inventory').hidden"));
+    assert(await evaluate("document.querySelector('.rockexplorer-list-surface')===window.__explorationList&&document.querySelector('.rockexplorer-list-surface').hidden"));
     await switchView('browse');await eventually(async()=>await count()===36);
     assert.equal(reads(),beforeSwitch,'View switching must reuse loaded pages');
-    assert(Math.abs(await evaluate("document.querySelector('.place-inventory-body').scrollTop")-scroll)<3,'View switching moved the list');
+    assert(Math.abs(await evaluate("document.querySelector('.rockexplorer-list-surface-body').scrollTop")-scroll)<3,'View switching moved the list');
     await named(back,'.workspace-detail-panel:not([hidden]) button');
     await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
-    assert(await evaluate("document.activeElement.closest('.place-inventory')!==null"),'Return must restore keyboard focus to the retained list');
+    assert(await evaluate("document.activeElement.closest('.rockexplorer-list-surface')!==null"),'Return must restore keyboard focus to the retained list');
     // Locate is a deliberate view change. Its Back action retains the list as
     // the origin even after an actual browser Back/Forward or a map URL update.
     await named(phone?'Mostrar no mapa':'Show on map',row+' button');
@@ -94,7 +94,7 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     assert.equal(await count(),36);assert.equal(reads(),beforeSwitch);
     await record(prefix+'-map-list-focus-and-browser-history',true);
     const origin=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
-    await eventually(()=>evaluate(`performance.timeOrigin!==${origin}&&document.querySelector('.place-inventory:not([hidden])')?.innerText.includes('Fixture boulder 01')`));
+    await eventually(()=>evaluate(`performance.timeOrigin!==${origin}&&document.querySelector('.rockexplorer-list-surface:not([hidden])')?.innerText.includes('Fixture boulder 01')`));
     assert.deepEqual(await evaluate("(()=>{const q=new URLSearchParams(location.search);return [q.get('q'),q.get('kind'),q.get('mode'),q.get('sort'),q.get('view')];})()"),['Fixture boulder','BOULDER','flat','grade','browse']);
     assert.equal(await evaluate(`document.querySelector(${JSON.stringify(search)}).value`),'Fixture boulder');
     assert(await evaluate('document.documentElement.scrollWidth<=innerWidth'),'Exploration must fit the viewport');

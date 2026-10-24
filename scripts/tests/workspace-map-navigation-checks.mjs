@@ -20,6 +20,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
     await eventually(()=>evaluate(`!${map}.isMoving()`));
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   };
+  await eventually(()=>evaluate("!!window.workspaceDiscoveryFixture.map?.getLayer('rockdev-places')"));
   await evaluate(`window.workspaceNavigationClicks=[];${map}.on('click',event=>{
     const m=${map};if(window.workspaceNavigationClicks.length<40)window.workspaceNavigationClicks.push({
       at:performance.now(),point:{x:event.point.x,y:event.point.y},coordinate:event.lngLat.toArray(),

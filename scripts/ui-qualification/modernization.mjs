@@ -36,7 +36,7 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
       if(width<600){await activate(page.locator('.workspace-mobile-menu-toggle'));await page.locator('#workspace-menu[data-open="true"]').waitFor();await page.waitForTimeout(300);}
       return activate(page.locator('.workspace-task-rail').getByRole('button',{name,exact:true}));
     };
-    const explore=async name=>width<600?activate(page.locator('.workspace-mobile-view-switch').getByText(name,{exact:true})):activate(page.locator('.workspace-view-tabs').getByRole('button',{name,exact:true}));
+    const explore=async name=>width<600?activate(page.locator('.explorer-mobile-navigation .rockexplorer-views-nav').getByText(name,{exact:true})):activate(page.locator('[data-explorer-toolbar] .rockexplorer-views-nav').getByRole('button',{name,exact:true}));
     const navigate=async url=>{await fixture.http.settle(page);await page.goto(url);await waitForConnectedWorkspace(page);};
     const reload=async()=>{await fixture.http.settle(page);await page.reload();await waitForConnectedWorkspace(page);};
     const step=async(name,run)=>{await run();report.checks.push(name);console.log(JSON.stringify({engine,width,check:name}));};

@@ -17,7 +17,7 @@ export type ApproachMapState={
 };
 export type ApproachMapVertex=import('./map-line-draft.js').MapLineVertex;
 export type WorkspaceApproachDraft=import('./map-line-draft.js').MapLineDraft;
-export type WorkspaceAccessPathChoice={approachId:string;pathId:string;name:string;preferred:boolean;preferenceTier:number|null};
+export type WorkspaceAccessPathChoice={sectorId?:string;approachId:string;pathId:string;name:string;preferred:boolean;preferenceTier:number|null};
 export type WorkspaceAccessOverlay={
   sectorId:string;
   parkings:{parkingId:string;name:string;coordinate:ApproachCoordinate}[];

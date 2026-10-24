@@ -47,7 +47,7 @@ describe('shared map navigation context',()=>{
     expect(filterHierarchyPlaces(tree,{...options,characteristics:[{key:'TIDE_DEPENDENT'}]})).toEqual([]);
   });
   it('closing the selection clears footprints and restores automatic zoom browsing',()=>{
-    expect(hierarchyContext(tree,undefined,new Set())).toEqual({expansion:undefined,footprints:[]});
+    expect(hierarchyContext(tree,undefined,new Set())).toEqual({expansion:undefined,footprints:[],accessSectorIds:[]});
   });
   it('keeps unselected search-area outlines hidden',()=>{
     const search=place('search','SEARCH_AREA',null),hidden=place('hidden','SEARCH_AREA',null);

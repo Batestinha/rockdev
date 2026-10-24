@@ -1,6 +1,6 @@
 import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
 import {useLanguage} from './language.js';
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {Alert,Badge,Button,Drawer,List,Space,Tag,Typography} from 'antd';
 import {Activity} from 'lucide-react';
 import type {z} from 'zod';
@@ -27,6 +27,7 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
   const [items,setItems]=useState<Notification[]>([]),[unread,setUnread]=useState(0),[highWater,setHighWater]=useState(0);
   const [before,setBefore]=useState<number|null>(null),[pageBefore,setPageBefore]=useState<number>(),[version,setVersion]=useState(0);
   const [queuePaused,setQueuePaused]=useState(false),[error,setError]=useState<string>(),[busy,setBusy]=useState(false);
+  const [statusReady,setStatusReady]=useState(false),initialBucket=useRef(false);
   const ready=useExplorerReady(open);
   const work=useWorkFeed(online,ready);
   useEffect(()=>{
@@ -37,6 +38,7 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
         const data=await loadScanningNotifications(pageBefore,ac.signal);if(ac.signal.aborted)return;
         setUnread(data.unread);setHighWater(data.highWater);setItems(data.items);setBefore(data.nextBefore);setError(undefined);
         if(canAdmin){const status=await loadScanningSelections(ac.signal);if(!ac.signal.aborted)setQueuePaused(status.queuePaused);}
+        if(!ac.signal.aborted)setStatusReady(true);
       }catch(e){if(!ac.signal.aborted)setError(e instanceof Error?e.message:'Could not load activity');}
       finally{running=false;}
     };
@@ -53,6 +55,14 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
   const workItems=(work.feed?.items??[]).filter(item=>activityKinds.has(item.kind));
   const workBy=(status:WorkItemV1['status'])=>workItems.filter(item=>item.status===status);
   const attentionCount=queueAttention.length+workBy('NEEDS_ATTENTION').length+(canAdmin&&queuePaused?1:0);
+  const runningCount=queueRunning.length+workBy('RUNNING').length;
+  useEffect(()=>{
+    // Opening Activity can start its deferred reads before the map is ready.
+    // Choose the initial tab from those results, without overriding a user tap.
+    if(initialBucket.current&&open&&statusReady&&(work.feed||work.error)){
+      initialBucket.current=false;setBucket(attentionCount?'attention':runningCount||offline.syncing?'running':'recent');
+    }
+  },[open,statusReady,work.feed,work.error,attentionCount,runningCount,offline.syncing]);
   const badge=attentionCount||unread;
   const workRow=(item:WorkItemV1)=><List.Item key={item.id} actions={[<Button key="open" size="small" onClick={()=>go(workItemOpenRequest(item.resume))}>{t('Open')}</Button>]}>
     <List.Item.Meta title={<Space wrap><span>{item.title}</span><Tag>{t(workKindLabel[item.kind])}</Tag></Space>}
@@ -67,13 +77,13 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
         {value1:item.counts.resolved,value2:item.counts.total,value3:item.counts.skipped,value4:item.counts.unavailable})}{item.paused?` · ${t('Progression paused at completion')}`:''}</>}/></List.Item>;
   return <>
     <Badge count={badge}><Button aria-label={t('Activity: {count} need attention, {unread} unread',{count:attentionCount,unread})}
-      icon={<Activity size={19}/>} onClick={()=>{setBucket(attentionCount?'attention':queueRunning.length||workBy('RUNNING').length||offline.syncing?'running':'recent');setOpen(true);}}/></Badge>
-    <Drawer title={t('Activity')} open={open} onClose={()=>setOpen(false)} width={460}>
+      icon={<Activity size={19}/>} onClick={()=>{initialBucket.current=online&&(!statusReady||!work.feed&&!work.error);setBucket(attentionCount?'attention':runningCount||offline.syncing?'running':'recent');setOpen(true);}}/></Badge>
+    <Drawer title={t('Activity')} open={open} onClose={()=>{initialBucket.current=false;setOpen(false);}} width={460}>
       <Space direction="vertical" style={{width:'100%'}}>
         {!online?<Alert type="info" message={t('Connect to refresh scans and RockDB delivery. Changes saved on this device are listed below.')}/>:null}
         {error?<Alert type="error" message={tm(error)}/>:null}
         {work.error?<Alert type="warning" message={tm(work.error)}/>:null}
-        <Space.Compact block>{(['attention','running','recent'] as const).map(key=><Button key={key} type={bucket===key?'primary':'default'} aria-pressed={bucket===key} onClick={()=>setBucket(key)}>
+        <Space.Compact block>{(['attention','running','recent'] as const).map(key=><Button key={key} type={bucket===key?'primary':'default'} aria-pressed={bucket===key} onClick={()=>{initialBucket.current=false;setBucket(key);}}>
           {t(key==='attention'?'Needs attention':key==='running'?'Running':'Recent')}{key==='attention'&&attentionCount?` (${attentionCount})`:''}</Button>)}</Space.Compact>
         {bucket==='attention'?<>
           {canAdmin&&queuePaused?<Alert type="warning" showIcon message={t('The scan selection queue is paused.')}

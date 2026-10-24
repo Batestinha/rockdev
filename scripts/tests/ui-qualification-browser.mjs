@@ -19,11 +19,11 @@ const reports=[],engines=(process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit'
 const smoke=process.env.UI_QUAL_SMOKE==='1';
 const strict=process.env.UI_QUAL_STRICT==='1';
 const place='30000000-0000-4000-8000-000000000099';
-const surfaces=[['map','/?view=map','.site-map'],['browse','/?view=browse','.place-inventory'],
+const surfaces=[['map','/?view=map','.site-map'],['browse','/?view=browse','.rockexplorer-list-surface'],
   ['place',`/?place=${place}&tab=overview`,'#workspace-context'],['access',`/?place=${phoneSector.placeId}&tab=access`,'#workspace-context'],
   ['media',`/?place=${place}&tab=media`,'#workspace-context'],['discovery','/?panel=discovery','#workspace-context'],
   ['administration','/?panel=administration','#workspace-context'],['offline','/?panel=offline','#workspace-context'],
-  ['paths','/?view=map','#workspace-context'],['notifications','/?view=map','.ant-drawer-content']];
+  ['paths','/?view=map','#workspace-context'],['notifications','/?view=map','.ant-drawer-open .ant-drawer-content']];
 
 for(const engine of engines){
   let browser;

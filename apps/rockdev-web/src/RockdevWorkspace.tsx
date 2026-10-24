@@ -4,7 +4,7 @@ const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./Ro
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
 import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
 import {ListSurface,PlaceSections} from '@topomare/rockexplorer';
-import {accessSectorId} from '@topomare/rockexplorer/map/access-visibility';
+import {useContainerAccess} from '@topomare/rockexplorer/map/use-container-access';
 import {ExplorerWorkspace,ExplorerProvider,MapControls,ExplorerPanelHost} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
 import {DiscoveryOpportunities} from './DiscoveryOpportunities.js';
@@ -1124,52 +1124,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
-  const [selectedSectorAccess,setSelectedSectorAccess]=useState<RockdevAccessPlaceResponseV3>();
-  const [accessPathChoices,setAccessPathChoices]=useState<WorkspaceAccessPathChoice[]>([]);
-  const [accessFitRevision,setAccessFitRevision]=useState(0);
-  useEffect(()=>{
-    setAccessPathChoices([]);const sectorId=accessSectorId(selectedPlace?{id:selectedPlace.placeId,kind:selectedPlace.kind}:undefined);
-    if(!sectorId){setSelectedSectorAccess(undefined);return;}
-    if(!offline.online){
-      const workspace=offline.snapshot?.workspace;if((workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15)){setSelectedSectorAccess(undefined);return;}
-      const access=approachJournalDraftsV3(workspace.access,offline.queue,offline.actorId).access,
-        approaches=access.approaches.filter(approach=>!approach.retiredAt&&approach.owners.some(owner=>owner.sectorId===sectorId&&!owner.retiredAt)),
-        approachIds=new Set(approaches.map(approach=>approach.approachId)),parkingIds=new Set(approaches.map(approach=>approach.parkingId));
-      setSelectedSectorAccess({schemaVersion:3,contract:ROCKDEV_ACCESS_V3_CONTRACT,placeId:sectorId,placeKind:'SECTOR',
-        parkings:access.parkings.filter(parking=>!parking.tombstonedAt&&(parking.placeIds.includes(sectorId)||parkingIds.has(parking.parkingId))),
-        approaches,ownerContext:access.ownerContext.filter(context=>approachIds.has(context.approachId)),network:access.currentNetwork,
-        snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1});
-      return;
-    }
-    const controller=new AbortController();
-    // Keep the selected sector's access visible while its replacement loads.
-    // Changing sectors still clears immediately through the placeId guard.
-    setSelectedSectorAccess(current=>current?.placeId===sectorId?current:undefined);
-    void loadSharedPlaceAccess(sectorId,controller.signal).then(value=>{if(!controller.signal.aborted)setSelectedSectorAccess(value);})
-      .catch(()=>{if(!controller.signal.aborted)setSelectedSectorAccess(undefined);});return()=>controller.abort();
-  },[selectedPlace?.placeId,selectedPlace?.kind,offline.online,offline.snapshot,offline.queue,offline.actorId,reloadVersion]);
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
-  const openAccessCard=useCallback((id:string)=>{setAccessPathChoices([]);
-    if(selectedPlace?.kind==='SECTOR')openSectorPaths.current(selectedPlace,id);},[selectedPlace?.placeId,selectedPlace?.kind,selectedPlace?.name]);
-  const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>{
-    const access=selectedSectorAccess,sectorId=accessSectorId(selectedPlace?{id:selectedPlace.placeId,kind:selectedPlace.kind}:undefined);if(!access||!sectorId||access.placeId!==sectorId)return;
-    const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>();
-    for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>
-      value.sectorId===sectorId&&!value.retiredAt)){
-      const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
-      const choice={approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred:owner.preferred,
-        preferenceTier:owner.preferenceTier};
-      for(const segmentId of path.segmentIds){const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);if(!segment)continue;
-        const coordinates=joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),signature=JSON.stringify(coordinates),retained=lines.get(signature);
-        if(retained){retained.preferred||=owner.preferred;if(!retained.choices.some(value=>
-          `${value.approachId}:${value.pathId}`===`${choice.approachId}:${choice.pathId}`))retained.choices.push(choice);}
-        else lines.set(signature,{lineId:`access-line-${lines.size}`,coordinates,connectorRanges:approachConnectorRanges(segment.sections),preferred:owner.preferred,choices:[choice]});}
-    }
-    return {sectorId,parkings:access.parkings.filter(value=>!value.tombstonedAt).map(value=>({parkingId:value.parkingId,name:value.name,coordinate:value.location.coordinates})),
-      lines:[...lines.values()],onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`),onPaths:choices=>{
-        if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`);else setAccessPathChoices(choices);
-      }};
-  },[selectedSectorAccess,selectedPlace?.placeId,selectedPlace?.kind,openAccessCard,openPanelFull]);
   useEffect(()=>{
     if(!selectedPlace)return;
     if(placeTab==='access'&&selectedPlace.kind!=='SECTOR'||placeTab==='media'&&selectedPlace.kind!=='SECTOR'&&selectedPlace.kind!=='BOULDER')
@@ -1261,7 +1216,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     window.dispatchEvent(new Event('topomare:close-account-menu'));if(compactLayout)setLegendOpen(false);
   },[openPanelFull,compactLayout]);
   openSectorPaths.current=(sector,cardId)=>{
-    setPathWorkspaceView('approaches');showTrails();
+    setSelectedPlaceId(sector.placeId);setPathWorkspaceView('approaches');showTrails();
     if(cardId)window.setTimeout(()=>{const card=document.getElementById(cardId);card?.scrollIntoView({behavior:'smooth',block:'nearest'});
       card?.querySelector<HTMLElement>('button,[tabindex]')?.focus({preventScroll:true});},0);
   };
@@ -1344,14 +1299,60 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}).filter(place=>place.kind!=='SEARCH_AREA'||matchesOpportunitySource(placeSourceKeys(place,savedOpportunitySources.sources),opportunitySources)),
     [contextPlaces,visibleVectorKinds,visibleVectorStages,query,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,opportunitySources,savedOpportunitySources.sources]);
   mapHitPlaces.current=mapHierarchyPlaces;
-  const containerFootprints=useMemo(()=>{
+  const mapContainerContext=useMemo(()=>{
     const visible=new Set(mapHierarchyPlaces.map(place=>place.placeId));
     // Asking the server for busted search areas also returns other busted roots.
     // Draw those only when the stage filter or the open place includes them.
     const source=contextPlaces.filter(place=>(place.lifecycle!=="BUSTED"||visible.has(place.placeId)||place.placeId===selectedPlaceId)&&
       (place.kind!=='SEARCH_AREA'||visible.has(place.placeId)||place.placeId===selectedPlaceId));
-    return hierarchyContext(source,hierarchyContextOpen?selectedPlaceId:undefined,visible).footprints;
-  },[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces]);
+    return hierarchyContext(source,hierarchyContextOpen?selectedPlaceId:undefined,visible,viewport?.zoom??0,viewport);
+  },[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces,viewport]);
+  const containerFootprints=mapContainerContext.footprints;
+  const [accessPathChoices,setAccessPathChoices]=useState<WorkspaceAccessPathChoice[]>([]);
+  const [accessFitRevision,setAccessFitRevision]=useState(0);
+  const accessRevision=useMemo(()=>({online:offline.online,snapshot:offline.snapshot,queue:offline.queue,actor:offline.actorId,reloadVersion}),
+    [offline.online,offline.snapshot,offline.queue,offline.actorId,reloadVersion]);
+  const mapAccess=useContainerAccess(mainView==='map'?mapContainerContext.accessSectorIds:[],async(sectorId,signal):Promise<RockdevAccessPlaceResponseV3>=>{
+    if(offline.online)return loadSharedPlaceAccess(sectorId,signal);
+    const workspace=offline.snapshot?.workspace;
+    if(workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15)throw Error('Saved access is unavailable');
+    const access=approachJournalDraftsV3(workspace.access,offline.queue,offline.actorId).access,
+      approaches=access.approaches.filter(approach=>!approach.retiredAt&&approach.owners.some(owner=>owner.sectorId===sectorId&&!owner.retiredAt)),
+      approachIds=new Set(approaches.map(approach=>approach.approachId)),parkingIds=new Set(approaches.map(approach=>approach.parkingId));
+    return {schemaVersion:3,contract:ROCKDEV_ACCESS_V3_CONTRACT,placeId:sectorId,placeKind:'SECTOR',
+      parkings:access.parkings.filter(parking=>!parking.tombstonedAt&&(parking.placeIds.includes(sectorId)||parkingIds.has(parking.parkingId))),
+      approaches,ownerContext:access.ownerContext.filter(context=>approachIds.has(context.approachId)),network:access.currentNetwork,
+      snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1};
+  },accessRevision);
+  const selectedSectorAccess=mapAccess.values.find(access=>access.placeId===selectedPlace?.placeId);
+  const setSelectedSectorAccess=useCallback((access:RockdevAccessPlaceResponseV3)=>mapAccess.update(access.placeId,access),[mapAccess.update]);
+  useEffect(()=>setAccessPathChoices([]),[selectedPlace?.placeId]);
+  const openAccessCard=useCallback((id:string,sectorId?:string)=>{
+    setAccessPathChoices([]);const sector=contextPlaces.find(place=>place.placeId===(sectorId??selectedPlace?.placeId)&&place.kind==='SECTOR');
+    if(sector)openSectorPaths.current(sector,id);
+  },[contextPlaces,selectedPlace?.placeId]);
+  const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>{
+    if(!mapAccess.values.length)return;
+    const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>(),parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
+    for(const access of mapAccess.values){const sectorId=access.placeId;
+      for(const parking of access.parkings)if(!parking.tombstonedAt){
+        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,coordinate:parking.location.coordinates});parkingOwners.set(parking.parkingId,sectorId);
+      }
+      for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>value.sectorId===sectorId&&!value.retiredAt)){
+        const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
+        const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred:owner.preferred,preferenceTier:owner.preferenceTier};
+        for(const segmentId of path.segmentIds){const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);if(!segment)continue;
+          const coordinates=joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),signature=JSON.stringify(coordinates),retained=lines.get(signature);
+          if(retained){retained.preferred||=owner.preferred;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId))retained.choices.push(choice);}
+          else lines.set(signature,{lineId:`access-line-${segment.segmentId}`,coordinates,connectorRanges:approachConnectorRanges(segment.sections),preferred:owner.preferred,choices:[choice]});
+        }
+      }
+    }
+    return {sectorId:mapAccess.values[0]!.placeId,parkings:[...parkings.values()],lines:[...lines.values()],
+      onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
+        if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
+      }};
+  },[mapAccess.values,openAccessCard,t]);
   const searchAreaDraft=useMemo(()=>{
     if(createOpen&&!createdInline&&!queuedInline&&createKind==="SEARCH_AREA"){
       const radius=SearchAreaRadiusMetresSchema.safeParse(createRadius);
@@ -2030,7 +2031,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <LnegMapLegendDrawer map={legendMap} onClose={()=>setLegendMap(undefined)}/>
       <Modal open={accessPathChoices.length>1} title={t('Choose an approach path')} footer={null} onCancel={()=>setAccessPathChoices([])}>
         <Space direction="vertical" style={{width:'100%'}}>{accessPathChoices.map(choice=><Button key={`${choice.approachId}:${choice.pathId}`}
-          onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`)}>{choice.name}{accessPathChoices.filter(other=>other.name===choice.name).length>1?` · ${t('Route {value1}',{value1:accessPathChoices.filter(other=>other.name===choice.name).indexOf(choice)+1})}`:''}
+          onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`,choice.sectorId)}>{choice.name}{accessPathChoices.filter(other=>other.name===choice.name).length>1?` · ${t('Route {value1}',{value1:accessPathChoices.filter(other=>other.name===choice.name).indexOf(choice)+1})}`:''}
           {choice.preferred?` · ${t('Preferred')}`:''}</Button>)}</Space>
       </Modal>
       <ExplorerWorkspace workspaceRef={mapWorkspace}
@@ -2515,7 +2516,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
       <TrailPanel model={authoredTrails} onClosed={closePanel} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
-        approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||(offline.snapshot?.workspace.schemaVersion===15||offline.snapshot?.workspace.schemaVersion===16)?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);setSelectedSectorAccess(undefined);}}/>}
+        approachSelector={<SectorPicker online={offline.online} excluded={[]} {...(offline.snapshot?.workspace.schemaVersion===14||(offline.snapshot?.workspace.schemaVersion===15||offline.snapshot?.workspace.schemaVersion===16)?{workspace:offline.snapshot.workspace}:{})} onChange={id=>{setSelectedPlaceId(id);}}/>}
         view={pathWorkspaceView} onView={setPathWorkspaceView}
         onContribute={record=>{setOsmIntent({key:crypto.randomUUID(),view:'new',paths:{segmentIds:record.sections?.flatMap(s=>s.mode==='FREE'&&s.path&&!s.traversal&&s.backing!=='OSM'&&s.path.classification!=='OFF_PATH'?[s.path.segmentId]:[])??[],...(record.name?{trailName:record.name}:{})}});openTaskPanel('osm');}}
         onOpenContribution={id=>{setOsmIntent({key:crypto.randomUUID(),view:'mine',focus:{kind:'PATH_BUNDLE',id}});openTaskPanel('osm');}}
