@@ -1,4 +1,5 @@
 import {registerExplorerToolProvider} from './explorer-tool-provider.js';
+import {RockdevMapAppearanceService} from './map-appearance-service.js';
 import type {NavigationService} from './navigation-service.js';
 import {geologyVectorPng} from '@topomare/rockdev-map-delivery';
 import {createHash,timingSafeEqual} from 'node:crypto';
@@ -26,6 +27,9 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
     if(request.headers.cookie||actual.length!==expected.length||!timingSafeEqual(actual,expected))throw Object.assign(new Error('provider_authentication_required'),{statusCode:401});
   };
   const opts={onRequest:authenticate};
+  const appearance=new RockdevMapAppearanceService(input.pool);
+  input.server.get(base+'/map-appearance',opts,async(_request,reply)=>
+    reply.header('cache-control','private, no-store').send(await appearance.read()));
   const overlayCache=overlayDisplayTileCache(input.pool);
   const readOverlay=<T>(read:(client:import('pg').PoolClient)=>Promise<T>)=>budgetOverlayRead(input.pool,async()=>{
     const client=await input.pool.connect();try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=10000');

@@ -1,4 +1,4 @@
-import {includeAccessBounds} from '@topomare/rockexplorer/map/selection-camera';
+import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {approachConnectorRanges} from '@topomare/rockdev-contracts';
 const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
@@ -72,7 +72,6 @@ import {ScanCellSelectionTools} from './ScanCellSelectionTools.js';
 import {useMapHierarchy} from './useMapHierarchy.js';
 import {filterHierarchyPlaces,hierarchyContext} from './map-hierarchy-context.js';
 import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
-import {containerExploreMaximumZoom,placeFootprintBounds} from './place-map-hierarchy.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
 import {browserLocalStorage} from './browser-storage.js';
 
@@ -83,7 +82,7 @@ import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,RockdevPlaceV5Schema,
   SEARCH_AREA_RADIUS_DEFAULT_METRES, SEARCH_AREA_RADIUS_MAX_METRES, SEARCH_AREA_RADIUS_MIN_METRES,
   SearchAreaRadiusMetresSchema, ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from "@topomare/rockdev-contracts";
-import {MAP_PLACE_EXPANSION_ZOOMS,type MapNodeV1} from '@topomare/rockdev-contracts';
+import {type MapNodeV1} from '@topomare/rockdev-contracts';
 import type {
   DiscoveryCandidate,DiscoveryScannerHistory,
   DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,
@@ -1394,16 +1393,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(selectedPlace.kind==='BOULDER'){setPendingContainerExploreId(undefined);return;}
     if(selectedPlace.kind==='SECTOR'&&mapContainerContext.accessSectorIds.includes(selectedPlace.placeId)&&!selectedSectorAccess&&!mapAccess.failed.includes(selectedPlace.placeId))return;
     setPendingContainerExploreId(undefined);
-    if(!selectedPlace.footprint){setActionStatus(t('Not positioned'));return;}
-    const bounds=placeFootprintBounds(selectedPlace),[[west,south],[east,north]]=bounds;
-    const node:MapNodeV1={kind:'PLACE',key:`place:${selectedPlace.placeId}`,placeId:selectedPlace.placeId,
-      point:[(west+east)/2,(south+north)/2],bounds,immediateMemberCount:1,
-      underlyingPlaceCount:1,children:[],nextExpansionZoom:Math.floor(MAP_PLACE_EXPANSION_ZOOMS[selectedPlace.kind])+1};
-    // Fit the footprint without stopping at the reveal threshold (that zoomed the map out when a smaller sibling was chosen);
-    // two levels past it keeps tiny sectors from filling the screen.
     const access=selectedPlace.kind==='SECTOR'?selectedSectorAccess:undefined;
-    const framed=access?includeAccessBounds(node,[...access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates),...access.approaches.filter(a=>!a.retiredAt).flatMap(a=>a.paths.filter(p=>!p.retiredAt&&a.owners.some(o=>o.pathId===p.pathId&&o.sectorId===selectedPlace.placeId&&!o.retiredAt)).flatMap(p=>p.segmentIds.flatMap(id=>a.segments.find(s=>s.segmentId===id)?.sections.flatMap(s=>s.coordinates)??[]))) ]):node;
-    setExploreNode({node:framed,revision:Date.now(),fitBounds:true,maximumZoom:containerExploreMaximumZoom(selectedPlace.kind)});
+    const selection=containerSelection(selectedPlace,access?[...access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates),...access.approaches.filter(a=>!a.retiredAt).flatMap(a=>a.paths.filter(p=>!p.retiredAt&&a.owners.some(o=>o.pathId===p.pathId&&o.sectorId===selectedPlace.placeId&&!o.retiredAt)).flatMap(p=>p.segmentIds.flatMap(id=>a.segments.find(s=>s.segmentId===id)?.sections.flatMap(s=>s.coordinates)??[]))) ]:[]);
+    if(!selection){setActionStatus(t('Not positioned'));return;}
+    setExploreNode({...selection,revision:Date.now(),fitBounds:true});
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess,mapAccess.failed,mapContainerContext.accessSectorIds]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
