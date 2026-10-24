@@ -1,6 +1,7 @@
 import type {ProblemReference} from '@topomare/rockexplorer';
 import {TopoCard,ProblemDetails,MediaGroups} from '@topomare/rockexplorer';
 import {ExistingProblemPicker} from './ExistingProblemPicker.js';
+import {PhotoOrderEditor} from './PhotoOrderEditor.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
 import type {
   CharacteristicReadValue,
@@ -395,6 +396,7 @@ export function RockdevMediaPanel({
             {boulder.characteristics.length ? <CharacteristicTags values={boulder.characteristics as CharacteristicReadValue[]} /> : null}
             <BoulderPhotoUploads boulderId={boulder.id} canAdd={media.capabilities.canAddPhoto}
               available={media.acceptsNewBoulderMedia} photos={[]} />
+            {media.capabilities.canDrawTopo&&boulder.photos.length>1?<PhotoOrderEditor boulderId={boulder.id} disabled={busy} onChanged={reload}/>:null}
             {boulder.photos.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No photos yet.")} /> :
               boulder.photos.map((photo) => <TopoCard key={photo.id} preview={<>
                   <TopoPreview photoId={photo.id} alt={t("Topo preview for {name}",{name:boulder.name})}

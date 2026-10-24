@@ -212,16 +212,18 @@ export class DrawingRevisionProducerService {
   }
 
   async #reconcile(input: DrawingRevisionRequest): Promise<DrawingRevisionResult> {
+    const {numbering,...recordingInput}=input;
     const retained = await this.receipts.load(input);
     if (retained) {
       if (!retained.released) {
-        await this.commands.releaseRevision(input, checkpointNonce(retained.result));
+        await this.commands.releaseRevision(recordingInput, checkpointNonce(retained.result));
         await this.receipts.markReleased(input);
       }
       return retained.result;
     }
 
-    const checkpoint = await this.commands.checkpointRevision(input);
+    // The native recording checkpoint is independent of the boulder layout.
+    const checkpoint = await this.commands.checkpointRevision(recordingInput);
     if (checkpoint.idempotencyKey !== input.idempotencyKey ||
         checkpoint.drawingDocumentId !== input.drawingDocumentId ||
         checkpoint.drawpileSessionUlid !== input.drawpileSessionUlid ||
@@ -237,6 +239,7 @@ export class DrawingRevisionProducerService {
       [item.problemId, item.layerName] as const));
     const syntheticId = deterministicUuid(input.idempotencyKey);
     const claim: DrawpileExportVerificationClaim = {
+      ...(numbering?{numbering}:{}),
       claim_token: syntheticId,
       export_job_id: syntheticId,
       drawing_export_bundle_id: syntheticId,
@@ -312,7 +315,7 @@ export class DrawingRevisionProducerService {
         verifiedAt: verified.bundle.verifiedAt,
       });
       await this.receipts.save(input, result);
-      await this.commands.releaseRevision(input, checkpoint.checkpointNonce);
+      await this.commands.releaseRevision(recordingInput, checkpoint.checkpointNonce);
       await this.receipts.markReleased(input);
       return result;
     } finally {

@@ -36,6 +36,7 @@ COPY vendor/drawpile/rockdev-overlay/contributor-colors.patch /tmp/rockdev-contr
 COPY vendor/drawpile/rockdev-overlay/problem-line-colors.patch /tmp/rockdev-problem-line-colors.patch
 COPY vendor/drawpile/rockdev-overlay/stable-route-numbers.patch /tmp/rockdev-stable-route-numbers.patch
 COPY vendor/drawpile/rockdev-overlay/spatial-route-numbers.patch /tmp/rockdev-spatial-route-numbers.patch
+COPY vendor/drawpile/rockdev-overlay/boulder-route-numbers.patch /tmp/rockdev-boulder-route-numbers.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -88,6 +89,8 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-stable-route-numbers.patch \
     && git apply --check /tmp/rockdev-spatial-route-numbers.patch \
     && git apply /tmp/rockdev-spatial-route-numbers.patch \
+    && git apply --check /tmp/rockdev-boulder-route-numbers.patch \
+    && git apply /tmp/rockdev-boulder-route-numbers.patch \
     && rm /tmp/rockdev-spatial-route-numbers.patch \
     && rm /tmp/rockdev-stable-route-numbers.patch \
     && rm /tmp/rockdev-problem-line-colors.patch \

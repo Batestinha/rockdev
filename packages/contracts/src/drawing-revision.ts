@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {BoulderNumberingContextSchema} from './boulder-numbering.js';
 import {RockdevLineColorSchema} from "./rockdev-topo-colors.js";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema,
@@ -13,13 +14,19 @@ export const DrawingRenderedPresentationSchema=z.discriminatedUnion('schemaVersi
     routes:z.array(RenderedRouteSchema).max(256)}).strict(),
   z.object({schemaVersion:z.literal(4),policy:z.literal('LEFT_TO_RIGHT_STARTS_V1'),...presentationFields,
     routes:z.array(RenderedRouteSchema.extend({startPosition:z.tuple([z.number().int().nonnegative(),z.number().int().nonnegative()]).nullable()}).strict()).max(256)}).strict(),
+  z.object({schemaVersion:z.literal(5),policy:z.literal('BOULDER_PHOTO_ORDER_V1'),...presentationFields,
+    numbering:BoulderNumberingContextSchema,
+    routes:z.array(RenderedRouteSchema.extend({startPosition:z.tuple([z.number().int().nonnegative(),z.number().int().nonnegative()]).nullable()}).strict()).max(256)}).strict(),
 ]).superRefine((value,ctx)=>{
   if(new Set(value.routes.map(r=>r.lineId)).size!==value.routes.length||new Set(value.routes.map(r=>r.number)).size!==value.routes.length)
     ctx.addIssue({code:'custom',message:'Rendered route identities and numbers must be unique'});
-  if(value.schemaVersion===4){const sorted=[...value.routes].sort((a,b)=>a.number-b.number);let last=-Infinity;
+  if(value.schemaVersion===4||value.schemaVersion===5){const sorted=[...value.routes].sort((a,b)=>a.number-b.number);let last=-Infinity;
+    const offset=value.schemaVersion===5?value.numbering.offset:0;
     for(const [index,route] of sorted.entries()){const x=route.startPosition?.[0]??Infinity;
-      if(route.number!==index+1||x<last||route.labelDrawn!==(route.startPosition!==null))ctx.addIssue({code:'custom',message:'Route numbers must follow visible starts from left to right'});last=x;}}
+      if(route.number!==offset+index+1||x<last||route.labelDrawn!==(route.startPosition!==null))ctx.addIssue({code:'custom',message:'Route numbers must follow visible starts from left to right'});last=x;}}
 });
+
+export type DrawingRenderedPresentation = z.infer<typeof DrawingRenderedPresentationSchema>;
 
 export const DrawingRevisionActiveLineSchema = z.object({
   problemId: UuidSchema,
@@ -68,6 +75,7 @@ function validateLineSelection(
 
 export const DrawingRevisionRequestSchema = z.object({
   schemaVersion: z.literal(1),
+  numbering:BoulderNumberingContextSchema.optional(),
   idempotencyKey: z.string().min(1).max(255),
   drawingDocumentId: UuidSchema,
   drawpileSessionUlid: DrawpileSessionUlidSchema,

@@ -197,6 +197,7 @@ import {
 } from "./rockdev/photo-service.js";
 import { RockdevMediaGatewayError } from "./rockdev/media-gateway.js";
 import { RockdevTopoWorkflowService } from "./rockdev/topo-workflow-service.js";
+import {BoulderPhotoOrderService} from './rockdev/photo-order-service.js';
 import { RockdevPhotoReplacementService } from "./rockdev/photo-replacement-service.js";
 import { ManagedCatalogConflictError, ManagedCatalogDisconnectedError,
   ManagedCatalogUnavailableError, type ManagedCatalogBoundary } from "./rockdev/managed-catalog-boundary.js";
@@ -1776,6 +1777,15 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
+  const photoOrders=new BoulderPhotoOrderService(input.pool,input.access);
+  server.get('/v1/rockdev/boulders/:boulderId/photo-order',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
+    const {boulderId}=z.object({boulderId:UuidSchema}).strict().parse(request.params);
+    try{return await photoOrders.read(actor.topomareUserId,boulderId);}catch(error){return domainError(error,reply);}
+  }));
+  server.put('/v1/rockdev/boulders/:boulderId/photo-order',async(request,reply)=>authorized(request,reply,'rockdev.topo.draw',async actor=>{
+    const {boulderId}=z.object({boulderId:UuidSchema}).strict().parse(request.params);
+    try{return await photoOrders.reorder(actor.topomareUserId,boulderId,request.body);}catch(error){return domainError(error,reply);}
+  }));
   server.get('/v7/rockdev/places/:placeId/media',async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
@@ -2487,11 +2497,11 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
-  server.get("/v6/rockdev/editor-launches/:launchId/presentation", async (request, reply) =>
+  for(const version of [6,7] as const)server.get(`/v${version}/rockdev/editor-launches/:launchId/presentation`, async (request, reply) =>
     authorized(request, reply, "rockdev.topo.draw", async (actor, credential) => {
       if (credential.kind !== "BROWSER_SESSION") return reply.code(403).send({ error: "browser_session_required" });
       const { launchId } = z.object({ launchId: UuidSchema }).strict().parse(request.params);
-      try { return await topoWorkflows.editorPresentation(actor.topomareUserId, launchId); }
+      try { return await topoWorkflows.editorPresentation(actor.topomareUserId, launchId,version===7?2:1); }
       catch (error) { return domainError(error, reply); }
     }));
 

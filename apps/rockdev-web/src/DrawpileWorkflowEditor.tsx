@@ -51,7 +51,7 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
   },[]);
   const presentation=useCallback(async(current:Target)=>{
     if(!current.launch)throw Error('Editor launch is unavailable');
-    const response=await apiRequest(`/v6/rockdev/editor-launches/${current.launch.launchId}/presentation`,{cache:'no-store'});
+    const response=await apiRequest(`/v7/rockdev/editor-launches/${current.launch.launchId}/presentation`,{cache:'no-store'});
     if(!response.ok)throw Error('Problem colors are unavailable');
     return RockdevEditorPresentationSchema.parse(await response.json());
   },[]);

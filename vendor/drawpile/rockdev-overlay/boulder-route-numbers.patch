@@ -1,0 +1,116 @@
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -1033,10 +1033,11 @@
+ 			std::sort(numbers.begin(), numbers.end(), [](const NumberMark &left, const NumberMark &right) {
+ 				return left.startX == right.startX ? left.number < right.number : left.startX < right.startX;
+ 			});
++			const int numberOffset = std::min_element(numbers.begin(), numbers.end(), [](const NumberMark &a, const NumberMark &b) { return a.number < b.number; })->number - 1;
+ 			QJsonArray order;
+ 			for(int index = 0; index < numbers.size(); ++index) {
+-				numbers[index].number = index + 1;
+-				order.append(QJsonObject{{QStringLiteral("layerId"),numbers[index].layerId},{QStringLiteral("number"),index+1}});
++				numbers[index].number = numberOffset + index + 1;
++				order.append(QJsonObject{{QStringLiteral("layerId"),numbers[index].layerId},{QStringLiteral("number"),numberOffset+index+1}});
+ 			}
+ 			const QByteArray encoded = QJsonDocument(order).toJson(QJsonDocument::Compact);
+ 			if(encoded != m_lastNumbers) {
+@@ -1106,7 +1107,7 @@
+ 		const QJsonObject object=value.toObject();
+ 		if((object.size()!=2 && object.size()!=3) || !object.value("layerId").isDouble() || !object.value("number").isDouble()) return;
+ 		const int layerId=object.value("layerId").toInt(),number=object.value("number").toInt();
+-		if(layerId<2 || layerId>8388607 || number<1 || number>1000 || seen.contains(layerId) ||
++		if(layerId<2 || layerId>8388607 || number<1 || number>1000000 || seen.contains(layerId) ||
+ 			object.value("layerId").toDouble()!=layerId || object.value("number").toDouble()!=number) return;
+         const QString color = object.value("lineColor").toString(QStringLiteral("#ff00e3"));
+         if(color != QStringLiteral("#2204ff") && color != QStringLiteral("#bb0000") &&
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -269,6 +269,8 @@
+ 
+     let presentationReady = false, currentPresentation;
+     const routeNumbers = new Map();
++    const numberOffset = () => currentPresentation?.numbering?.offset ??
++      Math.max(0,Math.min(...(currentPresentation?.layers??[]).map(layer=>layer.number??1))-1);
+     const renderProblemList = () => {
+       if(!currentPresentation)return;
+       const numbered=currentPresentation.layers.map((layer,index)=>({...layer,number:routeNumbers.get(layer.layerId)??layer.number??index+1})).sort((a,b)=>a.number-b.number);
+@@ -282,7 +284,7 @@
+     window.addEventListener("topomare-route-numbers",event=>{
+       if(!currentPresentation||!Array.isArray(event.detail)||event.detail.length!==currentPresentation.layers.length)return;
+       const valid=new Set(currentPresentation.layers.map(layer=>layer.layerId)),seen=new Set();
+-      if(event.detail.some(item=>!valid.has(item.layerId)||seen.has(item.layerId)||!Number.isInteger(item.number)||item.number<1||item.number>valid.size||!seen.add(item.layerId)))return;
++      if(event.detail.some(item=>!valid.has(item.layerId)||seen.has(item.layerId)||!Number.isInteger(item.number)||item.number<numberOffset()+1||item.number>numberOffset()+valid.size||!seen.add(item.layerId)))return;
+       if(new Set(event.detail.map(item=>item.number)).size!==valid.size)return;
+       for(const item of event.detail)routeNumbers.set(item.layerId,item.number);
+       renderProblemList();
+@@ -300,11 +302,13 @@
+       }
+       const sorted = [...presentation.layers].sort((a, b) =>
+         Number(a.stableCode.slice(1)) - Number(b.stableCode.slice(1)));
++      if(currentPresentation?.numbering?.revision!==presentation.numbering?.revision ||
++        (presentation.numbering?.offset??0)!==numberOffset())routeNumbers.clear();
+       currentPresentation=presentation;
+       renderProblemList();
+       const target=sorted.find(layer=>layer.problemId===launch.problemId);
+       const pointer = config.stringToNewUTF8(JSON.stringify(sorted.map((layer, index) => ({
+-        layerId: layer.layerId, number: index + 1, lineColor:layer.lineColor??"#ff00e3",
++        layerId: layer.layerId, number: numberOffset() + index + 1, lineColor:layer.lineColor??"#ff00e3",
+       }))));
+       try { config._drawpileTopomarePresentation(pointer); } finally { config._free(pointer); }
+       const color=target.lineColor??"#ff00e3";
+--- a/src/desktop/wasm/topomare-policy.mjs
++++ b/src/desktop/wasm/topomare-policy.mjs
+@@ -99,15 +99,25 @@
+ }
+ 
+ function validPresentation(presentation) {
+-  return !!presentation && !(!isExactObject(presentation, ["schemaVersion", "contract", "launchId", "targetProblemId", "layers", ...(presentation.strokeWidthPixels === undefined ? [] : ["strokeWidthPixels"])]) ||
+-        (presentation.strokeWidthPixels !== undefined && (!Number.isInteger(presentation.strokeWidthPixels) || presentation.strokeWidthPixels < 8 || presentation.strokeWidthPixels > 32)) ||
+-        presentation.schemaVersion !== 1 || presentation.contract !== "topomare.rockdev.editor-presentation.v1" ||
+-        !UUID_PATTERN.test(presentation.launchId) || !UUID_PATTERN.test(presentation.targetProblemId) ||
+-        !Array.isArray(presentation.layers) || presentation.layers.length < 1 || presentation.layers.length > 1_000 ||
+-        !presentation.layers.every((layer) => isExactObject(layer, ["problemId", "layerId", "stableCode", "presentationName", ...(layer?.lineColor===undefined?[]:["lineColor"])]) &&
+-          ["#2204ff","#bb0000","#ff00e3","#fab500"].includes(layer.lineColor??"#ff00e3") &&
+-          UUID_PATTERN.test(layer.problemId) && Number.isInteger(layer.layerId) && layer.layerId >= 2 && layer.layerId <= 8_388_607 &&
+-          STABLE_CODE_PATTERN.test(layer.stableCode) && isBoundedString(layer.presentationName, 1, 260)));
++  if(!presentation||![1,2].includes(presentation.schemaVersion)||
++    presentation.contract!==`topomare.rockdev.editor-presentation.v${presentation.schemaVersion}`)return false;
++  const keys=["schemaVersion","contract","launchId","targetProblemId","layers",...(presentation.strokeWidthPixels===undefined?[]:["strokeWidthPixels"]),...(presentation.schemaVersion===2?["numbering"]:[])];
++  if(!isExactObject(presentation,keys))return false;
++  if(presentation.schemaVersion===2){const n=presentation.numbering;
++    if(!isExactObject(n,["boulderId","revision","offset"])||!UUID_PATTERN.test(n.boulderId)||
++      !Number.isSafeInteger(n.revision)||n.revision<1||!Number.isInteger(n.offset)||n.offset<0||n.offset>1000000)return false;}
++  return (presentation.strokeWidthPixels===undefined||Number.isInteger(presentation.strokeWidthPixels)&&presentation.strokeWidthPixels>=8&&presentation.strokeWidthPixels<=32)&&
++    UUID_PATTERN.test(presentation.launchId)&&UUID_PATTERN.test(presentation.targetProblemId)&&
++    Array.isArray(presentation.layers)&&presentation.layers.length>0&&presentation.layers.length<=1000&&
++    presentation.layers.every(layer=>isExactObject(layer,["problemId","layerId","stableCode","presentationName",
++      ...(layer?.lineColor===undefined?[]:["lineColor"]),...(layer?.number===undefined?[]:["number"]),...(layer?.named===undefined?[]:["named"])])&&
++      ["#2204ff","#bb0000","#ff00e3","#fab500"].includes(layer.lineColor??"#ff00e3")&&
++      UUID_PATTERN.test(layer.problemId)&&Number.isInteger(layer.layerId)&&layer.layerId>=2&&layer.layerId<=8388607&&
++      STABLE_CODE_PATTERN.test(layer.stableCode)&&isBoundedString(layer.presentationName,1,260)&&
++      (layer.number===undefined||Number.isInteger(layer.number)&&layer.number>0&&layer.number<=1000000)&&
++      (layer.named===undefined||typeof layer.named==='boolean'))&&
++    new Set(presentation.layers.map(layer=>layer.problemId)).size===presentation.layers.length&&
++    new Set(presentation.layers.map(layer=>layer.layerId)).size===presentation.layers.length;
+ }
+ 
+ export function trustedTopomareWorkflowMessage(event, parentWindow, workflowId) {
+--- a/src/desktop/wasm/topomare-policy.test.mjs
++++ b/src/desktop/wasm/topomare-policy.test.mjs
+@@ -205,3 +205,16 @@
+   assert.match(source, /trustedTopomareAuthResult\(event, iframe\.contentWindow\)/u);
+   assert.match(source, /postMessage\(message, TOPOMARE_AUTH_ORIGIN\)/u);
+ });
++
++
++test('boulder numbering crosses the authenticated workflow boundary without changing problem identity',()=>{
++  const parent={},workflow=LAUNCH,presentation={schemaVersion:2,contract:'topomare.rockdev.editor-presentation.v2',
++    launchId:LAUNCH,targetProblemId:PROBLEM,numbering:{boulderId:PROBLEM,revision:3,offset:20},
++    layers:[{problemId:PROBLEM,layerId:LAYER,stableCode:CODE,presentationName:'Problem 21',number:21,named:false}]};
++  const message={schemaVersion:1,contract:TOPOMARE_EDITOR_BRIDGE_CONTRACT,type:'PRESENTATION',workflowId:workflow,
++    launchId:LAUNCH,problemId:PROBLEM,presentation};
++  const event={source:parent,origin:'https://rockdev.topomare.de',data:message};
++  assert.equal(trustedTopomareWorkflowMessage(event,parent,workflow)?.presentation.numbering.offset,20);
++  assert.equal(trustedTopomareWorkflowMessage({...event,data:{...message,presentation:{...presentation,numbering:{...presentation.numbering,offset:-1}}}},parent,workflow),undefined);
++  assert.equal(trustedTopomareWorkflowMessage({...event,origin:'https://untrusted.invalid'},parent,workflow),undefined);
++});

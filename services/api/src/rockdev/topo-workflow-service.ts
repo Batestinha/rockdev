@@ -186,13 +186,17 @@ export class RockdevTopoWorkflowService {
           revision.verification_result,
           revision.created_at,revision.verified_at
         FROM rockdev.drawing_documents document
-        JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
+        JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id
+        JOIN rockdev.drawing_revisions revision ON revision.id=presented.revision_id
         WHERE document.id=ANY($1::uuid[])
       `, [drawingIds]),
     ]);
     const drawingById = new Map(drawingPresentation.rows.map((row) => [row.drawing_document_id, row]));
     const lineById = new Map(linePresentation.rows.map((row) => [row.topo_line_id, row]));
     const revisionByDrawing = new Map(revisions.rows.map((row) => [row.drawing_document_id, row]));
+    const boulderNumbers=lineIds.length?(await this.pool.query<{problem_id:string;number:number}>(
+      'SELECT problem_id,number FROM rockdev.current_problem_numbers WHERE problem_id=ANY($1::uuid[])',[lineIds])).rows:[];
+    const displayedNumbers=new Map(boulderNumbers.map(row=>[row.problem_id,row.number]));
     const catalogState = (row: DrawingPresentationRow | undefined) => row?.catalog_state === "PAUSED_CONFLICT"
       ? "ATTENTION_REQUIRED" as const
       : row?.catalog_state === "DISCONNECTED" ? "DISCONNECTED" as const
@@ -220,7 +224,7 @@ export class RockdevTopoWorkflowService {
             const drawing = photo.drawing;
             const presentation = drawing ? drawingById.get(drawing.id) : undefined;
             const revision = drawing ? revisionByDrawing.get(drawing.id) : undefined;
-            const numbers=problemNumbers(drawing?.lines.filter(line=>line.state==='ACTIVE'&&!lineById.get(line.id)?.archived_at)??[],revision?.verification_result);
+            const numbers=displayedNumbers;
             const linePixels = revision ? verifiedProblemPixelCounts(revision.verification_result) : undefined;
             const anyHumanEditor = drawing?.lines.some((line) => lineById.get(line.id)?.active_lease_name) ?? false;
             const statusFor=(lineId:string)=>rockdevProblemDrawingStatus({pending:Boolean(presentation?.revision_pending||anyHumanEditor||lineById.get(lineId)?.launch_pending),
@@ -469,7 +473,7 @@ export class RockdevTopoWorkflowService {
     return (await this.pool.query<{number:number}>('SELECT number FROM rockdev.current_problem_numbers WHERE problem_id=$1',[problemId])).rows[0]?.number;
   }
 
-  async editorPresentation(actorUserIdInput: string, launchIdInput: string) {
+  async editorPresentation(actorUserIdInput: string, launchIdInput: string,version:1|2=1) {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const launchId = UuidSchema.parse(launchIdInput);
     const rows = await this.pool.query<{ target_problem_id: string; problem_id: string;
@@ -492,8 +496,15 @@ export class RockdevTopoWorkflowService {
       throw new RockdevPhotoPolicyError("editor_launch_expired", "Editor launch is no longer active");
     }
     const numbers=problemNumbers(rows.rows.map(row=>({id:row.problem_id,stableCode:row.stable_code})),rows.rows[0]?.verification_result);
+    const numbering=(await this.pool.query(`SELECT n.boulder_id,n.revision,n.number_offset FROM rockdev.working_photo_numbering n
+      JOIN rockdev.topo_editor_launches launch ON launch.drawing_document_id=n.drawing_document_id WHERE launch.id=$1`,[launchId])).rows[0];
+    // Normalize the retained local order before applying today's boulder offset.
+    const ordered=[...numbers].sort((a,b)=>a[1]-b[1]);
+    if(numbering)ordered.forEach(([id],index)=>numbers.set(id,numbering.number_offset+index+1));
     return RockdevEditorPresentationSchema.parse({
-      schemaVersion: 1, contract: "topomare.rockdev.editor-presentation.v1",
+      ...(version===2&&numbering?{schemaVersion:2,contract:'topomare.rockdev.editor-presentation.v2',
+        numbering:{boulderId:numbering.boulder_id,revision:Number(numbering.revision),offset:numbering.number_offset}}:
+        {schemaVersion:1,contract:'topomare.rockdev.editor-presentation.v1'}),
       launchId, targetProblemId: rows.rows[0]!.target_problem_id,
       strokeWidthPixels:rows.rows[0]!.stroke_width,
       layers: rows.rows.map((row) => ({
@@ -667,8 +678,9 @@ export class RockdevTopoWorkflowService {
       SELECT revision.id,revision.drawing_document_id,revision.revision_number,
         revision.rendered_object_key,revision.rendered_png_sha256,revision.rendered_png_byte_size,
         revision.created_at,revision.verified_at
-      FROM rockdev.drawing_documents document JOIN rockdev.drawing_revisions revision
-        ON revision.id=document.latest_verified_revision_id
+      FROM rockdev.drawing_documents document
+      JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id
+      JOIN rockdev.drawing_revisions revision ON revision.id=presented.revision_id
       WHERE document.photo_id=$1 AND document.state<>'ARCHIVED' AND revision.verified
     `, [photoId])).rows[0];
     if (!revision) {

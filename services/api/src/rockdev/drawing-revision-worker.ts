@@ -170,6 +170,9 @@ function safeInteger(value: string, label: string): number {
 }
 
 function sameSnapshot(request: DrawingRevisionRequest, result: DrawingRevisionResult): boolean {
+  const presentation=DrawingRenderedPresentationSchema.safeParse(result.verificationResult.presentation);
+  if(request.numbering&&(!presentation.success||presentation.data.schemaVersion!==5||
+    canonicalJson(presentation.data.numbering)!==canonicalJson(request.numbering)))return false;
   return result.idempotencyKey === request.idempotencyKey &&
     result.drawingDocumentId === request.drawingDocumentId &&
     result.drawpileSessionUlid === request.drawpileSessionUlid &&
@@ -306,7 +309,9 @@ export class DrawingRevisionWorker {
         recordingSha256:contribution.recording_sha256,drawpileLayerId:safeInteger(contribution.drawpile_layer_id,"contribution layer"),
         layerName:drawpileContributionLayerName(contribution.stable_code,contribution.actor_user_id,contribution.id),
         replayPolicy:"ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1" as const}));
+      const numbering=(await client.query(`SELECT boulder_id,revision,number_offset FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1`,[drawing.id])).rows[0];
       const request = DrawingRevisionRequestSchema.parse({ schemaVersion: 1,
+        ...(numbering?{numbering:{boulderId:numbering.boulder_id,revision:Number(numbering.revision),offset:numbering.number_offset}}:{}),
         idempotencyKey: payload.idempotencyKey,drawingDocumentId: drawing.id,
         drawpileSessionUlid: drawing.drawpile_session_ulid.toLocaleLowerCase(),
         requestedAt: outbox.created_at.toISOString(),activeLines,retainedLines,
@@ -378,6 +383,7 @@ export class DrawingRevisionWorker {
       WHERE document.id=$1 AND coalesce((SELECT revision_number FROM rockdev.drawing_revisions
         WHERE id=document.latest_verified_revision_id),0)<$3`,
     [request.drawingDocumentId, inserted.id, prepared.revisionNumber]);
+    if(request.numbering)await client.query('SELECT rockdev.promote_boulder_presentation($1)',[request.numbering.boulderId]);
     await client.query(`UPDATE rockdev.outbox SET delivered_at=clock_timestamp(),attempts=attempts+1,last_error=NULL
       WHERE id=$1::bigint`, [outbox.id]);
     await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
@@ -402,7 +408,9 @@ export class DrawingRevisionWorker {
       drawpileLayerId: line.drawpile_layer_id ?? "",metadataRevision: safeInteger(line.metadata_revision,
         "problem metadata revision"),lineColor:line.line_color,active: line.archived_at === null,
     }));
-    if (canonicalJson(currentRetained) !== canonicalJson(request.retainedLines)) {
+    const currentNumbering=(await client.query('SELECT boulder_id,revision,number_offset FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1',[request.drawingDocumentId])).rows[0];
+    const numberingChanged=currentNumbering&&canonicalJson({boulderId:currentNumbering.boulder_id,revision:Number(currentNumbering.revision),offset:currentNumbering.number_offset})!==canonicalJson(request.numbering??null);
+    if (canonicalJson(currentRetained) !== canonicalJson(request.retainedLines)||numberingChanged) {
       const followupDigest = createHash("sha256").update(canonicalJson(currentRetained)).digest("hex");
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
         SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "b754798c56f4bd3b9ba27fc3fc8fb34412f5d210e119d310380e20bc018d2d59",
+  "catalogueSha256": "e3a7468da136b41a4d34d8afae86c3a4480bcea34d9b968d288acbd8cb2a4354",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3443,6 +3443,30 @@
       "method": "POST",
       "routeTemplate": "/v18/rockdev/offline/workspace",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v7.editor-launches.by-launchId.presentation",
+      "method": "GET",
+      "routeTemplate": "/v7/rockdev/editor-launches/:launchId/presentation",
+      "parameterPatterns": {
+        "launchId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.boulders.by-boulderId.photo-order",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/boulders/:boulderId/photo-order",
+      "parameterPatterns": {
+        "boulderId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.put.v1.boulders.by-boulderId.photo-order",
+      "method": "PUT",
+      "routeTemplate": "/v1/rockdev/boulders/:boulderId/photo-order",
+      "parameterPatterns": {
+        "boulderId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     }
   ]
 }

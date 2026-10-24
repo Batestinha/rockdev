@@ -41,12 +41,12 @@ int main(int argc,char **argv) {
   QVector<QRectF> occupied;
   for(int i=0;i<2;i++){
     const auto &route=i?right:left;const auto &ink=i?other:own;const auto &peer=i?own:other;
-    const auto label=RoutePresentation::placeLabel(route.anchor(),ink,peer,occupied,metrics.horizontalAdvance(QString::number(i+1)),metrics.ascent(),metrics.descent(),preview.width(),preview.height());
+    const auto label=RoutePresentation::placeLabel(route.anchor(),ink,peer,occupied,metrics.horizontalAdvance(QString::number(i+12)),metrics.ascent(),metrics.descent(),preview.width(),preview.height());
     for(const auto &point:ink)assert(!label.bounds.contains(point));
     for(const auto &point:peer)assert(!label.bounds.contains(point));
     for(const auto &box:occupied)assert(!label.bounds.intersects(box));
     assert(QLineF(label.bounds.center(),route.anchor()).length()<60);
-    occupied.append(label.bounds);p.setPen(QColor("#a00090"));p.drawText(label.baseline,QString::number(i+1));
+    occupied.append(label.bounds);p.setPen(QColor("#a00090"));p.drawText(label.baseline,QString::number(i+12));
   }
   p.end();assert(preview.save(argv[1]));
   std::cout<<"{\"passed\":true,\"checks\":[\"actual-pixel-start\",\"move-across-neighbour\",\"erase-start\",\"undo\",\"empty-layer\",\"separated-ink\",\"nearby-labels-off-lines\",\"idle-cache-reuse\"]}\n";

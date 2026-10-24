@@ -1,3 +1,4 @@
+import {numberedPresentation} from './numbered-presentation-fixture.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {describe,expect,it,vi} from 'vitest';
 import {DrawingRevisionResultSchema,CatalogManagedPublicationResponseSchema} from '@topomare/rockdev-contracts';
@@ -42,10 +43,11 @@ describe.skipIf(!file)('verified problem completion against PostgreSQL',()=>{
       // immutable revision evidence, checks snapshots, and delivers SQL outboxes.
       let count:number|undefined=0,revision=0;
       const worker=new DrawingRevisionWorker(pool,{reconcile:async request=>{
+        const {numbering,...identity}=request;
         const png=createHash('sha256').update(`synthetic completion revision ${++revision}`).digest('hex');
-        return DrawingRevisionResultSchema.parse({...request,cutResetStartId:0,cutHistoryPosition:revision,
+        return DrawingRevisionResultSchema.parse({...identity,cutResetStartId:0,cutHistoryPosition:revision,
           recordingPrefixSha256:'d'.repeat(64),renderedObjectKey:`sha256/${png.slice(0,2)}/${png}`,renderedPngSha256:png,
-          renderedPngByteSize:2048,verificationResult:count===undefined?{}:{activeLinePixelCounts:{[line.problemId]:count}},verifiedAt:new Date().toISOString()});
+          renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request,{[line.problemId]:count??0}),...(count===undefined?{}:{activeLinePixelCounts:{[line.problemId]:count}})},verifiedAt:new Date().toISOString()});
       }});
       const verify=async()=>{
         await owner.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload) VALUES('drawing.revision.reconcile',$1,

@@ -350,6 +350,7 @@ export class NativeDrawpileExportVerifier {
       throw new DrawpileExportVerificationError("recording_size_invalid");
     }
     const envelope = {
+      ...(claim.numbering?{numbering:claim.numbering}:{}),
       schemaVersion: 1,
       operation: "verify-export",
       exportJobId: claim.export_job_id,

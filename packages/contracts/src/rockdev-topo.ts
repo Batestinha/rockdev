@@ -1,4 +1,5 @@
 import { z } from "zod";
+import {BoulderNumberingContextSchema} from './boulder-numbering.js';
 import {RockdevLineColorSchema} from "./rockdev-topo-colors.js";
 import { CharacteristicReadValueSchema, CharacteristicMutationValueSchema } from "./characteristics.js";
 import { IsoDateTimeSchema, NonEmptyIdentifierSchema, Sha256Schema, UuidSchema } from "./common.js";
@@ -24,7 +25,7 @@ export const RockdevTopoStartResponseV2Schema = RockdevTopoStartResponseSchema;
 export const RockdevProblemNameSchema = z.string().trim().min(1).max(240).nullable();
 export type RockdevProblemName = z.infer<typeof RockdevProblemNameSchema>;
 
-export const RockdevEditorPresentationSchema = z.object({
+export const RockdevEditorPresentationV1Schema = z.object({
   schemaVersion: z.literal(1),
   contract: z.literal("topomare.rockdev.editor-presentation.v1"),
   launchId: UuidSchema,
@@ -40,6 +41,14 @@ export const RockdevEditorPresentationSchema = z.object({
     named:z.boolean().optional(),
   }).strict()).min(1).max(1_000),
 }).strict();
+
+export const RockdevEditorPresentationV2Schema=RockdevEditorPresentationV1Schema.extend({
+  schemaVersion:z.literal(2),contract:z.literal('topomare.rockdev.editor-presentation.v2'),
+  numbering:BoulderNumberingContextSchema,
+}).strict();
+export const RockdevEditorPresentationSchema=z.discriminatedUnion('schemaVersion',[
+  RockdevEditorPresentationV1Schema,RockdevEditorPresentationV2Schema,
+]);
 
 export function rockdevProblemPresentationName(
   problemName: string | null,

@@ -347,12 +347,13 @@ export class RockdevPhotoService {
           FROM rockdev.photo_submissions AS submission
           JOIN rockdev.protected_photos AS photo ON photo.submission_id = submission.id
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
+          LEFT JOIN rockdev.boulder_photo_orders photo_order ON photo_order.boulder_id=submission.boulder_id
           WHERE submission.boulder_id = ANY($1::uuid[])
             AND submission.archived_at IS NULL
             AND photo.deleted_at IS NULL
             AND photo.publication_state = 'ACTIVE'
             AND blob.purged_at IS NULL
-          ORDER BY submission.captured_at DESC, photo.id
+          ORDER BY array_position(photo_order.photo_ids,photo.id) NULLS LAST,submission.captured_at DESC,photo.id
         `, [boulderIds]);
     const photoIds = photos.rows.map((row) => row.id);
     const drawings = photoIds.length === 0

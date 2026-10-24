@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DrawingRevisionRequestSchema } from "../src/drawing-revision.js";
+import { DrawingRevisionRequestSchema,DrawingRenderedPresentationSchema } from "../src/drawing-revision.js";
 import {drawpileContributionLayerName} from "../src/drawpile-command-agent.js";
 
 const active = {
@@ -59,4 +59,17 @@ describe("drawing revision retained inventory", () => {
       activeLines: [...request.activeLines, archived],
     })).toThrow(/exact active subset/u);
   });
+});
+
+it('binds spatial numbers to the photo offset and rejects missing or reordered numbers',()=>{
+ const proof={schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',numbering:{boulderId:request.drawingDocumentId,revision:2,offset:12},
+  palette:['#ff00e3'],defaultColor:'#ff00e3',routes:[
+   {lineId:active.problemId,number:13,labelColor:'#ff00e3',labelDrawn:true,startPosition:[10,90]},
+   {lineId:request.retainedLines[1]!.problemId,number:14,labelColor:'#ff00e3',labelDrawn:false,startPosition:null}]};
+ expect(DrawingRenderedPresentationSchema.parse(proof)).toEqual(proof);
+ for(const invalid of [
+  {...proof,numbering:{...proof.numbering,offset:0}},
+  {...proof,routes:proof.routes.map(r=>({...r,number:13}))},
+  {...proof,routes:proof.routes.map((r,i)=>({...r,number:14-i}))},
+ ])expect(DrawingRenderedPresentationSchema.safeParse(invalid).success).toBe(false);
 });

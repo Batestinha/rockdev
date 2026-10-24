@@ -1,4 +1,3 @@
-import {problemNumbers} from './problem-numbers.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,ProjectionNodeV2Schema,ProjectionReceiptV1Schema,ProjectionReceiptV2Schema,
   ApproachRecordV3Schema,approachConnectorRanges,CharacteristicMutationValueSchema,approachDistanceCharacteristic,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
@@ -63,6 +62,11 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       rootIds:[...rootIds].sort(),context:!root,geometry:p.geometry,extent:p.extent,revision:Number(p.aggregate_revision),
       updatedAt:p.updated_at.toISOString(),details:{},media:[],provenance:{source:p.source,scannerDerived:p.scanner_derived}}));}
   const ids=[...nodes.keys()];if(!ids.length)return [];
+  const photoOrders=(await client.query(`SELECT o.boulder_id,coalesce(s.photo_ids,o.photo_ids) photo_ids,n.revision numbering_revision,s.numbering_revision presented_revision
+    FROM rockdev.boulder_photo_orders o LEFT JOIN rockdev.boulder_numbering_state n ON n.boulder_id=o.boulder_id
+    LEFT JOIN rockdev.boulder_presentation_snapshots s ON s.id=n.presentation_id WHERE o.boulder_id=ANY($1::uuid[])`,[ids])).rows;
+  for(const order of photoOrders){const node=nodes.get(order.boulder_id);if(node){node.details.photoOrder=order.photo_ids;
+    node.details.numberingRevision=Number(order.presented_revision??0);node.details.numberingPending=order.numbering_revision!==order.presented_revision;}}
   const photos=(await client.query(`SELECT s.id submission_id,s.boulder_id,s.captured_at,s.source_kind,p.id,p.deleted_at,
       b.sha256,b.byte_size,b.mime_type,b.purged_at,p.publication_state
     FROM rockdev.photo_submissions s LEFT JOIN rockdev.protected_photos p ON p.submission_id=s.id
@@ -75,10 +79,13 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       mimeType:ready?p.mime_type:null,status:ready?'READY':'PENDING',revisionId:null,attribution:`Rockdev · ${p.source_kind} · ${new Date(p.captured_at).toISOString().slice(0,10)}`});}
   const drawings=(await client.query(`SELECT d.id,d.photo_id,s.boulder_id,r.id revision_id,r.rendered_png_sha256 sha256,r.rendered_png_byte_size byte_size,r.verification_result
     FROM rockdev.drawing_documents d JOIN rockdev.protected_photos p ON p.id=d.photo_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
-    LEFT JOIN rockdev.drawing_revisions r ON r.id=d.latest_verified_revision_id AND r.verified
+    LEFT JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=d.id
+    LEFT JOIN rockdev.drawing_revisions r ON r.id=presented.revision_id AND r.verified
     WHERE s.boulder_id=ANY($1::uuid[]) AND s.archived_at IS NULL AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
       AND d.archived_at IS NULL AND d.state<>'ARCHIVED' ORDER BY d.id LIMIT 10001`,[ids])).rows;
   if(drawings.length>10000)throw new Error('projection_topo_limit_exceeded');
+  for(const order of photoOrders){const node=nodes.get(order.boulder_id);if(node)node.details.mediaOrder=(order.photo_ids as string[]).flatMap(id=>[id,...drawings.filter(d=>d.photo_id===id).map(d=>d.id)]);}
+
   for(const d of drawings){const visible=hasVisibleTopoInk(d.verification_result);
     const ready=d.sha256&&Number(d.byte_size)<=64*1024*1024&&visible;
     const node=nodes.get(d.boulder_id)!;
@@ -95,18 +102,19 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       const presentations=(node.details.topoPresentations??={}) as Record<string,unknown>;
       presentations[d.id]=presentation;}
   }
-  const topoNumbers=new Map(drawings.map(d=>[d.id,problemNumbers(lines.filter(l=>l.drawing_document_id===d.id).map(l=>({id:l.id,stableCode:l.stable_code})),d.verification_result)]));
+  const numberRows=(await client.query<{problem_id:string;number:number}>('SELECT problem_id,number FROM rockdev.current_problem_numbers WHERE problem_id=ANY($1::uuid[])',[lines.map(l=>l.id)])).rows;
+  const boulderNumbers=new Map(numberRows.map(r=>[r.problem_id,r.number]));
   for(const l of lines){const d=drawings.find(d=>d.id===l.drawing_document_id)!,parent=nodes.get(d.boulder_id)!;
-    nodes.set(l.id,{id:l.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:l.problem_name?.trim()||`Problem ${topoNumbers.get(d.id)?.get(l.id)}`,description:l.description??'',lifecycle:null,
+    nodes.set(l.id,{id:l.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:l.problem_name?.trim()||`Problem ${boulderNumbers.get(l.id)}`,description:l.description??'',lifecycle:null,
       rootIds:parent.rootIds,context:true,geometry:null,extent:null,revision:Math.max(Number(l.metadata_revision),Number(l.lifecycle_revision)),
-      updatedAt:parent.updatedAt,details:{number:topoNumbers.get(d.id)?.get(l.id),gradeSystem:l.grade_system,gradeValue:l.grade_value,stableCode:l.stable_code,topoId:d.id},media:[],provenance:parent.provenance});}
-  const undrawn=(await client.query(`SELECT * FROM rockdev.undrawn_problems WHERE coalesce(boulder_id,container_place_id)=ANY($1::uuid[])
-    AND archived_at IS NULL AND drawing_document_id IS NULL ORDER BY id LIMIT 10001`,[ids])).rows;
+      updatedAt:parent.updatedAt,details:{number:boulderNumbers.get(l.id),gradeSystem:l.grade_system,gradeValue:l.grade_value,stableCode:l.stable_code,topoId:d.id},media:[],provenance:parent.provenance});}
+  const undrawn=(await client.query(`SELECT u.*,n.number FROM rockdev.undrawn_problems u LEFT JOIN rockdev.current_problem_numbers n ON n.problem_id=u.id WHERE coalesce(boulder_id,container_place_id)=ANY($1::uuid[])
+    AND archived_at IS NULL AND drawing_document_id IS NULL ORDER BY u.id LIMIT 10001`,[ids])).rows;
   if(undrawn.length>10000)throw Error('projection_problem_limit_exceeded');
   for(const problem of undrawn){const parent=nodes.get(problem.boulder_id??problem.container_place_id)!;
     nodes.set(problem.id,{id:problem.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:problem.name,description:problem.description,lifecycle:null,
       rootIds:parent.rootIds,context:true,geometry:null,extent:null,revision:Number(problem.revision),updatedAt:problem.updated_at.toISOString(),
-      details:{gradeValue:problem.grade,drawingState:'NOT_DRAWN'},media:[],provenance:{...parent.provenance}});
+      details:{...(problem.number?{number:problem.number}:{}),gradeValue:problem.grade,drawingState:'NOT_DRAWN'},media:[],provenance:{...parent.provenance}});
   }
   const approaches=(await client.query(`SELECT a.id,a.payload,a.updated_at FROM rockdev.shared_approaches a
     WHERE a.retired_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners o WHERE o.approach_id=a.id

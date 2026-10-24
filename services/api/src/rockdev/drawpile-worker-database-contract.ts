@@ -15,6 +15,8 @@ const EXPECTED_TABLE_PRIVILEGES = [
   "rockdev.topo_line_contributions:SELECT",
 ] as const;
 const EXPECTED_FUNCTIONS = [
+  "rockdev.active_boulder_photo_count(uuid)",
+  "rockdev.refresh_boulder_photo_stage(uuid,text,uuid)",
   "rockdev.lock_current_media_boulder(uuid)",
   "rockdev.claim_next_drawpile_command(text,integer,integer,integer,integer)",
   "rockdev.claim_next_drawpile_contribution_command(text,integer,integer,integer,integer)",

@@ -1,5 +1,16 @@
 /** Workflow redesign: drafts, navigation, publication readiness and task homes. */
 export const portugueseWorkflows: Record<string,string> = {
+  'Reorder photos':'Reordenar fotografias',
+  'Photo order':'Ordem das fotografias',
+  'Save order':'Guardar ordem',
+  'Reload order':'Recarregar ordem',
+  'Boulder photos':'Fotografias do bloco',
+  'Move photo {number} earlier':'Mover fotografia {number} para antes',
+  'Move photo {number} later':'Mover fotografia {number} para depois',
+  'Could not load the photo order.':'Não foi possível carregar a ordem das fotografias.',
+  'The photo order could not be saved. Retry, or reload if the photos changed.':'Não foi possível guardar a ordem das fotografias. Tente novamente ou recarregue se as fotografias mudaram.',
+  'Drag photos or use the arrows. Problem numbers follow this order, then run left to right within each photo.':'Arraste as fotografias ou use as setas. Os números dos problemas seguem esta ordem e, dentro de cada fotografia, vão da esquerda para a direita.',
+
   "The first saved photo moves the boulder into early development automatically.":"A primeira fotografia guardada coloca automaticamente o bloco em desenvolvimento inicial.",
   "Boulders in early development and above appear in RockDB automatically.":"Os blocos em desenvolvimento inicial ou avançado aparecem automaticamente no RockDB.",
   "The first active photo starts early development. Later edits, photos, topos and access information are kept synchronized.":"A primeira fotografia ativa inicia o desenvolvimento. As alterações, fotografias, topos e informações de acesso ficam sincronizados.",

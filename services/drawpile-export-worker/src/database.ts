@@ -1,4 +1,5 @@
 import {
+  BoulderNumberingContextSchema,
   DrawpileExportFreezeContractSchema,
   DrawpileLayerIdSchema,
   DrawpileSessionUlidSchema,
@@ -66,6 +67,7 @@ const FreezeClaimRowSchema = z
 
 const VerificationClaimRowSchema = z
   .object({
+    numbering:BoulderNumberingContextSchema.optional(),
     claim_token: UuidSchema,
     export_job_id: UuidSchema,
     drawing_export_bundle_id: UuidSchema,

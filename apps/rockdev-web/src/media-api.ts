@@ -1,5 +1,6 @@
 import {RockdevPreviewAuthorizationV2Schema} from '@topomare/rockdev-contracts';
 import {
+  BoulderPhotoOrderSchema,
   CharacteristicPatchResponseSchema,
   RockdevDrawingExportJobStatusSchema,
   RockdevDrawingExportRequestResponseSchema,
@@ -34,6 +35,16 @@ import {
   type RockdevTopoStartRequest,
 } from "@topomare/rockdev-contracts";
 import { apiRequest } from "@topomare/rockdev-web-ui";
+
+export async function loadBoulderPhotoOrder(boulderId:string,signal?:AbortSignal){
+  const response=await apiRequest(`/v1/rockdev/boulders/${encodeURIComponent(boulderId)}/photo-order`,signal?{signal}:{});
+  if(!response.ok)throw await responseError(response);return BoulderPhotoOrderSchema.parse(await response.json());
+}
+export async function saveBoulderPhotoOrder(boulderId:string,input:{mutationId:string;expectedRevision:number;photoIds:string[]}){
+  const response=await apiRequest(`/v1/rockdev/boulders/${encodeURIComponent(boulderId)}/photo-order`,{
+    method:'PUT',headers:{'content-type':'application/json'},body:JSON.stringify(input)});
+  if(!response.ok)throw await responseError(response);return BoulderPhotoOrderSchema.parse(await response.json());
+}
 
 export class RockdevMediaRequestError extends Error {
   constructor(message: string, readonly code?: string) { super(message); }

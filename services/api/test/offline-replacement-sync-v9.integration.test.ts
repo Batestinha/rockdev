@@ -1,3 +1,4 @@
+import {numberedPresentation} from './numbered-presentation-fixture.js';
 import {createHash,randomUUID} from "node:crypto";
 import {describe,expect,it,vi} from "vitest";
 import {RockdevOfflineSyncBatchV9Schema,DrawingRevisionResultSchema} from "@topomare/rockdev-contracts";
@@ -76,19 +77,24 @@ describe.skipIf(!file)("offline replacement journal PostgreSQL boundaries",()=>{
         recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
       let revisionNumber=0;
       const producer={reconcile:vi.fn(async(request:any)=>{
+        const {numbering,...identity}=request;
         const pngSha=createHash("sha256").update(`fixture revision ${++revisionNumber}`).digest("hex");
-        return DrawingRevisionResultSchema.parse({...request,cutResetStartId:7,cutHistoryPosition:20+revisionNumber,
+        return DrawingRevisionResultSchema.parse({...identity,cutResetStartId:7,cutHistoryPosition:20+revisionNumber,
           recordingPrefixSha256:"d".repeat(64),renderedObjectKey:`sha256/${pngSha.slice(0,2)}/${pngSha}`,
-          renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{exactPrefixVerified:true,activeLinePixelCounts:Object.fromEntries(request.activeLines.map((line:any)=>[line.problemId,request.attributedContributions?.some((branch:any)=>branch.lineId===line.problemId)?42:0])),
+          renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request),exactPrefixVerified:true,activeLinePixelCounts:Object.fromEntries(request.activeLines.map((line:any)=>[line.problemId,request.attributedContributions?.some((branch:any)=>branch.lineId===line.problemId)?42:0])),
             ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{})},verifiedAt:new Date().toISOString()});
       })};
       const revisions=new DrawingRevisionWorker(pool,producer);
+      const drainRevisions=async()=>{let completed=0;for(let i=0;i<12;i++){const result=await revisions.processNext();if(result.status==='IDLE')return completed;
+        expect(result.status).toBe('SUCCEEDED');completed++;}throw Error('Revision queue did not drain');};
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.document.provision"});
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.route_layer.create"});
       const document=(await owner.query("SELECT drawing_document_id FROM rockdev.topo_lines WHERE id=$1",[line.problemId])).rows[0].drawing_document_id;
+      await drainRevisions();
+      const sourceRevision=(await owner.query('SELECT latest_verified_revision_id FROM rockdev.drawing_documents WHERE id=$1',[document])).rows[0].latest_verified_revision_id;
       const replacement={kind:"PHOTO_REPLACEMENT",operationId:randomUUID(),localPhotoId:randomUUID(),localReplacementId:randomUUID(),
         observedAt:declaration.capturedAt,boulder:{referenceKind:"PLACE",placeId:boulder},sourcePhotoId:source.photoId,sourceBlobSha256:sourceSha,
-        sourceDrawing:{drawingDocumentId:document,lifecycleRevision:1,revisionId:null},sourceProblems:[{problemId:line.problemId,
+        sourceDrawing:{drawingDocumentId:document,lifecycleRevision:1,revisionId:sourceRevision},sourceProblems:[{problemId:line.problemId,
           boulderId:boulder,photoId:source.photoId,drawingDocumentId:document,stableCode:line.stableCode,name:"Carried field problem",
           description:"Sit start and top out",gradeValue:"6A",metadataRevision:1,lifecycleRevision:1,archiveState:"ACTIVE",characteristics:[]}],photo:declaration};
       const batch=(operations:unknown[])=>RockdevOfflineSyncBatchV9Schema.parse({schemaVersion:9,contract:"topomare.rockdev.offline-sync.v9",
@@ -125,10 +131,10 @@ describe.skipIf(!file)("offline replacement journal PostgreSQL boundaries",()=>{
         replacement:{batchId:request.batchId,operationId:replacement.operationId,localReplacementId:replacement.localReplacementId}}]);
       expect((await sync.submit(actor,confirmation,{})).results[0]).toMatchObject({status:"DEFERRED",reason:"replacement_verified_redraw_pending"});
       expect((await sync.submit(actor,drawing,{})).results[0]).toMatchObject({status:"DEFERRED",reason:"verified_drawing_base_pending"});
-      expect(await revisions.processNext()).toMatchObject({status:"SUCCEEDED"});
+      expect(await drainRevisions()).toBeGreaterThan(0);
       expect((await sync.submit(actor,drawing,{})).results[0]).toMatchObject({status:"DEFERRED",reason:"native_replay_pending"});
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.topo_contribution.replay"});
-      expect(await revisions.processNext()).toMatchObject({status:"SUCCEEDED"});
+      expect(await drainRevisions()).toBeGreaterThan(0);
       expect((await sync.submit(actor,drawing,{})).results[0]).toMatchObject({status:"APPLIED",recordId:candidateLine,assignedNumber:1});
       const verified=(await owner.query(`SELECT revision.active_line_mapping FROM rockdev.drawing_revisions revision
         JOIN rockdev.drawing_documents document ON document.latest_verified_revision_id=revision.id

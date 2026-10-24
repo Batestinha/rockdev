@@ -1,3 +1,4 @@
+import {numberedPresentation} from './numbered-presentation-fixture.js';
 import {createHash,randomUUID} from "node:crypto";
 import {describe,expect,it,vi} from "vitest";
 import {RockdevOfflineSyncBatchV9Schema,DrawingRevisionResultSchema} from "@topomare/rockdev-contracts";
@@ -87,10 +88,11 @@ describe.skipIf(!file)("offline markup journal and native receipt boundary",()=>
         recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
       let revisionNumber=0;
       const producer={reconcile:vi.fn(async(request:any)=>{
+        const {numbering,...identity}=request;
         const pngSha=createHash("sha256").update(`fixture revision ${++revisionNumber}`).digest("hex");
-        return DrawingRevisionResultSchema.parse({...request,cutResetStartId:7,cutHistoryPosition:20+revisionNumber,
+        return DrawingRevisionResultSchema.parse({...identity,cutResetStartId:7,cutHistoryPosition:20+revisionNumber,
           recordingPrefixSha256:"d".repeat(64),renderedObjectKey:`sha256/${pngSha.slice(0,2)}/${pngSha}`,
-          renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{exactPrefixVerified:true,
+          renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request),exactPrefixVerified:true,
             ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{})},verifiedAt:new Date().toISOString()});
       })};
       const revisions=new DrawingRevisionWorker(pool,producer);

@@ -11,7 +11,7 @@ import { constants, createReadStream } from "node:fs";
 import { lstat, open, readFile, rename } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { inflateRawSync } from "node:zlib";
-import { canonicalJson } from "@topomare/rockdev-contracts";
+import { canonicalJson,BoulderNumberingContextSchema,type BoulderNumberingContext,type DrawingRenderedPresentation } from "@topomare/rockdev-contracts";
 import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import sharp from "sharp";
 import { applyFeatureTierUpdate, hasAllowedFeatureTiers } from "./feature-policy.js";
@@ -59,6 +59,7 @@ interface AttributedContribution {
 }
 
 interface VerificationEnvelope {
+  numbering?:BoulderNumberingContext;
   schemaVersion: 1;
   operation: "verify-export";
   exportJobId: string;
@@ -372,6 +373,7 @@ async function main(): Promise<void> {
 function parseEnvelope(input: unknown): VerificationEnvelope {
   const value = expectRecord(input, "envelope");
   exactKeys(value, [
+    ...(value.numbering===undefined?[]:['numbering']),
     "schemaVersion", "operation", "exportJobId", "drawingExportBundleId",
     "drawingDocumentId", "historyIndex", "sealedRecording", "background",
     "expectedAdminDescriptionSha256", "retainedLines", "activeLineIds", "attributedContributions",
@@ -379,6 +381,7 @@ function parseEnvelope(input: unknown): VerificationEnvelope {
     "protocolDigestSha256", "verifierServiceId", "verifierKeyId", "outputRoot",
   ]);
   const history = expectRecord(value.historyIndex, "history index");
+  if(value.numbering!==undefined)BoulderNumberingContextSchema.parse(value.numbering);
   exactKeys(history, [
     "sessionUlid", "resetStartId", "firstHistoryPosition", "historyPosition",
   ]);
@@ -786,8 +789,7 @@ async function renderActiveComposite(
   envelope: VerificationEnvelope,
   oraPath: string,
   outputPath: string,
-): Promise<{schemaVersion:4;policy:"LEFT_TO_RIGHT_STARTS_V1";palette:string[];defaultColor:"#ff00e3";routes:Array<{
-  lineId:string;number:number;labelColor:string;labelDrawn:boolean;startPosition:[number,number]|null}>}> {
+): Promise<DrawingRenderedPresentation> {
   const archive = await readFile(oraPath);
   const buffers: Buffer[] = [];
   try {
@@ -874,14 +876,14 @@ async function renderActiveComposite(
       prepared.push({lineId:line.lineId,stableCode:line.stableCode,start:anchor,color,labelColor:line.lineColor??'#ff00e3',ink:sampleRouteInk(mask,width,height)});
       } finally { mask.fill(0); ink.fill(0); }
     }
-    const ordered=activeRouteNumbers(prepared,envelope.activeLineIds);
+    const ordered=activeRouteNumbers(prepared,envelope.activeLineIds).map(route=>({...route,number:route.number+(envelope.numbering?.offset??0)}));
     const labels:RouteLabel[]=ordered.flatMap(({line,number})=>line.start?[{number,anchor:line.start,color:line.color,ink:line.ink}]:[]);
     const routes=ordered.map(({line,number})=>({lineId:line.lineId,number,labelColor:line.labelColor,labelDrawn:Boolean(line.start),startPosition:line.start??null}));
     const svg=routeLabelsSvg(labels,width,height);
     await sharp(output,{raw:{width,height,channels:4},limitInputPixels:MAXIMUM_CANVAS_PIXELS})
       .composite([{input:svg,blend:"over"}])
       .png({compressionLevel:9,adaptiveFiltering:false,palette:false}).toFile(outputPath);
-    return {schemaVersion:4,policy:"LEFT_TO_RIGHT_STARTS_V1",
+    return {...(envelope.numbering?{schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',numbering:envelope.numbering}:{schemaVersion:4,policy:"LEFT_TO_RIGHT_STARTS_V1"}),
       palette:ROUTE_PALETTE.map(color=>'#'+color.map(value=>value.toString(16).padStart(2,'0')).join('')),defaultColor:"#ff00e3",routes};
     } finally { output.fill(0); photo.data.fill(0); }
   } finally {

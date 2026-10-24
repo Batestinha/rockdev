@@ -188,7 +188,8 @@ export class RockdevOfflineFieldService {
         FROM rockdev.drawing_documents document
         JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
         JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
-        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id AND revision.verified
+        LEFT JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id
+        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=presented.revision_id AND revision.verified
         WHERE submission.boulder_id=ANY($1::uuid[]) AND photo.deleted_at IS NULL
         ORDER BY document.id LIMIT 50001`,[ids])).rows.map(row=>row.record);
       const parsedProblems=RockdevOfflineWorkspaceManifestV12Schema.innerType().shape.fieldProblems.parse(fieldProblems);
@@ -226,7 +227,8 @@ export class RockdevOfflineFieldService {
         EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL)
         OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id AND lease.released_at IS NULL) pending,
         revision.verification_result FROM rockdev.drawing_documents document
-        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id AND revision.verified
+        LEFT JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id
+        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=presented.revision_id AND revision.verified
         WHERE document.id=ANY($1::uuid[])`,[base.drawingBases.map(b=>b.drawingDocumentId)])).rows;
       const fieldProblems=base.fieldProblems.map(problem=>{
         const drawing=drawings.find(d=>d.id===problem.drawingDocumentId),saved=base.drawingBases.find(d=>d.drawingDocumentId===problem.drawingDocumentId)!;
@@ -284,7 +286,8 @@ export class RockdevOfflineFieldService {
         EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL)
         OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id AND lease.released_at IS NULL) pending,
         revision.verification_result FROM rockdev.drawing_documents document
-        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id AND revision.verified
+        LEFT JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id
+        LEFT JOIN rockdev.drawing_revisions revision ON revision.id=presented.revision_id AND revision.verified
         WHERE document.id=ANY($1::uuid[])`,[base.drawingBases.map(drawing=>drawing.drawingDocumentId)])).rows;
       const fieldProblems=base.fieldProblems.map(problem=>{
         const drawing=drawings.find(value=>value.id===problem.drawingDocumentId),saved=base.drawingBases.find(value=>value.drawingDocumentId===problem.drawingDocumentId)!;
