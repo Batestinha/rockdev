@@ -1,3 +1,4 @@
+import type {GeographyClient} from '@topomare/geography-client';
 import {DatasetRefreshKeySchema,DatasetRefreshRequestSchema,DatasetRefreshStatusSchema,type DatasetRefreshSource} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryFail,discoveryTransaction} from './discovery-support.js';
@@ -6,7 +7,7 @@ import {requestLandRefresh} from './land-context-service.js';
 
 const iso=(value:Date|string|null|undefined)=>value?new Date(value).toISOString():null;
 const base={sourcePublishedAt:null,lastCheckedAt:null,lastImportedAt:null,nextCheckAt:null,activeVersion:null,candidateVersion:null,failure:null,deferredReason:null};
-export async function datasetRefreshStatus(pool:Pick<DatabasePool,'query'>){
+export async function datasetRefreshStatus(pool:Pick<DatabasePool,'query'>,shared?:GeographyClient){
   const scheduled=(await pool.query(`SELECT s.*,j.state job_state,j.failure job_failure,j.deferred_reason job_deferred,j.version_id
     FROM rockdev.dataset_refresh_schedules s LEFT JOIN LATERAL (
       SELECT j.* FROM rockdev.dataset_refresh_jobs j JOIN rockdev.dataset_refresh_versions v ON v.id=j.version_id
@@ -38,11 +39,13 @@ export async function datasetRefreshStatus(pool:Pick<DatabasePool,'query'>){
     state:dgt&&new Date(dgt.observed_at).getTime()+86400000>Date.now()?'CURRENT':'DUE',
     lastCheckedAt:iso(dgt?.observed_at),nextCheckAt:dgt?new Date(new Date(dgt.observed_at).getTime()+86400000).toISOString():null,
     activeVersion:dgt?.catalog_sha256??null});
+  if(shared){const owned=DatasetRefreshStatusSchema.parse(await shared.rpc('datasets.status')),keys=new Set(owned.sources.map(s=>s.key));return DatasetRefreshStatusSchema.parse({schemaVersion:1,sources:[...sources.filter(s=>!keys.has(s.key)),...owned.sources]});}
   return DatasetRefreshStatusSchema.parse({schemaVersion:1,sources});
 }
 
-export async function requestDatasetCheck(pool:DatabasePool,rawKey:unknown,raw:unknown,actor:string){
+export async function requestDatasetCheck(pool:DatabasePool,rawKey:unknown,raw:unknown,actor:string,shared?:GeographyClient){
   const key=DatasetRefreshKeySchema.parse(rawKey),{requestId}=DatasetRefreshRequestSchema.parse(raw);
+  if(shared){const owned=DatasetRefreshStatusSchema.parse(await shared.rpc('datasets.status'));if(owned.sources.some(s=>s.key===key))return shared.rpc('datasets.request',[key,raw,actor]);}
   await discoveryTransaction(pool,async db=>{
     await db.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['dataset-refresh-request:'+requestId]);
     const prior=(await db.query('SELECT key,actor_user_id FROM rockdev.dataset_refresh_requests WHERE id=$1',[requestId])).rows[0];

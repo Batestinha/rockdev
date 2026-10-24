@@ -1,5 +1,7 @@
+import {GeographyClient} from '@topomare/geography-client';
+import {forwardGeography} from './shared-geography.js';
 import {z} from 'zod';
-import type {FastifyInstance,FastifyRequest} from 'fastify';
+import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {CoordinateContextRequestSchema,IcnfIdentifyRequestSchema,RockdevSearchQuerySchema,NavigationRequestSchema,GeographicOfflineRequestSchema,TrailQuerySchema,trailLines,pathDifficulty} from '@topomare/rockdev-contracts';
 import {RockdevTrailService} from './trail-service.js';
 import type {DatabasePool} from '../database.js';
@@ -13,8 +15,8 @@ import type {MapLayerService} from './map-layer-service.js';
 const SearchQuery=z.object({q:z.string().trim().max(240),limit:z.coerce.number().int().min(1).max(100).default(25),
   geographicCursor:z.string().min(1).max(2048).optional(),longitude:z.coerce.number().min(-180).max(180).optional(),latitude:z.coerce.number().min(-90).max(90).optional()}).strict();
 /** Public geographic context only. No working-place searches, editor or discovery commands. */
-export function registerExplorerToolProvider(input:{server:FastifyInstance;pool:DatabasePool;layers:MapLayerService;navigation?:NavigationService;authenticate:(request:FastifyRequest)=>Promise<void>}){
-  const base='/v1/providers/rockdb-explorer/tools',opts={onRequest:input.authenticate},search=new GeographicSearchService(input.pool),land=new LandContextService(input.pool),cadastre=new CadastralContextService(input.pool);
+export function registerExplorerToolProvider(input:{server:FastifyInstance;pool:DatabasePool;layers:MapLayerService;navigation?:Pick<NavigationService,'route'>;sharedGeography?:GeographyClient;authenticate:(request:FastifyRequest)=>Promise<void>}){
+  const base='/v1/providers/rockdb-explorer/tools',opts={onRequest:input.authenticate,preHandler:async(request:FastifyRequest,reply:FastifyReply)=>{const path=request.url.slice(base.length);if(input.sharedGeography&&!/^\/(trails|parkings)(?:\?|$)/u.test(path))return forwardGeography(input.sharedGeography,'/v1/tools'+path,request,reply);}},search=new GeographicSearchService(input.pool),land=new LandContextService(input.pool),cadastre=new CadastralContextService(input.pool);
   input.server.get(base+'/capabilities',opts,async(_request,reply)=>reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(input.navigation),inspect:true}));
   const trails=new RockdevTrailService(input.pool);
   input.server.get(base+'/parkings',opts,async(request,reply)=>{

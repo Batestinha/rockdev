@@ -1,3 +1,5 @@
+import type {GeographyClient} from '@topomare/geography-client';
+import {geographyRoute} from './shared-geography-routes.js';
 import {savedOpportunitySources,discoverySources,configureDiscoverySource,toggleDiscoverySource,requestDiscoveryImport,commandDiscoveryImport} from './discovery-source-service.js';
 import {icnfCatalog,icnfTile,identifyIcnf} from './icnf-overlay-service.js';
 import {datasetRefreshStatus,requestDatasetCheck} from './dataset-refresh-service.js';
@@ -81,7 +83,7 @@ async function sendImportedSourcePhoto(pool:DatabasePool,reply:FastifyReply,id:s
   }catch{return reply.code(502).send({error:'source_photo_unavailable'});}
 }
 
-export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;places:RockdevPlaceService;
+export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;sharedGeography?:GeographyClient;places:RockdevPlaceService;
   authorize:Authorize;domainError:(error:unknown,reply:FastifyReply)=>FastifyReply;
   serviceAuthorized:(request:FastifyRequest)=>boolean;mediaGateway:RockdevMediaGateway|undefined;service:DiscoveryService}) {
   const {server,pool,authorize,domainError,service}=input;
@@ -99,10 +101,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     catch(error){if(controller.signal.aborted)return reply;throw error;}
     finally {reply.raw.off('close',disconnected);}
   };
-  const search=new GeographicSearchService(pool,input.places),observations=new DiscoveryObservationService(pool,service.learning,input.places.correctFromObservation.bind(input.places));
+  const search=new GeographicSearchService(pool,input.places,input.sharedGeography),observations=new DiscoveryObservationService(pool,service.learning,input.places.correctFromObservation.bind(input.places));
   const route=(method:"get"|"post",path:string,permission:RockdevPermissionKey,handler:(request:FastifyRequest,reply:FastifyReply,actor:RockdevActor)=>Promise<unknown>,bodyLimit=8*1024**2)=>{
     server[method](path,{bodyLimit},async(request,reply)=>authorize(request,reply,permission,async actor=>{
-      try{return await handler(request,reply,actor);}catch(error){return domainError(error,reply);}
+      try{if(input.sharedGeography){const forwarded=geographyRoute(input.sharedGeography,path,request,reply,actor.topomareUserId);if(forwarded)return await forwarded;}return await handler(request,reply,actor);}catch(error){return domainError(error,reply);}
     }));
   };
   route('post','/v1/rockdev/discovery/opportunity-sources','rockdev.view',async r=>savedOpportunitySources(pool,r.body));
@@ -131,9 +133,9 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route('post','/v1/rockdev/scanning-plan/skips','rockdev.admin',async(request,_reply,actor)=>skipScanningCells(pool,actor.topomareUserId,request.body));
   route('post','/v1/rockdev/scanning-plan/manual','rockdev.admin',retiredScanningPlan);
   route('get','/v2/rockdev/scanning/sources','rockdev.admin',async()=>listScanningSources(pool));
-  route('get','/v1/rockdev/dataset-refresh','rockdev.admin',async(_request,reply)=>{reply.header('cache-control','private, no-store');return datasetRefreshStatus(pool);});
+  route('get','/v1/rockdev/dataset-refresh','rockdev.admin',async(_request,reply)=>{reply.header('cache-control','private, no-store');return datasetRefreshStatus(pool,input.sharedGeography);});
   route('post','/v1/rockdev/dataset-refresh/:key/check','rockdev.admin',async(request,_reply,actor)=>
-    requestDatasetCheck(pool,z.object({key:z.string()}).strict().parse(request.params).key,request.body,actor.topomareUserId),8192);
+    requestDatasetCheck(pool,z.object({key:z.string()}).strict().parse(request.params).key,request.body,actor.topomareUserId,input.sharedGeography),8192);
   const landContext=new LandContextService(pool),cadastre=process.env.ROCKDEV_CADASTRAL_MODE==='prepare'?new LegacyCadastralContextService():new CadastralContextService(pool);
   const landOverlays=new LandOverlayService(landContext);
   route('get','/v1/rockdev/icnf-overlay','rockdev.view',async(_request,reply)=>{

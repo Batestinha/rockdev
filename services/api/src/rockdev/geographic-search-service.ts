@@ -1,3 +1,4 @@
+import type {GeographyClient} from '@topomare/geography-client';
 import { createHash } from "node:crypto";
 import {
   canonicalJson, normalizeSearchText, normalizeSearchQuery, GeographicOfflineRequestSchema,
@@ -35,7 +36,7 @@ function readCursor(cursor: string | undefined, snapshotId: string, scope: strin
 
 /** Called within the API's rockdev.view authorization boundary; the Rockdev branch retains domain authorization. */
 export class GeographicSearchService {
-  constructor(private readonly pool:DatabasePool,private readonly places?:Pick<RockdevPlaceService,"browse"|"browseV3">) {}
+  constructor(private readonly pool:DatabasePool,private readonly places?:Pick<RockdevPlaceService,"browse"|"browseV3">,private readonly shared?:GeographyClient) {}
 
   async search(actorUserId: string, raw: unknown): Promise<RockdevSearchResponse> {
     const query = RockdevSearchQuerySchema.parse(raw);
@@ -98,6 +99,7 @@ export class GeographicSearchService {
   }
 
   async geographic(query: RockdevSearchQuery): Promise<RockdevSearchResponse["geographic"]> {
+    if(this.shared){const {q,limit,geographicCursor,longitude,latitude}=query;return this.shared.rpc("search.geographic",[{q,limit,geographicCursor,longitude,latitude}]);}
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");
@@ -158,6 +160,7 @@ export class GeographicSearchService {
   }
 
   async offlineRegion(_actorUserId: string, rawBounds: unknown) {
+    if(this.shared)return this.shared.rpc<Awaited<ReturnType<typeof loadGeographicRegion>>>("search.offlineRegion",[rawBounds]);
     const bounds = GeographicOfflineRequestSchema.parse(rawBounds), client = await this.pool.connect();
     try {
       await client.query("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY");

@@ -1,3 +1,5 @@
+import {GeographyClient} from '@topomare/geography-client';
+import {proxyArchiveCatalog} from './rockdev/shared-geography.js';
 import {activateGeographyProfile,loadGeographyProfile} from './rockdev/geography-profile.js';
 import {CatalogSourceImporter,startCatalogSourceImports} from './rockdev/catalog-source-importer.js';
 import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalog-projection.js';
@@ -102,12 +104,15 @@ const drawpileExternalAuth = config.drawpileExternalAuth
       },
     )
   : undefined;
-const mapCatalog = config.mapCatalogFile
+const sharedGeography=config.sharedGeography?new GeographyClient(config.sharedGeography.origin,config.sharedGeography.token):undefined;
+if(process.env.ROCKDEV_DEPLOYMENT_MODE!=='development'&&!sharedGeography)throw Error('Production geography requires the Rockexplorer service');
+const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.json('/v1/catalog'),process.env.ROCKDEV_PUBLIC_ORIGIN??(()=>{throw Error('ROCKDEV_PUBLIC_ORIGIN is required for same-origin geographic archives');})()):config.mapCatalogFile
   ? await loadRockdevMapCatalog(config.mapCatalogFile)
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const catalogSourceImports=config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
 const server = createServer({
+  ...(sharedGeography?{sharedGeography}:{}),
   ...(catalogSourceImports?{catalogSourceImports}:{}),
   platformOsm:new HttpPlatformOsm(config.platformAuthorization.origin,()=>platformServiceToken.token()),
   osm:{origin:osmOrigin(process.env.ROCKDEV_OSM_ORIGIN??'https://www.openstreetmap.org'),publishingEnabled:process.env.ROCKDEV_OSM_PUBLISH_ENABLED==='true'},
