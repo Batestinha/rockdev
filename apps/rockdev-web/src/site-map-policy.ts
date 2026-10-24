@@ -171,8 +171,8 @@ export interface MapViewportSnapshot {
 }
 
 export function mapViewportNeedsUpdate(
-  current: MapViewportSnapshot | undefined,
-  next: MapViewportSnapshot,
+  current: (MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>}) | undefined,
+  next: MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>},
 ): boolean {
   if (!current) return true;
   const coordinateTolerance = 1e-7;
@@ -181,7 +181,8 @@ export function mapViewportNeedsUpdate(
     Math.abs(current.south - next.south) > coordinateTolerance ||
     Math.abs(current.east - next.east) > coordinateTolerance ||
     Math.abs(current.north - next.north) > coordinateTolerance ||
-    Math.abs(current.zoom - next.zoom) > zoomTolerance;
+    Math.abs(current.zoom - next.zoom) > zoomTolerance ||
+    JSON.stringify(current.sectorOpeningZooms)!==JSON.stringify(next.sectorOpeningZooms);
 }
 
 export function terrainConfigurationNeedsApply(

@@ -141,6 +141,25 @@ try{
       const movedJoin=(await state()).saved[3];assert.deepEqual(movedJoin[0].coordinates.at(-1),movedJoin[1].coordinates[0]);
       assert.notDeepEqual(movedJoin[0].coordinates.at(-1),beforeJoin[0].coordinates.at(-1));assert.deepEqual(movedJoin[0].coordinates[0],[-9.09,38.44]);
       checks.push('Saved section joins can be dragged, selected and saved without disconnecting the route');
+      await page.getByRole('button',{name:'Draw approach',exact:true}).click();await join.waitFor();
+      await panel.getByText('Edit numbered points',{exact:true}).click();
+      const pointSelect=panel.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Selected path point',exact:true})});
+      await pointSelect.locator('.ant-select-selector').click();await page.locator('.ant-select-item-option-content').getByText('Point 2',{exact:true}).click();
+      await panel.getByRole('button',{name:'Remove point',exact:true}).click();
+      await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===2);
+      assert.deepEqual(await page.locator('[data-approach-vertex]').allTextContents(),['1','2']);
+      await panel.getByRole('button',{name:'Undo',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===3);
+      assert.deepEqual(await page.evaluate(()=>window.accessFixture.history.present.sections),movedJoin);
+      await panel.getByRole('button',{name:'Redo',exact:true}).click();
+      await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();
+      await page.waitForFunction(()=>window.accessFixture.saved.length===5);
+      await page.getByRole('button',{name:'Draw approach',exact:true}).click();await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===2);
+      assert.deepEqual(await page.locator('[data-approach-vertex]').allTextContents(),['1','2']);
+      assert.deepEqual((await state()).saved[4][0].coordinates[0],[-9.09,38.44]);
+      await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();
+      await page.waitForFunction(()=>window.accessFixture.saved.length===6);
+      checks.push('Delete a saved join, undo/redo, save and reopen keep consecutive numbered handles and the exact parking start');
+
       await singleMap();assert.deepEqual(errors,[]);assert.deepEqual((await state()).errors,[]);
       await page.evaluate(()=>{const f=window.accessFixture;f.retired=f.map;f.retiredGl=f.map.painter.context.gl;f.activate(false);});
       await page.waitForFunction(()=>document.querySelectorAll('canvas.maplibregl-canvas').length===0&&window.accessFixture.retired._removed);

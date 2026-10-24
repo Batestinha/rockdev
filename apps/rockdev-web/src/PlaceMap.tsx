@@ -2,7 +2,7 @@ import {approachDraftLayers} from './approach-draft-layers.js';
 import {updateHitHighlight} from '@topomare/rockexplorer/map/hit-highlight';
 import {attachAccessPresentation} from '@topomare/rockexplorer/map/access-presentation';
 import {updateContainerFootprints} from '@topomare/rockexplorer/map/container-footprints';
-import {exploreMapNode} from '@topomare/rockexplorer/map/selection-camera';
+import {exploreMapNode,mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
@@ -263,9 +263,7 @@ function addInteractiveLayers(
   });
   instance.addSource("rockdev-places", {
     type: "geojson",
-    data: mapPointsGeoJson(hierarchyPlaces, selectedPlaceId, instance.getZoom(),undefined,{
-      west:instance.getBounds().getWest(),south:instance.getBounds().getSouth(),
-      east:instance.getBounds().getEast(),north:instance.getBounds().getNorth()}),
+    data: mapPointsGeoJson(hierarchyPlaces, selectedPlaceId, instance.getZoom(),undefined,mapHierarchyViewport(instance,hierarchyPlaces)),
   });
   instance.addLayer({id:'rockdev-opportunity-labels',type:'symbol',source:'rockdev-detector-candidates',
     filter:['has','placeId'],layout:{'text-field':['get','name'],'text-font':[MAP_FONT],'text-size':['case',['get','selected'],13,12],
@@ -499,8 +497,7 @@ export function PlaceMap({
       if (!activeRef.current) return;
       cameraChangeRef.current?.(viewState.current);
       onViewportChangeRef.current?.({
-        west: bounds.getWest(), south: bounds.getSouth(),
-        east: bounds.getEast(), north: bounds.getNorth(), zoom: instance.getZoom(),
+        ...mapHierarchyViewport(instance,hierarchyPlacesRef.current,mapBottomInset),zoom:instance.getZoom(),
       });
     };
     localizeMapControls(instance.getContainer(),labels.current);
@@ -594,7 +591,7 @@ export function PlaceMap({
       if(siteId){
         lastCenteredMapItemRef.current=siteId;
         const bounds=instance.getBounds(),places=hierarchyPlacesRef.current;
-        const nodes=buildMapNodesV1(places,instance.getZoom(),{west:bounds.getWest(),south:bounds.getSouth(),east:bounds.getEast(),north:bounds.getNorth()},hierarchyExpansionRef.current);
+        const nodes=buildMapNodesV1(places,instance.getZoom(),mapHierarchyViewport(instance,places,mapBottomInset),hierarchyExpansionRef.current);
         const place=places.find(p=>p.placeId===siteId),node=nodes.find(n=>n.kind==='PLACE'&&n.placeId===siteId);
         const humanIds=new Set(places.filter(isHumanMapPlace).map(p=>p.placeId));
         const peers=place&&isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&humanIds.has(n.placeId)):nodes;
@@ -707,8 +704,7 @@ export function PlaceMap({
         selectedRef.current,
         instance.getZoom(),
         selectedNodeKeyRef.current,
-        {west:instance.getBounds().getWest(),south:instance.getBounds().getSouth(),
-          east:instance.getBounds().getEast(),north:instance.getBounds().getNorth()},
+        mapHierarchyViewport(instance,hierarchyPlacesRef.current,mapBottomInset),
         selectedNodePlaceIdsRef.current,
         hierarchyExpansionRef.current,
       ));
@@ -1043,11 +1039,11 @@ export function PlaceMap({
       selectedPlaceId,
       instance.getZoom(),
       selectedNodeKey,
-      {west:instance.getBounds().getWest(),south:instance.getBounds().getSouth(),
-        east:instance.getBounds().getEast(),north:instance.getBounds().getNorth()},
+      mapHierarchyViewport(instance,hierarchyPlaces,mapBottomInset),
       selectedNodePlaceIds,
       hierarchyExpansion,
     ));
+    onViewportChangeRef.current?.({...mapHierarchyViewport(instance,hierarchyPlaces,mapBottomInset),zoom:instance.getZoom()});
   }, [hierarchyPlaces, hierarchyExpansion, mapRevision, selectedPlaceId, active,selectedNodeKey,selectedNodePlaceIds]);
 
   useEffect(() => {
@@ -1068,6 +1064,7 @@ export function PlaceMap({
     lastNodeExplore.current=exploreNode?.revision;
     exploreMapNode(instance,node,{fitBounds:exploreNode?.fitBounds??false,
       ...(exploreNode?.maximumZoom!==undefined?{maximumZoom:exploreNode.maximumZoom}:{}),bottomInset:mapBottomInset});
+    onViewportChangeRef.current?.({...mapHierarchyViewport(instance,hierarchyPlacesRef.current,mapBottomInset),zoom:instance.getZoom()});
   },[exploreNode?.revision,active,mapRevision,mapBottomInset]);
 
   useEffect(()=>{

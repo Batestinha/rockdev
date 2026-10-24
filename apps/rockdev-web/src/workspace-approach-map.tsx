@@ -43,14 +43,14 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   if(state.radiusMetres)for(const anchor of state.drawing?.anchors??[])features.push({type:'Feature',properties:{kind:'radius'},geometry:{type:'Polygon',coordinates:[approachSnapRadiusRing(anchor,state.radiusMetres)]}});
   const numbering=state.drawing?approachPointNumbers(state.drawing):undefined;
   const add=(vertex:ApproachMapVertex)=>{const previous=vertices.at(-1);
-    if(previous&&previous.coordinate[0]===vertex.coordinate[0]&&previous.coordinate[1]===vertex.coordinate[1]){
-      if(vertex.drag||!previous.drag)vertices[vertices.length-1]=vertex;
+    if(previous&&previous.text===vertex.text){
+      if(vertex.drag||!previous.drag)vertices[vertices.length-1]={...vertex,coordinate:previous.coordinate,selected:Boolean(vertex.selected||previous.selected)};
     }else vertices.push(vertex);
   };
   state.drawing?.sections.forEach((section,sectionIndex)=>{
     const points=section.mode==='FOLLOW'?section.anchors:section.coordinates;
     points.forEach((coordinate,vertex)=>{
-      const number=numbering!.sections[sectionIndex]![vertex]!,editable=!state.readOnly&&savedPointMovable(state.drawing!,sectionIndex,vertex,!!state.freeStart,!!state.freeFinalEndpoint);
+      const number=numbering!.sections[sectionIndex]![vertex]!,editable=!state.readOnly&&savedPointMovable(state.drawing!,sectionIndex,vertex,!!state.freeStart,!!state.freeFinalEndpoint,numbering!);
       add({id:`section:${sectionIndex}:${vertex}`,coordinate,text:String(number),label:`Path point ${number}${editable?': drag or use arrow keys':''}`,
         selected:state.selectedSection===sectionIndex&&state.selectedPoint===vertex,
         ...(editable?{drag:{section:sectionIndex,vertex}}:{})});

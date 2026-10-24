@@ -16,7 +16,7 @@ import {PathAuthoringContext} from './path-authoring-context.js';
 import {addApproachAnchor,approachDrawingHistory,commitApproachSection,completeApproachDrawing,dragFreeApproachVertex,
   redoApproachDrawing,undoApproachDrawing,changeApproachDrawing,setDirectParkingConnection,commitMatchedApproach,type ApproachDrawingHistory} from './approach-drawing.js';
 import {drawingSource,drawingSummary,type DrawingSource} from './approach-auto-drawing.js';
-import {editSavedApproachPoint,sectionPoints,type SavedPointEdit} from './approach-point-editing.js';
+import {editSavedApproachPoint,savedPointRemovable,sectionPoints,type SavedPointEdit} from './approach-point-editing.js';
 const SOURCE_LABEL:Record<DrawingSource,string>={OSM:'Mapped path · OSM',ROCKDEV:'RockDev trail',NEW:'New · RockDev trail',CONNECTOR:'Connector'};
 
 /** Points are recorded synchronously, in click order. Following paths is an explicit
@@ -104,7 +104,12 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
         revise:section=>{section.path=revisedPath(section.path??metadata());
           for(const source of authoring.sources??[authoring.source])if(!section.path.sources.some(s=>s.sourceId===source.sourceId&&s.edition===source.edition))section.path.sources.push({...source,recordedAt:new Date().toISOString()});},
       });
-      if(mounted.current&&currentHistory.current===expected){change(()=>next);setSelectedSection(-1);setSelected(0);}
+      if(mounted.current&&currentHistory.current===expected){
+        change(()=>next);
+        const before=approachPointNumbers(expected.present),after=approachPointNumbers(next.present);
+        const wanted=Math.min(after.count,(before.sections[edit.section]?.[edit.vertex]??1)+(edit.kind==='insert'?1:0));
+        after.sections.forEach((points,section)=>points.forEach((number,vertex)=>{if(number===wanted){setSelectedSection(section);setSelected(vertex);}}));
+      }
     }catch(cause){if(mounted.current)setError(cause instanceof Error?cause.message:String(cause));}
     finally{if(mounted.current)setClassifying(false);}
   };
@@ -179,7 +184,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const pointChoices:{value:string;label:string;section:number;vertex:number;last:number}[]=[];
   history.present.sections.forEach((section,index)=>sectionPoints(section).forEach((_coordinate,vertex)=>{
     const number=numbering.sections[index]![vertex]!,value={value:`${index}:${vertex}`,label:t('Point {number}',{number}),section:index,vertex,last:sectionPoints(section).length-1};
-    if(vertex===0&&index>0)pointChoices[pointChoices.length-1]=value;else pointChoices.push(value);
+    if(pointChoices.at(-1)?.label===value.label)pointChoices[pointChoices.length-1]=value;else pointChoices.push(value);
   }));
   active.forEach((_p,vertex)=>{if(vertex===0&&history.present.sections.length)return;pointChoices.push({value:`-1:${vertex}`,label:t('Point {number}',{number:numbering.active[vertex]!}),section:-1,vertex,last:active.length-1});});
   const selectedChoice=pointChoices.find(p=>p.value===`${selectedSection}:${selected}`)??pointChoices.at(-1);
@@ -228,7 +233,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
       <Select aria-label={t('Selected path point')} disabled={busy} value={selectedChoice.value} onChange={value=>{const p=pointChoices.find(p=>p.value===value)!;selectPoint(p.vertex,p.section);}}
         options={pointChoices}/>
       <Button disabled={busy||selectedChoice.section>=0&&selectedChoice.vertex===selectedChoice.last} type={insert?'primary':'default'} onClick={()=>setInsert(!insert)}>{t(insert?'Cancel insert':'Insert after point')}</Button>
-      <Button disabled={busy||(selectedChoice.section>=0?selectedChoice.vertex===0||selectedChoice.vertex===selectedChoice.last:(!!start||!!history.present.sections.length)&&selectedChoice.vertex===0)} onClick={()=>{
+      <Button disabled={busy||(selectedChoice.section>=0?!savedPointRemovable(history.present,selectedChoice.section,selectedChoice.vertex,!start,!end):numbering.count<=2||(!!start||!!history.present.sections.length)&&selectedChoice.vertex===0)} onClick={()=>{
         if(selectedChoice.section>=0){void editSaved({...selectedChoice,kind:'remove'});return;}
         change(h=>changeApproachDrawing(h,d=>{const index=selectedChoice.vertex;d.anchors.splice(index,1);d.anchorNodeIds!.splice(index,1);d.activeOsm?.nodeIds.splice(index,1);if(d.activePath)d.activePath=revisedPath(d.activePath);}));
       }}>{t('Remove point')}</Button>
