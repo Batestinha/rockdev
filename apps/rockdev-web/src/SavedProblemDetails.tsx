@@ -75,7 +75,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   return <Card size="small" title={name} aria-label={t("Saved problem {value1}", {value1: name})}>
     <Space direction="vertical" style={{width:"100%"}}>
       <Space wrap>{problem.gradeValue?<Tag>{t("Font {value1}", {value1: problem.gradeValue})}</Tag>:null}<Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
-      <ProblemDescription value={problem.description} references={references}/>
+      <div style={{whiteSpace:"pre-wrap"}}><ProblemDescription value={problem.description} references={references}/></div>
       <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
         <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
           {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>

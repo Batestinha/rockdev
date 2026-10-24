@@ -619,12 +619,14 @@ export class RockdevPhotoReplacementService {
         "Replacement is not ready for local finalization");
       await client.query(`UPDATE rockdev.photo_replacements SET state='COMPLETED',
         completed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,[replacementId]);
+      // Activate the verified replacement before retiring its source. Stage
+      // evaluation must never observe a photo-less boulder during this swap.
+      await client.query(`UPDATE rockdev.protected_photos SET publication_state='ACTIVE'
+        WHERE id=$1 AND publication_state='PENDING_REPLACEMENT'`,[draft.candidate_photo_id]);
       await client.query(`UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),
         archived_by=$2,archive_reason='Replaced by verified photo'
         WHERE id=(SELECT submission_id FROM rockdev.protected_photos WHERE id=$1)
           AND archived_at IS NULL`,[draft.source_photo_id,actorId]);
-      await client.query(`UPDATE rockdev.protected_photos SET publication_state='ACTIVE'
-        WHERE id=$1 AND publication_state='PENDING_REPLACEMENT'`,[draft.candidate_photo_id]);
       if(source.drawingDocumentId){
         await client.query(`UPDATE rockdev.topo_lines SET archived_at=clock_timestamp(),archived_by=$2,
           archive_reason='Photo replaced',lifecycle_revision=lifecycle_revision+1

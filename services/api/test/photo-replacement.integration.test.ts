@@ -55,6 +55,10 @@ describe.skipIf(!file)("photo replacement against PostgreSQL", () => {
   it("keeps the old photo visible until a zero-problem replacement is confirmed", async () => {
     await fixture(async ({owner,pool,photos,replacements,userId,boulderId,upload}) => {
       const sourcePhotoId = await upload("1".repeat(64));
+      await owner.query(`UPDATE rockdev.boulders SET standalone_lifecycle='DEVELOPMENT_ADVANCED',
+        aggregate_revision=aggregate_revision+1 WHERE id=$1`,[boulderId]);
+      const transitionsBefore=(await pool.query(`SELECT count(*)::int count
+        FROM rockdev.automatic_stage_events WHERE boulder_id=$1`,[boulderId])).rows[0]!.count;
       const started = await replacements.begin(userId,sourcePhotoId,{mutationId:randomUUID()});
       const uploadIntent = await replacements.uploadIntent(userId,started.replacementId,{
         mutationId:randomUUID(),fileName:"new.jpg",byteSize:2048,mimeType:"image/jpeg",
@@ -70,6 +74,10 @@ describe.skipIf(!file)("photo replacement against PostgreSQL", () => {
       [prepared.candidateDrawingId]);
       const completed=await replacements.confirm(userId,started.replacementId,{} as never);
       expect(completed.state).toBe("COMPLETED");
+      expect((await pool.query(`SELECT standalone_lifecycle FROM rockdev.boulders
+        WHERE id=$1`,[boulderId])).rows[0]!.standalone_lifecycle).toBe('DEVELOPMENT_ADVANCED');
+      expect((await pool.query(`SELECT count(*)::int count FROM rockdev.automatic_stage_events
+        WHERE boulder_id=$1`,[boulderId])).rows[0]!.count).toBe(transitionsBefore);
       expect((await photos.listPlaceMedia(userId,boulderId)).boulders[0]!.photos.map(photo=>photo.id)).toEqual([candidatePhotoId]);
       expect((await replacements.confirm(userId,started.replacementId,{} as never)).state).toBe("COMPLETED");
       expect((await pool.query<{publication_state:string}>(
