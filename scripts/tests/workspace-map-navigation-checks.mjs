@@ -152,8 +152,10 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await choose(navigationBoulder.name);await eventually(async()=>await title()===navigationBoulder.name);
   // Explicit pan keeps the neighboring sector out from underneath the menu.
   await jump(navigationOtherSector.labelPoint.coordinates,18);
-  await eventually(async()=> (await markerIds()).includes(navigationNeighborBoulder.placeId));
-  assert((await footprints()).some(item=>item.placeId===navigationOtherSector.placeId),'Zoom-open sibling keeps its contextual footprint');
+  await evaluate(`${map}.panBy([220,0],{duration:0});undefined`);await settled();
+  // An explicit branch keeps its sibling as a container marker until it is selected.
+  await eventually(async()=> (await markerIds()).includes(navigationOtherSector.placeId));
+  assert((await footprints()).some(item=>item.placeId===navigationOtherSector.placeId),'Neighboring container keeps its contextual footprint');
   const beforeSibling=await camera();await inspectContainer(navigationOtherSector);
   await eventually(async()=> (await markerIds()).includes(navigationNeighborBoulder.placeId));
   // The sibling must end up framed: either the camera fits its footprint, or it was already fully in view (no needless zoom-out).
@@ -170,56 +172,57 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert(!(await markerIds()).includes(navigationSector.placeId));await filterClick('[aria-label="Show Sector objects"]');
   // Drill-down navigation: the inspector always shows the ancestry trail; a step selects that container and
   // Escape climbs one level at a time.
-  const crumbs=()=>evaluate(`[...document.querySelectorAll('${detail} .place-breadcrumb li')].map(item=>item.textContent.trim())`);
+  const crumbs=()=>evaluate(`[...document.querySelectorAll('${detail} .rockexplorer-breadcrumb li')].map(item=>item.textContent.trim())`);
   await eventually(async()=>JSON.stringify(await crumbs())===JSON.stringify([navigationRegion.name,navigationArea.name,navigationOtherSector.name,navigationNeighborBoulder.name]));
-  await evaluate(`[...document.querySelectorAll('${detail} .place-breadcrumb button')].find(button=>button.textContent===${JSON.stringify(navigationOtherSector.name)}).click()`);
+  await evaluate(`[...document.querySelectorAll('${detail} .rockexplorer-breadcrumb button')].find(button=>button.textContent===${JSON.stringify(navigationOtherSector.name)}).click()`);
   await eventually(async()=>await title()===navigationOtherSector.name);
-  assert(await evaluate(`[...document.querySelectorAll('${detail} .place-child-list button')].some(button=>button.textContent===${JSON.stringify(navigationNeighborBoulder.name)})`));
+  assert(await evaluate(`[...document.querySelectorAll('${detail} .rockexplorer-place-children button')].some(button=>button.textContent===${JSON.stringify(navigationNeighborBoulder.name)})`));
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await eventually(async()=>await title()===navigationArea.name);
   await record('breadcrumb-trail-selects-ancestors-and-escape-climbs-one-level',true);
   await settled();
   const beforeClose=await camera();await click(`${detail} [aria-label="Close selection"]`);
-  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));await eventually(async()=> (await footprints()).every(p=>p.kind==='SEARCH_AREA'));
+  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
+  await eventually(async()=> (await footprints()).some(p=>p.placeId===navigationRegion.placeId));
+  assert(!(await footprints()).some(p=>p.kind==='SEARCH_AREA'),'Closing selection must not expose unselected search areas');
   assert.equal(await camera(),beforeClose);
-  await record('filtered-context-is-outline-only-and-close-clears-without-camera-jump',true);
+  await record('close-retains-zoom-container-context-without-camera-jump',true);
   await jump(navigationSearchArea.labelPoint.coordinates,16);
   const renderedAreas=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']}).map(f=>f.properties)`);
-  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&!p.active&&p.interactive));
+  assert(!(await footprints()).some(p=>p.kind==='SEARCH_AREA'),'Search-area footprints require selection');
   assert(!(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId),'Busted outlines must be hidden by default');
-  await tap([-9.1306,38.4405]);
-  await eventually(async()=>await title()===navigationSearchArea.name);
-  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&p.active));
-  await click(`${detail} [aria-label="Close selection"]`);
-  await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
-  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&!p.active));
-  await filterClick('[aria-label="Show Search areas · created by hand objects"]');
-  await eventually(async()=> !(await footprints()).some(p=>p.placeId===navigationSearchArea.placeId));
-  await filterClick('[aria-label="Show Search areas · created by hand objects"]');
-  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId));
+  const opportunityCluster=count=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===${count})`);
+  await eventually(()=>opportunityCluster(5));
+  await filterClick('[aria-label="Show Search area · created by hand objects"]');
+  await eventually(()=>opportunityCluster(4));
+  await filterClick('[aria-label="Show Search area · created by hand objects"]');
+  await eventually(()=>opportunityCluster(5));
   await filterClick('[aria-label="Show busted search areas"]');
   await jump(navigationBustedArea.labelPoint.coordinates,16);
-  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationBustedArea.placeId));
+  const bustedMarker=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-candidates']}).some(f=>f.properties.placeId===${JSON.stringify(navigationBustedArea.placeId)})`);
+  await eventually(bustedMarker);
+  assert(!(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId),'A visible search-area marker must not imply a selected footprint');
   await filterClick('[aria-label="Show busted search areas"]');
-  await eventually(async()=> !(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId));
-  await record('search-area-outlines-survive-close-and-respect-kind-and-busted-filters',true);
+  await eventually(async()=>!await bustedMarker());
+  await record('search-area-markers-respect-kind-and-busted-filters-without-unselected-polygons',true);
   await jump(navigationSearchArea.labelPoint.coordinates,16);
-  const opportunityCluster=count=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===${count})`);
   await eventually(()=>opportunityCluster(5));await tap(navigationSearchArea.labelPoint.coordinates);
   await eventually(async()=>await title()==='Choose an object');
   assert.deepEqual((await categories()).map(c=>c.kind),['PLACE','CANDIDATE']);
   assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('5 objects at this location')"));
   await choose(navigationSearchArea.name);await eventually(async()=>await title()===navigationSearchArea.name);
+  await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&p.active));
   await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
-  await filterClick('[aria-label="Show Machine boulders objects"]');await eventually(()=>opportunityCluster(4));
-  await filterClick('[aria-label="Show Machine boulders objects"]');await eventually(()=>opportunityCluster(5));
+  await eventually(async()=> !(await footprints()).some(p=>p.placeId===navigationSearchArea.placeId));
+  await filterClick('.legend-filter-row:has([data-artwork="MACHINE_BOULDER"]) input[type="checkbox"]');await eventually(()=>opportunityCluster(4));
+  await filterClick('.legend-filter-row:has([data-artwork="MACHINE_BOULDER"]) input[type="checkbox"]');await eventually(()=>opportunityCluster(5));
   await record('mixed-opportunity-cluster-opens-human-area-and-filters-machine-boulders',true);
   const layersWereOpen=await evaluate("document.querySelector('.rockdev-map-legend').open");
   await click('.rockdev-map-key > summary');await eventually(()=>evaluate("document.querySelector('.rockdev-map-key').open"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group')].map(g=>g.getAttribute('aria-label'))"),['Places in development','Opportunities']);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group .legend-row > span')].map(g=>g.textContent)"),
-    ['Boulders','Sector','Area','Region','Machine boulders','Rock clusters','Exposed bedrock','Rockfall receiving areas','Search areas · created by hand']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group .legend-row > span')].map(g=>g.textContent.split(' · LiDAR')[0])"),
+    ['Boulder','Sector','Area','Region','Boulder','Rock cluster','Exposed Bedrock','Rockfall receiving area','Search area · created by hand']);
   assert.equal(await evaluate("document.querySelectorAll('.map-key-object-group:nth-of-type(2) svg circle[r=\"5.5\"]').length"),10);
   await click('.rockdev-map-key > summary');if(layersWereOpen)await click('.rockdev-map-legend > summary');
   await record('legend-groups-development-places-and-opportunities-with-magnifiers',true);
@@ -318,7 +321,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   // A new tab/session has an empty session store even when the old persistent
   // preferences still exist. Exercise that boundary without touching map/layer
   // preferences, account storage or protected offline drafts.
-  await evaluate("sessionStorage.removeItem('rockdev-map-controls-session-v2');localStorage.setItem('rockdev-map-controls-v1',JSON.stringify({open:true,sections:{objects:false,stages:false,characteristics:true,underlays:true,overlays:true,tools:true}}))");
+  await evaluate("sessionStorage.removeItem('rockdev-map-controls-session-v2');sessionStorage.removeItem('rockexplorer-layer-sections-v1');localStorage.setItem('rockdev-map-controls-v1',JSON.stringify({open:true,sections:{objects:false,stages:false,characteristics:true,underlays:true,overlays:true,tools:true}}))");
   await reloadControls();
   assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-map-control-section]')].map(e=>[e.dataset.mapControlSection,e.open])"),
     [['paths',true],['environment',false],['analysis',false]]);

@@ -38,14 +38,14 @@ try{
       const checkMapChrome=async state=>{
         const location=(await boxes(page,'.workspace-location-button'))[0];
         if(location){
-          for(const [name,selector] of Object.entries({toolbar:'.map-toolbar',panel:'.map-panel-switches > details',sheet:'.rockdev-tool-rail',
+          for(const [name,selector] of Object.entries({toolbar:'.map-toolbar',panel:'.map-panel-switches > details',sheet:'.explorer-panel-host',
             notices:'.workspace-global-notices:not(:empty)','map notices':'.workspace-map-notices:not(:empty)'}))
             for(const box of await boxes(page,selector))if(overlap(location,box)>4)fail(`${state}: location button overlaps ${name}`);
           if(location.y+location.h>height)fail(`${state}: location button is below the viewport`);
         }
         for(const panel of await boxes(page,'.map-panel-switches > details[open]')){
           if(panel.y+panel.h>height+1)fail(`${state}: open map panel runs below the viewport`);
-          for(const sheet of await boxes(page,'.rockdev-tool-rail'))if(overlap(panel,sheet)>4)fail(`${state}: open map panel runs under the sheet`);
+          for(const sheet of await boxes(page,'.explorer-panel-host'))if(overlap(panel,sheet)>4)fail(`${state}: open map panel runs under the sheet`);
         }
       };
       await open('/?view=map');await shot('map');await checkMapChrome('map');
@@ -80,12 +80,13 @@ try{
       // With the side panel open, the Inspect hint must stay clear of the tool row and the zoom control.
       const inspect=page.locator('.map-toolbar .ant-btn[aria-label="Inspecionar um ponto"]');
       const compact=await page.evaluate(()=>matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches);
-      if(!compact&&await inspect.count()){ // Phones cover the tool row with the Discovery sheet.await inspect.click();await page.mouse.move(Math.round(width/3),Math.round(height*.7));await page.waitForTimeout(300);await shot('inspect-hint');
+      if(!compact&&await inspect.count()){ // Phones cover the tool row with the Discovery sheet.
+        await inspect.click();await page.mouse.move(Math.round(width/3),Math.round(height*.7));await page.waitForTimeout(300);await shot('inspect-hint');
         for(const hint of await boxes(page,'.map-tool-hint'))for(const [name,selector] of Object.entries({toolbar:'.map-toolbar',zoom:'.maplibregl-ctrl-group'}))
           for(const box of await boxes(page,selector))if(overlap(hint,box)>4)fail(`Inspect hint overlaps the ${name}`);
         await inspect.click();}
       const discovery=await page.evaluate(()=>{const nav=document.querySelector('.discovery-navigation');if(!nav)return null;
-        const surface=nav.closest('.rockdev-tool-rail');
+        const surface=nav.closest('.explorer-panel-host');
         return {background:getComputedStyle(nav).backgroundColor,surface:surface?getComputedStyle(surface).backgroundColor:null,
           overflowing:[...nav.querySelectorAll('.ant-btn')].filter(button=>button.scrollWidth>button.clientWidth+1).map(button=>button.textContent)};});
       if(!discovery)fail('Discovery navigation did not render');

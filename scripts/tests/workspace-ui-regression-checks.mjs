@@ -156,14 +156,14 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   await record('map-filters-live-in-filters-drawer-and-remain-functional',true);
   await openGroup('environment');
   await named('Rock types','.thematic-layer-row > label');
-  await eventually(()=>evaluate("(async()=>((await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic')?.getData())?.features.length??0)>0)()"));
+  await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,layers=m.getStyle().layers.filter(l=>l.id.startsWith('rockdev-native-thematic:')&&l.id.endsWith('-fill')).map(l=>l.id);return layers.length?m.queryRenderedFeatures({layers}).length:0;})()>0"));
   await named('Source details','.thematic-layer-row details > summary');
   await click('.rockdev-map-legend > summary');await delay(500);
   const camera=await evaluate("JSON.stringify([window.workspaceDiscoveryFixture.map.getCenter(),window.workspaceDiscoveryFixture.map.getZoom()])");
   const canvasShot=async()=>{const clip=await evaluate("(()=>{const r=window.workspaceDiscoveryFixture.map.getCanvas().getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,scale:1};})()");
     return Buffer.from((await cdp('Page.captureScreenshot',{format:'png',clip,captureBeyondViewport:false})).data,'base64');};
   await click('.rockdev-map-legend > summary');await named('None','.rock-type-filters button');
-  await eventually(()=>evaluate("(async()=>((await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic')?.getData())?.features.length??0)===0)()"));
+  await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,layers=m.getStyle().layers.filter(l=>l.id.startsWith('rockdev-native-thematic:')&&l.id.endsWith('-fill')).map(l=>l.id);return layers.length?m.queryRenderedFeatures({layers}).length:0;})()===0"));
   await click('.rockdev-map-legend > summary');await delay(1200);const blank=await canvasShot();
   const b=await sharp(blank).removeAlpha().raw().toBuffer();let colored,changed=0;
   await click('.rockdev-map-legend > summary');await named('All','.rock-type-filters button');

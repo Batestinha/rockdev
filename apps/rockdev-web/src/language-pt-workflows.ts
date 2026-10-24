@@ -1,5 +1,6 @@
 /** Workflow redesign: drafts, navigation, publication readiness and task homes. */
 export const portugueseWorkflows: Record<string,string> = {
+  "The first saved photo moves the boulder into early development automatically.":"A primeira fotografia guardada coloca automaticamente o bloco em desenvolvimento inicial.",
   "Boulders in early development and above appear in RockDB automatically.":"Os blocos em desenvolvimento inicial ou avançado aparecem automaticamente no RockDB.",
   "The first active photo starts early development. Later edits, photos, topos and access information are kept synchronized.":"A primeira fotografia ativa inicia o desenvolvimento. As alterações, fotografias, topos e informações de acesso ficam sincronizados.",
   "Type @ to reference another problem on this boulder.":"Escreva @ para referir outro problema deste bloco.",

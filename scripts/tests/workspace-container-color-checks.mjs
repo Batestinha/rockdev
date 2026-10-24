@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 export async function runContainerColorChecks({cdp,evaluate,click,record,eventually,requests,externalUpdate}){
   const map='window.workspaceDiscoveryFixture.map',root='.container-colors';
+  if(await evaluate("document.querySelector('#workspace-menu')?.dataset.open==='true'"))await click('.workspace-menu-close');
   const fill=async(kind,value)=>evaluate(`(()=>{const input=document.querySelector(${JSON.stringify('[aria-label="'+kind+' overlay hex color"]')});
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   const button=async label=>{

@@ -165,13 +165,13 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.notDeepEqual(await evaluate("window.workspaceDiscoveryFixture.map.getCenter().toArray()"),center,'Trusted touch pan did not move map');
   await tap('.maplibregl-ctrl-zoom-in');await record('phone-touch-map-pan-and-zoom',true);
   await tap('[aria-label="Open search"]');
-  await tap('.workspace-filter-toggle');await fit('phone-expanded-place-filters','.results-filters');await tap('.ant-drawer-open .ant-drawer-close');
+  await named('Filters','.rockexplorer-toolbar button');await fit('phone-expanded-place-filters','.results-filters');await tap('.ant-drawer-open .ant-drawer-close');
   await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
-  await tap('.workspace-mobile-search[aria-label="Close search"]');
-  await eventually(()=>evaluate("document.querySelector('.rockdev-command-bar').dataset.mobileOpen==='false'&&document.querySelector('.workspace-mobile-search').getAttribute('aria-expanded')==='false'"));
+  await tap('[aria-label="Close search"]');
+  await eventually(()=>evaluate("document.querySelector('[aria-label=\"Open search\"]')?.getAttribute('aria-expanded')==='false'"));
   await record('phone-header-close-hides-search-and-expanded-filters',true);
   // Characteristics live in the Filters drawer with the other result filters.
-  await tap('[aria-label="Open search"]');await tap('.workspace-filter-toggle');
+  await tap('[aria-label="Open search"]');await named('Filters','.rockexplorer-toolbar button');
   await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
   const characteristics=await evaluate("(()=>{const r=document.querySelector('.ant-drawer-open .results-filters').getBoundingClientRect();return {left:r.left,right:r.right};})()");
   assert(characteristics.left>=-1&&characteristics.right<=391,'Filters exceed phone width');
@@ -179,12 +179,12 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await eventually(()=>evaluate("document.querySelectorAll('.ant-drawer-open .characteristic-filter-entry input:checked').length===1"));
   await tap('.ant-drawer-open .ant-drawer-close');await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
   await eventually(()=>evaluate("document.querySelector('.applied-filter-chips')?.textContent.includes('1 characteristic filters')"));
-  await tap('.workspace-filter-toggle');await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
+  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
   await named('Clear characteristics');
   await tap('.ant-drawer-open .ant-drawer-close');await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
-  await tap('.workspace-mobile-search[aria-label="Close search"]');
+  await tap('[aria-label="Close search"]');
   await record('phone-characteristics-in-filters-drawer-with-applied-chips',true);
-  await destination('discovery');await named('Activity','.discovery-navigation button');
+  await destination('discovery');await named('LiDAR scanning','.discovery-navigation button');await named('Activity','.discovery-navigation button');
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Live detection activity\"]')?.getClientRects().length"));
   assert.equal(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent"),'near-full','Task surfaces must open at the near-full detent');
   if(fixtureRole!=='admin'&&fixtureRole!=='full')assert.equal(await evaluate("document.querySelectorAll('.manual-scanning-selections').length"),0,'Non-admin can modify the scanning queue');
@@ -233,7 +233,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
       const input=document.querySelector('.create-location-card input[aria-label="Choose boulder photos"]');input.files=files.files;input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
     await eventually(()=>evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length===2"));
     await fit('phone-multiple-photo-selection');await named('Create boulder');
-    await eventually(()=>evaluate("document.querySelectorAll('.explorer-detail-panel[aria-label=\"Phone UI photo fixture\"]:not([hidden]) .photo-card').length===2"));
+    await eventually(()=>evaluate("document.querySelectorAll('.explorer-detail-panel[aria-label=\"Phone UI photo fixture\"]:not([hidden]) .rockexplorer-topo-card').length===2"));
     await eventually(()=>evaluate("document.body.innerText.includes('Fixture completion response lost')"));await named('Retry');
     await eventually(()=>evaluate("!document.querySelector('.photo-upload-item')"));
     for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-protected-photo-cards`);}
@@ -244,7 +244,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await resize(390,844);await modalFit('phone-topo-workspace-with-problem-list');
     await tap('.drawpile-workflow-modal .ant-modal-close');
     await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')"));
-    await eventually(()=>evaluate("document.querySelectorAll('.topo-problem-details').length>0"));
+    await eventually(()=>evaluate("document.querySelectorAll('.rockexplorer-problem').length>0"));
     // The saved-boulder panel has no return target, so Close is its only exit.
     await fit('phone-saved-problem-details');await tap('.explorer-detail-panel:not([hidden]) .explorer-panel-heading-actions > button:last-child');
   }
@@ -257,7 +257,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await eventually(()=>evaluate(`document.querySelector('.rockexplorer-list-surface')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
   await browsePlace(phoneSector.name);await settledSheet('intermediate');
   await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));
-  await named('Access & approach','.section-navigation button');
+  await named('Access & approach','.rockexplorer-sections button');
   await named('Open approaches in Paths');await settledSheet('near-full');
   await eventually(()=>evaluate("document.querySelector('.explorer-detail-panel:not([hidden])')?.innerText.includes('Complete authored approach')"));
   for(const width of [320,390,430]){await resize(width,844);await fit(`phone-${width}-saved-access-and-approaches`);}
@@ -279,7 +279,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));
     assert(await evaluate('window.phoneAccessMap===window.workspaceDiscoveryFixture.map'),'Access editing replaced the retained map');
   }
-  await named('Back');
+  await tap('.explorer-detail-panel:not([hidden]) .explorer-panel-back');
   {
     if(await evaluate("document.querySelector('#workspace-context').dataset.sheetDetent==='near-full'")){
       const reveal=await handle();await gesture(reveal,{x:reveal.x,y:reveal.y+300});await settledSheet('intermediate');

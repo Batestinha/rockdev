@@ -279,8 +279,6 @@ button,input,select,textarea { font:inherit; }
   .rockdev-map-frame .maplibregl-ctrl-top-left { top:calc(var(--rd-inset-top,68px) - 10px); left:calc(var(--rd-inset-left) - 10px); }
   .rockdev-map-frame .maplibregl-ctrl-bottom-left { left:calc(var(--rd-inset-left) - 10px); }
   .rockdev-map-frame .maplibregl-ctrl-bottom-right { right:calc(var(--rd-inset-right) - 10px); }
-  .rockdev-map-frame .workspace-map-controls { right:var(--rd-inset-right); }
-  .rockdev-map-frame .workspace-location-control { right:var(--rd-inset-right); }
   .rockdev-map-frame .workspace-map-notices { left:var(--rd-inset-left); }
   /* Where the Measure panel sits: right of the zoom control and short of the tool row (about 140px). */
   .rockdev-map-frame .map-tool-hint { top:var(--rd-inset-top,68px); left:calc(var(--rd-inset-left) + 48px); transform:none;

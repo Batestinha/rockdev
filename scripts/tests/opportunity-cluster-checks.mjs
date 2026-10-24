@@ -16,7 +16,7 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   const clusterCount=count=>evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===${count})`);
   await eventually(()=>clusterCount(5));
   assert.deepEqual(await evaluate(`(async()=>{const data=await viewFixture.flat.getSource('rockdev-places').getData();return data.features.map(f=>f.properties.id)})()`),['place-one']);
-  assert(await evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']}).some(f=>f.properties.placeId==='manual-opportunity')`));
+  assert.equal(await evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']}).some(f=>f.properties.placeId==='manual-opportunity')`),false,'Unselected search areas must not paint a footprint');
   const clickFlatCluster=async()=>{
     await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
     const point=await eventually(()=>evaluate(`(()=>{const m=viewFixture.flat;if(m.isMoving()||!m.areTilesLoaded())return;
@@ -29,6 +29,7 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   await eventually(()=>evaluate(`viewFixture.hits?.hits.length===5&&viewFixture.hits.hits.some(h=>h.key==='place:manual-opportunity')`));
   await page.locator('.map-hit-choice').filter({hasText:'Hand-drawn opportunity'}).click();
   await eventually(()=>evaluate(`viewFixture.selected==='manual-opportunity'&&!viewFixture.selectedCandidate`));
+  await eventually(()=>evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']}).some(f=>f.properties.placeId==='manual-opportunity')`));
   await evaluate(`viewFixture.setSelected(undefined);viewFixture.setHits(undefined);viewFixture.flat.jumpTo({zoom:16});undefined`);
   await eventually(()=>evaluate(`!viewFixture.selected&&!viewFixture.hits`));
   await eventually(()=>clusterCount(5));await clickFlatCluster();
@@ -67,7 +68,7 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   for(const result of await evaluate('viewFixture.magnifierPixels()'))assert(result.changed>100,`Missing magnifier pixels: ${result.key}`);
   await evaluate(`viewFixture.setLegendVisible(true)`);
   const groups=page.locator('.map-key-object-group');await groups.first().waitFor();
-  assert.deepEqual(await groups.locator('.legend-row > span').allTextContents(),['Boulders','Sector','Area','Region','Machine boulders','Rock clusters','Exposed bedrock','Rockfall receiving areas','Search areas · created by hand']);
+  assert.deepEqual(await groups.locator('.legend-row > span').allTextContents(),['Boulder','Sector','Area','Region','Boulder','Rock cluster','Exposed Bedrock','Rockfall receiving area','Search area · created by hand']);
   assert.match(await groups.nth(0).textContent(),/Boulders being explored and developed/);
   assert.match(await groups.nth(1).textContent(),/marked by people or suggested by machine sources/);
   assert.equal(await groups.nth(1).locator('svg circle[r="5.5"]').count(),10,'Every opportunity SVG has the magnifier casing and ink');

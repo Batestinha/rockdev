@@ -23,3 +23,14 @@ test('unexpected origins and non-API URLs stay qualification errors',()=>{
   for(const url of ['http://elsewhere.invalid/api/v1/rockdev/notifications','http://127.0.0.1:33113/assets/app.js','http://:'])
     assert.equal(expectedReloadNetworkDiagnostic({...original,stack:`Fetch API cannot load ${url} due to access control checks.`}),false);
 });
+
+test('outgoing map blobs and exact synthetic tiles are classified only when requested',()=>{
+  for(const stack of [
+    'Cannot load blob:http://127.0.0.1:33113/11111111-1111-4111-8111-111111111111 due to access control checks.',
+    'Fetch API cannot load https://browser-fixture.invalid/tiles/7/57/48.png due to access control checks.',
+  ]){
+    assert.equal(expectedReloadNetworkDiagnostic({...original,stack}),false);
+    assert.equal(expectedReloadNetworkDiagnostic({...original,stack,mapResources:true}),true);
+    assert.equal(expectedReloadNetworkDiagnostic({...original,stack,mapResources:true,navigation:{...original.navigation,committed:true}}),false);
+  }
+});

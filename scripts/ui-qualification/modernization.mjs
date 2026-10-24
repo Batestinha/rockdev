@@ -4,6 +4,7 @@ import {mkdir,writeFile,readFile} from 'node:fs/promises';
 import {resolve,join} from 'node:path';
 import * as playwright from 'playwright-core';
 import {productionFixture} from './production-fixture.mjs';
+import {expectedReloadNetworkDiagnostic} from './navigation-diagnostics.mjs';
 import {waitForConnectedWorkspace} from './connected-header.mjs';
 import {isolatedBrowserHeaders} from '../tests/workspace-drawpile-boundary.mjs';
 const [buildArg,outputArg]=process.argv.slice(2);assert(buildArg&&outputArg);
@@ -18,7 +19,10 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
     await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,theme:'light',language:'en'})));
     await context.route('**/*',async route=>{const url=new URL(route.request().url());if(url.origin===fixture.base)return route.continue();
       if(url.hostname==='browser-fixture.invalid'&&url.pathname.startsWith('/tiles/'))return route.fulfill({contentType:'image/png',body:await readFile('scripts/tests/workspace-grid-background.png'),headers:isolatedBrowserHeaders});return route.abort();});
-    const page=await context.newPage();page.setDefaultTimeout(20000);page.on('pageerror',error=>report.errors.push(error.message));
+    const page=await context.newPage();page.setDefaultTimeout(20000);let navigation;report.navigationDiagnostics=[];
+    page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&navigation)navigation.committed=true;});
+    page.on('pageerror',error=>{const detail={message:error.message,stack:error.stack,navigation:navigation?{...navigation}:null};
+      if(expectedReloadNetworkDiagnostic({engine,stack:error.stack,navigation,base:fixture.base,mapResources:true}))report.navigationDiagnostics.push(detail);else report.errors.push(detail);});
     const activate=async locator=>{
       if(width>=600)return locator.click();
       await locator.waitFor({state:'visible'});await locator.scrollIntoViewIfNeeded();
@@ -41,8 +45,8 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
       return activate(page.locator('.workspace-task-rail').getByRole('button',{name,exact:true}));
     };
     const explore=async name=>width<600?activate(page.locator('.explorer-mobile-navigation .rockexplorer-views-nav').getByText(name,{exact:true})):activate(page.locator('[data-explorer-toolbar] .rockexplorer-views-nav').getByRole('button',{name,exact:true}));
-    const navigate=async url=>{await fixture.http.settle(page);await page.goto(url);await waitForConnectedWorkspace(page);};
-    const reload=async()=>{await fixture.http.settle(page);await page.reload();await waitForConnectedWorkspace(page);};
+    const navigate=async url=>{await fixture.http.settle(page);navigation={kind:'navigate',outgoingUrl:page.url(),committed:false};try{await page.goto(url);}finally{navigation=undefined;}await waitForConnectedWorkspace(page);};
+    const reload=async()=>{await fixture.http.settle(page);navigation={kind:'reload',outgoingUrl:page.url(),committed:false};try{await page.reload();}finally{navigation=undefined;}await waitForConnectedWorkspace(page);};
     const step=async(name,run)=>{await run();report.checks.push(name);console.log(JSON.stringify({engine,width,check:name}));};
     try{
       await navigate(fixture.base);

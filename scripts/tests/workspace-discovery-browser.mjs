@@ -488,7 +488,7 @@ async function click(selector) {
       if(!last||Math.hypot(x-last.x,y-last.y)>.25||!e.contains(document.elementFromPoint(x,y)))stable=performance.now();
       if(performance.now()-stable>=150){window.workspaceClickDelivered=false;e.addEventListener('click',()=>window.workspaceClickDelivered=true,{once:true});return{x,y};}
       last={x,y};
-    }return false; })()`));
+    }throw Error('Control is covered: '+e.outerHTML.slice(0,300)+' by '+document.elementFromPoint(last?.x??0,last?.y??0)?.outerHTML.slice(0,300)); })()`));
   await cdp("Input.dispatchMouseEvent", { type: "mousePressed", ...point, button: "left", clickCount: 1 });
   await cdp("Input.dispatchMouseEvent", { type: "mouseReleased", ...point, button: "left", clickCount: 1 });
   await eventually(()=>evaluate('window.workspaceClickDelivered===true'));
@@ -775,11 +775,13 @@ try {
     await eventually(()=>coverageReads()>before);await eventually(painted);assert.equal(progressReads(),0);
     await record('coverage-refreshes-in-administration',true);
     await click('.rockdev-map-legend > summary');
+    // Keep the cell in the exposed map beside the wide Administration panel.
+    await evaluate("window.workspaceDiscoveryFixture.map.panBy([240,0],{duration:0});undefined");await delay(300);
     const camera=await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;return [m.getCenter().lng,m.getCenter().lat,m.getZoom()];})()");
     const point=await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,p=m.project([-9.0914,38.441]),r=m.getCanvas().getBoundingClientRect();return {x:r.x+p.x,y:r.y+p.y};})()");
     await cdp('Input.dispatchMouseEvent',{type:'mousePressed',...point,button:'left',clickCount:1});
     await cdp('Input.dispatchMouseEvent',{type:'mouseReleased',...point,button:'left',clickCount:1});
-    await eventually(()=>evaluate("!![...document.querySelectorAll('.explorer-panel-heading')].find(e=>e.textContent.includes('Discovery in selected area'))"));
+    await eventually(()=>evaluate("!![...document.querySelectorAll('.explorer-panel-heading')].find(e=>e.textContent.includes('LiDAR in selected area'))"));
     assert.deepEqual(await evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map;return [m.getCenter().lng,m.getCenter().lat,m.getZoom()];})()"),camera);
     await eventually(()=>progressReads()>0);await record('cell-tap-opens-inspection-without-camera-action',true);
     await click('.rockdev-map-legend > summary');await click('[aria-label="Show scan coverage"]');
@@ -820,7 +822,7 @@ try {
   await delay(850);
   assert.equal(await evaluate("window.coverageClears"),0,'Zoom cleared the coverage source');
   assert(await evaluate("window.originalMap===window.workspaceDiscoveryFixture.map"),'Zoom rebuilt the basemap');
-  assert(await evaluate("!!document.querySelector('.legend-scan-stages svg rect')"),'Legend does not show area swatches');
+  assert(await evaluate("!!document.querySelector('.map-key-section[aria-label=\"Scan coverage\"] svg rect')"),'Legend does not show area swatches');
   await record('zoom-retains-coverage-and-map',true);
   async function button(text){
     if(text==='Open topo editor'){
@@ -879,12 +881,12 @@ try {
 
   assert.equal(await evaluate("document.querySelectorAll('[aria-label=\"Show development places\"],[aria-label=\"Show discovery candidates\"]').length"),0);
   await setLegend(false);
-  await button('Activity');
+  await switchWorkspace('Discovery');await button('LiDAR scanning');await button('Activity');
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Download lifecycle\"]')?.innerText.includes('Currently 312 processing jobs are pending.')"));
   await toggleCoverage();
   await eventually(()=>evaluate("(async()=>(await window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage').getData()).features.length===0)()"));
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length===0"));
-  assert(await evaluate("!document.querySelector('.legend-scan-stages')"));
+  assert(await evaluate("!document.querySelector('.map-key-section[aria-label=\"Scan coverage\"]')"));
   await record('coverage-toggle-clears-2d-map-and-legend',true);
   await switchWorkspace('Places');await switchWorkspace('Discovery');await coverageOff();
   await record('coverage-off-survives-workspace-navigation',true);
@@ -903,7 +905,9 @@ try {
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Download lifecycle\"]')?.innerText.includes('12 / 42 files verified')"));
   await evaluate("document.querySelector('.download-lifecycle details').open=true");
   assert(await evaluate("document.querySelector('.download-lifecycle').innerText.includes('11 stored')"));
-  assert(await evaluate("document.querySelector('.legend-scan-stages').textContent.includes('Last reported: downloading data')"));
+  await click('.rockdev-map-key > summary');
+  assert(await evaluate("document.querySelector('.map-key-section[aria-label=\"Scan coverage\"]').textContent.includes('Last reported: downloading data')"));
+  await click('.rockdev-map-key > summary');
   assert(await evaluate("document.querySelector('.download-lifecycle').innerText.includes('MDT_50cm_5678.tif')"));
   assert(await evaluate("Boolean(document.querySelector('[aria-label=\"Download verified file progress\"]'))"));
   await record('downloading-cell-and-lifecycle-visible',true);
@@ -1158,17 +1162,17 @@ try {
   await click(`.ant-collapse-item:has([data-map-hit-category="CANDIDATE"]) > .ant-collapse-header`);
   await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice').length===2"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-hit-choice strong')].map(e=>e.textContent).sort()"),
-    ['Boulder candidate · earlier scanner','Fixture boulder']);
+    ['Boulder','Fixture boulder']);
   assert.equal(await evaluate('JSON.stringify(window.workspaceDiscoveryFixture.map.getCenter())'),beforeCandidateChoice);
-  await evaluate("[...document.querySelectorAll('.map-hit-choice')].find(e=>e.querySelector('strong').textContent==='Boulder candidate · earlier scanner').dataset.reviewChoice='true'");
+  await evaluate("[...document.querySelectorAll('.map-hit-choice')].find(e=>e.querySelector('strong').textContent==='Boulder').dataset.reviewChoice='true'");
   await click('[data-review-choice]');
   await record('candidate-place-and-scan-cell-overlap-uses-stationary-shared-chooser',true);
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await click('[aria-label="Reviewed place stage"]');
-  await eventually(()=>evaluate("document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').length===4"));
+  await eventually(()=>evaluate("document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').length===2"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')].map(e=>e.textContent)"),
-    ['Potential · Human','Busted','In development · early','In development · advanced']);
-  await evaluate("[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent==='In development · early').click()");
+    ['Potential · Human','Busted']);
+  await evaluate("[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent==='Potential · Human').click()");
   assert(await evaluate("!document.querySelector('[aria-label=\"Place review reason\"]')"));
   await click('[aria-label="Review candidate into place"] button.ant-btn-primary');
   await eventually(()=>evaluate("document.body.innerText.includes('Fixture retry: connection interrupted')"));
@@ -1179,13 +1183,13 @@ try {
   await record('candidate-saved-inline-without-photos',true);
   const reviews=requests.filter(r=>r.path.endsWith('/review'));
   assert.equal(reviews.length,2);assert.deepEqual(reviews[0].body,reviews[1].body,'A retry changed its review identity');
-  assert.equal(reviews[1].body.lifecycle,'DEVELOPMENT_STARTED');
+  assert.equal(reviews[1].body.lifecycle,'POTENTIAL_UNVISITED');
   assert(!('reason' in reviews[1].body));
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getStyle().sources['rockdev-detector-candidates'].data.features.length===2"));
-  assert(await evaluate("document.querySelector('.explorer-detail-panel:not([hidden])').innerText.includes('In development · early')"));
+  assert(await evaluate("document.querySelector('.explorer-detail-panel:not([hidden])').innerText.includes('Potential · Human')"));
   await button('Open place');
   await eventually(()=>evaluate("new URLSearchParams(location.search).get('tab')==='media'"));
-  await eventually(()=>evaluate("(()=>{const tab=[...document.querySelectorAll('.section-navigation button')].find(e=>e.textContent==='Overview');if(!tab)return false;tab.click();return true;})()"));
+  await eventually(()=>evaluate("(()=>{const tab=[...document.querySelectorAll('.rockexplorer-sections button')].find(e=>e.textContent==='Overview');if(!tab)return false;tab.click();return true;})()"));
   await eventually(()=>evaluate("!![...document.querySelectorAll('button')].find(e=>e.textContent==='Open discovery evidence')"));
   assert.equal(await evaluate("document.querySelector('.explorer-detail-panel:not([hidden]) .workspace-management').open"),false);
   await click('.explorer-detail-panel:not([hidden]) .workspace-management > summary');
@@ -1193,7 +1197,7 @@ try {
   assert(await evaluate("![...document.querySelectorAll('.explorer-detail-panel:not([hidden]) button')].some(e=>e.textContent==='Delete mistaken place'&&!e.disabled)"));
   await record('candidate-review-retries-once-and-becomes-shared-place',true);
   await button('Open discovery evidence');
-  await eventually(()=>evaluate("document.body.innerText.includes('Place stage: In development · early')"));
+  await eventually(()=>evaluate("document.body.innerText.includes('Place stage: Potential · Human')"));
   assert(await evaluate("!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await button('Open place');
   await eventually(()=>evaluate("document.querySelector('[data-explorer-toolbar] .rockexplorer-views-nav [aria-current=page]').textContent==='Map'"));
@@ -1231,7 +1235,7 @@ try {
   await click('.drawpile-workflow-modal .ant-modal-close');
   await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/editor-done')));
   await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-canvas.ready')"));
-  await eventually(()=>evaluate("document.querySelectorAll('.topo-problem-details').length===1"));
+  await eventually(()=>evaluate("document.querySelectorAll('.rockexplorer-problem').length===1"));
   await record('problem-created-on-protected-photo',true);
   // Manual creation carries selected photos into the identical inline workspace.
   await click('.explorer-detail-panel:not([hidden]) .explorer-panel-heading-actions [aria-label="Close selection"]');await contextAt();await button('Add boulder here');
