@@ -2,13 +2,13 @@ import {z} from 'zod';
 import {UuidSchema} from './shared-rockdb/common.js';
 
 /**
- * RockDB publication readiness is an explicit curator decision, independent of development stage.
+ * RockDB publication is automatic from photo-based early development. Retained explicit curator decisions remain readable.
  * Readiness says whether a place may be published; delivery says what RockDB has confirmed.
  */
 export const ROCKDEV_PUBLICATION_V1='rockdev.place-publication.v1' as const;
 export const PublicationReadinessStateSchema=z.enum(['NOT_ENABLED','APPROVED','WITHDRAWN']);
 export const PublicationDeliveryStateSchema=z.enum(['NOT_ENABLED','PENDING_PUBLICATION','PUBLISHED','UPDATES_PENDING','DELIVERY_FAILED','WITHDRAWN']);
-export const PublicationPolicySchema=z.enum(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL']);
+export const PublicationPolicySchema=z.enum(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL','STAGE_AUTOMATIC']);
 export const PublicationPlaceRefSchema=z.object({placeId:UuidSchema,name:z.string().max(500),
   kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON'])}).strict();
 export const PublicationReadinessV1Schema=z.object({
@@ -16,12 +16,12 @@ export const PublicationReadinessV1Schema=z.object({
   approvalId:UuidSchema.nullable(),approvedRevision:z.number().int().positive().safe().nullable(),
   approvedBy:UuidSchema.nullable(),approvedAt:z.string().datetime({offset:true}).nullable(),
   withdrawnBy:UuidSchema.nullable(),withdrawnAt:z.string().datetime({offset:true}).nullable(),
-  origin:z.enum(['CURATOR','V1_MIGRATION']).nullable(),
+  origin:z.enum(['CURATOR','V1_MIGRATION','STAGE_AUTOMATIC']).nullable(),
 }).strict();
 export const PlacePublicationStatusV1Schema=z.object({
   contract:z.literal(ROCKDEV_PUBLICATION_V1),placeId:UuidSchema,
   readiness:PublicationReadinessV1Schema,delivery:PublicationDeliveryStateSchema,
-  /** Producer policy: STAGE_ADVANCED before cutover (advanced places publish), PAUSED during cutover, EXPLICIT_APPROVAL after. */
+  /** Producer policy: STAGE_ADVANCED before cutover (advanced places publish), PAUSED during cutover, then EXPLICIT_APPROVAL historically or STAGE_AUTOMATIC. */
   policy:PublicationPolicySchema,
   /** Present only while the place is published as supporting context for another approved place. */
   contextFor:z.array(PublicationPlaceRefSchema).max(100),

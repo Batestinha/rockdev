@@ -36,15 +36,18 @@ export const RockdevEditorPresentationSchema = z.object({
     stableCode: z.string().regex(/^R[0-9]{3,}$/u),
     presentationName: z.string().trim().min(1).max(260),
     lineColor: RockdevLineColorSchema.optional(),
+    number:z.number().int().positive().optional(),
+    named:z.boolean().optional(),
   }).strict()).min(1).max(1_000),
 }).strict();
 
 export function rockdevProblemPresentationName(
   problemName: string | null,
   stableCode: string,
+  number?:number,
 ): string {
   const value = problemName?.trim();
-  return value ? value : `Problem ${stableCode}`;
+  return value ? value : `Problem ${number??stableCode}`;
 }
 
 export const RockdevTopoArchiveStateSchema = z.enum(["ACTIVE", "ARCHIVED"]);

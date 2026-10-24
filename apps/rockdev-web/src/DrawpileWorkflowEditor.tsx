@@ -13,7 +13,7 @@ import {useRockdevOffline} from './RockdevOfflineContext.js';
 export interface DrawpileWorkflowHandle{open(problemId:string,photoId:string,onChanged?:()=>void):Promise<void>;close():void;
   /** Closes the current drawing, waits for its verification, then opens the next problem. A failed verification keeps the next problem closed. */
   switchTo(problemId:string,photoId:string,onChanged?:()=>void):Promise<void>}
-export type DrawpileTarget={problemId:string;photoId:string;closing:boolean;canvasReady:boolean};
+export type DrawpileTarget={problemId:string;photoId:string;closing:boolean;canvasReady:boolean;numbers?:Readonly<Record<string,number>>};
 type Target={problemId:string;photoId:string;abort:AbortController;launch?:RockdevEditorLaunchResponse;closing?:boolean;onChanged?:()=>void};
 
 function LoadingPhoto({photoId}:{photoId:string}){
@@ -35,6 +35,8 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
   const [entry,setEntry]=useState<string>(),[initialError,setInitialError]=useState<string>(),[retry,setRetry]=useState(0);
   const ready=useRef(false),target=useRef<Target|undefined>(undefined),[visible,setVisible]=useState<Target>();
   const broken=useRef(false);
+  const [numbers,setNumbers]=useState<Readonly<Record<string,number>>>({});
+  useEffect(()=>setNumbers({}),[visible?.launch?.launchId]);
   const [canvasReady,setCanvasReady]=useState(false),[error,setError]=useState<string>(),[phase,setPhase]=useState('Opening problem…');
   const waiters=useRef<Array<{resolve:()=>void;reject:(error:Error)=>void}>>([]),wakeLayer=useRef<(()=>void)|undefined>(undefined);
   const changed=useRef(onChanged);changed.current=onChanged;
@@ -42,7 +44,7 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
   const closedWaiters=useRef<Array<{resolve:()=>void;reject:(error:Error)=>void}>>([]);
   const settleClosed=(error?:Error)=>{for(const waiter of closedWaiters.current.splice(0))if(error)waiter.reject(error);else waiter.resolve();};
   const targetListener=useRef(onTarget);targetListener.current=onTarget;
-  useEffect(()=>{targetListener.current?.(visible?{problemId:visible.problemId,photoId:visible.photoId,closing:visible.closing===true,canvasReady}:undefined);},[visible,canvasReady]);
+  useEffect(()=>{targetListener.current?.(visible?{problemId:visible.problemId,photoId:visible.photoId,closing:visible.closing===true,canvasReady,numbers}:undefined);},[visible,canvasReady,numbers]);
   const send=useCallback((command:RockdevDrawpileParentCommand extends infer T ? T extends RockdevDrawpileParentCommand ? Omit<T,'schemaVersion'|'contract'|'workflowId'> : never : never)=>{
     const message=RockdevDrawpileParentCommandSchema.parse({...command,schemaVersion:1,contract:ROCKDEV_DRAWPILE_BRIDGE_CONTRACT,workflowId:currentWorkflow.current});
     frame.current?.contentWindow?.postMessage(message,ROCKDEV_DRAWPILE_ORIGIN);
@@ -130,7 +132,8 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
         return;
       }
       if(!current?.launch)return;
-      if(message.type==='COLOR_REQUEST'){void saveColor(current,message.mutationId,message.color);}
+      if(message.type==='ROUTE_NUMBERS'){const next=Object.fromEntries(message.routes.map(route=>[route.problemId,route.number]));setNumbers(previous=>JSON.stringify(previous)===JSON.stringify(next)?previous:next);}
+      else if(message.type==='COLOR_REQUEST'){void saveColor(current,message.mutationId,message.color);}
       else if(message.type==='CANVAS_READY'){if(!current.closing){setCanvasReady(true);setPhase('Drawing');}}
       else if(message.type==='REQUEST_CLOSE')close();
       else if(message.type==='DISCONNECTED'){

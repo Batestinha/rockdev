@@ -1,3 +1,4 @@
+import {problemNumbers} from './problem-numbers.js';
 import {catalogTopoPresentation} from './catalog-topo-presentation.js';
 import {RockdevPreviewAuthorizationV2Schema} from '@topomare/rockdev-contracts';
 import { createHash } from "node:crypto";
@@ -219,6 +220,7 @@ export class RockdevTopoWorkflowService {
             const drawing = photo.drawing;
             const presentation = drawing ? drawingById.get(drawing.id) : undefined;
             const revision = drawing ? revisionByDrawing.get(drawing.id) : undefined;
+            const numbers=problemNumbers(drawing?.lines.filter(line=>line.state==='ACTIVE'&&!lineById.get(line.id)?.archived_at)??[],revision?.verification_result);
             const linePixels = revision ? verifiedProblemPixelCounts(revision.verification_result) : undefined;
             const anyHumanEditor = drawing?.lines.some((line) => lineById.get(line.id)?.active_lease_name) ?? false;
             const statusFor=(lineId:string)=>rockdevProblemDrawingStatus({pending:Boolean(presentation?.revision_pending||anyHumanEditor||lineById.get(lineId)?.launch_pending),
@@ -281,7 +283,8 @@ export class RockdevTopoWorkflowService {
                         stableCode: line.stableCode,
                         problemName: line.problemName,
                         lineColor: state?.line_color ?? "#ff00e3",
-                        presentationName: rockdevProblemPresentationName(line.problemName, line.stableCode),
+                        ...(version===5?{number:numbers.get(line.id)}:{}),
+                        presentationName: rockdevProblemPresentationName(line.problemName, line.stableCode,version===5?numbers.get(line.id):undefined),
                         ...(line.gradeSystem ? { gradeSystem: line.gradeSystem } : {}),
                         ...(line.gradeValue ? { gradeValue: line.gradeValue } : {}),
                         description: version===5 ? state?.description ?? "" : line.description ?? "",
@@ -343,7 +346,7 @@ export class RockdevTopoWorkflowService {
     return RockdevProblemMutationResponseV2Schema.parse({
       problemId: result.lineId,
       stableCode: result.stableCode,
-      presentationName: rockdevProblemPresentationName(metadata.problem_name, result.stableCode),
+      presentationName: rockdevProblemPresentationName(metadata.problem_name, result.stableCode,await this.numberForProblem(result.lineId)),
       metadataRevision: safeInteger(metadata.metadata_revision, "metadata revision"),
       replayed: result.replayed,
     });
@@ -375,7 +378,7 @@ export class RockdevTopoWorkflowService {
     return RockdevProblemMutationResponseV2Schema.parse({
       problemId,
       stableCode: line.stable_code,
-      presentationName: rockdevProblemPresentationName(line.problem_name, line.stable_code),
+      presentationName: rockdevProblemPresentationName(line.problem_name, line.stable_code,await this.numberForProblem(problemId)),
       metadataRevision: result.metadataRevision,
       replayed: result.replayed,
     });
@@ -462,15 +465,21 @@ export class RockdevTopoWorkflowService {
     } finally { client.release(); }
   }
 
+  private async numberForProblem(problemId:string):Promise<number|undefined>{
+    return (await this.pool.query<{number:number}>('SELECT number FROM rockdev.current_problem_numbers WHERE problem_id=$1',[problemId])).rows[0]?.number;
+  }
+
   async editorPresentation(actorUserIdInput: string, launchIdInput: string) {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const launchId = UuidSchema.parse(launchIdInput);
     const rows = await this.pool.query<{ target_problem_id: string; problem_id: string;
-      drawpile_layer_id: string; stable_code: string; problem_name: string | null; line_color:string; stroke_width:number }>(`
+      drawpile_layer_id: string; stable_code: string; problem_name: string | null; line_color:string; stroke_width:number; verification_result:unknown }>(`
       SELECT launch.topo_line_id target_problem_id,line.id problem_id,
-        line.drawpile_layer_id,line.stable_code,line.problem_name,line.line_color,(launch.preset->>'widthPixels')::int stroke_width
+        line.drawpile_layer_id,line.stable_code,line.problem_name,line.line_color,(launch.preset->>'widthPixels')::int stroke_width,revision.verification_result
       FROM rockdev.topo_editor_launches launch
       JOIN rockdev.topo_lines line ON line.drawing_document_id=launch.drawing_document_id
+      JOIN rockdev.drawing_documents document ON document.id=launch.drawing_document_id
+      LEFT JOIN rockdev.drawing_revisions revision ON revision.id=document.latest_verified_revision_id
       WHERE launch.id=$1 AND launch.actor_user_id=$2 AND launch.cancelled_at IS NULL
         AND (launch.expires_at>clock_timestamp() OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
           WHERE lease.launch_id=launch.id AND lease.actor_user_id=$2 AND lease.released_at IS NULL
@@ -482,6 +491,7 @@ export class RockdevTopoWorkflowService {
     if (rows.rows.length === 0 || !rows.rows.some((row) => row.problem_id === row.target_problem_id)) {
       throw new RockdevPhotoPolicyError("editor_launch_expired", "Editor launch is no longer active");
     }
+    const numbers=problemNumbers(rows.rows.map(row=>({id:row.problem_id,stableCode:row.stable_code})),rows.rows[0]?.verification_result);
     return RockdevEditorPresentationSchema.parse({
       schemaVersion: 1, contract: "topomare.rockdev.editor-presentation.v1",
       launchId, targetProblemId: rows.rows[0]!.target_problem_id,
@@ -489,7 +499,8 @@ export class RockdevTopoWorkflowService {
       layers: rows.rows.map((row) => ({
         problemId: row.problem_id, layerId: Number(row.drawpile_layer_id),
         stableCode: row.stable_code, lineColor:row.line_color,
-        presentationName: rockdevProblemPresentationName(row.problem_name, row.stable_code),
+        number:numbers.get(row.problem_id),named:Boolean(row.problem_name?.trim()),
+        presentationName: rockdevProblemPresentationName(row.problem_name, row.stable_code,numbers.get(row.problem_id)),
       })),
     });
   }

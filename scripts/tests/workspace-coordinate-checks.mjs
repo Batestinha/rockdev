@@ -61,12 +61,18 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await record('land-toggles-render-at-overview-without-moving-the-map',true,{tileReads:landTileReads.slice()});
   await toggle('Land ownership');landTileModes.ownership='empty';await toggle('Land ownership');
   await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('No ownership evidence in this area.')"));
+  const beforeInjectedFailure=await evaluate('window.workspaceDiscoveryFixture.mapErrors.length');
   await toggle('Land ownership');landTileModes.ownership='error';await toggle('Land ownership');
   await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('Map layer could not load.')"));
   landTileModes.ownership='ready';
   await evaluate("[...document.querySelectorAll('.thematic-layer-panel button')].find(b=>b.innerText==='Retry').click()");
   await eventually(()=>landRendered('ownership','COMMUNAL','#3fa787'));
-  await record('land-layer-zoom-action-empty-coverage-and-retry',true);
+  const injectedErrors=await evaluate(`window.workspaceDiscoveryFixture.mapErrors.slice(${beforeInjectedFailure})`);
+  assert(injectedErrors.length>0,'The injected native MVT outage must actually reach the map');
+  for(const error of injectedErrors){assert(error.startsWith('Error: AJAXError: Service Unavailable (503): '));const url=new URL(error.slice(error.indexOf('http:')));assert(url.pathname.startsWith('/api/v2/rockdev/overlays/'+LAND_OVERLAYS.ownership.id+'/'));assert(url.pathname.endsWith('.mvt'));}
+  await record('land-layer-zoom-action-empty-coverage-and-retry',true,{injectedErrors});
+  // Only remove the deliberately injected failures, after the same source recovered.
+  await evaluate(`window.workspaceDiscoveryFixture.mapErrors.splice(${beforeInjectedFailure},${injectedErrors.length})`);
   for(const theme of ['dark','light']){
     await evaluate(`(()=>{document.cookie='topomare-ui-preferences-v1='+encodeURIComponent(JSON.stringify({version:1,theme:${JSON.stringify(theme)},language:'en'}))+'; Path=/';window.dispatchEvent(new Event('focus'));})()`);
     await evaluate("new Promise(resolve=>setTimeout(resolve,500))");

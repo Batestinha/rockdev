@@ -285,7 +285,7 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
       const denied=await request(radiusPath,{operation:'SEARCH_AREA_RADIUS',placeId:place.placeId,mutationId:randomUUID(),
         expectedAggregateRevision:place.aggregateRevision,expectedGeometryRevision:place.geometryRevision,radiusMetres:100});
       assert.equal(denied.status,400);assert.equal(denied.body.error,'invalid_geometry');
-      if(width<600)await activate(page.locator('.workspace-mobile-search'));
+      if(width<600)await activate(page.getByRole('button',{name:'Open search',exact:true}));
       await activate(page.getByRole('button',{name:'Filters',exact:true}));
       const filter=page.getByRole('switch',{name:'Show busted search areas',exact:true});await filter.waitFor();
       const requestStart=requests.length;
@@ -361,7 +361,7 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     const hold=holdCandidateBrowse();
     try{
       await navigate(base+'/?view=browse&mode=flat');
-      await eventual(async()=>hold.started&&await page.locator('.place-inventory [data-node-id^="place:"]').count()>0);
+      await eventual(async()=>hold.started&&await page.locator('.explorer-inventory [data-node-id^="place:"]').count()>0);
       await page.getByText('Loading unreviewed opportunities…',{exact:true}).waitFor();
     }finally{hold.release();}
     await page.getByText('Loading unreviewed opportunities…',{exact:true}).waitFor({state:'hidden'});

@@ -1599,7 +1599,7 @@ export class RockdevPlaceService {
       }
       if(request.parentPlaceId)throw new RockdevPlaceError("invalid_parent","Boulder grouping is automatic; create it at its location");
       if(["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(initialLifecycle))throw new RockdevPlaceError(
-        "invalid_place_kind","A Boulder becomes Early when its first active problem is saved");
+        "invalid_place_kind","A Boulder becomes Early when its first active photo is saved");
       const parent = request.parentPlaceId ? await this.lockContainer(client, request.parentPlaceId) : undefined;
       if (parent && parent.kind !== "SECTOR") throw new RockdevPlaceError("invalid_parent", "Boulder parent must be a Sector");
       if (parent && parent.depth >= 32) {
@@ -1660,8 +1660,8 @@ export class RockdevPlaceService {
     const lifecycle=correctedPhysicalStage(place.lifecycle,presence);
     if(lifecycle!==place.lifecycle) {
       if(lifecycle==="BUSTED"&&(await client.query<{count:number}>(
-        "SELECT rockdev.active_boulder_problem_count($1) count",[place.id])).rows[0]!.count>0)
-        throw new RockdevPlaceError("invalid_place_kind","Archive active problems before marking this Boulder Busted");
+        "SELECT rockdev.active_boulder_photo_count($1) count",[place.id])).rows[0]!.count>0)
+        throw new RockdevPlaceError("invalid_place_kind","Archive active photos before marking this Boulder Busted");
       await this.requirePermission(actor,"rockdev.location.transition");
       await client.query("UPDATE rockdev.boulders SET standalone_lifecycle=$2::rockdev.place_lifecycle,aggregate_revision=aggregate_revision+1 WHERE id=$1",[place.id,lifecycle]);
       await reconcilePlaceGroups(client,actor,mutationId);
@@ -1893,11 +1893,11 @@ export class RockdevPlaceService {
         const current=await this.lockBoulder(client,placeId);
         if(Number(current.aggregate_revision)!==request.expectedAggregateRevision)throw new RockdevPlaceError("revision_conflict","Boulder changed before lifecycle transition");
         if(current.parent_lifecycle===request.lifecycle)throw new RockdevPlaceError("no_change","Boulder already has this lifecycle");
-        const activeProblems=(await client.query<{count:number}>(
-          "SELECT rockdev.active_boulder_problem_count($1) count",[placeId])).rows[0]!.count;
-        if((activeProblems===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(request.lifecycle))||
-          (activeProblems>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle)))throw new RockdevPlaceError(
-          "invalid_place_kind","Boulder stage must follow its active problems");
+        const activePhotos=(await client.query<{count:number}>(
+          "SELECT rockdev.active_boulder_photo_count($1) count",[placeId])).rows[0]!.count;
+        if((activePhotos===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(request.lifecycle))||
+          (activePhotos>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle)))throw new RockdevPlaceError(
+          "invalid_place_kind","Boulder stage must follow its active photos");
         await client.query(`UPDATE rockdev.boulders SET standalone_lifecycle=$2::rockdev.place_lifecycle,
           archived_at=NULL,
           aggregate_revision=aggregate_revision+1 WHERE id=$1`,[placeId,request.lifecycle]);

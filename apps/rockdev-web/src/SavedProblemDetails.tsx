@@ -1,3 +1,5 @@
+import {ProblemDescription} from '@topomare/rockexplorer';
+import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import {useLanguage} from './language.js';
 import {Alert,Button,Card,Form,Input,Modal,Select,Space,Switch,Tag,Typography} from "antd";
 import {useState} from "react";
@@ -20,7 +22,12 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   const [editing,setEditing]=useState(false),[archiveOpen,setArchiveOpen]=useState(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
   const [form]=Form.useForm<Fields>(),[archiveForm]=Form.useForm<{reason:string}>();
-  const name=problem.name??`Problem ${problem.stableCode}`;
+  const name=problem.name??`Problem ${problem.number??Number(problem.stableCode.slice(1))}`;
+  const saved=offline.snapshot?.workspace;
+  const references=saved&&'fieldProblems' in saved?saved.fieldProblems.filter(p=>p.boulderId===problem.boulderId&&p.archiveState==='ACTIVE').map(p=>{
+    const draft=offlineProblemDraft(p,offline.queue,offline.actorId);
+    return {id:p.problemId,name:draft.name??`Problem ${p.number??Number(p.stableCode.slice(1))}`,number:p.number};
+  }):[];
   const open=()=>{
     const landing=problem.characteristics.find(value=>value.key==="LANDING");
     form.setFieldsValue({name:problem.name??"",grade:problem.gradeValue??"",description:problem.description,
@@ -68,7 +75,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   return <Card size="small" title={name} aria-label={t("Saved problem {value1}", {value1: name})}>
     <Space direction="vertical" style={{width:"100%"}}>
       <Space wrap>{problem.gradeValue?<Tag>{t("Font {value1}", {value1: problem.gradeValue})}</Tag>:null}<Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
-      <Typography.Paragraph>{problem.description}</Typography.Paragraph>
+      <ProblemDescription value={problem.description} references={references}/>
       <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
         <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
           {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>
@@ -80,7 +87,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
       <Form form={form} name={`saved-problem-${problem.problemId}`} layout="vertical">
         <Form.Item name="name" label={t("Problem name")}><Input maxLength={240}/></Form.Item>
         <Form.Item name="grade" label={t("Font grade")}><FontGradeSelect/></Form.Item>
-        <Form.Item name="description" label={t("Description")} rules={[{required:true,whitespace:true}]}><Input.TextArea maxLength={10_000}/></Form.Item>
+        <Form.Item name="description" label={t("Description")} rules={[{required:true,whitespace:true}]}><ProblemDescriptionInput references={references.filter(p=>p.id!==problem.problemId)}/></Form.Item>
         <Form.Item name="landing" label={t("Landing")}><Select allowClear options={[1,2,3].map(value=>({value,label:t("{value1} stars", {value1: value})}))}/></Form.Item>
         <Form.Item name="highball" label={t("Highball")} valuePropName="checked"><Switch/></Form.Item>
         <Form.Item name="tide" label={t("Tide dependent")} valuePropName="checked"><Switch/></Form.Item>

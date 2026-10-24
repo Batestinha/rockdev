@@ -7,6 +7,7 @@ export const ROCKDEV_DRAWPILE_ORIGIN='https://rockdevdraw.topomare.de';
 const Common={schemaVersion:z.literal(1),contract:z.literal(ROCKDEV_DRAWPILE_BRIDGE_CONTRACT),workflowId:UuidSchema};
 const Target={...Common,launchId:UuidSchema,problemId:UuidSchema};
 export const RockdevDrawpileFrameEventSchema=z.union([
+  z.object({...Target,type:z.literal('ROUTE_NUMBERS'),routes:z.array(z.object({problemId:UuidSchema,number:z.number().int().min(1).max(1000)}).strict()).max(1000)}).strict().refine(v=>new Set(v.routes.map(r=>r.problemId)).size===v.routes.length&&new Set(v.routes.map(r=>r.number)).size===v.routes.length,'Route identities and numbers must be unique'),
   z.object({...Target,type:z.literal('COLOR_REQUEST'),mutationId:UuidSchema,color:RockdevLineColorSchema}).strict(),
   z.object({...Common,type:z.literal('INITIALIZED')}).strict(),
   z.object({...Target,type:z.enum(['CANVAS_READY','REQUEST_CLOSE','DISCONNECTED'])}).strict(),

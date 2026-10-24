@@ -1,4 +1,6 @@
-import telpark from './fixtures/telpark-california.json';
+import oldTelpark from './fixtures/telpark-california.json';
+import promenade from './fixtures/telpark-west-promenade.json';
+const telpark=new URLSearchParams(location.search).has('promenade')?promenade:oldTelpark;
 import {RockdevOfflineProvider} from '../src/RockdevOfflineContext.js';
 // Isolated regression fixture: the actual map and editors, with no live account.
 import {useMemo,useState} from 'react';

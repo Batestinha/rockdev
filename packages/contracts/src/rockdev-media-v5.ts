@@ -7,11 +7,12 @@ import {RockdevProblemDrawingStatusSchema,rockdevProblemComplete} from './rockde
 
 export const ROCKDEV_PLACE_MEDIA_V5_CONTRACT='topomare.rockdev.place-media.v5' as const;
 export const RockdevProblemRecordV3Schema=RockdevProblemRecordV2Schema.innerType().omit({lineDrawn:true}).extend({
+  number:z.number().int().positive().optional(),
   description:z.string().max(10_000),drawingStatus:RockdevProblemDrawingStatusSchema,complete:z.boolean(),
 }).strict().superRefine((problem,context)=>{
   if(problem.complete!==rockdevProblemComplete(problem.description,problem.drawingStatus))
     context.addIssue({code:'custom',path:['complete'],message:'Completion requires text and verified visible problem drawing'});
-  if(problem.presentationName!==rockdevProblemPresentationName(problem.problemName,problem.stableCode))
+  if(problem.presentationName!==rockdevProblemPresentationName(problem.problemName,problem.stableCode,problem.number))
     context.addIssue({code:'custom',path:['presentationName'],message:'Problem presentation name must use its stable fallback'});
   if((problem.archiveState==='ARCHIVED')!==(problem.archivedAt!==undefined&&problem.archiveReason!==undefined))
     context.addIssue({code:'custom',path:['archiveState'],message:'Archived problems require retained archive metadata'});

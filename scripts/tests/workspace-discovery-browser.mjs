@@ -511,7 +511,7 @@ async function record(name, screenshot = false, detail) {
 async function savedWorkspaceState(){
   return evaluate(`(()=>{
     const panel=document.querySelector('.explorer-detail-panel[aria-label="Manual photo boulder"]:not([hidden])');
-    return {saved:!!panel?.innerText.includes('Boulder saved'),photos:panel?.querySelectorAll('.photo-card').length??0,
+    return {saved:!!panel?.innerText.includes('Boulder saved'),photos:panel?.querySelectorAll('.rockexplorer-topo-card').length??0,
       errors:window.workspaceDiscoveryFixture?.reactErrors??[]};
   })()`);
 }
@@ -833,7 +833,7 @@ try {
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
   // Stage visibility lives in the Filters drawer; open it around each change and close it again.
   async function setFilters(open){const current=await evaluate("!!document.querySelector('.ant-drawer-open #workspace-filters, #workspace-filters.ant-drawer-open, .ant-drawer-open .results-filters')");
-    if(current!==open)await evaluate(open?"document.querySelector('.workspace-filter-toggle').click()":"document.querySelector('.ant-drawer-open .ant-drawer-close').click()");
+    if(current!==open)await evaluate(open?"[...document.querySelectorAll('.rockexplorer-toolbar button')].find(b=>b.textContent==='Filters').click()":"document.querySelector('.ant-drawer-open .ant-drawer-close').click()");
     await eventually(()=>evaluate(`${open?'!!':'!'}document.querySelector('.ant-drawer-open .results-filters')`));await delay(350);}
   async function toggleStage(){await setFilters(true);await click(switchSelector);await setFilters(false);}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
@@ -1211,7 +1211,7 @@ try {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,${JSON.stringify(value)});input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await eventually(()=>evaluate("!!document.querySelector('input[aria-label=\"Choose boulder photos\"]:not(:disabled)')"));
   await choosePhotos(['first.png','second.png']);
-  await eventually(()=>evaluate("document.body.innerText.includes('Fixture completion response lost')&&document.querySelectorAll('.photo-card').length===2"));
+  await eventually(()=>evaluate("document.body.innerText.includes('Fixture completion response lost')&&document.querySelectorAll('.rockexplorer-topo-card').length===2"));
   assert.equal(photoFixture.writes.filter(w=>w.path.endsWith('/photo-uploads')).length,2);
   assert.equal(photoFixture.writes.filter(w=>w.path.includes('/__photo_fixture__/upload/')).length,2);
   await button('Retry');

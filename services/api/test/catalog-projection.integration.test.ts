@@ -96,6 +96,7 @@ describe.skipIf(!url)('automatic projection against PostGIS',()=>{
       expect((await admin.query('SELECT count(*)::int count FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NULL')).rows[0].count).toBe(0);
       await expect(admin.query('DELETE FROM rockdev.catalog_projection_snapshots')).rejects.toThrow('immutable');
       await new RockdevTopoWorkflowService(runtime,photos).archiveProblem(creator,problems.get(second)!,{mutationId:randomUUID(),reason:'Fixture withdrawn'});
+      await admin.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture archive' WHERE boulder_id=$1",[second,creator]);
       await admin.query("UPDATE rockdev.boulders SET standalone_lifecycle='BUSTED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[second]);
       await producer.capture();expect((await snapshot()).nodes.map(n=>n.id)).not.toContain(second);
     }finally{await new Promise<void>(r=>server.close(()=>r()));}

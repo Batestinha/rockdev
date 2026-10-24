@@ -145,7 +145,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     {error?<Alert type="error" showIcon message={tm(error)} action={retry&&online?<Button size="small" onClick={()=>attempt(()=>submit(retry))}>{t('Retry original edit')}</Button>:undefined}/>:null}
     {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
     {drafts?.issues.length?<Alert type="warning" message={t('Some saved approach drafts need comparison')} description={drafts.issues.map(issue=>issue.message).join(' ')}/>:null}
-    {!openDrawing&&!openPoint&&!membershipOpen?<><Space wrap><Button icon={<RefreshCw size={14}/>} loading={loading} disabled={!online} onClick={()=>void reload()}>{t('Refresh access')}</Button>
+    {!openDrawing&&!openPoint&&!membershipOpen?<><Space wrap><Button icon={<RefreshCw size={14}/>} loading={loading} disabled={!online||loading} onClick={()=>void reload()}>{t('Refresh access')}</Button>
       <Button disabled={!parkings.length&&!alternatives.length} onClick={onShowAllAccess}>{t('Show all access')}</Button>
       {editable&&place.kind==='SECTOR'?<><Button icon={<ParkingCircle size={15}/>} onClick={()=>{setPoint({id:crypto.randomUUID(),name:'',notes:''});setOpenPoint(true);}}>{t('Add parking')}</Button>
         {newPath||editing?<Button onClick={()=>setOpenDrawing(true)}>{t('Resume approach drawing')}</Button>:null}

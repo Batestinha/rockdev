@@ -8,7 +8,7 @@ export const ROCKDEV_WORKSPACE_V12_CONTRACT="topomare.rockdev.offline.v12" as co
 // Authoritative Rockdev problems are available even before their Mergin projection.
 export const RockdevOfflineFieldProblemV12Schema=z.object({
   problemId:UuidSchema,boulderId:UuidSchema,photoId:UuidSchema,drawingDocumentId:UuidSchema,
-  stableCode:z.string().regex(/^R[0-9]{3,}$/u),name:z.string().max(240).nullable(),
+  stableCode:z.string().regex(/^R[0-9]{3,}$/u),number:z.number().int().positive().optional(),name:z.string().max(240).nullable(),
   description:z.string().max(10_000),gradeValue:z.string().max(50).nullable(),
   metadataRevision:z.number().int().positive().safe(),
   lifecycleRevision:z.number().int().positive().safe(),archiveState:z.enum(["ACTIVE","ARCHIVED"]),

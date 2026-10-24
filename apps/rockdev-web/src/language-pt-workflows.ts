@@ -1,5 +1,12 @@
 /** Workflow redesign: drafts, navigation, publication readiness and task homes. */
 export const portugueseWorkflows: Record<string,string> = {
+  "Boulders in early development and above appear in RockDB automatically.":"Os blocos em desenvolvimento inicial ou avançado aparecem automaticamente no RockDB.",
+  "The first active photo starts early development. Later edits, photos, topos and access information are kept synchronized.":"A primeira fotografia ativa inicia o desenvolvimento. As alterações, fotografias, topos e informações de acesso ficam sincronizados.",
+  "Type @ to reference another problem on this boulder.":"Escreva @ para referir outro problema deste bloco.",
+  "Problems on this boulder":"Problemas deste bloco",
+  "No matching problems":"Nenhum problema correspondente",
+  "Unavailable problem":"Problema indisponível",
+  "Photo {number}":"Fotografia {number}",
   // My work and drafts
   '{count} saved drafts could not be read. They are kept on this device for recovery.':'Não foi possível ler {count} rascunhos guardados. Ficam neste dispositivo para recuperação.',
   'Discard this draft?':'Descartar este rascunho?',

@@ -27,13 +27,15 @@ describe.skipIf(!url)('publication readiness against PostGIS',()=>{
   });
 
   it('approves at any active stage, cuts over from the confirmed v1 head, and chains v2 strictly',async()=>{
+    // Replay the retained manual policy; new installations use STAGE_AUTOMATIC.
+    await admin.query("UPDATE rockdev.catalog_projection_state SET publication_policy='EXPLICIT_APPROVAL' WHERE singleton");
     const creator=randomUUID(),curator=randomUUID();
     const [advanced,busted,potential,started,gone,hidden]=Array.from({length:6},()=>randomUUID());
     for(const [i,id] of [advanced,busted,potential,started,gone,hidden].entries())
       await admin.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
         VALUES($1,NULL,$3,'DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5+$4::float8*0.00005,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,
         [id,creator,`Readiness fixture ${i}`,i]);
-    // Started and advanced boulders require an active problem; adding one starts development automatically.
+    // A completed photo starts development; problems are independent.
     const access={check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:creator})} as unknown as AccessService;
     const gateway:RockdevMediaGateway={
       authorizeUpload:async()=>({uploadUrl:'https://fixture.invalid/upload',uploadMethod:'PUT',requiredHeaders:{}}),
@@ -95,6 +97,7 @@ describe.skipIf(!url)('publication readiness against PostGIS',()=>{
 
       // Undelivered v1 backlog after the confirmed head.
       v1Available=false;await new RockdevTopoWorkflowService(runtime,photos).archiveProblem(creator,problems.get(busted)!,{mutationId:randomUUID(),reason:'Fixture busted'});
+      await admin.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture archive' WHERE boulder_id=$1",[busted,creator]);
       await bump(busted,"standalone_lifecycle='BUSTED'");await producer.capture();await bump(advanced,"name='Readiness renamed'");await producer.capture();await producer.deliver();
       const backlog=(await admin.query('SELECT revision FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NULL ORDER BY revision')).rows.map(r=>Number(r.revision));
       expect(backlog).toEqual([Number(first.revision)+1,Number(first.revision)+2]);
@@ -234,4 +237,36 @@ describe.skipIf(!url)('publication readiness against PostGIS',()=>{
       const feed=await call(viewer,'/v1/rockdev/work-feed');expect(feed.status).toBe(200);expect(WorkFeedV1Schema.parse(await feed.json()).items.length).toBeLessThanOrEqual(200);
     }finally{await server.close();}
   },30_000);
+  it('automatically includes photo-only early boulders, propagates changes and withdraws missing photos',async()=>{
+    await admin.query("UPDATE rockdev.catalog_projection_state SET publication_policy='STAGE_AUTOMATIC',generation=generation+1 WHERE singleton");
+    const actor=randomUUID(),id=randomUUID();
+    await admin.query(`INSERT INTO rockdev.boulders(id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
+      VALUES($1,'Photo-only boulder','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.4,40.1),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[id,actor]);
+    const access={check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:actor})} as unknown as AccessService;
+    const gateway:RockdevMediaGateway={authorizeUpload:async()=>({uploadUrl:'https://fixture.invalid/upload',uploadMethod:'PUT',requiredHeaders:{}}),
+      finalizeUpload:async()=>({objectKey:`sha256/aa/${'a'.repeat(64)}`,sha256:'a'.repeat(64),byteSize:2048,mimeType:'image/jpeg',width:100,height:100,
+        canonicalPixelSha256:'b'.repeat(64),pixelDecoderSha256:'c'.repeat(64),verifiedAt:new Date().toISOString()}),
+      authorizeRead:async()=>({url:'https://fixture.invalid/photo',expiresAt:new Date(Date.now()+60000).toISOString()})};
+    const photos=new RockdevPhotoService(runtime,access,gateway),publication=new PlacePublicationService(runtime);
+    const producer=new CatalogProjectionProducer(runtime,'http://127.0.0.1:1','fixture-token');
+    const snapshot=async()=>RockdevCatalogProjectionV2Schema.parse((await admin.query('SELECT payload FROM rockdev.catalog_projection_snapshots ORDER BY revision DESC LIMIT 1')).rows[0].payload);
+    await producer.capture();expect((await snapshot()).nodes.some(n=>n.id===id)).toBe(false);
+    const upload=await photos.createUploadIntent(actor,id,{mutationId:randomUUID(),fileName:'photo.jpg',byteSize:2048,mimeType:'image/jpeg',sha256:'a'.repeat(64),width:100,height:100,capturedAt:new Date().toISOString()});
+    await photos.completeUpload(actor,upload.uploadId,{});
+    await producer.capture();const initial=await snapshot(),boulder=initial.nodes.find(n=>n.id===id)!;
+    expect(boulder).toMatchObject({lifecycle:'DEVELOPMENT_STARTED',context:false,publication:{origin:'STAGE_AUTOMATIC'},media:[{kind:'PHOTO',status:'READY'}]});
+    expect(initial.nodes.some(n=>n.parentId===id&&n.kind==='PROBLEM')).toBe(false);
+    expect(await publication.status(id,true)).toMatchObject({policy:'STAGE_AUTOMATIC',canChange:false,eligible:true,readiness:{origin:'STAGE_AUTOMATIC',approvedBy:null}});
+    await expect(publication.mutate(actor,id,'WITHDRAW',{idempotencyKey:randomUUID(),expectedRevision:0})).rejects.toMatchObject({code:'publication_is_automatic',status:409});
+    await admin.query("UPDATE rockdev.boulders SET name='Photo boulder renamed',aggregate_revision=aggregate_revision+1 WHERE id=$1",[id]);
+    await producer.capture();expect((await snapshot()).nodes.find(n=>n.id===id)?.name).toBe('Photo boulder renamed');
+    await admin.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture archive' WHERE boulder_id=$1",[id,actor]);
+    await producer.capture();expect((await snapshot()).nodes.some(n=>n.id===id)).toBe(false);
+    await admin.query('UPDATE rockdev.photo_submissions SET archived_at=NULL,archived_by=NULL,archive_reason=NULL WHERE boulder_id=$1',[id]);
+    await producer.capture();expect((await snapshot()).nodes.find(n=>n.id===id)?.publication?.origin).toBe('STAGE_AUTOMATIC');
+    const feed=await publication.workFeed(actor,{photo:true,topo:true,curate:true,admin:false});
+    expect(feed.items.some(item=>item.id===`publication:${id}`)).toBe(true);
+    expect((await admin.query('SELECT count(*)::int n FROM rockdev.place_publication_events WHERE place_id=$1',[id])).rows[0].n).toBe(0);
+  },30_000);
+
 });

@@ -29,7 +29,7 @@ export function createExplorationFixture(role){
     }
     if(path==='/api/v7/rockdev/browse'||path==='/api/v7/rockdev/search'){
       const q=(url.searchParams.get('q')??'').toLowerCase();
-      const matches=records.filter(r=>r.name.toLowerCase().includes(q)&&(!url.searchParams.get('kind')||url.searchParams.get('kind')===r.kind));
+      const matches=url.searchParams.get('records')==='CANDIDATES'?[]:records.filter(r=>r.name.toLowerCase().includes(q)&&(!url.searchParams.get('kind')||url.searchParams.get('kind')===r.kind));
       const offset=url.searchParams.get('cursor')==='exploration-page-2'?18:0;
       const nodes=matches.slice(offset,offset+18).map(place=>({nodeId:`place:${place.placeId}`,parentNodeId:'branch:ungrouped',kind:place.kind,name:place.name,
         path:[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'},{nodeId:`place:${place.placeId}`,name:place.name,kind:place.kind}],

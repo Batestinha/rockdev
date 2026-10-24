@@ -5,15 +5,20 @@ import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSche
   DrawpileExportFrozenContributionSchema,drawpileContributionLayerName } from "./drawpile-command-agent.js";
 
 /** Signed render evidence: numbers and colours must come from the PNG renderer. */
-export const DrawingRenderedPresentationSchema=z.object({
-  schemaVersion:z.literal(3),policy:z.literal('PROBLEM_COLOR_NUMBERED_ROUTES_V1'),
-  palette:z.array(z.string().regex(/^#[a-f0-9]{6}$/i)).max(64),defaultColor:z.literal('#ff00e3'),
-  routes:z.array(z.object({lineId:UuidSchema,number:z.number().int().positive(),
-    labelColor:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean()}).strict()).max(256),
-}).strict().superRefine((value,ctx)=>{
-  if(new Set(value.routes.map(r=>r.lineId)).size!==value.routes.length||
-      new Set(value.routes.map(r=>r.number)).size!==value.routes.length)
+const RenderedRouteSchema=z.object({lineId:UuidSchema,number:z.number().int().positive(),
+  labelColor:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean()}).strict();
+const presentationFields={palette:z.array(z.string().regex(/^#[a-f0-9]{6}$/i)).max(64),defaultColor:z.literal('#ff00e3')};
+export const DrawingRenderedPresentationSchema=z.discriminatedUnion('schemaVersion',[
+  z.object({schemaVersion:z.literal(3),policy:z.literal('PROBLEM_COLOR_NUMBERED_ROUTES_V1'),...presentationFields,
+    routes:z.array(RenderedRouteSchema).max(256)}).strict(),
+  z.object({schemaVersion:z.literal(4),policy:z.literal('LEFT_TO_RIGHT_STARTS_V1'),...presentationFields,
+    routes:z.array(RenderedRouteSchema.extend({startPosition:z.tuple([z.number().int().nonnegative(),z.number().int().nonnegative()]).nullable()}).strict()).max(256)}).strict(),
+]).superRefine((value,ctx)=>{
+  if(new Set(value.routes.map(r=>r.lineId)).size!==value.routes.length||new Set(value.routes.map(r=>r.number)).size!==value.routes.length)
     ctx.addIssue({code:'custom',message:'Rendered route identities and numbers must be unique'});
+  if(value.schemaVersion===4){const sorted=[...value.routes].sort((a,b)=>a.number-b.number);let last=-Infinity;
+    for(const [index,route] of sorted.entries()){const x=route.startPosition?.[0]??Infinity;
+      if(route.number!==index+1||x<last||route.labelDrawn!==(route.startPosition!==null))ctx.addIssue({code:'custom',message:'Route numbers must follow visible starts from left to right'});last=x;}}
 });
 
 export const DrawingRevisionActiveLineSchema = z.object({

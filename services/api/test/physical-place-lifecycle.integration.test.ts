@@ -15,7 +15,7 @@ const gateway:RockdevMediaGateway={
 };
 
 describe.skipIf(!file)('current physical place lifecycle against PostgreSQL',()=>{
-  it('derives development from active problems and restores Potential after the last archive',async()=>{
+  it('derives development from photos, keeps it without problems, and recalculates on archive and restore',async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const actor=randomUUID(),access={check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:actor})} as never;
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-physical-stage-fixture',$2::uuid) WHERE NOT EXISTS (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",
@@ -32,6 +32,8 @@ describe.skipIf(!file)('current physical place lifecycle against PostgreSQL',()=
       const upload=await photos.createUploadIntent(actor,created.place.placeId,{mutationId:randomUUID(),fileName:'fixture.jpg',
         byteSize:2048,mimeType:'image/jpeg',sha256:sha,width:100,height:100,capturedAt:new Date().toISOString()});
       const photo=await photos.completeUpload(actor,upload.uploadId,{});
+      expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');
+      expect((await owner.query('SELECT active_photo_count FROM rockdev.automatic_publication_decisions WHERE boulder_id=$1',[created.place.placeId])).rows[0].active_photo_count).toBe(1);
       const drawing=await photos.startTopo(actor,photo.photoId,{expectedBackgroundPixelSha256:pixel});
       const line=await photos.createLine(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),problemName:'Line one',
         description:'Start low',observedAt:new Date().toISOString(),characteristics:[]});
@@ -39,8 +41,11 @@ describe.skipIf(!file)('current physical place lifecycle against PostgreSQL',()=
       expect((await places.detail(actor,parentId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');
       const topo=new RockdevTopoWorkflowService(pool,photos);
       await topo.archiveProblem(actor,line.lineId,{mutationId:randomUUID(),reason:'Fixture archive'});
+      expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');
+      await owner.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture archive' WHERE boulder_id=$1",[created.place.placeId,actor]);
       expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('POTENTIAL_UNVISITED');
       expect((await places.detail(actor,parentId))?.place.lifecycle).toBe('POTENTIAL_UNVISITED');
+      await owner.query('UPDATE rockdev.photo_submissions SET archived_at=NULL,archived_by=NULL,archive_reason=NULL WHERE boulder_id=$1',[created.place.placeId]);
       await topo.restoreProblem(actor,line.lineId,{mutationId:randomUUID(),reason:'Fixture restore'});
       expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');
       expect((await owner.query('SELECT count(*)::int n FROM rockdev.automatic_stage_events WHERE boulder_id=$1',

@@ -17,25 +17,28 @@ export async function checkSearchAreaOverlays({evaluate,eventually}){
   await evaluate(`viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:16,bearing:0});undefined`);
   const rendered=()=>evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']})
     .filter(f=>f.properties.placeId==='search-area').map(f=>f.properties)`);
-  await eventually(async()=>(await rendered()).some(f=>!f.active&&f.interactive));
+  assert.equal((await rendered()).length,0,'Unselected search areas must not paint contextual overlays');
+  await evaluate(`viewFixture.setSelected('search-area')`);
+  await eventually(async()=>(await rendered()).some(f=>f.active));
   assert.equal(await evaluate(`viewFixture.flat.queryRenderedFeatures(viewFixture.flat.project([-9.09,38.44]),
     {layers:['rockdev-selected-footprint-fill']}).length`),0,'Search-area holes must remain unfilled');
   assert(await evaluate(`viewFixture.flat.queryRenderedFeatures(viewFixture.flat.project([-9.0906,38.4405]),
     {layers:['rockdev-selected-footprint-fill']}).some(f=>f.properties.placeId==='search-area')`),'The area outside its hole must be filled');
-  await evaluate(`viewFixture.setSelected('search-area')`);
-  await eventually(async()=>(await rendered()).some(f=>f.active));
   await evaluate(`viewFixture.setSelected(undefined)`);
-  await eventually(async()=>(await rendered()).some(f=>!f.active&&f.interactive));
+  await eventually(async()=>(await rendered()).length===0);
   await evaluate(`viewFixture.setPlaces([])`);
   await eventually(async()=>(await rendered()).length===0);
   await evaluate(`viewFixture.setPlaces([searchArea]);viewFixture.setMode('GOOGLE_3D')`);
   const savedSelector='test-google-polygon[aria-label="Search area footprint"]';
+  await eventually(()=>evaluate(`viewFixture.mode==='GOOGLE_3D'`));
+  assert.equal(await evaluate(`!!document.querySelector(${JSON.stringify(savedSelector)})`),false);
+  await evaluate(`viewFixture.setSelected('search-area')`);
   await eventually(()=>evaluate(`!!document.querySelector(${JSON.stringify(savedSelector)})`));
   assert.equal(await evaluate(`document.querySelector(${JSON.stringify(savedSelector)}).innerPaths.length`),1);
   await evaluate(`document.querySelector(${JSON.stringify(savedSelector)}).dispatchEvent(new Event('gmp-click'))`);
   await eventually(()=>evaluate(`viewFixture.selected==='search-area'&&document.querySelector(${JSON.stringify(savedSelector)}).strokeWidth===3`));
   await evaluate(`viewFixture.setSelected(undefined)`);
-  await eventually(()=>evaluate(`document.querySelector(${JSON.stringify(savedSelector)})?.strokeWidth===1.5`));
+  await eventually(()=>evaluate(`!document.querySelector(${JSON.stringify(savedSelector)})`));
   await evaluate(`viewFixture.setPlaces([])`);
   await eventually(()=>evaluate(`!document.querySelector(${JSON.stringify(savedSelector)})`));
 

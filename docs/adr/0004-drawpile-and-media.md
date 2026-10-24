@@ -45,3 +45,23 @@ it rejects ACL/annotation/untrusted-image drift,
 stores raw history, filtered history, denial audit, ORA, DPCS, PNG, and signed manifest bytes in its
 own append-only volume, then publishes only the verified PNG. Crash recovery replays the same claim
 and bytes; changed cuts, mappings, bytes, or receipts are terminal conflicts.
+
+Current presentation numbers are derived per topo photo from the left-to-right
+order of the bottommost visible starting pixels. Undrawn problems follow drawn
+ones in stable creation-code order. Creating, moving or erasing ink recalculates
+this display order; problem UUIDs and recording layer identities never change.
+Unnamed problems display as `Problem <number>`. Native canvas labels and verified
+PNG labels seek nearby free space beside their own ink. Sampling and neighbour
+counts are bounded. Presentation schema 4 records the start pixels and numbers;
+schema 3 receipts and images remain readable with their original number binding.
+
+Descriptions may contain stable `[[problem:<uuid>]]` references. Typing `@` in the
+editor offers other active problems on the same boulder, including its other
+photos. Shared presentation resolves each reference to its current display name;
+renumbering never changes the referenced identity. Unknown or archived targets
+are shown as unavailable. Stored descriptions remain plain text, not HTML.
+
+An active verified photo, rather than a problem, starts early development. The
+stage-based RockDB publication decision records its own immutable evidence and
+uses the existing outbox. Photo admission and publication do not modify LiDAR
+training evidence or the boulder's native identity.

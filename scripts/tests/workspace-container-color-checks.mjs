@@ -12,7 +12,7 @@ export async function runContainerColorChecks({cdp,evaluate,click,record,eventua
   const disabled=()=>evaluate(`!![...document.querySelectorAll('${root} button')].find(b=>b.textContent==='Save container colors')?.disabled`);
   // The role check preceding this one exercises Browse. Bring the real map
   // back before recording its identity/camera or testing a palette change.
-  await evaluate("[...document.querySelectorAll('.[data-explorer-toolbar] .rockexplorer-views-nav button')].find(button=>button.textContent==='Map').click()");
+  await evaluate("[...document.querySelectorAll('[data-explorer-toolbar] .rockexplorer-views-nav button')].find(button=>button.textContent==='Map').click()");
   await evaluate("[...document.querySelectorAll('.workspace-account-actions button')].find(button=>button.textContent==='Administration').click()");
   await eventually(()=>evaluate("!!document.querySelector('.workspace-administration:not([hidden])')?.getClientRects().length"));
   await evaluate("[...document.querySelectorAll('.workflow-admin-navigation button')].find(button=>button.textContent==='Shared appearance').click()");

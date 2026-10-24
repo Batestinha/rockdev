@@ -23,7 +23,7 @@ describe("launch-bound editor presentation", () => {
     ]);
     await expect(workflow.editorPresentation(actor, launchId)).resolves.toMatchObject({
       launchId, targetProblemId: target,
-      layers: [{ problemId: target, layerId: 257, stableCode: "R001", presentationName: "Problem R001" },
+      layers: [{ problemId: target, layerId: 257, stableCode: "R001", presentationName: "Problem 1" },
         { problemId: other, layerId: 258, stableCode: "R002", presentationName: "North arete" }],
     });
     expect(queries[0]?.values).toEqual([launchId, actor]);

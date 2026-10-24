@@ -15,7 +15,7 @@ import { canonicalJson } from "@topomare/rockdev-contracts";
 import { decodeCanonicalImage } from "@topomare/rockdev-pixel-decoder";
 import sharp from "sharp";
 import { applyFeatureTierUpdate, hasAllowedFeatureTiers } from "./feature-policy.js";
-import {activeRouteNumbers,DEFAULT_ROUTE_COLOR,ROUTE_PALETTE,routeInkColor,blendRouteInk,paintRoute,routeBottomAnchor,routeLabelsSvg,
+import {activeRouteNumbers,DEFAULT_ROUTE_COLOR,ROUTE_PALETTE,routeInkColor,blendRouteInk,paintRoute,routeBottomAnchor,routeLabelsSvg,sampleRouteInk,
   type RouteLabel} from "./topo-presentation.js";
 
 const MAXIMUM_ENVELOPE_BYTES = 1_048_576;
@@ -786,8 +786,8 @@ async function renderActiveComposite(
   envelope: VerificationEnvelope,
   oraPath: string,
   outputPath: string,
-): Promise<{schemaVersion:3;policy:"PROBLEM_COLOR_NUMBERED_ROUTES_V1";palette:string[];defaultColor:"#ff00e3";routes:Array<{
-  lineId:string;number:number;labelColor:string;labelDrawn:boolean}>}> {
+): Promise<{schemaVersion:4;policy:"LEFT_TO_RIGHT_STARTS_V1";palette:string[];defaultColor:"#ff00e3";routes:Array<{
+  lineId:string;number:number;labelColor:string;labelDrawn:boolean;startPosition:[number,number]|null}>}> {
   const archive = await readFile(oraPath);
   const buffers: Buffer[] = [];
   try {
@@ -842,10 +842,9 @@ async function renderActiveComposite(
       const match=/^data\/layer-([a-f0-9]{4,8})\.png$/u.exec(attributes.src??"");
       if(match)layerBuffers.set(Number.parseInt(match[1]!,16),{png:buffers[index]!,attributes});
     });
-    const labels:RouteLabel[]=[];
-    const routes:Array<{lineId:string;number:number;labelColor:string;labelDrawn:boolean}>=[];
+    const prepared:Array<{lineId:string;stableCode:string;start:[number,number]|undefined;color:readonly [number,number,number];labelColor:string;ink:Array<[number,number]>}>=[];
     const stacking=new Map([...layerBuffers.keys()].map((id,index)=>[id,index]));
-    for(const {line,number} of activeRouteNumbers(envelope.retainedLines,envelope.activeLineIds)){
+    for(const {line} of activeRouteNumbers(envelope.retainedLines,envelope.activeLineIds)){
       const layerIds=[line.drawpileLayerId,...envelope.attributedContributions
         .filter(item=>item.lineId===line.lineId).map(item=>item.drawpileLayerId)];
       const mask=new Uint8Array(width*height),ink=new Uint8Array(width*height*4);
@@ -871,16 +870,18 @@ async function renderActiveComposite(
         ? [1,3,5].map(offset=>Number.parseInt(line.lineColor!.slice(offset,offset+2),16)) as [number,number,number]
         : DEFAULT_ROUTE_COLOR;
       const anchor=routeBottomAnchor(mask,width,height);
-      if(anchor){paintRoute(output,mask,width,height,line.lineColor?color:ink);labels.push({number,anchor,color});}
-      routes.push({lineId:line.lineId,number,labelColor:line.lineColor??'#ff00e3',
-        labelDrawn:anchor!==undefined});
+      if(anchor)paintRoute(output,mask,width,height,line.lineColor?color:ink);
+      prepared.push({lineId:line.lineId,stableCode:line.stableCode,start:anchor,color,labelColor:line.lineColor??'#ff00e3',ink:sampleRouteInk(mask,width,height)});
       } finally { mask.fill(0); ink.fill(0); }
     }
+    const ordered=activeRouteNumbers(prepared,envelope.activeLineIds);
+    const labels:RouteLabel[]=ordered.flatMap(({line,number})=>line.start?[{number,anchor:line.start,color:line.color,ink:line.ink}]:[]);
+    const routes=ordered.map(({line,number})=>({lineId:line.lineId,number,labelColor:line.labelColor,labelDrawn:Boolean(line.start),startPosition:line.start??null}));
     const svg=routeLabelsSvg(labels,width,height);
     await sharp(output,{raw:{width,height,channels:4},limitInputPixels:MAXIMUM_CANVAS_PIXELS})
       .composite([{input:svg,blend:"over"}])
       .png({compressionLevel:9,adaptiveFiltering:false,palette:false}).toFile(outputPath);
-    return {schemaVersion:3,policy:"PROBLEM_COLOR_NUMBERED_ROUTES_V1",
+    return {schemaVersion:4,policy:"LEFT_TO_RIGHT_STARTS_V1",
       palette:ROUTE_PALETTE.map(color=>'#'+color.map(value=>value.toString(16).padStart(2,'0')).join('')),defaultColor:"#ff00e3",routes};
     } finally { output.fill(0); photo.data.fill(0); }
   } finally {

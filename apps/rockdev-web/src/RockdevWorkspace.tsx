@@ -815,7 +815,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[compactLayout]);
   useEffect(()=>{
     const escape=(event:globalThis.KeyboardEvent)=>{
-      if(event.key!=='Escape'||!compactLayout||!panelOpen||document.querySelector('.ant-modal-root .ant-modal'))return;
+      if(event.key!=='Escape'||event.defaultPrevented||!compactLayout||!panelOpen||
+        [...document.querySelectorAll('.ant-modal-wrap,.ant-image-preview-wrap')].some(element=>element.getClientRects().length>0))return;
       event.preventDefault();
       changeMobileSheet(nextSheetDetent(sheetDetent,'down',hasSheetSelection));
     };
@@ -2038,7 +2039,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}
         view={mainView==='map'?'map':'list'} onView={value=>changeMainView(value==='map'?'map':'browse')}
         query={query} onQuery={value=>{setQuery(value);if(compactLayout)setLegendOpen(false);setCanvasTool('BROWSE');
-          if(mainView==='map'){openPanel('search',{next:{searching:true}});setWorkspace('places');openPanelFull();}else closePanel();}}
+          const searching=Boolean(value.trim()||inventoryLifecycle||inventoryKind||characteristicFilters.length);
+          if(mainView==='map'&&searching){openPanel('search',{next:{searching:true}});setWorkspace('places');openPanelFull();}
+          else if(mainView!=='map'||panelSurface(panelSnapshotRef.current)==='search')closePanel();}}
         loading={loading} onRefresh={()=>setReloadVersion(current=>current+1)} filtersOpen={filtersOpen} onFilters={()=>setFiltersOpen(open=>!open)}
         leading={!compactLayout?<Button className="workspace-menu-toggle" type="text" icon={<Menu size={20}/>} aria-label={t('Menu')}
           aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>setMenuOpen(open=>!open)}/>:null}

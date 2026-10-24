@@ -179,7 +179,7 @@ export function RockdevAccessPanel({place,online,canEdit,onChanged,sharedAccess,
     {!sharedApproachesEnabled&&!online&&supportsAccess?<Alert type="info" showIcon message={t("Parking and approach geometry are available online. Assigned field-v5 places can still edit characteristics offline.")}/>:null}
     {!sharedApproachesEnabled&&online&&supportsAccess?<>
       <Space wrap>
-        <Button icon={<RefreshCw size={14}/>} onClick={()=>void reload()} loading={loading}>{t("Refresh access")}</Button>
+        <Button icon={<RefreshCw size={14}/>} onClick={()=>void reload()} loading={loading} disabled={loading}>{t("Refresh access")}</Button>
         {canEdit&&place.kind==="SECTOR"?<Button icon={<ParkingCircle size={15}/>} onClick={()=>openParking()}>{t("Add parking")}</Button>:null}
         {canEdit&&place.kind==="SECTOR"?<Button icon={<MapPinPlus size={15}/>} onClick={()=>openPoint()}>{t("Add sector access point")}</Button>:null}
         {canEdit&&data?.parkings.length&&destinations.length?<Button type="primary" icon={<Navigation size={15}/>} onClick={()=>openRoute()}>{t("Add approach")}</Button>:null}

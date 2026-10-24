@@ -1,3 +1,5 @@
+import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
+import type {ProblemReference} from '@topomare/rockexplorer';
 import {useLanguage} from './language.js';
 import {FontGradeSelect} from "./FontGradeSelect.js";
 import {canonicalJson,ROCKDEV_LINE_COLORS,ROCKDEV_DEFAULT_LINE_COLOR,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
@@ -31,7 +33,7 @@ function initial(problem:EditableProblem,key:Key):unknown{
 function characteristic(key:"LANDING"|"HIGHBALL"|"TIDE_DEPENDENT",value:unknown){
   return value===null?null:{key,valueSchemaVersion:1,value};
 }
-export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=false}:{problem:EditableProblem;onActivity:()=>void;metadataOnly?:boolean}){
+export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=false,references=[]}:{references?:readonly ProblemReference[]|undefined;problem:EditableProblem;onActivity:()=>void;metadataOnly?:boolean}){
   const {t}=useLanguage();
   const offline=useRockdevOffline();
   const [hydrated,setHydrated]=useState(false);
@@ -270,8 +272,8 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
     <label htmlFor={`${problem.id}-${key}`}>{t(labels[key])}</label>
     {key==="GRADE_VALUE"?<FontGradeSelect id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
       onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value||null)}/>:
-      textarea?<Input.TextArea id={`${problem.id}-${key}`} rows={3} value={String(fields[key].value??"")}
-      required aria-required="true" disabled={!hydrated} onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value)}/>:
+      textarea?<ProblemDescriptionInput id={`${problem.id}-${key}`} references={references.filter(reference=>reference.id!==problem.id)} value={String(fields[key].value??"")}
+      required disabled={!hydrated} onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value)}/>:
       <Input id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
         onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value||null)}/>}
     {status(key)}{conflict(key)}</div>;

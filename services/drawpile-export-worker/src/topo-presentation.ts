@@ -1,4 +1,4 @@
-export type RouteLine = {lineId:string;stableCode:string};
+export type RouteLine = {lineId:string;stableCode:string;start?:readonly [number,number]|undefined};
 export type Rgb = readonly [number,number,number];
 export const ROUTE_PALETTE:readonly Rgb[]=[
   [34,4,255],[187,0,0],[255,0,227],[250,181,0],
@@ -7,7 +7,8 @@ export const ROUTE_PALETTE:readonly Rgb[]=[
 export function activeRouteNumbers<T extends RouteLine>(lines:readonly T[],activeIds:readonly string[]):Array<{line:T;number:number}>{
   const active=new Set(activeIds);
   return lines.filter(line=>active.has(line.lineId))
-    .sort((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))
+    .sort((a,b)=>(a.start?.[0]??Infinity)-(b.start?.[0]??Infinity)||
+      a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})||a.lineId.localeCompare(b.lineId))
     .map((line,index)=>({line,number:index+1}));
 }
 
@@ -43,7 +44,9 @@ export function routeBottomAnchor(mask:Uint8Array,width:number,height:number):[n
   for(let y=height-1;y>=0;y--){
     let sum=0,count=0;
     for(let x=0;x<width;x++)if(mask[y*width+x]!>0){sum+=x;count++;}
-    if(count)return [Math.round(sum/count),y];
+    if(count){const average=sum/count;let chosen=-1,best=Infinity;
+      for(let x=0;x<width;x++)if(mask[y*width+x]!>0&&Math.abs(x-average)<best){chosen=x;best=Math.abs(x-average);}
+      return [chosen,y];}
   }
   return undefined;
 }
@@ -67,7 +70,51 @@ export function paintRoute(output:Uint8Array,mask:Uint8Array,width:number,height
   for(let pixel=0;pixel<mask.length;pixel++)if(mask[pixel]!>0)blend(pixel,perPixel?[color[pixel*4]!,color[pixel*4+1]!,color[pixel*4+2]!]:color,mask[pixel]!);
 }
 
-export type RouteLabel={number:number;anchor:[number,number];color:Rgb};
+export type RouteLabel={number:number;anchor:[number,number];color:Rgb;ink?:readonly (readonly [number,number])[]};
+/** A bounded sample of real ink; never retain another full-resolution mask per route. */
+export function sampleRouteInk(mask:Uint8Array,width:number,height:number):Array<[number,number]>{
+  const samples:Array<[number,number]>=[];let stride=1,seen=0;
+  for(let y=height-1;y>=0;y--){let sum=0,count=0;
+    for(let x=0;x<width;x++)if(mask[y*width+x]!>0){sum+=x;count++;}
+    if(!count)continue;
+    if(seen++%stride===0){const average=sum/count;let nearest=-1,distance=Infinity;
+      for(let x=0;x<width;x++)if(mask[y*width+x]!>0&&Math.abs(x-average)<distance){nearest=x;distance=Math.abs(x-average);}
+      samples.push([nearest,y]);
+      if(samples.length>=512){for(let i=samples.length-1;i>=0;i--)if(i%2)samples.splice(i,1);stride*=2;}
+    }
+  }
+  return samples;
+}
+type Box=readonly [number,number,number,number];
+export function placeRouteLabels(labels:readonly RouteLabel[],width:number,height:number){
+  const size=Math.max(28,Math.round(Math.min(width,height)*0.1))/3,placed:Box[]=[];
+  const gap=(box:Box,ink:readonly (readonly [number,number])[])=>ink.reduce((best,[x,y])=>Math.min(best,
+    Math.hypot(Math.max(box[0]-x,0,x-box[2]),Math.max(box[1]-y,0,y-box[3]))),Infinity);
+  return labels.map(label=>{
+    if(!Number.isSafeInteger(label.number)||label.number<1)throw new Error('Invalid route number');
+    const value=String(label.number),boxWidth=size*(value.length*0.72+0.12),boxHeight=size*1.12;
+    const own=label.ink?.length?label.ink:[label.anchor];
+    // Nearby routes dominate placement. Bound dense topos independently of image size.
+    const other=labels.filter(peer=>peer!==label).map(peer=>({peer,distance:gap([label.anchor[0],label.anchor[1],label.anchor[0],label.anchor[1]],peer.ink??[peer.anchor])}))
+      .sort((a,b)=>a.distance-b.distance).slice(0,16).flatMap(({peer})=>{const ink=peer.ink?.length?peer.ink:[peer.anchor];return [peer.anchor,...ink.filter((_,i)=>i%Math.max(1,Math.ceil(ink.length/32))===0)];});
+    const candidates=[label.anchor,...own.filter((_,i)=>i%Math.max(1,Math.ceil(own.length/24))===0)];
+    let best:{x:number;y:number;box:Box;score:number}|undefined;
+    for(const [ax,ay] of candidates)for(const distance of [0.2,0.5,1]){
+      const offset=size*distance;
+      for(const [cx,cy] of [[ax+offset,ay],[ax-boxWidth-offset,ay],[ax-boxWidth/2,ay-offset],[ax-boxWidth/2,ay+boxHeight+offset]]){
+        const x=Math.max(2,Math.min(width-boxWidth-2,cx!)),y=Math.max(boxHeight+2,Math.min(height-2,cy!));
+        const box:Box=[x,y-boxHeight,x+boxWidth,y],ownGap=gap(box,own),otherGap=gap(box,other);
+        const collisions=placed.filter(([l,t,r,b])=>x<=r+3&&x+boxWidth>=l-3&&y>=t-3&&y-boxHeight<=b+3).length;
+        const inkHits=ownGap<size*0.12||otherGap<size*0.12;
+        const wrongLine=otherGap<ownGap+size*0.12;
+        const score=collisions*1e12+Number(inkHits)*1e9+Number(wrongLine)*1e6+
+          Math.hypot(ax-label.anchor[0],ay-label.anchor[1])*10+ownGap+distance;
+        if(!best||score<best.score)best={x,y,box,score};
+      }
+    }
+    placed.push(best!.box);return {...label,x:best!.x,y:best!.y,size,box:best!.box};
+  });
+}
 // Stroke numerals make verified previews independent of runtime font packages.
 // Coordinates use a 60 by 100 em and leave a 12 unit gap between digits.
 const NUMERAL_PATHS:Readonly<Record<string,string>>={
@@ -85,24 +132,8 @@ const NUMERAL_PATHS:Readonly<Record<string,string>>={
 export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:number):Buffer{
   // Keep the label in photo coordinates so every preview displays the same
   // placement. Presentation v2 uses one third of the previous dimensions.
-  const size=Math.max(28,Math.round(Math.min(width,height)*0.1))/3;
-  const placed:Array<[number,number,number,number]>=[];
-  const text=labels.map(label=>{
-    if(!Number.isSafeInteger(label.number)||label.number<1)throw new Error('Invalid route number');
-    const value=String(label.number),boxWidth=size*(value.length*0.72+0.12),boxHeight=size*1.12;
-    const [ax,ay]=label.anchor;
-    const candidates:[[number,number],[number,number],[number,number],[number,number]]=[
-      // Reserve room for the numeral's own side bearing and outline. At
-      // thumbnail size the visible ink stays within two pixels of the route.
-      [ax+size*0.2,ay],[ax-boxWidth-size*0.2,ay],
-      [ax-boxWidth/2,ay-boxHeight-size*0.1],[ax-boxWidth/2,ay+boxHeight+size*0.1],
-    ];
-    const fits=(x:number,y:number)=>placed.every(([left,top,right,bottom])=>
-      x>right+3||x+boxWidth<left-3||y-boxHeight>bottom+3||y<top-3);
-    let [x,y]=candidates.find(([cx,cy])=>cx>=2&&cx+boxWidth<=width-2&&cy>=boxHeight+2&&cy<=height-2&&fits(cx,cy))
-      ??candidates[0]!;
-    x=Math.max(2,Math.min(width-boxWidth-2,x));y=Math.max(boxHeight+2,Math.min(height-2,y));
-    placed.push([x,y-boxHeight,x+boxWidth,y]);
+  const text=placeRouteLabels(labels,width,height).map(label=>{
+    const {x,y,size}=label,value=String(label.number);
     const fill=`rgb(${label.color.join(',')})`;
     const stroke=luminance(label.color)>0.45?'#000':'#fff';
     const digits=[...value].map((digit,index)=>{

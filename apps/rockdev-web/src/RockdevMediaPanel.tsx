@@ -1,3 +1,4 @@
+import type {ProblemReference} from '@topomare/rockexplorer';
 import {TopoCard,ProblemDetails,MediaGroups} from '@topomare/rockexplorer';
 import {ExistingProblemPicker} from './ExistingProblemPicker.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
@@ -74,13 +75,13 @@ function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boul
   </Card>;
 }
 
-function ProblemCard({ problem, number, busy, onEdit, onResume, onArchive, onRestore }: {
-  problem: RockdevProblemRecordV3; number?:number; busy: boolean; onEdit: () => void; onResume: () => void; onArchive: () => void; onRestore: () => void;
+function ProblemCard({ problem, number, references, onReference, busy, onEdit, onResume, onArchive, onRestore }: {
+  problem: RockdevProblemRecordV3; number?:number; references?:readonly ProblemReference[];onReference?:(id:string)=>void;busy: boolean; onEdit: () => void; onResume: () => void; onArchive: () => void; onRestore: () => void;
 }) {
   const {t,tm}=useLanguage();
   const name=problem.presentationName;
   return <ProblemDetails id={problem.id} name={name} number={number} grade={problem.gradeValue?`${t('Font')} ${problem.gradeValue}`:undefined}
-    description={problem.description} characteristics={problem.characteristics}
+    description={problem.description} references={references} onReference={onReference} characteristics={problem.characteristics}
     badges={<>{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
       {problem.archiveState==='ACTIVE'&&!problem.complete?<Tag color="warning">{t('Draft')}</Tag>:null}
       {problem.catalogState==='ATTENTION_REQUIRED'?<Tag color="warning">{t('Sync needs curator attention')}</Tag>:null}</>}
@@ -215,7 +216,16 @@ export function RockdevMediaPanel({
   };
   const editorPhoto=workflowEditor.target?media?.boulders.flatMap(boulder=>boulder.photos).find(photo=>photo.id===workflowEditor.target!.photoId):undefined;
   const editorProblems=editorPhoto?.drawing?.problems.filter(problem=>problem.archiveState==='ACTIVE')
-    .toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[];
+    .map(problem=>{const number=workflowEditor.target?.numbers?.[problem.id]??problem.number;return {...problem,...(number?{number,presentationName:problem.problemName?.trim()||t('Problem {number}',{number})}:{})};})
+    .toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[];
+  const referencesForPhoto=(photoId:string|undefined):ProblemReference[]=>{
+    const boulder=media?.boulders.find(b=>b.photos.some(photo=>photo.id===photoId));
+    return boulder?.photos.flatMap((photo,photoIndex)=>photo.drawing?.problems.filter(problem=>problem.archiveState==='ACTIVE').map(problem=>{
+      const live=editorProblems.find(p=>p.id===problem.id),number=live?.number??problem.number;
+      return {id:problem.id,name:live?.presentationName??problem.presentationName,number,photoLabel:boulder.photos.length>1?t('Photo {number}',{number:photoIndex+1}):undefined};
+    })??[])??[];
+  };
+  const openReference=(id:string)=>{for(const boulder of media?.boulders??[])for(const photo of boulder.photos){const problem=photo.drawing?.problems.find(p=>p.id===id);if(problem){openProblem(photo.id,photo.drawing,problem);return;}}};
   const editorProblem=editorProblems.find(problem=>problem.id===workflowEditor.target?.problemId);
   useEffect(()=>{
     if(!offline.online)return;
@@ -415,9 +425,9 @@ export function RockdevMediaPanel({
                 </>} problems={<>
                     {photo.drawing?<Space wrap><Tag color="green">{t('{count} completed problems',{count:photo.drawing.completedProblemCount})}</Tag>
                       <Tag>{t('{count} drafts',{count:photo.drawing.draftProblemCount})}</Tag></Space>:null}
-                    {photo.drawing?.problems.toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map((problem) =>
-                      <ProblemCard key={problem.id} problem={problem}
-                      {...(problem.archiveState==='ACTIVE'?{number:photo.drawing!.problems.filter(candidate=>candidate.archiveState==='ACTIVE'&&
+                    {photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map((problem) =>
+                      <ProblemCard key={problem.id} problem={problem} references={referencesForPhoto(photo.id)} onReference={openReference}
+                      {...(problem.archiveState==='ACTIVE'?{number:problem.number??photo.drawing!.problems.filter(candidate=>candidate.archiveState==='ACTIVE'&&
                         candidate.stableCode.localeCompare(problem.stableCode,undefined,{numeric:true})<=0).length}:{})} busy={busy}
                       onEdit={() => openProblem(photo.id, photo.drawing!, problem)}
                       onResume={()=>void launchEditor(problem.id,photo.id)}
@@ -441,10 +451,10 @@ export function RockdevMediaPanel({
       {editorProblems.map((problem,index)=><Button key={problem.id} block type={problem.id===workflowEditor.target?.problemId?'primary':'default'}
         aria-current={problem.id===workflowEditor.target?.problemId?'true':undefined} disabled={busy||workflowEditor.target?.closing===true}
         onClick={()=>void launchEditor(problem.id,workflowEditor.target!.photoId)}>
-        <span>{problem.problemName?.trim()||t("Problem {number}",{number:index+1})}</span>
+        <span>{problem.problemName?.trim()||t("Problem {number}",{number:problem.number??index+1})}</span>
         <Tag color={problem.complete?'green':'warning'}>{t(problem.id===workflowEditor.target?.problemId&&workflowEditor.target?.closing?'Verifying drawing':problem.complete?'Complete':'Draft')}</Tag></Button>)}
       {editorPhoto?.canAddProblem?<Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addProblem(editorPhoto.id,editorPhoto.drawing)}>{t("Add another problem")}</Button>:null}
-      {editorProblem?<CollaborativeProblemEditor key={editorProblem.id} problem={editorProblem} onActivity={reload}/>:<Skeleton active/>}
+      {editorProblem?<CollaborativeProblemEditor key={editorProblem.id} problem={editorProblem} references={referencesForPhoto(editorPhoto?.id)} onActivity={reload}/>:<Skeleton active/>}
       <Typography.Text type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</Typography.Text>
       {error?<Alert type="warning" message={tm(error)}/>:null}
     </Space>,workflowEditor.sidebarHost):null}
@@ -456,8 +466,8 @@ export function RockdevMediaPanel({
         <Button loading={busy} onClick={() => void saveProblem(false)}>{t("Save draft")}</Button>
         <Button type="primary" icon={<PenLine size={15} />} loading={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>}
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
-      {problemTarget?.problem?<CollaborativeProblemEditor problem={problemTarget.problem} onActivity={reload}/>:
-        <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields draft /></Form>}
+      {problemTarget?.problem?<CollaborativeProblemEditor problem={problemTarget.problem} references={referencesForPhoto(problemTarget.photoId)} onActivity={reload}/>:
+        <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields draft references={referencesForPhoto(problemTarget?.photoId)} /></Form>}
     </Modal>
 
     <Modal title={t("{action} problem",{action:t(archiveTarget?.restore ? "Restore" : "Archive")})}

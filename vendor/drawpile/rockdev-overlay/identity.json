@@ -80,6 +80,10 @@
     {
       "path": "stable-route-numbers.patch",
       "sha256": "68c79ecc8a5b06d63778eb52cd4a62b0c5fcaaf338c39fa163f48cbbec6320b6"
+    },
+    {
+      "path": "spatial-route-numbers.patch",
+      "sha256": "5dbc5228393a97f30a4b05043b1fcda5f71d08525f869f3da36b111ca804b8c3"
     }
   ],
   "ownership": "ROCKDEV",
@@ -106,6 +110,7 @@
     "contributor-selected-route-colors",
     "saved-problem-line-colors",
     "stable-route-numbers",
-    "scoped-eraser-sizes-footprint-and-clear"
+    "scoped-eraser-sizes-footprint-and-clear",
+    "spatial-route-numbers"
   ]
 }

@@ -1,3 +1,5 @@
+import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
+import type {ProblemReference} from '@topomare/rockexplorer';
 import {CharacteristicTags} from '@topomare/rockexplorer';
 import {CHARACTERISTIC_DEFINITIONS} from "@topomare/rockdev-contracts";
 import type {CharacteristicKey,CharacteristicMutationValue,CharacteristicReadValue,CharacteristicStars,RockdevTopoLineRecord} from "@topomare/rockdev-contracts";
@@ -59,7 +61,7 @@ export function problemCharacteristicFields(values:readonly CharacteristicReadVa
   };
 }
 
-export function TopoProblemFields({metadataDisabled=false,draft=false}:{metadataDisabled?:boolean;draft?:boolean}){
+export function TopoProblemFields({metadataDisabled=false,draft=false,references=[]}:{references?:readonly ProblemReference[]|undefined;metadataDisabled?:boolean;draft?:boolean}){
   const {t}=useLanguage();
   const form=Form.useFormInstance<LineFields>();
   const highball=Form.useWatch("highball",form);
@@ -69,7 +71,7 @@ export function TopoProblemFields({metadataDisabled=false,draft=false}:{metadata
     <Form.Item name="problemName" label={t("Problem name (optional)")} rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
     <Form.Item name="gradeValue" label={t("Grade (Font)")}><FontGradeSelect disabled={metadataDisabled}/></Form.Item>
     <Form.Item name="description" label={t('Description')} rules={[{required:!draft,max:10000,whitespace:!draft}]}>
-      <Input.TextArea rows={3} disabled={metadataDisabled} aria-required="true" required={!draft}/></Form.Item>
+      <ProblemDescriptionInput references={references} disabled={metadataDisabled} required={!draft}/></Form.Item>
     <Typography.Title level={5}>{t("Characteristics")}</Typography.Title>
     <Form.Item name="landing" label={t("Landing")}>
       <Select allowClear options={starOptions.map(option=>({...option}))} placeholder={t("Not recorded")}

@@ -1,8 +1,36 @@
 import {describe,expect,it} from 'vitest';
 import sharp from 'sharp';
-import {activeRouteNumbers,ROUTE_PALETTE,routeInkColor,blendRouteInk,paintRoute,routeBottomAnchor,routeLabelsSvg} from '../src/topo-presentation.js';
+import {activeRouteNumbers,ROUTE_PALETTE,routeInkColor,blendRouteInk,paintRoute,routeBottomAnchor,routeLabelsSvg,placeRouteLabels,sampleRouteInk} from '../src/topo-presentation.js';
 
 describe('contributor-selected topo presentation',()=>{
+  it('renumbers by the current starting pixels after creation, moving, erasing and archiving',()=>{
+    const a={lineId:'a',stableCode:'R001',start:[90,100] as [number,number]};
+    const b={lineId:'b',stableCode:'R002',start:[20,80] as [number,number]};
+    const c={lineId:'c',stableCode:'R003'};
+    const order=(lines:Parameters<typeof activeRouteNumbers>[0],ids=['a','b','c'])=>activeRouteNumbers(lines,ids).map(r=>[r.line.lineId,r.number]);
+    expect(order([a,b,c])).toEqual([['b',1],['a',2],['c',3]]);
+    expect(order([a,b,{...c,start:[10,100]}])).toEqual([['c',1],['b',2],['a',3]]);
+    expect(order([{...a,start:[5,100]},b,c])).toEqual([['a',1],['b',2],['c',3]]);
+    expect(order([a,{...b,start:undefined},c])).toEqual([['a',1],['b',2],['c',3]]);
+    expect(order([a,b,c],['a','c'])).toEqual([['a',1],['c',2]]);
+    const split=Uint8Array.from([0,0,0,0,255,0,0,255]);
+    expect(routeBottomAnchor(split,4,2)).toEqual([0,1]); // Anchor is ink, not the empty midpoint.
+  });
+  it('keeps labels beside their own ink while avoiding a nearby line and other labels',()=>{
+    const first=Array.from({length:101},(_,y)=>[100,200-y] as [number,number]);
+    const second=first.map(([x,y])=>[x+8,y] as [number,number]);
+    const labels=placeRouteLabels([{number:1,anchor:[100,200],color:[255,0,227],ink:first},
+      {number:2,anchor:[108,200],color:[255,0,227],ink:second}],400,300);
+    for(const label of labels){
+      const [left,top,right,bottom]=label.box;
+      expect([...first,...second].some(([x,y])=>x>=left&&x<=right&&y>=top&&y<=bottom)).toBe(false);
+      expect(Math.hypot(label.x-label.anchor[0],label.y-label.anchor[1])).toBeLessThan(40);
+    }
+    const [a,b]=labels.map(l=>l.box);
+    expect(a![2]<b![0]||b![2]<a![0]||a![3]<b![1]||b![3]<a![1]).toBe(true);
+    const tall=new Uint8Array(2*10000);for(let y=0;y<10000;y++)tall[y*2]=255;
+    expect(sampleRouteInk(tall,2,10000).length).toBeLessThanOrEqual(512);
+  });
   it('assigns dense visible numbers from immutable stable codes after an archive',()=>{
     const lines=[{lineId:'a',stableCode:'R000001'},{lineId:'b',stableCode:'R000002'},
       {lineId:'c',stableCode:'R000003'}];

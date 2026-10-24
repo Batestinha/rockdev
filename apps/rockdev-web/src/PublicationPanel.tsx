@@ -26,6 +26,7 @@ export function usePublicationStatus(placeId:string|undefined,online:boolean,rev
 export function StagePublicationNotice({status,from,to}:{status:PlacePublicationStatusV1|undefined;from:RockdevPlaceLifecycle;to:RockdevPlaceLifecycle|undefined}){
   const {t}=useLanguage();
   if(!status)return <Alert type="info" showIcon message={t('Check the RockDB tab to see whether this place is published.')}/>;
+  if(status.policy==='STAGE_AUTOMATIC')return <Alert type="info" showIcon message={t('Boulders in early development and above appear in RockDB automatically.')} description={t('The first active photo starts early development. Later edits, photos, topos and access information are kept synchronized.')}/>;
   const published=['PUBLISHED','UPDATES_PENDING','PENDING_PUBLICATION','DELIVERY_FAILED'].includes(status.delivery);
   const terminal=to==='BUSTED';
   if(status.policy==='STAGE_ADVANCED'){
@@ -80,14 +81,15 @@ export function PublicationPanel({placeId,online,revision=0}:{placeId:string;onl
   const delivery=deliveryPresentation[status.delivery],approved=status.readiness.state==='APPROVED';
   return <Space direction="vertical" size="middle" style={{width:'100%'}}>
     <Typography.Title level={4}>RockDB</Typography.Title>
+    {status.policy==='STAGE_AUTOMATIC'?<Alert type="info" showIcon message={t('Boulders in early development and above appear in RockDB automatically.')} description={t('The first active photo starts early development. Later edits, photos, topos and access information are kept synchronized.')}/>:null}
     {status.policy==='STAGE_ADVANCED'?<Alert type="info" showIcon message={t('Advanced places are currently published automatically.')}
       description={t('Curator approval will replace this rule. Approvals recorded now take effect when it does.')}/>:null}
     {status.policy==='PAUSED'?<Alert type="info" showIcon message={t('RockDB publishing is paused while publication approval is switched on. Changes will be delivered afterwards.')}/>:null}
     <Descriptions size="small" column={1} items={[
-      {key:'approval',label:t('Publication approval'),children:approved?<Space direction="vertical" size={0}>
+      ...(status.policy==='STAGE_AUTOMATIC'?[]:[{key:'approval',label:t('Publication approval'),children:approved?<Space direction="vertical" size={0}>
         <span>{t(status.readiness.origin==='V1_MIGRATION'?'Approved (already published before approval was required)':'Approved by a curator')}</span>
         {status.readiness.approvedAt?<Typography.Text type="secondary">{new Date(status.readiness.approvedAt).toLocaleString(dateLocale)}</Typography.Text>:null}</Space>
-        :t(status.readiness.state==='WITHDRAWN'?'Publishing stopped':'Not approved')},
+        :t(status.readiness.state==='WITHDRAWN'?'Publishing stopped':'Not approved')}]),
       {key:'delivery',label:t('In RockDB'),children:<Tag color={delivery.color}>{t(delivery.label)}</Tag>},
       ...(status.lastConfirmedAt?[{key:'confirmed',label:t('Last confirmed by RockDB'),children:new Date(status.lastConfirmedAt).toLocaleString(dateLocale)}]:[]),
     ]}/>
@@ -96,7 +98,7 @@ export function PublicationPanel({placeId,online,revision=0}:{placeId:string;onl
     {status.contextFor.length?<Alert type="info" message={t('Shown in RockDB as context for: {names}',{names:status.contextFor.map(item=>item.name).join(', ')})}/>:null}
     {status.pendingMedia?<Alert type="info" message={t('{count} photos or topos are still being prepared and will follow.',{count:status.pendingMedia})}/>:null}
     {!status.eligible&&status.ineligibleReason?<Alert type="warning" message={t('This place cannot be published while it is {reason}.',{reason:t(status.ineligibleReason.toLowerCase())})}/>:null}
-    {!status.canChange?<Typography.Text type="secondary">{t('A curator decides whether this place is published to RockDB.')}</Typography.Text>:null}
+    {!status.canChange&&status.policy!=='STAGE_AUTOMATIC'?<Typography.Text type="secondary">{t('A curator decides whether this place is published to RockDB.')}</Typography.Text>:null}
     <Space wrap>
       {status.canChange&&!approved?<Button type="primary" disabled={!status.eligible} onClick={()=>openAction('APPROVE')}>{t('Publish to RockDB…')}</Button>:null}
       {status.canChange&&approved?<Button danger onClick={()=>openAction('WITHDRAW')}>{t('Stop publishing…')}</Button>:null}

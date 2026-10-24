@@ -16,6 +16,10 @@ const Receipt=z.object({schemaVersion:z.literal(2),containsOriginalNodes:z.liter
   })).min(1).max(4096)});
 const Feature=z.object({type:z.literal('Feature'),properties:z.object({
   '@id':z.string().regex(/^way\/[1-9][0-9]{0,19}$/u),'@nodes':z.array(z.string().regex(/^[1-9][0-9]{0,19}$/u)).min(2).max(100_000),
+  // The highway exporter retains OSM revision and original tags as evidence.
+  // They are not routing tags and must not be fed to the edge schema.
+  '@version':z.number().int().positive().optional(),
+  '@tags':z.record(z.string().max(500)).optional(),
 }).catchall(z.string().max(500)),geometry:z.object({type:z.literal('LineString'),
   coordinates:z.array(ApproachCoordinateSchema).min(2).max(100_000)}).strict()}).strict();
 const digest=(bytes:string)=>createHash('sha256').update(bytes).digest('hex');
@@ -70,7 +74,7 @@ export async function buildApproachNetworkArtifacts(input:{sourceRoot:string;map
     for await(const line of createInterface({input:createReadStream(path),crlfDelay:Infinity})){
       if(Buffer.byteLength(line)>16_777_216)throw Error('Highway feature exceeds its bounded export');
       if(!line.trim())continue;
-      const feature=Feature.parse(JSON.parse(line)),{'@id':wayId,'@nodes':nodeIds,...tags}=feature.properties;
+      const feature=Feature.parse(JSON.parse(line)),{'@id':wayId,'@nodes':nodeIds,'@version':_version,'@tags':_tags,...tags}=feature.properties;
       for(const edge of approachEdgesFromWay({wayId:wayId.slice(4),nodeIds,coordinates:feature.geometry.coordinates,tags})){
         const previous=edges.get(edge.edgeId);
         if(previous&&canonicalJson(previous)!==canonicalJson(edge))throw Error('One original OSM edge has conflicting source evidence');

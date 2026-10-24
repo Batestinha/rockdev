@@ -164,7 +164,7 @@ export class RockdevOfflineFieldService {
       const fieldProblems=(await client.query<{record:unknown}>(`
         SELECT jsonb_build_object('problemId',line.id,'boulderId',submission.boulder_id,
           'photoId',photo.id,'drawingDocumentId',document.id,'stableCode',line.stable_code,
-          'name',line.problem_name,'description',line.description,'gradeValue',line.grade_value,
+          'name',line.problem_name,'number',coalesce(numbers.number,substring(line.stable_code from 2)::integer),'description',line.description,'gradeValue',line.grade_value,
           'metadataRevision',line.metadata_revision,'lifecycleRevision',line.lifecycle_revision,
           'archiveState',CASE WHEN line.archived_at IS NULL THEN 'ACTIVE' ELSE 'ARCHIVED' END,
           'characteristics',coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -173,6 +173,7 @@ export class RockdevOfflineFieldService {
             'observedAt',value.observed_at,'value',value.payload) ORDER BY value.key)
             FROM rockdev.subject_characteristics value WHERE value.topo_line_id=line.id AND value.status='ACTIVE'),'[]'::jsonb)
         ) record FROM rockdev.topo_lines line
+        LEFT JOIN rockdev.current_problem_numbers numbers ON numbers.problem_id=line.id
         JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
         JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
         JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
@@ -1128,10 +1129,10 @@ export class RockdevOfflineFieldService {
       if(operation.kind==='PLACE_TRANSITION'&&target.kind==='SEARCH_AREA'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(operation.lifecycle))throw new RockdevOfflineFieldError('batch_not_uploadable','Search areas can only be Potential or Busted');
       if(operation.kind==='PLACE_TRANSITION'&&target.kind==='BOULDER'){
         const count=(await client.query<{count:number}>(
-          "SELECT rockdev.active_boulder_problem_count($1) count",[target.placeId])).rows[0]!.count;
+          "SELECT rockdev.active_boulder_photo_count($1) count",[target.placeId])).rows[0]!.count;
         if((count===0&&['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(operation.lifecycle))||
           (count>0&&['POTENTIAL_UNVISITED','BUSTED'].includes(operation.lifecycle)))throw new RockdevOfflineFieldError(
-            'batch_not_uploadable','Boulder stage must follow its active problems');
+            'batch_not_uploadable','Boulder stage must follow its active photos');
       }
       if (operation.kind === "PLACE_RENAME" && target.name !== operation.expectedName) {
         throw new RockdevOfflineFieldError(

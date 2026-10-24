@@ -1,3 +1,4 @@
+import {expectedReloadNetworkDiagnostic} from '../ui-qualification/navigation-diagnostics.mjs';
 import {productionFixture} from '../ui-qualification/production-fixture.mjs';
 // Production-entry assessment. Mocks establish UI behavior, not backend correctness.
 // node --import tsx scripts/tests/ui-qualification-browser.mjs <build> <new-evidence-directory>
@@ -74,7 +75,10 @@ for(const engine of engines){
         report.blockedDestinations.push(url.origin+url.pathname);return route.abort();
       });
       const page=await context.newPage();page.setDefaultTimeout(30000);
-      page.on('pageerror',error=>report.pageErrors.push(error.message));
+      let navigation;report.navigationDiagnostics=[];
+      page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&navigation)navigation.committed=true;});
+      page.on('pageerror',error=>{if(expectedReloadNetworkDiagnostic({engine:options.engine,stack:error.stack,navigation,base}))report.navigationDiagnostics.push(error.stack);else report.pageErrors.push(error.message);});
+      const navigate=async url=>{navigation={kind:'navigate',outgoingUrl:page.url(),committed:false};try{await page.goto(url,{waitUntil:'domcontentloaded'});}finally{navigation=undefined;}};
       page.on('response',response=>{const url=new URL(response.url());if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/'))
         report.requests.push({method:response.request().method(),path:url.pathname,query:url.search,status:response.status()});});
       await context.tracing.start({screenshots:true,snapshots:true,sources:false});
@@ -116,7 +120,7 @@ for(const engine of engines){
         const selected=process.env.UI_QUAL_SURFACES?surfaces.filter(s=>process.env.UI_QUAL_SURFACES.split(',').includes(s[0])):smoke?surfaces.slice(0,2):surfaces;
         for(const [name,path,selector] of selected){
           if(name==='administration'&&options.role!=='admin')continue;
-          try{await http.settle(page);await page.goto(base+path,{waitUntil:'domcontentloaded'});await page.locator('.rockdev-map-workspace').waitFor({state:'visible'});
+          try{await http.settle(page);await navigate(base+path);await page.locator('.rockdev-map-workspace').waitFor({state:'visible'});
             await waitForConnectedWorkspace(page);
             if(name==='map')report.header=await qualifyCompactHeader(page,options);
             if(name==='notifications'&&await page.locator('.app-shell-account-trigger').isVisible())await page.locator('.app-shell-account-trigger').click();
@@ -130,7 +134,7 @@ for(const engine of engines){
           }catch(error){report.steps.push({name,status:'failed',error:String(error)});await page.screenshot({path:join(directory,name+'-failure.png')}).catch(()=>{});}
         }
         if(!smoke){
-          await http.settle(page);await page.goto(base+'/?view=map');await page.locator('.rockdev-map-workspace').waitFor();
+          await http.settle(page);await navigate(base+'/?view=map');await page.locator('.rockdev-map-workspace').waitFor();
           const focus=[];for(let i=0;i<24;i++){await page.keyboard.press('Tab');focus.push(await page.evaluate(()=>({
             tag:document.activeElement.tagName,label:document.activeElement.getAttribute('aria-label')??document.activeElement.textContent?.trim().slice(0,80)})));}
           report.keyboardTabOrder=focus;

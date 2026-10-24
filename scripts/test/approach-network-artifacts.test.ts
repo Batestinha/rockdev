@@ -23,7 +23,8 @@ describe('immutable original-node pedestrian network artifacts',()=>{
       const feature=(way:string,nodes:string[],coordinates:number[][],extra={})=>({type:'Feature',
         properties:{'@id':`way/${way}`,'@nodes':nodes,highway:'residential',...extra},geometry:{type:'LineString',coordinates}});
       const text=[feature('1',['10','11','12'],[[-8.6,40.01],[-8.5625,40.01],[-8.52,40.01]]),
-        feature('2',['11','13'],[[-8.5625,40.01],[-8.5625,40.03]],{'oneway:foot':'yes'}),
+        feature('2',['11','13'],[[-8.5625,40.01],[-8.5625,40.03]],{'oneway:foot':'yes',
+          '@version':4,'@tags':{highway:'residential','oneway:foot':'yes',lit:'yes'}}),
         feature('3',['90','91'],[[-8.59,40],[-8.59,40.04]],{bridge:'yes'}),
         feature('4',['98','99'],[[-8.6,40.015],[-8.52,40.015]],{access:'private'})].map(x=>JSON.stringify(x)+'\n').join('');
       const expectedSourceSha256='a'.repeat(64);
@@ -51,6 +52,7 @@ describe('immutable original-node pedestrian network artifacts',()=>{
         shards.push(ApproachNetworkShardSchema.parse(JSON.parse(bytes)));
       }
       const edges=shards.flatMap(s=>s.edges);expect(edges.some(e=>e.wayId==='4')).toBe(false);
+      expect(edges.find(e=>e.wayId==='2')?.tags).toEqual({highway:'residential','oneway:foot':'yes'});
       expect(edges.filter(e=>e.edgeId==='osm-way-1-0-1').length).toBeGreaterThan(1);
       const result=snapApproach(shards,[[-8.6,40.01],[-8.5625,40.03]],1);
       expect(result.steps.map(e=>e.edgeId)).toEqual(['osm-way-1-0-1','osm-way-2-0-1']);

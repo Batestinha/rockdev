@@ -1,0 +1,168 @@
+--- a/src/desktop/mainwindow.cpp
++++ b/src/desktop/mainwindow.cpp
+@@ -148,6 +148,7 @@
+ #endif
+ #ifdef __EMSCRIPTEN__
+ #	include "libclient/wasmsupport.h"
++#	include <emscripten.h>
+ #else
+ #	include "desktop/utils/recents.h"
+ #endif
+@@ -958,7 +959,7 @@
+ 		int inkStride = qRound(canvasPerView * 8.0);
+ 		if(inkStride < 1) inkStride = 1;
+ 		if(inkStride > 32) inkStride = 32;
+-		struct NumberMark { int number; QColor color; QPointF home; QVector<QPointF> ink; };
++		struct NumberMark { int layerId; int number; double startX; QColor color; QPointF home; QVector<QPointF> ink; bool visible; };
+ 		QVector<NumberMark> numbers;
+ 		for(const auto &entry : m_layers) {
+ 			const int layerId = entry.first, number = entry.second;
+@@ -1018,11 +1019,11 @@
+ 				cached->presentation.collectInk(ink, inkStride);
+ 				const QPointF home = cached->presentation.anchor();
+ 				ink.append(home);
+-				NumberMark mark{number, color, canvasToView.map(home), {}};
++				NumberMark mark{layerId, number, home.x(), color, canvasToView.map(home), {}, true};
+ 				mark.ink.reserve(ink.size());
+ 				for(const QPointF &point : ink) mark.ink.append(canvasToView.map(point));
+ 				numbers.append(mark);
+-			}
++			} else numbers.append(NumberMark{layerId, number, 1e100, color, {}, {}, false});
+ 			m_routes.insert(layerId,cached.release(),cost);
+ 		}
+ 		// Number labels use view pixels. Their readability must not depend
+@@ -1030,15 +1031,32 @@
+ 		// Lower numbers keep a spot that is still beside their own line.
+ 		if(!numbers.isEmpty()) {
+ 			std::sort(numbers.begin(), numbers.end(), [](const NumberMark &left, const NumberMark &right) {
+-				return left.number < right.number;
++				return left.startX == right.startX ? left.number < right.number : left.startX < right.startX;
+ 			});
++			QJsonArray order;
++			for(int index = 0; index < numbers.size(); ++index) {
++				numbers[index].number = index + 1;
++				order.append(QJsonObject{{QStringLiteral("layerId"),numbers[index].layerId},{QStringLiteral("number"),index+1}});
++			}
++			const QByteArray encoded = QJsonDocument(order).toJson(QJsonDocument::Compact);
++			if(encoded != m_lastNumbers) {
++				m_lastNumbers = encoded;
++#ifdef __EMSCRIPTEN__
++				EM_ASM({ window.dispatchEvent(new CustomEvent("topomare-route-numbers", {detail:JSON.parse(UTF8ToString($0))})); }, encoded.constData());
++#endif
++			}
+ 			QFont font = painter.font(); font.setBold(true); font.setPixelSize(22);
+ 			const QFontMetricsF metrics(font);
+ 			QVector<QRectF> occupied;
+ 			for(int index = 0; index < numbers.size(); ++index) {
+ 				const NumberMark &mark = numbers.at(index);
++				if(!mark.visible) continue;
+ 				QVector<QPointF> other;
+-				for(int peer = 0; peer < numbers.size(); ++peer) if(peer != index) other += numbers.at(peer).ink;
++				QVector<int> peers;
++				for(int peer = 0; peer < numbers.size(); ++peer) if(peer != index && numbers.at(peer).visible) peers.append(peer);
++				std::sort(peers.begin(),peers.end(),[&](int a,int b){return QLineF(mark.home,numbers.at(a).home).length()<QLineF(mark.home,numbers.at(b).home).length();});
++				for(int peer : peers.mid(0,16)) {const auto &ink=numbers.at(peer).ink;other.append(numbers.at(peer).home);
++					const int step=std::max(1,int((ink.size()+31)/32));for(int j=0;j<ink.size();j+=step)other.append(ink.at(j));}
+ 				const QString value = QString::number(mark.number);
+ 				const auto placed = topomare::RoutePresentation::placeLabel(
+ 					mark.home, mark.ink, other, occupied, metrics.horizontalAdvance(value),
+@@ -1061,6 +1079,7 @@
+ 		QVector<drawdance::LayerContent> contents;
+ 	};
+ 	QCache<int,CachedRoute> m_routes{96*1024};
++	QByteArray m_lastNumbers;
+ 	// Polling only compares immutable state and the view transform. Static
+ 	// canvases no longer repaint or repeatedly scan their photo and routes.
+ 	drawdance::CanvasState m_lastState = drawdance::CanvasState::null();
+--- a/src/desktop/topomare/routepresentation.h
++++ b/src/desktop/topomare/routepresentation.h
+@@ -89,11 +89,10 @@
+             else if(tile.lastY == lastY) {sumX += tile.sumX; countX += tile.countX;}
+         }
+         m_visible = countX > 0;
+-        // Keep the numeral on the ink where it first appeared. A longer stroke
+-        // must not drag it. Erasing or moving that pixel chooses a new one,
+-        // on real ink rather than the average of a dashed row.
++        // The climbing start is the bottommost visible row. Recalculate after
++        // every changed ink revision, including movement, erasing and undo.
++        // Pick actual ink rather than the empty average between dashed strokes.
+         if(!m_visible) {m_homeX = m_homeY = -1; m_anchor = QPointF();}
+-        else if(inkAt(m_homeX, m_homeY)) m_anchor = QPointF(m_homeX, m_homeY);
+         else {
+             const QPoint ink = inkOnRow(lastY, double(sumX) / double(countX));
+             m_homeX = ink.x() >= 0 ? ink.x() : int(std::lround(double(sumX) / double(countX)));
+@@ -174,7 +173,7 @@
+             QPointF(-textWidth / 2, -(ascent + descent + 6)), QPointF(-textWidth / 2, ascent + 6)};
+         QVector<QPointF> candidates{home};
+         if(!ownInk.isEmpty()) {
+-            const int step = std::max(1, int(ownInk.size() / 80));
++            const int step = std::max(1, int((ownInk.size() + 23) / 24));
+             for(int i = 0; i < ownInk.size(); i += step) candidates.append(ownInk[i]);
+             if((ownInk.size() - 1) % step) candidates.append(ownInk.last());
+         }
+@@ -186,6 +185,7 @@
+                     const QPointF baseline = clampBaseline(candidate + offsets[i]);
+                     const QRectF box = boundsFor(baseline);
+                     if(hits(box, occupied)) continue;
++                    if(gap(box,ownInk)<4.0 || gap(box,otherInk)<4.0) continue;
+                     if(requireCloser && !otherInk.isEmpty() && !(gap(box, otherInk) > gap(box, ownInk) + 4.0)) continue;
+                     if(!found || homeDist < bestHome - 0.5 || (std::abs(homeDist - bestHome) <= 0.5 && i < bestOffset)) {
+                         found = true; bestHome = homeDist; bestOffset = i; placed = LabelPlacement{baseline, box};
+@@ -203,7 +203,9 @@
+                 const QPointF baseline = clampBaseline(candidate + offset);
+                 const QRectF box = boundsFor(baseline);
+                 if(hits(box, occupied)) continue;
+-                const qreal score = (otherInk.isEmpty() ? 0 : gap(box, otherInk) - gap(box, ownInk)) * 1000.0 - homeDist;
++                const qreal ownGap=gap(box,ownInk),otherGap=gap(box,otherInk);
++                const qreal score = ((ownGap<4.0 || otherGap<4.0) ? -1e12 : 0.0) +
++                    (otherInk.isEmpty() ? 0 : std::min(qreal(1000),otherGap) - ownGap) * 1000.0 - homeDist;
+                 if(!found || score > bestScore) {found = true; bestScore = score; placed = LabelPlacement{baseline, box};}
+             }
+         }
+--- a/src/desktop/wasm/init.js
++++ b/src/desktop/wasm/init.js
+@@ -267,7 +267,27 @@
+     document.body.insertBefore(header, screen);
+     screen.append(opening, moveCapture, problemLayers);
+ 
+-    let presentationReady = false;
++    let presentationReady = false, currentPresentation;
++    const routeNumbers = new Map();
++    const renderProblemList = () => {
++      if(!currentPresentation)return;
++      const numbered=currentPresentation.layers.map((layer,index)=>({...layer,number:routeNumbers.get(layer.layerId)??layer.number??index+1})).sort((a,b)=>a.number-b.number);
++      const name=layer=>layer.named===false||layer.named===undefined&&/^Problem R[0-9]+$/.test(layer.presentationName)
++        ? `${portuguese?"Problema":"Problem"} ${layer.number}`:layer.presentationName;
++      problemLayers.querySelector("ul").replaceChildren(...numbered.map(layer=>tag("li",{...(layer.problemId===launch.problemId?{"aria-current":"true"}:{})},`${layer.number}. ${name(layer)}`)));
++      const target=numbered.find(layer=>layer.problemId===launch.problemId);
++      document.querySelector("#topomare-problem-title").textContent=`${name(target)} · ${target.number}`;
++      document.title=name(target);
++    };
++    window.addEventListener("topomare-route-numbers",event=>{
++      if(!currentPresentation||!Array.isArray(event.detail)||event.detail.length!==currentPresentation.layers.length)return;
++      const valid=new Set(currentPresentation.layers.map(layer=>layer.layerId)),seen=new Set();
++      if(event.detail.some(item=>!valid.has(item.layerId)||seen.has(item.layerId)||!Number.isInteger(item.number)||item.number<1||item.number>valid.size||!seen.add(item.layerId)))return;
++      if(new Set(event.detail.map(item=>item.number)).size!==valid.size)return;
++      for(const item of event.detail)routeNumbers.set(item.layerId,item.number);
++      renderProblemList();
++      notifyParent('ROUTE_NUMBERS',launch,undefined,{routes:event.detail.map(item=>({problemId:currentPresentation.layers.find(layer=>layer.layerId===item.layerId).problemId,number:item.number}))});
++    });
+     const setPresentation = (presentation) => {
+       if (!presentation || presentation.launchId !== launch.launchId ||
+           presentation.targetProblemId !== launch.problemId ||
+@@ -280,12 +300,9 @@
+       }
+       const sorted = [...presentation.layers].sort((a, b) =>
+         Number(a.stableCode.slice(1)) - Number(b.stableCode.slice(1)));
+-      problemLayers.querySelector("ul").replaceChildren(...sorted.map((layer, index) =>
+-        tag("li", { ...(layer.problemId === launch.problemId ? { "aria-current": "true" } : {}) },
+-          `${index + 1}. ${layer.presentationName}`)));
+-      const target = sorted.find((layer) => layer.problemId === launch.problemId);
+-      document.querySelector("#topomare-problem-title").textContent = `${target.presentationName} · ${sorted.indexOf(target) + 1}`;
+-      document.title = target.presentationName;
++      currentPresentation=presentation;
++      renderProblemList();
++      const target=sorted.find(layer=>layer.problemId===launch.problemId);
+       const pointer = config.stringToNewUTF8(JSON.stringify(sorted.map((layer, index) => ({
+         layerId: layer.layerId, number: index + 1, lineColor:layer.lineColor??"#ff00e3",
+       }))));

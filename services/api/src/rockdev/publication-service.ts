@@ -8,7 +8,7 @@ import {ACTIVE_LIFECYCLES,captureNodes,digest,type ProjectionMode} from './catal
 export class PublicationError extends Error{constructor(readonly code:string,readonly status:number,readonly detail:Record<string,unknown>={}){super(code);}}
 export type IneligibleReason='RETIRED'|'BUSTED'|'ARCHIVED'|'DELETED'|'QUARANTINED';
 export type PublicationAction='APPROVE'|'WITHDRAW';
-export const policyFor=(mode:ProjectionMode):PublicationPolicy=>mode==='V1'?'STAGE_ADVANCED':mode==='PAUSED'?'PAUSED':'EXPLICIT_APPROVAL';
+export const policyFor=(mode:ProjectionMode,automatic=false):PublicationPolicy=>mode==='V2'&&automatic?'STAGE_AUTOMATIC':mode==='V1'?'STAGE_ADVANCED':mode==='PAUSED'?'PAUSED':'EXPLICIT_APPROVAL';
 type PlaceRow={id:string;kind:string;name:string;lifecycle:string;aggregate_revision:string;deleted:boolean;archived:boolean;quarantined:boolean;ancestors_retired:boolean};
 type Ref={placeId:string;name:string;kind:'REGION'|'AREA'|'SECTOR'|'BOULDER'|'SEARCH_AREA'|'LOW_CLIFF'|'CLIFF_TO_APRON'};
 
@@ -77,8 +77,14 @@ export class PlacePublicationService{
   }
   async status(placeId:string,canChange:boolean):Promise<PlacePublicationStatusV1>{return this.read(c=>this.statusWith(c,placeId,canChange));}
   async statusWith(c:PoolClient,placeId:string,canChange:boolean):Promise<PlacePublicationStatusV1>{
-    const p=await this.place(c,placeId),r=(await c.query(READINESS_SQL,[placeId])).rows[0];
-    const state=(await c.query('SELECT contract_mode FROM rockdev.catalog_projection_state WHERE singleton')).rows[0],mode=state.contract_mode as ProjectionMode;
+    const p=await this.place(c,placeId);let r=(await c.query(READINESS_SQL,[placeId])).rows[0];
+    const state=(await c.query('SELECT contract_mode,publication_policy FROM rockdev.catalog_projection_state WHERE singleton')).rows[0],mode=state.contract_mode as ProjectionMode;
+    const automatic=mode==='V2'&&state.publication_policy==='STAGE_AUTOMATIC';
+    if(automatic){const decision=(await c.query(`SELECT a.id,a.aggregate_revision,a.occurred_at FROM rockdev.automatic_publication_decisions a JOIN rockdev.boulders b ON b.id=a.boulder_id
+      WHERE a.boulder_id=$1 AND b.standalone_lifecycle IN('DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED') AND rockdev.active_boulder_photo_count(b.id)>0
+      ORDER BY a.occurred_at DESC,a.id LIMIT 1`,[placeId])).rows[0];
+      r=decision?{state:'APPROVED',revision:Number(decision.aggregate_revision),approval_id:decision.id,approved_revision:decision.aggregate_revision,approved_at:decision.occurred_at,origin:'STAGE_AUTOMATIC'}:undefined;}
+
     const q=(await c.query(`SELECT (SELECT row_to_json(d) FROM (SELECT revision,delivered_at,receipt FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NOT NULL ORDER BY revision DESC LIMIT 1) d) delivered,
       (SELECT revision FROM rockdev.catalog_projection_outbox WHERE superseded_at IS NULL ORDER BY revision DESC LIMIT 1) latest,
       (SELECT row_to_json(h) FROM (SELECT revision,attempts,last_error FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NULL AND superseded_at IS NULL ORDER BY revision LIMIT 1) h) head,
@@ -96,13 +102,14 @@ export class PlacePublicationService{
     return PlacePublicationStatusV1Schema.parse({contract:ROCKDEV_PUBLICATION_V1,placeId,
       readiness:{state:r?.state??'NOT_ENABLED',revision:r?Number(r.revision):0,approvalId:r?.approval_id??null,approvedRevision:r?Number(r.approved_revision):null,
         approvedBy:r?.approved_by??null,approvedAt:iso(r?.approved_at),withdrawnBy:r?.withdrawn_by??null,withdrawnAt:iso(r?.withdrawn_at),origin:r?.origin??null},
-      delivery,policy:policyFor(mode),contextFor,eligible:reason===null,ineligibleReason:reason,
+      delivery,policy:policyFor(mode,automatic),contextFor,eligible:reason===null&&(!automatic||r?.state==='APPROVED'),ineligibleReason:reason,
       lastConfirmedAt:inDelivered?iso(q.delivered.receipt?.receivedAt??q.delivered.delivered_at):null,
       lastError:delivery==='DELIVERY_FAILED'?String(q.head.last_error).slice(0,200):null,
       pendingMedia:Number((l?.node??d?.node)?.pending_media??0),
-      rockdbItemId:inDelivered?`rockdev:${q.source_id}:${placeId}`:null,canChange});
+      rockdbItemId:inDelivered?`rockdev:${q.source_id}:${placeId}`:null,canChange:canChange&&!automatic});
   }
   async preview(placeId:string,action:PublicationAction):Promise<PublicationPreviewV1>{return this.read(async c=>{
+    await this.requireManualPolicy(c);
     const p=await this.place(c,placeId),r=(await c.query(READINESS_SQL,[placeId])).rows[0];
     const nodes=await captureNodes(c,{placeIds:[placeId]}),root=nodes.find(n=>n.id===placeId);
     const descendants=(await c.query(`WITH RECURSIVE tree(id,depth) AS (SELECT id,1 FROM rockdev.development_place_containers WHERE parent_id=$1 AND tombstoned_at IS NULL
@@ -124,6 +131,10 @@ export class PlacePublicationService{
       problems:nodes.filter(n=>n.kind==='PROBLEM').length,approaches:nodes.filter(n=>n.kind==='APPROACH').length,parkings:nodes.filter(n=>n.kind==='PARKING').length,
       excludedDescendants:descendants,retainedContext:chain.filter(id=>retained.includes(id)).length?await this.refs(c,chain.filter(id=>retained.includes(id)).slice(0,100)):[]});
   });}
+  private async requireManualPolicy(c:PoolClient){
+    const state=(await c.query('SELECT publication_policy FROM rockdev.catalog_projection_state WHERE singleton')).rows[0];
+    if(state.publication_policy==='STAGE_AUTOMATIC')throw new PublicationError('publication_is_automatic',409);
+  }
   /** Curator-only. Idempotent by key, optimistic by readiness revision, audited per change. */
   async mutate(actor:string,placeId:string,action:PublicationAction,input:unknown):Promise<PlacePublicationStatusV1>{
     const body=PublicationMutationV1Schema.parse(input),requestSha256=mutationRequestSha256(actor,placeId,action,body.expectedRevision);
@@ -132,6 +143,7 @@ export class PlacePublicationService{
       await c.query("SELECT pg_advisory_xact_lock(hashtext('rockdev.place-publication-key:'||$1))",[body.idempotencyKey]);
       const prior=(await c.query('SELECT request_sha256,response FROM rockdev.place_publication_mutations WHERE idempotency_key=$1',[body.idempotencyKey])).rows[0];
       if(prior){await c.query('ROLLBACK');if(prior.request_sha256!==requestSha256)throw new PublicationError('idempotency_key_reused',409);return PlacePublicationStatusV1Schema.parse(prior.response);}
+      await this.requireManualPolicy(c);
       await c.query("SELECT pg_advisory_xact_lock(hashtext('rockdev.place-publication:'||$1))",[placeId]);
       const p=await this.place(c,placeId),r=(await c.query(`${READINESS_SQL} FOR UPDATE`,[placeId])).rows[0],current=r?Number(r.revision):0;
       if(body.expectedRevision!==current)throw new PublicationError('stale_revision',409,{currentRevision:current});
@@ -178,10 +190,10 @@ export class PlacePublicationService{
             WHERE b.parent_place_id=c.id AND b.tombstoned_at IS NULL AND s.archived_at IS NULL AND p.deleted_at IS NULL AND p.publication_state='ACTIVE')
         ORDER BY c.last_human_edit_at DESC LIMIT $2) s ORDER BY at DESC LIMIT $2`,[actor,per+1,ACTIVE_LIFECYCLES])).rows))
       items.push({id:`photos:${r.id}`,kind:'NEEDS_PHOTOS',status:'NEEDS_ATTENTION',title:r.name.slice(0,500),detail:'No photos yet',updatedAt:new Date(r.at).toISOString(),resume:resume({place:r.id,tab:'media'})});
-    if(can.topo)for(const r of take((await c.query(`SELECT l.id,coalesce(nullif(l.problem_name,''),l.stable_code) name,l.created_at,s.boulder_id,p.id photo_id,
+    if(can.topo)for(const r of take((await c.query(`SELECT l.id,coalesce(nullif(l.problem_name,''),'Problem '||coalesce(numbers.number,1)::text) name,l.created_at,s.boulder_id,p.id photo_id,
         btrim(coalesce(l.description,''))='' no_description,
         coalesce((v.verification_result->'activeLinePixelCounts'->>l.id::text)::bigint,0)=0 no_drawing
-      FROM rockdev.topo_lines l JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id JOIN rockdev.protected_photos p ON p.id=d.photo_id
+      FROM rockdev.topo_lines l LEFT JOIN rockdev.current_problem_numbers numbers ON numbers.problem_id=l.id JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id JOIN rockdev.protected_photos p ON p.id=d.photo_id
         JOIN rockdev.photo_submissions s ON s.id=p.submission_id JOIN rockdev.boulders b ON b.id=s.boulder_id
         LEFT JOIN rockdev.drawing_revisions v ON v.id=d.latest_verified_revision_id
       WHERE l.created_by=$1 AND l.state='ACTIVE' AND l.archived_at IS NULL AND d.state IN('PENDING_PROVISION','ACTIVE') AND d.archived_at IS NULL AND p.deleted_at IS NULL
@@ -218,16 +230,25 @@ export class PlacePublicationService{
         items.push({id:`osm-details:${r.id}`,kind:'OSM_DETAILS_MISSING',status:'RECENT',title:String(r.name??'Trail').slice(0,500),
           detail:`${osm.missing.length} section${osm.missing.length===1?'':'s'} need details for OpenStreetMap`,updatedAt:new Date(r.updated_at).toISOString(),
           resume:resume({panel:'paths',pathView:'trails',trail:r.id})});}
-      const state=(await c.query('SELECT contract_mode FROM rockdev.catalog_projection_state WHERE singleton')).rows[0];
+      const state=(await c.query('SELECT contract_mode,publication_policy FROM rockdev.catalog_projection_state WHERE singleton')).rows[0];
       const head=(await c.query('SELECT revision,attempts,last_error,next_attempt_at FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NULL AND superseded_at IS NULL ORDER BY revision LIMIT 1')).rows[0];
       if(state.contract_mode==='V2'&&head?.attempts>0&&head.last_error)for(const r of take((await c.query(`WITH d AS (SELECT max(revision) revision FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NOT NULL),
-          l AS (SELECT max(revision) revision FROM rockdev.catalog_projection_outbox WHERE superseded_at IS NULL)
-        SELECT r.place_id,r.updated_at,coalesce(c.name,b.name) name FROM rockdev.place_publication_readiness r
+          l AS (SELECT max(revision) revision FROM rockdev.catalog_projection_outbox WHERE superseded_at IS NULL),
+          roots AS (
+            SELECT place_id,container_place_id,boulder_id,updated_at FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND $2=false
+            UNION ALL
+            SELECT d.boulder_id,NULL::uuid,d.boulder_id,max(d.occurred_at)
+              FROM rockdev.automatic_publication_decisions d JOIN rockdev.boulders b ON b.id=d.boulder_id
+              WHERE $2=true AND b.archived_at IS NULL AND b.tombstoned_at IS NULL
+                AND b.standalone_lifecycle IN('DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED')
+              GROUP BY d.boulder_id
+          )
+        SELECT r.place_id,r.updated_at,coalesce(c.name,b.name) name FROM roots r
           LEFT JOIN rockdev.development_place_containers c ON c.id=r.container_place_id LEFT JOIN rockdev.boulders b ON b.id=r.boulder_id
           LEFT JOIN rockdev.catalog_projection_snapshot_members dm ON dm.revision=(SELECT revision FROM d) AND dm.node_id=r.place_id
           LEFT JOIN rockdev.catalog_projection_snapshot_members lm ON lm.revision=(SELECT revision FROM l) AND lm.node_id=r.place_id
-        WHERE r.state='APPROVED' AND coalesce(c.tombstoned_at,b.tombstoned_at) IS NULL AND (dm.node_id IS NULL OR dm.context OR lm.node_sha256 IS DISTINCT FROM dm.node_sha256)
-        ORDER BY r.updated_at DESC LIMIT $1`,[per+1])).rows))
+        WHERE coalesce(c.tombstoned_at,b.tombstoned_at) IS NULL AND (dm.node_id IS NULL OR dm.context OR lm.node_sha256 IS DISTINCT FROM dm.node_sha256)
+        ORDER BY r.updated_at DESC LIMIT $1`,[per+1,state.publication_policy==='STAGE_AUTOMATIC'])).rows))
         items.push({id:`publication:${r.place_id}`,kind:'PUBLICATION',status:'NEEDS_ATTENTION',title:String(r.name).slice(0,500),
           detail:`RockDB delivery failed: ${String(head.last_error).slice(0,200)}`,updatedAt:new Date(r.updated_at).toISOString(),resume:resume({place:r.place_id,tab:'rockdb'})});
     }

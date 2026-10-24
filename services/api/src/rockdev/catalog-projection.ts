@@ -1,3 +1,4 @@
+import {problemNumbers} from './problem-numbers.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,ProjectionNodeV2Schema,ProjectionReceiptV1Schema,ProjectionReceiptV2Schema,
   ApproachRecordV3Schema,approachConnectorRanges,CharacteristicMutationValueSchema,approachDistanceCharacteristic,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
@@ -9,7 +10,7 @@ export const digest=(v:unknown)=>createHash('sha256').update(canonicalFactsJson(
 export const ACTIVE_LIFECYCLES:readonly string[]=['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'];
 export type ProjectionMode='V1'|'PAUSED'|'V2';
 /** STAGE: v1 advanced-stage roots; APPROVED: v2 readiness roots; explicit ids: a hypothetical root set for previews. */
-export type RootSelection='STAGE'|'APPROVED'|{placeIds:readonly string[]};
+export type RootSelection='STAGE'|'APPROVED'|'AUTOMATIC'|{placeIds:readonly string[]};
 export type Place={id:string;parent_id:string|null;kind:string;name:string;lifecycle:string;geometry:unknown;extent:unknown;aggregate_revision:string;updated_at:Date;source:string;scanner_derived:boolean;retired:boolean};
 
 /** A root's closure includes ancestors, never arbitrary siblings or unfinished descendants. Roots must be active, unretired places. */
@@ -24,6 +25,7 @@ export function eligibleClosures(places:readonly Place[],isRoot:(p:Place)=>boole
   return members;
 }
 const seedPredicates=(roots:RootSelection)=>roots==='STAGE'?["lifecycle='DEVELOPMENT_ADVANCED'","standalone_lifecycle='DEVELOPMENT_ADVANCED'"]:
+  roots==='AUTOMATIC'?['false',"standalone_lifecycle IN('DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED') AND rockdev.active_boulder_photo_count(id)>0"]:
   roots==='APPROVED'?["id IN(SELECT container_place_id FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND container_place_id IS NOT NULL)",
     "id IN(SELECT boulder_id FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND boulder_id IS NOT NULL)"]:['id=ANY($1::uuid[])','id=ANY($1::uuid[])'];
 /** Display extents include automatic/provisional container footprints, just as
@@ -34,6 +36,8 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
   const approvals=new Map<string,ProjectionApprovalV2>();
   if(roots==='APPROVED')for(const r of (await client.query(`SELECT place_id,approval_id,approved_revision,approved_at,origin FROM rockdev.place_publication_readiness WHERE state='APPROVED'`)).rows)
     approvals.set(r.place_id,{approvalId:r.approval_id,approvedRevision:Number(r.approved_revision),approvedAt:new Date(r.approved_at).toISOString(),origin:r.origin});
+  if(roots==='AUTOMATIC')for(const r of (await client.query(`SELECT DISTINCT ON(boulder_id) boulder_id,id,aggregate_revision,occurred_at FROM rockdev.automatic_publication_decisions ORDER BY boulder_id,occurred_at DESC,id`)).rows)
+    approvals.set(r.boulder_id,{approvalId:r.id,approvedRevision:Number(r.aggregate_revision),approvedAt:new Date(r.occurred_at).toISOString(),origin:'STAGE_AUTOMATIC'});
   const places=(await client.query<Place>(`WITH RECURSIVE seeds AS (
     SELECT id,parent_id,kind::text,name,lifecycle::text,ST_AsGeoJSON(label_point)::jsonb geometry,
       ST_AsGeoJSON(footprint)::jsonb extent,
@@ -53,7 +57,7 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
     FROM rockdev.development_place_containers p JOIN closure child ON child.parent_id=p.id
   ) SELECT * FROM closure ORDER BY id LIMIT 10001`,seedIds)).rows;
   if(places.length>10000)throw new Error('projection_place_limit_exceeded');
-  const members=eligibleClosures(places,roots==='STAGE'?undefined:roots==='APPROVED'?p=>approvals.has(p.id):p=>seedIds[0]!.includes(p.id)),nodes=new Map<string,ProjectionNodeV2>();
+  const members=eligibleClosures(places,roots==='STAGE'?undefined:roots==='APPROVED'||roots==='AUTOMATIC'?p=>approvals.has(p.id):p=>seedIds[0]!.includes(p.id)),nodes=new Map<string,ProjectionNodeV2>();
   for(const p of places){const rootIds=members.get(p.id);if(!rootIds)continue;const root=rootIds.has(p.id);
     nodes.set(p.id,ProjectionNodeV2Schema.parse({id:p.id,publication:root?approvals.get(p.id)??null:null,parentId:p.parent_id,kind:p.kind,name:p.name,description:'',lifecycle:p.lifecycle,
       rootIds:[...rootIds].sort(),context:!root,geometry:p.geometry,extent:p.extent,revision:Number(p.aggregate_revision),
@@ -91,10 +95,11 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
       const presentations=(node.details.topoPresentations??={}) as Record<string,unknown>;
       presentations[d.id]=presentation;}
   }
+  const topoNumbers=new Map(drawings.map(d=>[d.id,problemNumbers(lines.filter(l=>l.drawing_document_id===d.id).map(l=>({id:l.id,stableCode:l.stable_code})),d.verification_result)]));
   for(const l of lines){const d=drawings.find(d=>d.id===l.drawing_document_id)!,parent=nodes.get(d.boulder_id)!;
-    nodes.set(l.id,{id:l.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:l.problem_name||l.stable_code,description:l.description??'',lifecycle:null,
+    nodes.set(l.id,{id:l.id,publication:null,parentId:parent.id,kind:'PROBLEM',name:l.problem_name?.trim()||`Problem ${topoNumbers.get(d.id)?.get(l.id)}`,description:l.description??'',lifecycle:null,
       rootIds:parent.rootIds,context:true,geometry:null,extent:null,revision:Math.max(Number(l.metadata_revision),Number(l.lifecycle_revision)),
-      updatedAt:parent.updatedAt,details:{gradeSystem:l.grade_system,gradeValue:l.grade_value,stableCode:l.stable_code,topoId:d.id},media:[],provenance:parent.provenance});}
+      updatedAt:parent.updatedAt,details:{number:topoNumbers.get(d.id)?.get(l.id),gradeSystem:l.grade_system,gradeValue:l.grade_value,stableCode:l.stable_code,topoId:d.id},media:[],provenance:parent.provenance});}
   const undrawn=(await client.query(`SELECT * FROM rockdev.undrawn_problems WHERE coalesce(boulder_id,container_place_id)=ANY($1::uuid[])
     AND archived_at IS NULL AND drawing_document_id IS NULL ORDER BY id LIMIT 10001`,[ids])).rows;
   if(undrawn.length>10000)throw Error('projection_problem_limit_exceeded');
@@ -163,7 +168,7 @@ export class CatalogProjectionProducer {
     const latest=(await client.query("SELECT revision,sha256,payload->>'contract' contract FROM rockdev.catalog_projection_snapshots ORDER BY revision DESC LIMIT 1")).rows[0];
     const transition=mode==='V2'&&latest?.contract!==ROCKDEV_CATALOG_PROJECTION_V2;
     if(!transition&&state.generation===state.captured_generation&&state.last_captured_at&&Date.now()-new Date(state.last_captured_at).getTime()<300000){await client.query('COMMIT');return;}
-    const captured=await captureNodes(client,mode==='V2'?'APPROVED':'STAGE'),nodes=mode==='V2'?captured:toV1(captured),contentHash=digest(nodes);
+    const captured=await captureNodes(client,mode==='V2'?(state.publication_policy==='STAGE_AUTOMATIC'?'AUTOMATIC':'APPROVED'):'STAGE'),nodes=mode==='V2'?captured:toV1(captured),contentHash=digest(nodes);
     if(contentHash!==state.last_content_sha256||transition){
       const sourceId=(await client.query('SELECT source_id FROM rockdev.fact_producer_identity WHERE singleton')).rows[0].source_id;
       const base={sourceId,snapshotId:randomUUID(),revision:latest?Number(latest.revision)+1:1,createdAt:new Date().toISOString()};

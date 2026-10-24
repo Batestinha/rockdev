@@ -2,8 +2,8 @@ import {createServer} from 'node:http';
 import {readFile} from 'node:fs/promises';
 import {buildAccessBrowserFixture} from './build-access-browser-fixture.mjs';
 import {canonicalJson} from '../../../packages/contracts/dist/index.js';
-export async function accessFixtureServer(){
- const assets=await buildAccessBrowserFixture(),fixture=JSON.parse(await readFile(new URL('./fixtures/telpark-california.json',import.meta.url),'utf8'));
+export async function accessFixtureServer({promenade=false}={}){
+ const assets=await buildAccessBrowserFixture(),fixture=JSON.parse(await readFile(new URL(promenade?'./fixtures/telpark-west-promenade.json':'./fixtures/telpark-california.json',import.meta.url),'utf8'));
  const manifest=canonicalJson(fixture.manifest),shard=canonicalJson(fixture.shard),reads={manifest:0,shard:0};
  const server=createServer(async(req,res)=>{
   const u=new URL(req.url,'http://127.0.0.1:17859');

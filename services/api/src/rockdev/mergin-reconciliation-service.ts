@@ -2215,13 +2215,13 @@ export class MerginReconciliationService {
         "Field Boulder parent changes are retired; its group follows its location",
       );
     }
-    const activeProblems=boulder?(await client.query<{count:number}>(
-      "SELECT rockdev.active_boulder_problem_count($1) count",[boulder.id])).rows[0]!.count:0;
-    if ((activeProblems===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(change.payload.lifecycle))||
-      (activeProblems>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(change.payload.lifecycle))) {
+    const activePhotos=boulder?(await client.query<{count:number}>(
+      "SELECT rockdev.active_boulder_photo_count($1) count",[boulder.id])).rows[0]!.count:0;
+    if ((activePhotos===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(change.payload.lifecycle))||
+      (activePhotos>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(change.payload.lifecycle))) {
       throw new ChangeQuarantineError(
-        "problem_stage_conflict",
-        "Field Boulder stage conflicts with its active problems",
+        "photo_stage_conflict",
+        "Field Boulder stage conflicts with its active photos",
       );
     }
     if (change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "POTENTIAL_UNVISITED")) {

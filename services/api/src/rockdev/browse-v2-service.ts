@@ -308,9 +308,9 @@ export class RockdevBrowseV2Service{
           AND photo.publication_state='ACTIVE'
         LEFT JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         UNION ALL
-        SELECT 'problem:'||line.id,'photo:'||photo.id,'PROBLEM',coalesce(nullif(line.problem_name,''),line.stable_code),
+        SELECT 'problem:'||line.id,'photo:'||photo.id,'PROBLEM',coalesce(nullif(line.problem_name,''),'Problem '||coalesce(numbers.number,1)::text),
           boulder.path||jsonb_build_array(jsonb_build_object('nodeId','photo:'||photo.id,'name','Photo '||to_char(submission.captured_at,'YYYY-MM-DD'),'kind','PHOTO'),
-            jsonb_build_object('nodeId','problem:'||line.id,'name',coalesce(nullif(line.problem_name,''),line.stable_code),'kind','PROBLEM')),
+            jsonb_build_object('nodeId','problem:'||line.id,'name',coalesce(nullif(line.problem_name,''),'Problem '||coalesce(numbers.number,1)::text),'kind','PROBLEM')),
           boulder.sort_path||to_char(submission.captured_at,'YYYY-MM-DD')||photo.id::text||line.stable_code,
           boulder.id,NULL::uuid,photo.id,line.id,boulder.id,boulder.stage,
           CASE WHEN line.archived_at IS NOT NULL OR document.archived_at IS NOT NULL OR boulder.archived_path THEN 'ARCHIVED' ELSE 'ACTIVE' END,
@@ -326,6 +326,7 @@ export class RockdevBrowseV2Service{
           AND photo.publication_state='ACTIVE'
         JOIN rockdev.drawing_documents document ON document.photo_id=photo.id
         JOIN rockdev.topo_lines line ON line.drawing_document_id=document.id AND line.state='ACTIVE'
+        LEFT JOIN rockdev.current_problem_numbers numbers ON numbers.problem_id=line.id
         UNION ALL
         SELECT 'problem:'||problem.id,coalesce('place:'||boulder.id,'place:'||container.id,'branch:ungrouped'),
           'PROBLEM',problem.name,

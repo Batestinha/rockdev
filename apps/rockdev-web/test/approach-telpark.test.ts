@@ -24,3 +24,17 @@ describe('Telpark to Praia da Califórnia, retained OSM network',()=>{
       expect(failure.anchorIndex).toBe(waypoints.length);expect(failure.distanceMetres).toBeGreaterThan(59);expect(failure.distanceMetres).toBeLessThan(61);}
   });
 });
+
+const promenade=JSON.parse(readFileSync(new URL('./fixtures/telpark-west-promenade.json',import.meta.url),'utf8'));
+describe('Telpark western promenade after the October footway update',()=>{
+ for(const rough of [false,true])it(`accepts the reported point 5 with ${rough?'rough':'precise'} clicks and a direct building exit`,()=>{
+  const anchors=(promenade.waypoints as ApproachCoordinate[]).slice(1).map(p=>rough?[p[0]+.000035,p[1]+.000025] as ApproachCoordinate:p);
+  const result=snapApproach([ApproachNetworkShardSchema.parse(promenade.shard)],anchors,25);
+  expect(result.steps.length).toBeGreaterThan(20);expect(result.distanceMetres).toBeGreaterThan(240);expect(result.distanceMetres).toBeLessThan(290);
+  expect(result.coordinates.at(-1)).toEqual(anchors.at(-1));
+  expect(result.steps.some(step=>step.edgeId.includes('163223310'))).toBe(true);
+  // The unmapped building interior remains an explicit free connector, never a detour around the building.
+  const numbering=approachPointNumbers({sections:[{mode:'FREE',coordinates:[promenade.parking,anchors[0]],path:{classification:'OFF_PATH'}} as never],anchors});
+  expect(numbering.count).toBe(5);expect(numbering.active).toEqual([2,3,4,5]);
+ });
+});
