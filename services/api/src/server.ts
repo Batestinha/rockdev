@@ -394,7 +394,7 @@ export function createServer(input: {
   const browse = new RockdevBrowseService(input.pool);
   const browseV2 = new RockdevBrowseV2Service(input.pool);
   const accessRoutes = new RockdevAccessRouteService(input.pool);
-  const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data');
+  const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data',input.sharedGeography);
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
   const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork);
   const osmContributions=new OsmContributionService(input.pool,new OsmClient(input.osm?.origin??'https://master.apis.dev.openstreetmap.org'),input.osm?.publishingEnabled===true);

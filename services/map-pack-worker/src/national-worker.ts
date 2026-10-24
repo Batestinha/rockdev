@@ -253,7 +253,8 @@ export class NationalMapPackWorker {
       else{
         const descriptor=network.manifest.shards.find(s=>s.sha256===file.sourceSha256&&network.shardIds.includes(s.shardId));
         if(!descriptor)throw Error('Authoring shard is not in the selected geographic coverage');
-        bytes=(await readPinnedApproachShard(mapRoot,network.manifest,descriptor.shardId)).bytes;
+        bytes=this.geography?(await this.geography.binary('network.shard',[network.manifest.releaseId,descriptor.shardId])).bytes:
+          (await readPinnedApproachShard(mapRoot,network.manifest,descriptor.shardId)).bytes;
       }
       if(bytes.length!==file.sourceByteSize||createHash('sha256').update(bytes).digest('hex')!==file.sourceSha256)
         throw Error('Authoring network file changed from its exact source');
