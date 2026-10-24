@@ -194,7 +194,7 @@ if(sharedGeography&&mapCatalog&&'catalogVersion' in mapCatalog){
   catalogPoll=setInterval(()=>{if(checking||shuttingDown)return;checking=true;
     void sharedGeography.json<{catalogVersion:string}>('/v1/catalog').then(async current=>{
       if(typeof current.catalogVersion==='string'&&current.catalogVersion!==mapCatalog.catalogVersion){
-        await shutdown();process.exitCode=1;
+        await shutdown();process.exitCode=75;
       }
     }).catch(()=>{}).finally(()=>{checking=false;});
   },60000);catalogPoll.unref();
