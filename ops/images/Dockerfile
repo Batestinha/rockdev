@@ -104,6 +104,7 @@ COPY services/terrain-detector-worker/package.json services/terrain-detector-wor
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages packages
 COPY services services

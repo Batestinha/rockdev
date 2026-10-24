@@ -5,7 +5,7 @@ import {open,mkdir,writeFile,readFile} from 'node:fs/promises';
 import {join,basename,isAbsolute} from 'node:path';
 import {createHash,randomUUID} from 'node:crypto';
 import {z} from 'zod';
-import {canonicalJson,RockdevNationalMapCatalogSchema,GeographyProfileSchema,DiscoveryArtifactSchema} from '@topomare/rockdev-contracts';
+import {canonicalJson,RockdevNationalMapCatalogSchema,GeographyProfileSchema,DiscoveryArtifactSchema,ApproachNetworkManifestSchema} from '@topomare/rockdev-contracts';
 
 // Producer-side only. This process reads Rockdev's own published state; the consumer never receives its database credential.
 const Table=z.object({table:z.string().regex(/^[a-z][a-z0-9_]*$/u),source:z.string().regex(/^[a-z][a-z0-9_]*$/u),columns:z.array(z.string().regex(/^[a-z][a-z0-9_]*$/u)).min(1)}).strict();
@@ -43,7 +43,8 @@ export async function exportGeographyPublication(pool:pg.Pool,output:string,conf
   const client=await pool.connect();
   try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=0');
     for(const table of tables){
-      const stream=client.query(copyTo(`COPY (${publicationSelect(table)}) TO STDOUT WITH(FORMAT csv)`)),files=[];let chunks:Buffer[]=[],size=0;
+      const stream=client.query(copyTo(`COPY (${publicationSelect(table)}) TO STDOUT WITH(FORMAT csv)`));
+      const files:{file:string;sha256:string;byteSize:number}[]=[];let chunks:Buffer[]=[],size=0;
       const flush=async()=>{if(!size)return;const bytes=Buffer.concat(chunks),sha256=createHash('sha256').update(bytes).digest('hex'),file=sha256+'.part';try{await writeFile(join(output,file),bytes,{flag:'wx',mode:0o600});}catch(e){if((e as NodeJS.ErrnoException).code!=='EEXIST')throw e;}files.push({file,sha256,byteSize:size});chunks=[];size=0;};
       for await(const raw of stream){let bytes=Buffer.from(raw);while(bytes.length){const take=Math.min(bytes.length,64*1024**2-size);chunks.push(bytes.subarray(0,take));size+=take;bytes=bytes.subarray(take);if(size===64*1024**2)await flush();}}
       await flush();packet.tables.push({table:table.table,columns:table.columns,rows:stream.rowCount,files});
@@ -59,7 +60,9 @@ export async function exportGeographyPublication(pool:pg.Pool,output:string,conf
       UNION ALL SELECT receipt->'display' FROM rockdev.imagery_overview_publications`);
     for(;;){const rows=await client.query('FETCH 200 FROM geographic_assets');if(!rows.rowCount)break;for(const row of rows.rows)walk(row.body);if(artifacts.size>200000)throw Error('Published artifact inventory exceeds its bound');}
     await client.query('CLOSE geographic_assets');
+    for(const row of (await client.query('SELECT manifest FROM rockdev.approach_network_releases')).rows){const manifest=ApproachNetworkManifestSchema.parse(row.manifest);for(const shard of manifest.shards)add('ARCHIVE',shard.path,shard.sha256,shard.byteSize);}
     for(const source of configuration.national.sources)if(source.rights.viewAllowed&&'archiveUrl' in source)add('ARCHIVE',basename(new URL(source.archiveUrl).pathname),source.archiveSha256,source.archiveByteSize);
+    for(const source of configuration.national.sources)if(source.role==='AUTHORITY_ROUTES'){const a=source.authorityRouteSnapshot.evidence;add('ARCHIVE',basename(new URL(a.url).pathname),a.sha256,a.byteSize);}
     if('navigationDatasets' in configuration.national)for(const dataset of configuration.national.navigationDatasets)add('NAVIGATION','navigation-'+dataset.bundle.sha256+'.nav',dataset.bundle.sha256,dataset.bundle.byteSize);
     for(const source of configuration.geography.maps)add('GLOBAL_ARCHIVE',source.file,source.sha256,source.byteSize);
     packet.artifacts=[...artifacts.values()].sort((a,b)=>(a.kind+':'+a.key).localeCompare(b.kind+':'+b.key));

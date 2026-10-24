@@ -165,7 +165,9 @@ const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevis
       config.drawingRevisionProducer.pollMs,
     )
   : async () => undefined;
+let catalogPoll:ReturnType<typeof setInterval>|undefined,shuttingDown=false;
 const shutdown = async (): Promise<void> => {
+  if(shuttingDown)return;shuttingDown=true;if(catalogPoll)clearInterval(catalogPoll);
   await stopPublicScoutingContext();
   await stopCatalogProjection();
   await stopCatalogSourceImports();
@@ -184,3 +186,16 @@ process.on("SIGTERM", () => void shutdown());
 const activityProvider = await startActivityProvider(query => readRockdevActivity(pool, query));
 server.addHook("onClose", async () => { await activityProvider?.close(); });
 await server.listen({ host: config.httpHost, port: config.httpPort });
+
+// Recreate services holding a frozen catalog after a verified publication.
+// A provider outage keeps the existing catalog and does not stop this app.
+if(sharedGeography&&mapCatalog&&'catalogVersion' in mapCatalog){
+  let checking=false;
+  catalogPoll=setInterval(()=>{if(checking||shuttingDown)return;checking=true;
+    void sharedGeography.json<{catalogVersion:string}>('/v1/catalog').then(async current=>{
+      if(typeof current.catalogVersion==='string'&&current.catalogVersion!==mapCatalog.catalogVersion){
+        await shutdown();process.exitCode=1;
+      }
+    }).catch(()=>{}).finally(()=>{checking=false;});
+  },60000);catalogPoll.unref();
+}

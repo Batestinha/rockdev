@@ -1,3 +1,5 @@
+import type {GeographyClient} from '@topomare/geography-client';
+import type {GeographicSearchSnapshot,MapLayerCatalog} from '@topomare/rockdev-contracts';
 import {mapCatalogV4,mapCatalogV5} from '@topomare/rockdev-contracts';
 import {freezeOfflineLneg} from './geology-offline-service.js';
 import {MapLayerService} from "./map-layer-service.js";
@@ -11,7 +13,7 @@ import { RockdevMapPackError } from "./map-pack-errors.js";
 import {ApproachNetworkService} from './approach-network-service.js';
 
 export class NationalMapPackService {
-  constructor(private readonly pool:DatabasePool,private readonly catalog?:RockdevMapCatalog,private readonly network?:ApproachNetworkService) {}
+  constructor(private readonly pool:DatabasePool,private readonly catalog?:RockdevMapCatalog,private readonly network?:ApproachNetworkService,private readonly geography?:GeographyClient) {}
   async create(actor:string,input:NationalMapPackRequest):Promise<{pack:NationalMapPackStatus;replayed:boolean}> {
     const request=NationalMapPackRequestSchema.parse(input),digest=mapDigest(request);
     if(request.schemaVersion<8)throw new RockdevMapPackError('source_unavailable','New map downloads require version 8 or later');
@@ -31,12 +33,13 @@ export class NationalMapPackService {
         FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id WHERE w.state IN ('QUEUED','BUILDING')`,[actor]);
       if(Number(active.rows[0]!.actor_count)>=3||Number(active.rows[0]!.total)>=20)throw new RockdevMapPackError("map_pack_capacity","Map downloads are busy; wait for a pending download to finish");
       const id=randomUUID();let plan;
-      const geology=await freezeOfflineLneg(client,request.bounds);
-      try {plan=planNationalMapPack(request.schemaVersion===13?this.catalog:request.schemaVersion===12?mapCatalogV5(this.catalog):mapCatalogV4(this.catalog),request,id,new Date().toISOString(),await loadGeographicSnapshot(client),
-        await new MapLayerService(client).catalog({...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256}),
+      const frozen=this.geography?await this.geography.rpc<{geology:Awaited<ReturnType<typeof freezeOfflineLneg>>;search:GeographicSearchSnapshot;layers:MapLayerCatalog;imagery:Awaited<ReturnType<MapLayerService['freezeImagery']>>}>('packs.freeze',[{...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256},request.sourceIds.includes('ortofotos'),request.schemaVersion>=11?request.presentation!.localPublicationRevision:'0']):undefined;
+      const geology=frozen?.geology??await freezeOfflineLneg(client,request.bounds);
+      try {plan=planNationalMapPack(request.schemaVersion===13?this.catalog:request.schemaVersion===12?mapCatalogV5(this.catalog):mapCatalogV4(this.catalog),request,id,new Date().toISOString(),frozen?.search??await loadGeographicSnapshot(client),
+        frozen?.layers??await new MapLayerService(client).catalog({...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256}),
         await discoveryScanCoverage(this.pool,{...request.bounds,zoom:request.maximumZoom},client),geology?.binding,
         request.schemaVersion>=9&&(request.schemaVersion<11||(request.savedSectorIds?.length??0)>0)?await this.network?.freezePack(request.bounds,request.savedSectorIds??[],client):undefined,
-        request.schemaVersion>=11?await new MapLayerService(client).freezeImagery(request.bounds,request.presentation!.localPublicationRevision,request.sourceIds.includes('ortofotos')):undefined);}
+        request.schemaVersion>=11?frozen?.imagery??await new MapLayerService(client).freezeImagery(request.bounds,request.presentation!.localPublicationRevision,request.sourceIds.includes('ortofotos')):undefined);}
       catch(error) {throw new RockdevMapPackError("source_unavailable",error instanceof Error?error.message:"The selected map download is unavailable");}
       await client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)
         VALUES($1,$2,$3,$4,$5::jsonb,$6)`,[id,request.requestId,actor,digest,JSON.stringify(plan),mapDigest(plan)]);

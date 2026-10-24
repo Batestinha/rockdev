@@ -473,7 +473,7 @@ export function createServer(input: {
     input.access,
     nationalCatalog,
   );
-  const nationalMapPacks = new NationalMapPackService(input.pool, publicMapCatalog,approachNetwork);
+  const nationalMapPacks = new NationalMapPackService(input.pool, publicMapCatalog,approachNetwork,input.sharedGeography);
 
   server.get("/v6/rockdev/browse/paths",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async()=>{

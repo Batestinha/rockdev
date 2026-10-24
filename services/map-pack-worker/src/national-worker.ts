@@ -1,3 +1,5 @@
+import {GeographyClient} from '@topomare/geography-client';
+import {GeographyAssetPending,retainedGeographyAsset} from './geography-assets.js';
 import {GEOLOGY_VECTOR_TILE_SQL,geologicalUnitColor} from '@topomare/rockdev-map-delivery';
 import sharp from "sharp";
 import { constants } from "node:fs";
@@ -13,7 +15,7 @@ import type { MapPackWorkerConfig } from "./config.js";
 import { buildPortableV5, digestNationalPackFile, prepareVerifiedMapPackDelivery, verifyPortableV5 } from "./portable-v5.js";
 
 const GIB=1024**3;
-export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v(?:[5-9]|10|11|12)-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle)\.part(?:-journal)?)$/u;
+export const NATIONAL_PACK_FILE=/^(rockdev-portugal-[a-f0-9]{64}\.rockdev-map-pack|v(?:[5-9]|10|11|12|13)-[a-f0-9-]{36}-(?:\d{1,3}|plan|tiles|bundle|asset-[a-f0-9]{64}(?:-download)?)\.part(?:-journal)?)$/u;
 async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
@@ -49,7 +51,8 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
  * the host heavy-job dispatcher to admit another workload between invocations. */
 export class NationalMapPackWorker {
   private version:5|6|7|8|9|10|11|12|13=11;
-  constructor(private readonly config:MapPackWorkerConfig) {}
+  private readonly geography:GeographyClient|undefined;
+  constructor(private readonly config:MapPackWorkerConfig) {this.geography=config.geography?new GeographyClient(config.geography.origin,config.geography.token):undefined;}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
     await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail) VALUES($1,$2,$3::jsonb)"+
@@ -68,7 +71,7 @@ export class NationalMapPackWorker {
     await unlink(path);await this.event(client,id,"FILE_REMOVED",evidence);
   }
   private async cleanup(client:PoolClient,id:string):Promise<void> {
-    for(const name of await readdir(this.config.dataRoot))if([5,6,7,8,9,10,11,12].some(v=>name.startsWith(`v${v}-${id}-`)))await this.remove(client,id,join(this.config.dataRoot,name));
+    for(const name of await readdir(this.config.dataRoot))if([5,6,7,8,9,10,11,12,13].some(v=>name.startsWith(`v${v}-${id}-`)))await this.remove(client,id,join(this.config.dataRoot,name));
   }
   private async replanV7(client:PoolClient):Promise<boolean> {
     const candidate=(await client.query<{id:string;actor_user_id:string;plan:unknown;plan_sha256:string}>(`
@@ -203,6 +206,7 @@ export class NationalMapPackWorker {
       // Publication intent commits before rename. The next step recovers either path.
       await rename(output,join(this.config.dataRoot,fileName));return true;
     } catch(error) {
+      if(error instanceof GeographyAssetPending)return true;
       const failureCode=error instanceof NationalTileError?error.code:"map_build_failed";
       console.warn(JSON.stringify({event:"national-map-pack-step-failed",packId:row.id,failureCode,
         ...(process.env.NODE_ENV==="production"?{}:{message:error instanceof Error?error.message:"Unknown build failure"})}));
@@ -216,6 +220,8 @@ export class NationalMapPackWorker {
   }
   private async buildFile(client:PoolClient,plan:NationalMapPackPlan,index:number,output:string):Promise<boolean> {
     const file=plan.files[index]!,b=plan.request.bounds,root=this.config.dataRoot,mapRoot=this.config.archiveRoot;
+    const geographyAsset=(asset:{sha256:string;byteSize:number})=>retainedGeographyAsset(this.geography!,asset,part=>this.path(plan.packId,part),bytes=>admit(root,bytes));
+    const frozenAsset=()=>{if(file.sourceByteSize===null)throw Error('Frozen source has no byte binding');return geographyAsset({sha256:file.sourceSha256,byteSize:file.sourceByteSize});};
     if(file.kind==='IMAGERY_PROVENANCE'){
       const tilesPath=this.path(plan.packId,'tiles');
       if(!await exists(tilesPath)||(await lstat(tilesPath)).size>8*GIB)throw Error('Resolved imagery staging is unavailable');
@@ -262,13 +268,13 @@ export class NationalMapPackWorker {
     }
     if(file.kind==='GEOLOGY_ASSET'){
       const artifact=plan.geology?.assets.find(a=>a.sha256===file.sourceSha256);
-      if(!artifact||!this.config.discoveryRoot)throw Error('Frozen carta document is unavailable');
-      const path=await retainedMapArtifactPath(this.config.discoveryRoot,artifact),digest=await digestNationalPackFile(path);
+      if(!artifact||!this.geography&&!this.config.discoveryRoot)throw Error('Frozen carta document is unavailable');
+      const path=this.geography?await geographyAsset(artifact):await retainedMapArtifactPath(this.config.discoveryRoot!,artifact),digest=await digestNationalPackFile(path);
       if(digest.sha256!==artifact.sha256||digest.byteSize!==artifact.byteSize)throw Error('Carta document differs from its immutable release');
       await admit(root,digest.byteSize);await copyFile(path,output,constants.COPYFILE_EXCL);return true;
     }
     if (file.kind === "GEOGRAPHIC_SEARCH") {
-      const region = await loadGeographicRegion(client, b, plan.geographicSearch);
+      const region = this.geography?await this.geography.rpc<Awaited<ReturnType<typeof loadGeographicRegion>>>('packs.search',[plan.request.bounds,plan.geographicSearch]):await loadGeographicRegion(client, b, plan.geographicSearch);
       const bytes = Buffer.from(canonicalJson(region));
       if (bytes.length > MAX_GEOGRAPHIC_PACK_BYTES) throw new Error("Offline place search exceeds its byte bound");
       await admit(root, bytes.length);
@@ -329,7 +335,8 @@ export class NationalMapPackWorker {
           const proofs=database.prepare('SELECT count(*) n FROM imagery_provenance p JOIN tiles t USING(z,x,y)').get() as {n:number};
           if(proofs.n!==existing.length)throw Error('Retained imagery lacks its atomically recorded provenance');
         }
-        const reader=new PublishedRasterReader(artifact=>{if(!this.config.discoveryRoot)throw Error('Discovery map storage is unavailable');return retainedMapArtifactPath(this.config.discoveryRoot,artifact);});
+        const layer=plan.mapLayers.layers.find(l=>l.id===file.layerId);
+        const reader=new PublishedRasterReader(artifact=>{if(this.geography&&(layer?.kind==='GEOLOGY'||layer?.modality==='VISUAL'||file.kind==='ORTHOPHOTO_MOSAIC'))return geographyAsset(artifact);if(!this.config.discoveryRoot)throw Error('Discovery map storage is unavailable');return retainedMapArtifactPath(this.config.discoveryRoot,artifact);});
         // Raw official imagery is retained in this selected pack, with its exact
         // output digests; the shared online cache is independently evictable.
         const service=new NationalTileService(plan.catalog,{get:async()=>undefined,put:async()=>undefined},{archiveRoot:mapRoot,
@@ -341,14 +348,14 @@ export class NationalMapPackWorker {
                 manifest:{...p.source}}));
             return publishedImageryCandidates(rows,reader,z,x,y);
           }}}:{})});
-        const layer=plan.mapLayers.layers.find(l=>l.id===file.layerId);
         const cartaPacket=layer?.kind==='GEOLOGY'?OfflineGeologyPacketSchema.parse((await client.query('SELECT packet FROM rockdev.national_map_pack_geology WHERE pack_id=$1',[plan.packId])).rows[0]?.packet):undefined;
         if(cartaPacket&&mapDigest(cartaPacket)!==plan.geology?.contextSha256)throw Error('Frozen geology context changed');
         for(const [z,x,y] of remaining.slice(0,64)) {
           await admit(root,8*1024**2);
           let bytes:Buffer,sources:ResolvedImagerySource[]|undefined;
           if(file.kind==='ORTHOPHOTO_MOSAIC'){
-            if(recordProvenance){const delivery=await service.browserTile(file.sourceId,file.sourceVersion,z,x,y,plan.imagery!.localPublicationRevision);
+            if(recordProvenance&&this.geography){const tile=await this.geography.binary('packs.imageryTile',[{catalogVersion:plan.catalog.catalogVersion,sourceId:file.sourceId,sourceVersion:file.sourceVersion,revision:plan.imagery!.localPublicationRevision,z,x,y,bounds:b}]);bytes=tile.bytes;sources=ResolvedImagerySourceSchema.array().max(160).parse(JSON.parse(tile.headers.get('x-geography-imagery-sources')??'null'));}
+            else if(recordProvenance){const delivery=await service.browserTile(file.sourceId,file.sourceVersion,z,x,y,plan.imagery!.localPublicationRevision);
               if(!delivery.complete||!delivery.resolvedSources)throw new NationalTileError('partial_provider_outage',503);
               bytes=delivery.bytes;sources=ResolvedImagerySourceSchema.array().max(160).parse(delivery.resolvedSources);
             }else bytes=await service.tile(file.sourceId,file.sourceVersion,z,x,y);
@@ -383,6 +390,7 @@ export class NationalMapPackWorker {
               bytes=await sharp(pixels,{raw:{width:256,height:256,channels:4}}).png().toBuffer();
             }
           }
+          else if(this.geography&&layer?.modality==='VISUAL'){bytes=(await this.geography.binary('layers.tile',[layer.id,layer.revision,z,x,y,file.kind==='DERIVED_VALUES',plan.request.sourceSha256])).bytes;}
           else {
             if(!layer||!layer.modality||layer.delivery!=='IMMUTABLE')throw Error('Offline layer binding is invalid');
             const candidates=(await client.query(publishedMapRowsSql,[layer.revision,...publishedTileBounds(z,x,y),layer.modality,plan.request.sourceSha256??null,129])).rows as PublishedMapRow[];
@@ -416,7 +424,7 @@ export class NationalMapPackWorker {
       if(source?.role!=='AUTHORITY_ROUTES')throw Error('Authority route evidence binding is absent');
       const name=basename(new URL(source.authorityRouteSnapshot.evidence.url).pathname);
       if(name!==`authority-routes-${file.sourceSha256}.zip`)throw Error('Authority evidence archive identity changed');
-      const input=join(mapRoot,name),digest=await digestNationalPackFile(input,256*1024**2,2*1024**2);
+      const input=this.geography?await frozenAsset():join(mapRoot,name),digest=await digestNationalPackFile(input,256*1024**2,2*1024**2);
       if(digest.sha256!==file.sourceSha256||digest.byteSize!==file.sourceByteSize)throw Error('Authority evidence differs from its frozen source');
       await admit(root,digest.byteSize);await copyFile(input,output,constants.COPYFILE_EXCL);return true;
     }
@@ -424,7 +432,7 @@ export class NationalMapPackWorker {
       const dataset=plan.navigationDataset;if(!dataset)throw Error('Navigation bundle binding is absent');
       const name=basename(new URL(dataset.bundle.url).pathname);
       if(name!==`navigation-${file.sourceSha256}.nav`)throw Error('Navigation archive identity changed');
-      const input=join(mapRoot,name),digest=await digestNationalPackFile(input,GIB,2*1024**2);
+      const input=this.geography?await frozenAsset():join(mapRoot,name),digest=await digestNationalPackFile(input,GIB,2*1024**2);
       if(digest.sha256!==file.sourceSha256||digest.byteSize!==file.sourceByteSize)throw Error('Navigation archive differs from its frozen graph');
       await admit(root,digest.byteSize);await copyFile(input,output,constants.COPYFILE_EXCL);return true;
     }
@@ -434,7 +442,7 @@ export class NationalMapPackWorker {
     const name=basename(new URL(source.archiveUrl).pathname);
     if(!/^[a-zA-Z0-9][a-zA-Z0-9._-]*\.(pmtiles|pbf)$/u.test(name))throw new Error("Invalid source archive path");
     // Verify every source byte without a read burst that stops the host work lane.
-    const input=join(mapRoot,name),digest=await digestNationalPackFile(input,undefined,2*1024**2);
+    const input=this.geography?await frozenAsset():join(mapRoot,name),digest=await digestNationalPackFile(input,undefined,2*1024**2);
     if(digest.sha256!==file.sourceSha256||digest.byteSize!==file.sourceByteSize)throw new Error("Source archive digest differs from frozen plan");
     await admit(root,Math.min(8*GIB,digest.byteSize));
     {
