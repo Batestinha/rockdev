@@ -77,14 +77,25 @@ for(const engine of engines){
       const page=await context.newPage();page.setDefaultTimeout(30000);
       let navigation;report.navigationDiagnostics=[];
       page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&navigation)navigation.committed=true;});
-      page.on('pageerror',error=>{if(expectedReloadNetworkDiagnostic({engine:options.engine,stack:error.stack,navigation,base}))report.navigationDiagnostics.push(error.stack);else report.pageErrors.push(error.message);});
+      page.on('pageerror',error=>{if(expectedReloadNetworkDiagnostic({engine,stack:error.stack,navigation,base}))report.navigationDiagnostics.push(error.stack);else report.pageErrors.push(error.message);});
       const navigate=async url=>{navigation={kind:'navigate',outgoingUrl:page.url(),committed:false};try{await page.goto(url,{waitUntil:'domcontentloaded'});}finally{navigation=undefined;}};
       page.on('response',response=>{const url=new URL(response.url());if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/'))
         report.requests.push({method:response.request().method(),path:url.pathname,query:url.search,status:response.status()});});
       await context.tracing.start({screenshots:true,snapshots:true,sources:false});
       async function inspect(name){
         await http.settle(page);
-        await page.waitForTimeout(500);
+        // Inspect the settled surface, including portal drawers and Ant Design's
+        // loading-mask/theme transitions. A fixed sleep sampled intermediate
+        // colors and controls still moving outside the viewport on CI.
+        await page.evaluate(async()=>{
+          await document.fonts.ready;
+          for(let pass=0;pass<8;pass++){
+            await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+            const finite=document.getAnimations().filter(a=>a.playState==='running'&&Number.isFinite(a.effect?.getComputedTiming().endTime));
+            if(!finite.length)return;
+            await Promise.all(finite.map(a=>a.finished.catch(()=>undefined)));
+          }
+        });
         const data=await page.evaluate(()=>{
           const visible=e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden';
           const controls=[...document.querySelectorAll('button,a,input,select,textarea,[role="button"],[role="tab"]')].filter(visible).map(e=>{

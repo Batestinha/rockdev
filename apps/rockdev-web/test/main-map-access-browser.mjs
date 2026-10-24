@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {PREFERRED_APPROACH_COLOR} from '@topomare/rockexplorer/map/access-presentation';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
@@ -60,7 +61,7 @@ try{
       assert.equal(await page.getByRole('button',{name:'Add named entry',exact:true}).count(),0);
       assert.equal(await page.locator('.rockexplorer-parking-marker').count(),1);
       assert.equal(await page.locator('.rockexplorer-parking-marker').getAttribute('title'),'North lay-by');
-      assert.equal(await page.evaluate(()=>window.accessFixture.map.getPaintProperty('rockdev-access-paths','line-color')[2]),'#f59e0b');
+      assert.equal(await page.evaluate(()=>window.accessFixture.map.getPaintProperty('rockdev-access-paths','line-color')[2]),PREFERRED_APPROACH_COLOR);
       await page.locator('.rockexplorer-parking-marker').click();await page.waitForFunction(()=>window.accessFixture.parkingClicks.length===1);
       assert.deepEqual((await state()).parkingClicks,['parking-a']);
       const clickCoordinate=async coordinate=>{const point=await page.evaluate(value=>window.accessFixture.map.project(value),coordinate);

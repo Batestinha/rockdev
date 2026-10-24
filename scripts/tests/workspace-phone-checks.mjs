@@ -98,7 +98,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
       return panel?.dataset.sheetDetent===${JSON.stringify(detent)}&&!panel.dataset.dragging&&
         Math.abs(panel.getBoundingClientRect().height-expected)<=2;})()`),3000);
   };
-  const handle=()=>evaluate("(()=>{const r=document.querySelector('.mobile-panel-resize-handle').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2};})()");
+  const handle=()=>evaluate("(()=>{const r=document.querySelector('.explorer-panel-resize-handle').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2};})()");
   const fill=async(selector,value)=>evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw Error('Missing form field');
     Object.getOwnPropertyDescriptor(e instanceof HTMLTextAreaElement?HTMLTextAreaElement.prototype:HTMLInputElement.prototype,'value').set.call(e,${JSON.stringify(value)});
     e.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -197,7 +197,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   const scrollBefore=await evaluate("document.querySelector('#workspace-context').scrollTop");
   await gesture({x:350,y:700},{x:350,y:350});
   assert(await evaluate(`document.querySelector('#workspace-context').scrollTop>${scrollBefore}`),'Phone panel did not scroll with touch');
-  const sticky=await evaluate("(()=>{const r=document.querySelector('.mobile-panel-resize-handle').getBoundingClientRect(),p=document.querySelector('#workspace-context').getBoundingClientRect();return Math.abs(r.top-p.top)<2;})()");
+  const sticky=await evaluate("(()=>{const r=document.querySelector('.explorer-panel-resize-handle').getBoundingClientRect(),p=document.querySelector('#workspace-context').getBoundingClientRect();return Math.abs(r.top-p.top)<2;})()");
   assert(sticky,'Scrolled panel lost its resize handle');await record('phone-touch-panel-scroll-and-sticky-handle',true);
   if(fixtureRole==='admin'){
     await named('LiDAR scanning','.discovery-navigation[aria-label="Discovery tasks"] button');

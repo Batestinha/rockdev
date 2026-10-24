@@ -88,7 +88,9 @@ const discoveryCoverage=()=>({schemaVersion:7,contract:'topomare.rockdev.discove
     geometry:{type:'Polygon',coordinates:[[[-9.092,38.4395],[-9.0895,38.4395],[-9.0895,38.4415],[-9.092,38.4415],[-9.092,38.4395]]]}}]});
 async function fulfill(response,value,status=200,type='application/json'){
  const body=Buffer.isBuffer(value)?value:Buffer.from(typeof value==='string'?value:JSON.stringify(value));
- response.writeHead(status,{'content-type':type,'cache-control':'no-store',...isolatedBrowserHeaders});response.end(body);
+ response.writeHead(status,{'content-type':type,'cache-control':'no-store',...isolatedBrowserHeaders});
+ if(type==='text/event-stream'){response.write(': connected\n\n');return;} // Healthy idle streams stay open.
+ response.end(body);
 }
 async function cdp(method,{requestId}){if(method==='Fetch.continueRequest')return;return fulfill(requestId,{error:'fixture_unavailable'},503);}
 // A textured synthetic landscape exercises scan contrast over light roofs,

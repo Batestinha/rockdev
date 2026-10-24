@@ -48,16 +48,18 @@ export async function checkSearchAreaOverlays({evaluate,eventually}){
     viewFixture.maps.at(-1).center={lng:-9.09,lat:38.44};viewFixture.setGoogleZoom(16);
     viewFixture.setCandidates(true);viewFixture.setCandidateData(areaCandidates);`);
   const polygons=()=>evaluate(`document.querySelectorAll('test-google-polygon[aria-label]').length`);
-  await eventually(async()=>await polygons()===2);
+  await eventually(async()=>await polygons()===0);
+  await evaluate(`viewFixture.setSelectedCandidate('area-one')`);
+  await eventually(async()=>await polygons()===1);
   assert(await evaluate(`!!document.querySelector('test-google-3d-marker[title="2 opportunities"]')`),
-    'Candidate markers cluster while their polygons stay separate');
-  assert.deepEqual(await evaluate(`[...document.querySelectorAll('test-google-polygon[aria-label]')].map(p=>p.innerPaths.length)`),[1,1]);
+    'Candidate markers can cluster independently of selected footprints');
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('test-google-polygon[aria-label]')].map(p=>p.innerPaths.length)`),[1]);
   await evaluate(`window.changedArea={...areaCandidates[0],footprint:{type:'Polygon',coordinates:
     searchArea.footprint.coordinates.map(ring=>ring.map(([x,y])=>[x-.0003,y]))}};
     viewFixture.setCandidateData([changedArea,areaCandidates[1]]);`);
   await eventually(()=>evaluate(`[...document.querySelectorAll('test-google-polygon[aria-label]')]
     .some(p=>Math.abs(p.path[0].lng-changedArea.footprint.coordinates[0][0][0])<1e-9)`));
-  await evaluate(`viewFixture.setGoogleZoom(14)`);
+  await evaluate(`viewFixture.setSelectedCandidate(undefined);viewFixture.setGoogleZoom(14)`);
   await eventually(async()=>await polygons()===0);
   await evaluate(`viewFixture.setSelectedCandidate('area-one')`);
   await eventually(()=>evaluate(`viewFixture.selectedCandidate==='area-one'`));
@@ -71,8 +73,7 @@ export async function checkSearchAreaOverlays({evaluate,eventually}){
   await eventually(()=>evaluate(`viewFixture.mode==='DGT_2D'&&viewFixture.flat.getCanvas().isConnected&&viewFixture.flat.isStyleLoaded()`));
   await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
   await evaluate(`viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:16,bearing:0});undefined`);
-  await eventually(()=>evaluate(`new Set(viewFixture.flat.queryRenderedFeatures({layers:['rockdev-detector-area-fill']})
-    .map(f=>f.properties.id)).size===2`));
+  await eventually(()=>evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-detector-area-fill']}).length===0`));
   assert(await evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-detector-clusters']})
     .some(f=>f.properties.point_count===2)`),'2D polygons must also survive marker clustering');
   await evaluate(`viewFixture.flat.jumpTo({zoom:14});undefined`);
@@ -86,9 +87,9 @@ export async function checkSearchAreaOverlays({evaluate,eventually}){
   await eventually(()=>evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-detector-area-selected-fill']}).length===0`));
   await evaluate(`viewFixture.setAreaContext(false);viewFixture.setSelectedCandidate(undefined);
     viewFixture.setCandidateData(viewFixture.candidateItems);viewFixture.setPlaces([viewFixture.place]);viewFixture.setCoverageVisible(true);`);
-  return ['saved search-area fills persist after closing details in 2D and Google 3D',
+  return ['unselected search-area fills stay hidden in 2D and Google 3D',
     'polygon holes and visibility filters survive selection and view changes',
-    'candidate polygons remain separate beneath clustered markers',
+    'candidate markers cluster without painting unselected polygons',
     'Google replaces changed geometry under the same candidate ID',
     'selected candidate outlines remain visible below the ordinary area zoom threshold'];
 }

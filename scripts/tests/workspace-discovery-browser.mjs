@@ -120,7 +120,7 @@ const types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/cs
 const server = createServer(async (request, response) => {
   try {
     const url = new URL(request.url, "http://127.0.0.1");
-    if(exploration&&/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/events$/u.test(url.pathname)){
+    if(/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/events$/u.test(url.pathname)){
       response.writeHead(200,{...isolatedBrowserHeaders,'content-type':'text/event-stream','cache-control':'no-cache'});
       response.write(': local exploration stream\n\n');return;
     }
@@ -238,7 +238,7 @@ photoFixture.places.set(fixtureBoulderId,fixtureBoulder);
 async function intercept({ requestId, request }) {
   try {
     const url = new URL(request.url), path = url.pathname;
-    if(exploration&&/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/events$/u.test(path))return await cdp('Fetch.continueRequest',{requestId});
+    if(/^\/api\/v11\/rockdev\/places\/[0-9a-f-]+\/events$/u.test(path))return await cdp('Fetch.continueRequest',{requestId});
     if(exploration&&await exploration.handle(requestId,request,fulfill))return;
     if(await coordinateRequestFixture(requestId,request,fulfill))return;
     const editor=drawpileBoundary.respond(request.url);
@@ -806,10 +806,10 @@ try {
   // The open Layers panel spans the map-control column it shares with the Legend pill.
   assert(legendBounds.width>=236&&legendBounds.width<=340&&legendBounds.height<=legendBounds.mapHeight-12,'Expanded desktop controls must stay 236-340px wide and within their viewport');
   await setFilters(true);
-  await click('[aria-label="Show Climbing-feature candidates objects"]');await click('[aria-label="Show Scouting areas objects"]');
-  await settle(true,1);assert.equal((await facts()).rendered[0].candidateKind,'BOULDER');
+  await click('[aria-label="Show Rock cluster objects"]');
+  await settle(true,2);assert((await facts()).rendered.every(item=>['BOULDER','CLIMBING_FEATURE'].includes(item.candidateKind)));
   await click('[aria-label="Show Potential · Machine"]');await settle(false,0);
-  await click('[aria-label="Show Potential · Machine"]');await click('[aria-label="Show Climbing-feature candidates objects"]');await click('[aria-label="Show Scouting areas objects"]');
+  await click('[aria-label="Show Potential · Machine"]');await click('[aria-label="Show Rock cluster objects"]');
   await setFilters(false);await settle(true,3);await record('vector-kind-and-stage-controls-compose',true);
   await eventually(()=>evaluate("(async()=>{const s=window.workspaceDiscoveryFixture.map.getSource('rockdev-scan-coverage');return s&&(await s.getData()).features.length===1;})()"));
   await evaluate(`(() => {const m=window.workspaceDiscoveryFixture.map;window.coverageClears=0;window.originalMap=m;

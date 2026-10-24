@@ -136,8 +136,8 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     if(!await evaluate(`document.querySelector('[data-map-control-section="${key}"]').open`))await click(`[data-map-control-section="${key}"] > summary`);
   };
   // Every results filter lives in the Filters drawer; the legend only holds layers.
-  await click('.workspace-filter-toggle');await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
-  const filterLocations=await evaluate(`(()=>{const bar=document.querySelector('.rockdev-command-bar'),filters=document.querySelector('.ant-drawer-open .results-filters');return {
+  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
+  const filterLocations=await evaluate(`(()=>{const bar=document.querySelector('.rockexplorer-toolbar'),filters=document.querySelector('.ant-drawer-open .results-filters');return {
     toolbar:bar.innerText,archived:!!filters.querySelector('[aria-label="Archived records"]'),busted:!!filters.querySelector('[aria-label="Show Busted"]'),
     characteristics:!!filters.querySelector('.characteristic-filter-list--inline'),legend:!!document.querySelector('.rockdev-map-legend [aria-label="Show Busted"]')};})()`);
   assert(!/Archived|Show busted|Characteristics/.test(filterLocations.toolbar));assert(filterLocations.archived&&filterLocations.busted&&filterLocations.characteristics&&!filterLocations.legend);

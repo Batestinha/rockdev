@@ -147,13 +147,13 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert(boulderContext.find(item=>item.placeId===navigationSector.placeId)?.active);
   assert(boulderContext.find(item=>item.placeId===navigationOtherSector.placeId)?.interactive);
   await record('mixed-overlap-chooser-keeps-camera-and-boulder-retains-neighbor-sectors',true);
-  await click(`${detail} .explorer-panel-heading-actions button:first-child`);
+  await click(`${detail} .explorer-panel-back`);
   await eventually(async()=>await title()==='Choose an object');
   await choose(navigationBoulder.name);await eventually(async()=>await title()===navigationBoulder.name);
   // Explicit pan keeps the neighboring sector out from underneath the menu.
   await jump(navigationOtherSector.labelPoint.coordinates,18);
-  await eventually(async()=> (await markerIds()).includes(navigationOtherSector.placeId));
-  assert(!(await markerIds()).includes(navigationNeighborBoulder.placeId),'Zoom alone must not open the closed sibling');
+  await eventually(async()=> (await markerIds()).includes(navigationNeighborBoulder.placeId));
+  assert((await footprints()).some(item=>item.placeId===navigationOtherSector.placeId),'Zoom-open sibling keeps its contextual footprint');
   const beforeSibling=await camera();await inspectContainer(navigationOtherSector);
   await eventually(async()=> (await markerIds()).includes(navigationNeighborBoulder.placeId));
   // The sibling must end up framed: either the camera fits its footprint, or it was already fully in view (no needless zoom-out).
@@ -231,7 +231,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await click(categoryHeader('CANDIDATE'));
   await eventually(async()=> (await visibleChoices()).length>0);
   await click('.map-hit-choice');await eventually(()=>evaluate("!!new URL(location.href).searchParams.get('candidate')"));
-  await click(`${detail} .explorer-panel-heading-actions button:first-child`);await eventually(async()=>await title()==='Choose an object');
+  await click(`${detail} .explorer-panel-back`);await eventually(async()=>await title()==='Choose an object');
   await record('clusters-use-shared-panel-chooser-and-back-restores-it',true);
   await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
   // The traversal started in Discovery. Close the mode before switching to the
