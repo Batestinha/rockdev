@@ -11,7 +11,7 @@ import {useLanguage} from './language.js';
 
 export type ApproachMapState={
   center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;selectedPoint?:number;selectedSection?:number;
-  comparisonPaths?:ApproachCoordinate[][];readOnly?:boolean;free?:boolean;radiusMetres?:number;
+  comparisonPaths?:ApproachCoordinate[][];editing?:boolean;readOnly?:boolean;free?:boolean;radiusMetres?:number;
   reviewLabels?:{start:string;end:string};
   endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;freeStart?:boolean;
   /** Segment ids that already exist, so the map can tell followed RockDev trails from new drawing. */existing?:string[];
@@ -34,13 +34,14 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   // One presentation for the complete edited path; provenance stays in the panel.
   state.drawing?.sections.forEach(section=>{
     const source=drawingSource(section,existing).toLowerCase();line('section',section.coordinates,section.mode,'#ff9e3d',source);
-    if(source==='connector')features.push({type:'Feature',properties:{kind:'connector-end'},geometry:{type:'Point',coordinates:section.coordinates.at(-1)!}});
+    if(state.editing&&source==='connector')features.push({type:'Feature',properties:{kind:'connector-end'},geometry:{type:'Point',coordinates:section.coordinates.at(-1)!}});
   });
   if(state.drawing&&state.free)line('anchors',state.drawing.anchors,'FREE','#ff9e3d','new');
   if(state.candidate)line('candidate',state.candidate.coordinates,state.candidate.mode,'#ff9e3d');
   for(const coordinates of state.comparisonPaths??[])line('candidate',coordinates);
   if(state.footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:state.footprint});
   if(state.radiusMetres)for(const anchor of state.drawing?.anchors??[])features.push({type:'Feature',properties:{kind:'radius'},geometry:{type:'Polygon',coordinates:[approachSnapRadiusRing(anchor,state.radiusMetres)]}});
+  if(!state.editing)return {data:{type:'FeatureCollection',features},vertices:[]};
   const numbering=state.drawing?approachPointNumbers(state.drawing):undefined;
   const add=(vertex:ApproachMapVertex)=>{const previous=vertices.at(-1);
     if(previous&&previous.text===vertex.text){

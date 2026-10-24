@@ -217,7 +217,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
       <Space wrap><Button disabled={!history.past.length||busy} onClick={()=>{setInsert(false);change(undoApproachDrawing);}}>{t('Undo')}</Button>
         <Button disabled={!history.future.length||busy} onClick={()=>{setInsert(false);change(redoApproachDrawing);}}>{t('Redo')}</Button></Space>
     </>:null}
-    <ApproachMap {...(catalog?{catalog}:{})} online={online} center={start??coordinates[0]??[-9,38.5]} drawing={review?reviewed.current!.present:history.present} readOnly={busy||review} selectedPoint={selectedChoice?.vertex??selected} selectedSection={selectedChoice?.section??selectedSection} onSelectPoint={selectPoint}
+    <ApproachMap editing {...(catalog?{catalog}:{})} online={online} center={start??coordinates[0]??[-9,38.5]} drawing={review?reviewed.current!.present:history.present} readOnly={busy||review} selectedPoint={selectedChoice?.vertex??selected} selectedSection={selectedChoice?.section??selectedSection} onSelectPoint={selectPoint}
       {...(!review&&candidate?{candidate}:{})} {...(review?{reviewLabels:{start:t('Start'),end:t('Destination')}}:{})} {...(sectorBoundary?{footprint:sectorBoundary.footprint}:{})} free={mode==='FREE'} freeFinalEndpoint={!end} freeStart={!start} existing={[...existing]}
       endpoints={[...(start?[{id:'start',name:'Parking start',coordinate:start}]:[]),...(end?[{id:'end',name:'Shared join',coordinate:end}]:[])]}
       onPick={pick} onDrag={(section,vertex,coordinate)=>{if(section>=0){void editSaved({section,vertex,coordinate,kind:'move'});return;}change(h=>{

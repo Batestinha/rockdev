@@ -74,7 +74,7 @@ function Fixture(){
         <Button onClick={()=>setSector('b')}>Open Sector B</Button><Button onClick={()=>setSector('none')}>Close selection</Button></>:null}
       {tool==='parking'?<ApproachEditorSurface open title="Place parking"
         onCancel={cancel} onOk={cancel} okText="Save" okButtonProps={{disabled:!point}}>
-        <ApproachMap online={false} center={center} endpoints={point?[{id:'point',name:'Selected position',coordinate:point}]:[]} onPick={setPoint}/>
+        <ApproachMap editing online={false} center={center} endpoints={point?[{id:'point',name:'Selected position',coordinate:point}]:[]} onPick={setPoint}/>
         <output aria-label="Selected coordinate">{JSON.stringify(point)}</output>
       </ApproachEditorSurface>:null}
       {tool==='telpark'?<ApproachEditorSurface open title="Telpark to Praia da Califórnia" onCancel={cancel} footer={null}>

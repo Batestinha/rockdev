@@ -18,7 +18,14 @@ describe('common path authoring',()=>{
  it('does not draw an implicit straight route when Follow has no route preview',()=>{
   const h=approachDrawingHistory([-9,38]);h.present.anchors.push([-8.99,38.01]);
   expect(approachMapDraft({center:[-9,38],drawing:h.present,free:false}).data.features.filter(f=>f.geometry.type==='LineString')).toHaveLength(0);
-  const drawing=approachMapDraft({center:[-9,38],drawing:h.present,free:true});expect(drawing.vertices.map(v=>v.text)).toEqual(['1','2']);
+  const drawing=approachMapDraft({center:[-9,38],drawing:h.present,free:true,editing:true});expect(drawing.vertices.map(v=>v.text)).toEqual(['1','2']);
+ });
+ it('keeps saved and historical paths visible without handles outside the editor',()=>{
+  const h=approachDrawingHistory([-9,38],[{mode:'FREE',coordinates:[[-9,38],[-8.99,38]]}]);
+  const reading=approachMapDraft({center:[-9,38],drawing:h.present,readOnly:true});
+  expect(reading.vertices).toEqual([]);expect(reading.data.features.every(f=>f.geometry.type==='LineString')).toBe(true);
+  const editing=approachMapDraft({center:[-9,38],drawing:h.present,editing:true,readOnly:true});
+  expect(editing.vertices.map(v=>v.text)).toEqual(['1','2']); // A pending match disables dragging without flashing away the handles.
  });
  it('records raw accuracy and gaps without joining separate segments',()=>{
   let track=newPathTrack('GPS',{sourceId:'own-gps',edition:'original',kind:'GPS',permission:'ALLOWED',recordedAt:at});

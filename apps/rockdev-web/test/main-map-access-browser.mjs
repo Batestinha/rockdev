@@ -138,6 +138,7 @@ try{
       assert.equal(await page.locator('.ant-select-item-option-content').count(),3,'All saved points must be selectable, including the join');await page.keyboard.press('Escape');
       await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();
       await page.waitForFunction(()=>window.accessFixture.saved.length===4);
+      await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===0);
       const movedJoin=(await state()).saved[3];assert.deepEqual(movedJoin[0].coordinates.at(-1),movedJoin[1].coordinates[0]);
       assert.notDeepEqual(movedJoin[0].coordinates.at(-1),beforeJoin[0].coordinates.at(-1));assert.deepEqual(movedJoin[0].coordinates[0],[-9.09,38.44]);
       checks.push('Saved section joins can be dragged, selected and saved without disconnecting the route');
@@ -158,7 +159,8 @@ try{
       assert.deepEqual((await state()).saved[4][0].coordinates[0],[-9.09,38.44]);
       await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();
       await page.waitForFunction(()=>window.accessFixture.saved.length===6);
-      checks.push('Delete a saved join, undo/redo, save and reopen keep consecutive numbered handles and the exact parking start');
+      await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===0);
+      checks.push('Delete a saved join, undo/redo, save and reopen keep consecutive numbered handles and the exact parking start; saving removes all handles');
 
       await singleMap();assert.deepEqual(errors,[]);assert.deepEqual((await state()).errors,[]);
       await page.evaluate(()=>{const f=window.accessFixture;f.retired=f.map;f.retiredGl=f.map.painter.context.gl;f.activate(false);});

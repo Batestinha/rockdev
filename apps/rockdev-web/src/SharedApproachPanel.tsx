@@ -241,7 +241,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {point?<Space direction="vertical" style={{width:'100%'}}><label>{t('Parking name (optional)')}<Input value={point.name} placeholder={t('Automatic sector name and number')} maxLength={240} onChange={event=>setPoint(value=>value?{...value,name:event.target.value}:value)}/></label>
         {parkingContext?.ownerContext.length?<Alert type="info" message={t('Moving this parking affects {value1} Sector/path associations.',{value1:parkingContext.ownerContext.length})}
           description={parkingContext.sectorNames.map(value=>value.name).join(', ')}/>:null}
-        <ApproachMap {...(mapCatalog?{catalog:mapCatalog}:{})} online={online} center={mapCenter} readOnly={busy}
+        <ApproachMap editing {...(mapCatalog?{catalog:mapCatalog}:{})} online={online} center={mapCenter} readOnly={busy}
           endpoints={point.coordinate?[{id:point.id,name:point.name||'Parking',coordinate:point.coordinate}]:[]}
           {...(place.kind==='SECTOR'&&place.footprint?{footprint:place.footprint as GeoJSON.Polygon}:{})} onPick={coordinate=>setPoint(value=>value?{...value,coordinate}:value)}/>
         <label>{t('Notes')}<Input.TextArea value={point.notes} maxLength={10000} onChange={event=>setPoint(value=>value?{...value,notes:event.target.value}:value)}/></label>
