@@ -922,3 +922,14 @@ test("navigation uses a private, bounded image service selected by its release i
     assert.throws(()=>validateNavigationBoundary(model,environment),/navigation_service_flag_mismatch/);
   }finally{await rm(directory,{recursive:true,force:true});}
 });
+
+test('geography profile binds only the configured file read-only without creating missing paths',()=>{
+  const model=renderCompose(environmentPath.pathname);
+  const mount=model.services.api.volumes.find(m=>m.target==='/run/geography/profile.json');
+  assert.equal(model.services.api.environment.ROCKDEV_GEOGRAPHY_PROFILE_FILE,mount.target);
+  assert.equal(mount.source,environment.get('ROCKDEV_GEOGRAPHY_PROFILE_FILE'));
+  for(const change of [{read_only:false},{source:'/etc/passwd'},{bind:{create_host_path:true}}]){
+    const altered=structuredClone(model);Object.assign(altered.services.api.volumes.find(m=>m.target===mount.target),change);
+    assert.throws(()=>validateRenderedCompose(altered,environment,{allowExample:true}),/compose_source_bind:api/u);
+  }
+});

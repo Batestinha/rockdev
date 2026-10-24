@@ -122,6 +122,7 @@ services:
     environment:
       ROCKDEV_DEPLOYMENT_MODE: production
       ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_GEOGRAPHY_PROFILE_FILE: /run/geography/profile.json
       ROCKDEV_HTTP_HOST: 0.0.0.0
       ROCKDEV_HTTP_PORT: "3300"
       ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
@@ -201,6 +202,11 @@ services:
         source: detector_import_token
         target: detector-import-token
     volumes:
+      - type: bind
+        source: ${ROCKDEV_GEOGRAPHY_PROFILE_FILE:?set an absolute geography profile file}
+        target: /run/geography/profile.json
+        read_only: true
+        bind: { create_host_path: false }
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-cache, volume: { nocopy: true, subpath: national-cache } }
