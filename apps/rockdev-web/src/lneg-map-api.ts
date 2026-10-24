@@ -5,7 +5,9 @@ export function canListLnegMaps(bounds:{west:number;south:number;east:number;nor
   const {west,south,east,north}=bounds;return LnegBoundsSchema.safeParse({west,south,east,north}).success;
 }
 export async function loadLnegMaps(bounds:{west:number;south:number;east:number;north:number;zoom?:number},page:number,signal?:AbortSignal){
-  const query=new URLSearchParams({...Object.fromEntries(Object.entries(bounds).filter(([,value])=>value!==undefined).map(([key,value])=>[key,String(value)])),page:String(page)});
+  const {west,south,east,north,zoom}=bounds;
+  const query=new URLSearchParams({west:String(west),south:String(south),east:String(east),north:String(north),
+    ...(zoom===undefined?{}:{zoom:String(zoom)}),page:String(page)});
   const response=await apiRequest(`/v5/rockdev/geology/legends?${query}`,signal?{signal}:undefined);
   if(!response.ok)throw Error(`Geological maps unavailable (${response.status})`);
   return LnegLegendsResponseSchema.parse(await response.json());
