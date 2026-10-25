@@ -3,6 +3,7 @@ import {readFile} from 'node:fs/promises';
 import {describe,it,expect} from 'vitest';
 import pg, {type PoolClient} from 'pg';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {RockdevBrowseV2Service} from '../src/rockdev/browse-v2-service.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 import {applyUseFeedback} from '../src/rockdev/discovery-use-feedback.js';
@@ -70,6 +71,28 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
     const fused=await f.current();
     expect(fused).toHaveLength(1);
     expect(fused[0]!.payload.importPipelines).toEqual(['ESPELEO_PT','OSM_FEATURES']);
+  }));
+
+  it('browses all enabled sources with matching tree/flat pages and stable sorting',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    const f=await setup(c,pool);await f.enable('ESPELEO_PT');await f.enable('OSM_FEATURES');
+    await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',21,[await f.cave('a',30800,-24790),await f.cave('b',31800,-24790)]),f.actor);
+    await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',22,[{...await f.cave('node/11',32800,-24790),recordUrl:'https://www.openstreetmap.org/node/11'},
+      {scope:'AREA',recordKey:'way/12',areaType:'EXPOSED_BEDROCK',location:await point(c,33800,-24790),footprint:await polygon(c,[33790,-24800,33810,-24780]),label:'Bare rock',recordUrl:'https://www.openstreetmap.org/way/12',scoreAdjustment:0,details:{natural:'bare_rock'}}]),f.actor);
+    const browse=new RockdevBrowseV2Service(pool);
+    for(const sort of ['PATH_ASC','GRADE_ASC','LAST_EDIT_DESC'] as const){
+      const expected=await browse.page({records:'ALL',sort,limit:100,q:'Potential',characteristicFilters:[]});
+      expect(expected.nodes).toHaveLength(4);
+      for(const mode of ['TREE','FLAT'] as const){
+        let cursor:string|undefined;const seen:string[]=[];
+        do{const page=await browse.page({records:'CANDIDATES',mode,sort,limit:1,q:'Potential',characteristicFilters:[],...(cursor?{cursor}:{})});
+          seen.push(...page.nodes.map(n=>n.nodeId));cursor=page.nextCursor??undefined;
+        }while(cursor);
+        expect(seen).toEqual(expected.nodes.map(n=>n.nodeId));
+      }
+    }
+    expect((await browse.page({records:'CANDIDATES',q:'exposed',characteristicFilters:[]})).nodes.map(n=>n.name)).toEqual(['Potential exposed bedrock']);
+    await f.enable('ESPELEO_PT',false);
+    expect((await browse.page({records:'CANDIDATES',characteristicFilters:[]})).nodes).toHaveLength(2);
   }));
 
   it('stores bare-rock areas with their type and never as boulders',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{

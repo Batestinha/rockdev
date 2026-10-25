@@ -1,3 +1,4 @@
+import {browseCandidates} from "./browse-candidates.js";
 import {createHash} from "node:crypto";
 import {
   CHARACTERISTIC_FILTER_CATALOG,CharacteristicReadValueSchema,matchesCharacteristicPath,matchesCharacteristicValue,
@@ -225,11 +226,17 @@ export class RockdevBrowseV2Service{
     const client=await this.pool.connect();
     let result:{rows:Row[]};
     try {
-      await client.query('BEGIN READ ONLY');
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       // This large UNION compiles hundreds of JIT functions before returning
       // a page. Production-scale interactive reads are faster without JIT.
       await client.query('SET LOCAL jit=off');
-      result=await client.query<Row>(`
+      if(query.records==='CANDIDATES'){
+        const candidates=mapPlaceIds?[]:await browseCandidates(client,query,position);
+        result={rows:candidates.map(c=>({node_id:`candidate:${c.object_id}`,parent_node_id:'branch:candidates',kind:'CANDIDATE',name:c.name,
+          path:[{nodeId:'branch:candidates',name:'Candidate review',kind:'BRANCH'},{nodeId:`candidate:${c.object_id}`,name:c.name,kind:'CANDIDATE'}],
+          place_id:null,candidate_id:c.id,photo_id:null,problem_id:null,map_place_id:null,stage:'UNREVIEWED',archive_state:'ACTIVE',
+          last_edited_at:c.created_at,grade:null,description:null,characteristics:[],has_children:false}))};
+      }else result=await client.query<Row>(`
       WITH RECURSIVE containers AS (
         SELECT place.id,place.parent_id,place.kind::text kind,place.name,place.lifecycle::text stage,
           (place.lifecycle='ARCHIVED' OR place.catalog_archived_at IS NOT NULL) archived_path,

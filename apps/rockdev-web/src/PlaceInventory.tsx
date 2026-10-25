@@ -149,7 +149,7 @@ export function PlaceInventory(props:Props){
     columns={[{key:'geology',title:t('Geology'),render:node=>online&&node.mapTargetId?<GeologyCell placeId={node.mapTargetId}/>:"—"}]}
     footer={candidates.next?<Button loading={candidates.loading} onClick={candidates.loadMore}>{t('Load more opportunities')}</Button>:null}
     notice={<>{candidates.loading?<Typography.Paragraph role="status" type="secondary">{t('Loading unreviewed opportunities…')}</Typography.Paragraph>:null}
-      {candidates.error?<Alert type="warning" message={t('Opportunities unavailable')} description={tm(candidates.error)}
+      {candidates.error?<Alert className="candidate-list-alert" type="warning" message={t('Opportunities unavailable')} description={tm(candidates.error)}
         action={<Button onClick={candidates.retry}>{t('Retry opportunities')}</Button>}/>:null}
       {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}</>}

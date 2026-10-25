@@ -43,6 +43,7 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
         description:"Tall finish",observedAt:new Date().toISOString(),
         characteristics:[{key:"HIGHBALL",valueSchemaVersion:1,value:{heightMetres:6}}]});
       const browse=new RockdevBrowseV2Service(pool);
+      expect((await browse.page({records:'CANDIDATES',characteristicFilters:[]})).nodes.map(n=>n.candidateId)).toEqual([candidate]);
       const all=await browse.page({mode:"FLAT",archive:"ALL",limit:100,characteristicFilters:[]});
       expect(all.nodes.filter(node=>node.nodeId===`place:${boulder}`)).toHaveLength(1);
       expect(all.nodes.filter(node=>node.kind==="PHOTO")).toHaveLength(1);
