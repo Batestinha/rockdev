@@ -60,6 +60,7 @@ export async function exportGeographyPublication(pool:pg.Pool,output:string,conf
     await client.query('CLOSE geographic_assets');
     if(configuration){for(const row of (await client.query('SELECT manifest FROM rockdev.approach_network_releases')).rows){const manifest=ApproachNetworkManifestSchema.parse(row.manifest);for(const shard of manifest.shards)add('ARCHIVE',shard.path,shard.sha256,shard.byteSize);}
     for(const source of configuration.national.sources)if(source.rights.viewAllowed&&'archiveUrl' in source)add('ARCHIVE',basename(new URL(source.archiveUrl).pathname),source.archiveSha256,source.archiveByteSize);
+    for(const coverage of configuration.national.coverage)for(const archive of coverage.hosted)add('ARCHIVE',basename(new URL(archive.archiveUrl).pathname),archive.archiveSha256,archive.archiveByteSize);
     for(const source of configuration.national.sources)if(source.role==='AUTHORITY_ROUTES'){const a=source.authorityRouteSnapshot.evidence;add('ARCHIVE',basename(new URL(a.url).pathname),a.sha256,a.byteSize);}
     if('navigationDatasets' in configuration.national)for(const dataset of configuration.national.navigationDatasets)add('NAVIGATION','navigation-'+dataset.bundle.sha256+'.nav',dataset.bundle.sha256,dataset.bundle.byteSize);
     for(const source of configuration.geography.maps)add('GLOBAL_ARCHIVE',source.file,source.sha256,source.byteSize);
