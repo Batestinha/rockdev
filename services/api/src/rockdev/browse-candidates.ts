@@ -3,8 +3,12 @@ import type {RockdevBrowseQueryV2} from '@topomare/rockdev-contracts';
 
 export type CandidateRow={object_id:string;id:string;kind:string;name:string;created_at:Date;edited:string};
 type Seed={object_id:string;name:string;edited:string};
-const names=`rockdev.discovery_candidate_display_name(coalesce(observation.observation->>'kind',raw.kind),
- raw.payload||jsonb_strip_nulls(jsonb_build_object('areaType',rockdev.discovery_area_type(raw.kind,raw.payload))))`;
+const names=`CASE WHEN coalesce(observation.observation->>'kind',raw.kind) IN ('SCOUTING_AREA','CLIFF_TO_APRON')
+ THEN rockdev.discovery_candidate_display_name(coalesce(observation.observation->>'kind',raw.kind),
+  jsonb_strip_nulls(jsonb_build_object('areaType',rockdev.discovery_area_type(raw.kind,raw.payload),
+    'detectionEvidence',raw.payload->'detectionEvidence')))
+ ELSE rockdev.discovery_candidate_display_name(coalesce(observation.observation->>'kind',raw.kind),'{}'::jsonb) END`;
+
 const unreviewed=`NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)`;
