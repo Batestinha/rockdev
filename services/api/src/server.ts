@@ -563,7 +563,7 @@ export function createServer(input: {
       return await input.access.runAuthorized(
         {
           credential,
-          method: request.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+          method: request.method as "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE",
           path: request.url,
           permissionKey,
           ...(sourceApproval ? { sourceApproval } : {}),

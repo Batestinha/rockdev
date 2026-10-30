@@ -10,7 +10,7 @@ if(catalogue.schemaVersion!=='topomare.integration-catalogue.v1'||!Array.isArray
 const operations=catalogue.operations.filter(operation=>operation.applicationKey==='rockdev'&&operation.provider==='platform'&&
   operation.kind==='request-authorization').map(operation=>{
     const {id,method,routeTemplate,parameterPatterns}=operation;
-    if(typeof id!=='string'||!['DELETE','GET','PATCH','POST','PUT'].includes(method)||typeof routeTemplate!=='string'||
+    if(typeof id!=='string'||!['DELETE','GET','HEAD','PATCH','POST','PUT'].includes(method)||typeof routeTemplate!=='string'||
       !parameterPatterns||typeof parameterPatterns!=='object'||Array.isArray(parameterPatterns))
       throw Error(`Invalid Rockdev Platform operation ${String(id)}`);
     return {id,method,routeTemplate,parameterPatterns};

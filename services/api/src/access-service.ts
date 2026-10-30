@@ -18,7 +18,7 @@ export interface AccessDecision {
 
 interface RequestAuthorizationContext {
   credential: PlatformCredential;
-  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   actor: RockdevActor;
   decisions: Map<RockdevPermissionKey, Promise<RockdevActor>>;
@@ -33,7 +33,7 @@ export class AccessService {
   async runAuthorized<T>(
     input: {
       credential: PlatformCredential;
-      method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+      method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
       path: string;
       permissionKey: RockdevPermissionKey;
     },

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "de3a5c4630ad081b7bfc0104a511760ed21cfed1d15de2efe1351ec445d519bf",
+  "catalogueSha256": "f656613f035cbc6524e2c803b5708d637aff0614b579256537d9426efb8e00c9",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3473,6 +3473,22 @@
       "method": "GET",
       "routeTemplate": "/v1/rockdev/geography",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.geography.archive",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/archives/:file",
+      "parameterPatterns": {
+        "file": "[A-Za-z0-9][A-Za-z0-9._-]*\\.pmtiles"
+      }
+    },
+    {
+      "id": "rockdev.head.v1.geography.archive",
+      "method": "HEAD",
+      "routeTemplate": "/v1/rockdev/geography/archives/:file",
+      "parameterPatterns": {
+        "file": "[A-Za-z0-9][A-Za-z0-9._-]*\\.pmtiles"
+      }
     }
   ]
 }

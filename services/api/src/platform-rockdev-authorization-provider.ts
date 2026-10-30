@@ -30,7 +30,7 @@ export interface RockdevActor {
 
 export interface RockdevAuthorizationInput {
   credential: PlatformCredential;
-  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  method: "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE";
   path: string;
   permissionKey: RockdevPermissionKey;
   sourceApproval?: PlatformRockdevSourceApprovalBindingV1;
