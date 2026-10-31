@@ -1,17 +1,15 @@
+import {mapQueryBounds} from '@topomare/rockexplorer/map/primitives';
 export type MapViewMode = "DGT_2D" | "CESIUM_3D" | "GOOGLE_3D";
 export interface MapCamera { center: [number, number]; zoom: number; bearing: number; tilt?:number }
 export interface MapCameraRequest extends MapCamera { revision: number; origin?:'LOCATION'|'USER' }
 export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
-const MAP_QUERY_BOUNDS = {west:-180,south:-85.05112878,east:180,north:85.05112878} as const;
+export function rockdevMapViewports(viewport:MapViewport):MapViewport[]{
+  try{return mapQueryBounds([viewport.west,viewport.south,viewport.east,viewport.north])
+    .map(([west,south,east,north])=>({west,south,east,north,zoom:viewport.zoom}));}catch{return [];}
+}
 export function clipRockdevNationalViewport(viewport:MapViewport):MapViewport|undefined {
-  const clipped={
-    west:Math.max(viewport.west,MAP_QUERY_BOUNDS.west),
-    south:Math.max(viewport.south,MAP_QUERY_BOUNDS.south),
-    east:Math.min(viewport.east,MAP_QUERY_BOUNDS.east),
-    north:Math.min(viewport.north,MAP_QUERY_BOUNDS.north),
-    zoom:viewport.zoom,
-  };
-  return clipped.east>clipped.west&&clipped.north>clipped.south?clipped:undefined;
+  const boxes=rockdevMapViewports(viewport);
+  return boxes.length>1?{...boxes[0]!,west:-180,east:180}:boxes[0];
 }
 export const DEFAULT_MAP_CAMERA: MapCamera = { center: [0, 20], zoom: 2, bearing: 0 };
 // A deliberate reveal from the written inventory takes precedence over a saved URL camera.

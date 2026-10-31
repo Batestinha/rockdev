@@ -1,3 +1,4 @@
+import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
 import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/shared-geography.js';
 import {geographyProfile} from './rockdev/geography-profile.js';
@@ -1513,14 +1514,14 @@ export function createServer(input: {
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{
-        const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
+        const query=RockdevMapNodeViewportQuerySchema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
         const overview=zoom<=MAP_PLACE_EXPANSION_ZOOMS.REGION&&!query.q&&!query.kind&&!query.stage&&
           query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
         const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
           includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
         const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput,true):
-          await places.viewport(actor.topomareUserId,viewportInput,true);
+          await places.mapViewport(actor.topomareUserId,viewportInput);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,

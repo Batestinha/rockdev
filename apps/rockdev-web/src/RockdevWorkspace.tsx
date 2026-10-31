@@ -208,7 +208,7 @@ import type {MapPanelSelection} from './map-selection-history.js';
 import {HOME_PANEL,panelBackLabel,panelStackFromLocation,panelSurface,pushPanel,type PanelSnapshot} from './workspace-panel-stack.js';
 import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
 import {loadActorLabels} from "./actor-labels-api.js";
-import {clipRockdevNationalViewport,type MapViewMode} from "./map-view-policy.js";
+import {rockdevMapViewports,type MapViewMode} from "./map-view-policy.js";
 import {useMap3DConfiguration} from './map-3d-api.js';
 import {canStart3D,choosePreferred3DProvider,providerMode,googleUnsupportedReason,type Map3DProviderPreference} from './map-renderer-policy.js';
 import {readMapProviderPreference,writeMapProviderPreference} from './map-provider-preference.js';
@@ -966,18 +966,22 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     if (!active || view !== "MAP") { setLoading(false); return; }
-    const placeViewport=viewport?clipRockdevNationalViewport(viewport):undefined;
-    if (!placeViewport) {
+    const placeViewports=viewport?rockdevMapViewports(viewport):[];
+    if (!placeViewports.length) {
       setPlaceFeed(undefined);
+      setPlaceFeedError(undefined);
       setLoading(false);
       return;
     }
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       startTransition(()=>setLoading(true));
-      const request=loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,q:query,
+      const request=Promise.all(placeViewports.map(placeViewport=>loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,q:query,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
-        characteristicFilters},controller.signal);
+        characteristicFilters},controller.signal))).then(feeds=>{
+          const places=[...new Map(feeds.flatMap(feed=>feed.places).map(place=>[place.placeId,place])).values()];
+          return {places:places.slice(0,5000),truncated:places.length>5000||feeds.some(feed=>feed.truncated)};
+        });
       void request
         .then((feed) => { if(!controller.signal.aborted)startTransition(()=>{setPlaceFeed({schemaVersion:5,contract:'topomare.rockdev.places.v5',
           places:feed.places,truncated:feed.truncated});setPlaceFeedError(undefined);}); })
