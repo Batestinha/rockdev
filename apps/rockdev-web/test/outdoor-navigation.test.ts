@@ -128,19 +128,19 @@ describe('outdoor source ownership at a coverage boundary',()=>{
     expect(filter.needGeometry).toBe(true);
     // A single Protomaps feature can contain both a coastal and inland road.
     const merged=feature(2,[[[-9,39],[-8.5,40]],[[-7,39],[-5,40]]]);
-    expect(filter.filter({zoom:7},merged,canonical)).toBe(false);
-    expect(filter.filter({zoom:7},feature(2,[[[-5,39],[-4,40]]]),canonical)).toBe(true);
-    expect(filter.filter({zoom:7},feature(2,[[[-17,32],[-16,32]]]),canonical)).toBe(false);
+    expect(filter.filter({zoom:10},merged,canonical)).toBe(false);
+    expect(filter.filter({zoom:10},feature(2,[[[-5,39],[-4,40]]]),canonical)).toBe(true);
+    expect(filter.filter({zoom:10},feature(2,[[[-17,32],[-16,32]]]),canonical)).toBe(false);
     // Both endpoints outside, but the segment traverses the covered area.
-    expect(filter.filter({zoom:7},feature(2,[[[-10,39],[-5,39]]]),canonical)).toBe(false);
+    expect(filter.filter({zoom:10},feature(2,[[[-10,39],[-5,39]]]),canonical)).toBe(false);
   });
   it('keeps overview land cover until detail begins, and handles polygon overlap',()=>{
     const filter=featureFilter(outsideOutdoorFilter(catalog,undefined,7));
     const forest=feature(3,[[[-9,39],[-8,39],[-8,40],[-9,40],[-9,39]]]);
-    expect(filter.filter({zoom:6},forest,canonical)).toBe(true);
-    expect(filter.filter({zoom:7},forest,canonical)).toBe(false);
+    expect(filter.filter({zoom:9},forest,canonical)).toBe(true);
+    expect(filter.filter({zoom:10},forest,canonical)).toBe(false);
     const outside=feature(3,[[[-5,39],[-4,39],[-4,40],[-5,40],[-5,39]]]);
-    expect(filter.filter({zoom:7},outside,canonical)).toBe(true);
+    expect(filter.filter({zoom:10},outside,canonical)).toBe(true);
   });
 });
 describe('actor map preferences',()=>{

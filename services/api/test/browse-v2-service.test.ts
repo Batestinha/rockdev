@@ -18,7 +18,8 @@ describe("Browse v2 boundary",()=>{
     expect(saved.nodes).toHaveLength(1);
     expect(sql.join('\n')).not.toContain('discovery_effective_candidate_read');
     sql.length=0;await service.page({records:'CANDIDATES',characteristicFilters:[]});
-    expect(sql.join('\n')).toContain('discovery_effective_candidate_read');
+    expect(sql.join('\n')).toContain('DECLARE candidate_seeds');
+    expect(sql.join('\n')).not.toContain('WITH RECURSIVE');
   });
   it("returns stable namespaced identities and cursor tied to the filter scope",async()=>{
     const calls:unknown[][]=[];

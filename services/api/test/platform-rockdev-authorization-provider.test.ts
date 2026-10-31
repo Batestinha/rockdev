@@ -103,7 +103,12 @@ describe("Platform Rockdev authorization provider", () => {
       topomareUserId: "77777777-7777-4777-8777-777777777777",
       credentialKind: "MACHINE_DELEGATION",
     });
-    expect(fetchImplementation).toHaveBeenCalledTimes(2);
+    await expect(provider.authorize({
+      credential: { kind: 'BROWSER_SESSION', cookie: 'session=test', host: 'rockdev.topomare.test' },
+      method: 'HEAD', path: '/v1/rockdev/geography/archives/protomaps-world.pmtiles',
+      permissionKey: 'rockdev.view',
+    })).resolves.toMatchObject({ credentialKind: 'BROWSER_SESSION' });
+    expect(fetchImplementation).toHaveBeenCalledTimes(3);
   });
 
   it.each([

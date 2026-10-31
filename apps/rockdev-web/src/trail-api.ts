@@ -1,4 +1,5 @@
 import {apiRequest} from '@topomare/rockdev-web-ui';
+import {mapQueryBounds} from '@topomare/rockexplorer/map/primitives';
 import {TrailListSchema,TrailRecordSchema,TrailMutationResponseSchema,TrailMergeRequestSchema,TrailMergeResponseSchema,TrailSplitRequestSchema,TrailSplitResponseSchema,trailOperationRequest,UuidSchema,
   type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 
@@ -30,6 +31,26 @@ export async function loadTrailPage(query:{bbox?:readonly number[];search?:strin
   if(query.bbox)parameters.set('bbox',query.bbox.join(','));if(query.search)parameters.set('search',query.search);
   if(query.cursor)parameters.set('cursor',query.cursor);
   return TrailListSchema.parse(await request('/v3/rockdev/trails?'+parameters,signal?{signal}:{}));
+}
+/** Keep wrapped world cameras within the provider bounds and share one request
+ * and record budget across both sides of the dateline. */
+export async function loadTrailViewport(bounds:readonly [number,number,number,number],signal?:AbortSignal){
+  const boxes=mapQueryBounds(bounds,85),records=new Map<string,TrailRecord>();let pages=0,limited=false;
+  for(const bbox of boxes){
+    let cursor:string|undefined;
+    do{
+      signal?.throwIfAborted();
+      if(pages>=5){limited=true;break;}
+      const result=await loadTrailPage({bbox,...(cursor?{cursor}:{})},signal);pages++;
+      for(const record of result.records){
+        const previous=records.get(record.trailId);
+        if(!previous&&records.size>=500){limited=true;continue;}
+        if(!previous||record.revision>previous.revision)records.set(record.trailId,record);
+      }
+      cursor=result.nextCursor??undefined;
+    }while(cursor);
+  }
+  signal?.throwIfAborted();return {records:[...records.values()],limited};
 }
 export async function loadTrail(id:string,signal?:AbortSignal){const record=TrailRecordSchema.parse(await request('/v3/rockdev/trails/'+UuidSchema.parse(id),signal?{signal}:{}));
   if(record.trailId!==id)throw Error('This trail response belongs to another record.');return record;}

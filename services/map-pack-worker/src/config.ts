@@ -18,6 +18,7 @@ const EnvironmentSchema = z.object({
 }).passthrough();
 
 export interface MapPackWorkerConfig {
+  geography?:{origin:string;token:string};
   discoveryRoot?: string;
   nationalPython?: string;
   nationalImageryScript?: string;
@@ -64,7 +65,17 @@ export async function loadConfig(environment: NodeJS.ProcessEnv): Promise<MapPac
       throw new Error("map-pack database URL must use only the dedicated production role and database");
     }
   } finally { await secret.close(); }
+  let geography:MapPackWorkerConfig['geography'];
+  if(environment.ROCKEXPLORER_PROVIDER_ORIGIN||environment.ROCKEXPLORER_PROVIDER_TOKEN_FILE){
+    const origin=environment.ROCKEXPLORER_PROVIDER_ORIGIN!,url=new URL(origin);
+    if(url.origin!==origin||url.protocol!=='https:'||url.username||url.password)throw Error('Private geography HTTPS origin required');
+    const secret=await open(AbsolutePathSchema.parse(environment.ROCKEXPLORER_PROVIDER_TOKEN_FILE),constants.O_RDONLY|constants.O_NOFOLLOW);
+    try{const stat=await secret.stat();if(!stat.isFile()||stat.size>4096||(stat.mode&0o077)!==0)throw Error('Private geography capability required');
+      const token=(await secret.readFile('utf8')).trim();if(!/^[A-Za-z0-9_-]{43,256}$/u.test(token))throw Error('Invalid geography capability');geography={origin,token};
+    }finally{await secret.close();}
+  }
   return {
+    ...(geography?{geography}:{}),
     databaseUrl,
     discoveryRoot:parsed.ROCKDEV_DISCOVERY_DATA_ROOT,
     pmtilesExecutable: parsed.ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE,

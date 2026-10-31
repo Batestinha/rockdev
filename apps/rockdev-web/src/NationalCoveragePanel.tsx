@@ -3,7 +3,8 @@ import {useEffect,useState,useRef} from "react";
 import {Alert,Button,Collapse,InputNumber,Space,Tag,Typography} from "antd";
 import {RockdevCoverageResponseV4Schema,RockdevCoverageStatusV4Schema,type DiscoveryStatus,type RockdevCoverageStatusV4,type RockdevCoverageResponseV4} from "@topomare/rockdev-contracts";
 import {apiRequest} from "@topomare/rockdev-web-ui";
-const names={MAINLAND:"Portugal continental",MADEIRA:"Madeira",AZORES:"Açores"};
+import {savedGeographyProfile} from './geography-profile.js';
+const regionName=(id:string)=>savedGeographyProfile()?.regions.find(r=>r.id===id)?.label??id;
 export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,discoveryStatus,imageryVisible=false}:{online:boolean;canAdmin:boolean;imageryVisible?:boolean;
   discoveryStatus?:DiscoveryStatus;
   viewport?:{west:number;south:number;east:number;north:number;zoom?:number};onImageryRetry?:()=>void}) {
@@ -69,13 +70,13 @@ export function NationalCoveragePanel({online,canAdmin,viewport,onImageryRetry,d
     <Typography.Text type="secondary">{t("The base map fills gaps in national imagery.")}</Typography.Text>
     {status?.acquisition.total?<Typography.Text type="secondary">{t("Mainland acquisition: {value1} of {value2} areas registered for discovery · {value3} acquiring · {value4} without provider coverage{value5}.", {value1: status.acquisition.completed, value2: status.acquisition.total, value3: status.acquisition.active, value4: status.acquisition.unavailable, value5: status.acquisition.failed ? t(" · {value1} need acquisition retry", {value1: status.acquisition.failed}) : ""})}</Typography.Text>:null}
     {(status?.controls??data?.controls)?.map(control=><div key={control.territory}>
-      <Typography.Text strong>{names[control.territory]}</Typography.Text> <Tag>{control.paused ? t("Processing paused") : t("Gradual processing enabled")}</Tag>
+      <Typography.Text strong>{regionName(control.territory)}</Typography.Text> <Tag>{control.paused ? t("Processing paused") : t("Gradual processing enabled")}</Tag>
       {status?.territories.filter(p=>p.territory===control.territory).map(p=><div key={p.territory}><Typography.Text type="secondary">
         {p.total===0 ? t("No discovery scan jobs registered.") : t("{value1} of {value2} registered scan jobs completed · {value3} running{value4}", {value1: p.completed, value2: p.total, value3: p.active, value4: p.failed?t(" · {value1} waiting to retry",{value1:p.failed}):""})}
       </Typography.Text></div>)}
       {canAdmin&&online?<Space wrap>
         <Button size="small" disabled={busy} onClick={()=>void update({...control,paused:!control.paused})}>{control.paused ? t("Resume") : t("Pause")}</Button>
-        <InputNumber key={`${control.territory}:${control.priority}`} size="small" aria-label={t("{value1} priority", {value1: names[control.territory]})} min={0} max={100} defaultValue={control.priority}
+        <InputNumber key={`${control.territory}:${control.priority}`} size="small" aria-label={t("{value1} priority", {value1: regionName(control.territory)})} min={0} max={100} defaultValue={control.priority}
           disabled={busy} onBlur={event=>{const priority=Number(event.target.value);if(Number.isInteger(priority)&&priority>=0&&priority<=100&&priority!==control.priority)void update({...control,priority});}}/>
         <Typography.Text type="secondary">{t("Priority")}</Typography.Text>
       </Space>:null}

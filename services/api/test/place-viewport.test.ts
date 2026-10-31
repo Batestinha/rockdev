@@ -2,6 +2,17 @@ import { describe, expect, it, vi } from "vitest";
 import { adaptiveRevealZoom, RockdevPlaceService } from "../src/rockdev/place-service.js";
 
 describe("place hierarchy viewport", () => {
+  it('accepts a world overview and filtered map read with the same permission and result limits',async()=>{
+    const query=vi.fn(async(_sql:string,_args?:unknown[])=>({rows:[]})),release=vi.fn(),check=vi.fn(async()=>({allowed:true}));
+    const service=new RockdevPlaceService({query,connect:async()=>({query,release})} as never,{check} as never);
+    const world={west:-180,south:-85,east:180,north:85,zoom:1,limit:50};
+    await expect(service.rootRegionViewport('actor',world,true)).resolves.toMatchObject({places:[],truncated:false});
+    expect(query.mock.calls[0]?.[1]).toEqual(expect.arrayContaining([-180,-85,180,85,51]));
+    await expect(service.mapViewport('actor',world)).resolves.toMatchObject({places:[],truncated:false});
+    expect(check).toHaveBeenCalledWith(expect.objectContaining({permissionKey:'rockdev.view'}));
+    expect(release).toHaveBeenCalledOnce();
+    await expect(service.viewport('actor',world)).rejects.toThrow('place viewport exceeds its bound');
+  });
   it("reveals a small Sector's children by the first unclustered place zoom", () => {
     expect(adaptiveRevealZoom({west:-8.5004,south:39.9996,east:-8.4996,north:40.0004})).toBe(17);
   });

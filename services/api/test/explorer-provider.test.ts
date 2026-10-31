@@ -5,6 +5,21 @@ import {registerExplorerProvider} from '../src/rockdev/explorer-provider.js';
 import {NationalTileError} from '../src/rockdev/national-tile-service.js';
 
 describe('RockDB read-only asset provider',()=>{
+  it('shares the current container palette only through the authenticated provider',async()=>{
+    const query=vi.fn().mockResolvedValue({rows:[{revision:3,region_color:'#7C3AED',area_color:'#06B6D4',sector_color:'#E11D48',updated_at:new Date('2026-10-24T12:00:00Z'),actor_user_id:null}]});
+    const server=Fastify();
+    registerExplorerProvider({server,token:'provider-fixture-token',pool:{query} as never,layers:{} as never});
+    const url='/v1/providers/rockdb-explorer/map-appearance';
+    try{
+      expect((await server.inject({url})).statusCode).toBe(401);
+      expect((await server.inject({url,headers:{authorization:'Bearer provider-fixture-token',cookie:'browser=fixture'}})).statusCode).toBe(401);
+      expect(query).not.toHaveBeenCalled();
+      const response=await server.inject({url,headers:{authorization:'Bearer provider-fixture-token'}});
+      expect(response.statusCode).toBe(200);expect(response.headers['cache-control']).toBe('private, no-store');
+      expect(response.json()).toMatchObject({revision:3,containerColors:{REGION:'#7C3AED',AREA:'#06B6D4',SECTOR:'#E11D48'}});
+      expect((await server.inject({method:'POST',url,headers:{authorization:'Bearer provider-fixture-token'},payload:{}})).statusCode).toBe(404);
+    }finally{await server.close();}
+  });
   it('requires its machine credential and pins allowed map revisions',async()=>{
     const server=Fastify(),bytes=Buffer.from('fixture image'),browserTile=vi.fn(async()=>({complete:true,bytes}));
     const client={query:vi.fn().mockResolvedValue({rows:[]}),release:vi.fn()};

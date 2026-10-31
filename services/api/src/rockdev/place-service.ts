@@ -6,7 +6,7 @@ import {
   DiscoveryPlaceReviewRequestSchema,
   type RockdevPlaceLifecycle,
   canonicalJson, normalizeSearchText, rockdevPlacePageScope,rockdevPlacePageScopeV3,shouldIncludeBusted,
-  RockdevPlacePageResponseSchema,RockdevPlacePageResponseV3Schema,RockdevPlaceViewportQuerySchema,
+  RockdevPlacePageResponseSchema,RockdevPlacePageResponseV3Schema,RockdevPlaceViewportQuerySchema,RockdevMapViewportQuerySchema,
   RockdevPlaceInventoryQuerySchema, RockdevPlaceInventoryResponseSchema,
   RockdevBoulderCreateV3RequestSchema,
   RockdevBoulderPositionRequestSchema,
@@ -609,7 +609,14 @@ export class RockdevPlaceService {
   }
 
   async viewport(actorUserId: string, raw: unknown, allEligible = false): Promise<RockdevPlaceFeedResponse> {
-    const input = RockdevPlaceViewportQuerySchema.parse(raw);
+    return this.readViewport(actorUserId,RockdevPlaceViewportQuerySchema.parse(raw),allEligible);
+  }
+
+  async mapViewport(actorUserId:string,raw:unknown):Promise<RockdevPlaceFeedResponse>{
+    return this.readViewport(actorUserId,RockdevMapViewportQuerySchema.parse(raw),true);
+  }
+
+  private async readViewport(actorUserId:string,input:ReturnType<typeof RockdevMapViewportQuerySchema.parse>,allEligible:boolean):Promise<RockdevPlaceFeedResponse>{
     await this.requirePermission(actorUserId, "rockdev.view");
     const canCurate = (await this.access.check({
       userId: actorUserId,
@@ -687,7 +694,7 @@ export class RockdevPlaceService {
   /** Read named regions without walking every descendant. The map also needs
    * search areas at overview zooms so their opportunity markers can cluster. */
   async rootRegionViewport(actorUserId:string,raw:unknown,searchAreas=false):Promise<RockdevPlaceFeedResponse> {
-    const input=RockdevPlaceViewportQuerySchema.parse(raw);
+    const input=RockdevMapViewportQuerySchema.parse(raw);
     await this.requirePermission(actorUserId,"rockdev.view");
     const canCurate=(await this.access.check({userId:actorUserId,applicationKey:"rockdev",permissionKey:"rockdev.curate"})).allowed;
     const result=await this.pool.query<ContainerRow>(`${this.containerSelect()}

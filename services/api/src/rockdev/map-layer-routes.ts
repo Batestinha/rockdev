@@ -1,3 +1,5 @@
+import {GeographyClient} from '@topomare/geography-client';
+import {sharedLayers} from './shared-geography.js';
 import { z } from "zod";
 import { Sha256Schema } from "@topomare/rockdev-contracts";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -5,10 +7,10 @@ import { MapLayerService } from "./map-layer-service.js";
 import type { DatabasePool } from "../database.js";
 
 export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:DatabasePool;
-  service?:MapLayerService;
+  service?:MapLayerService;sharedGeography?:GeographyClient;
   authorize:(request:FastifyRequest,reply:FastifyReply,work:()=>Promise<unknown>)=>Promise<unknown>;
   domainError:(error:unknown,reply:FastifyReply)=>unknown}) {
-  const service=input.service??new MapLayerService(input.pool),query=z.object({sourceSha256:Sha256Schema.optional()}).strict();
+  const service=input.sharedGeography?sharedLayers(input.sharedGeography):input.service??new MapLayerService(input.pool),query=z.object({sourceSha256:Sha256Schema.optional()}).strict();
   const dataQuery=z.object({revision:z.string().regex(/^[0-9]{1,18}$/u).optional()}).strict();
   input.server.addHook('onClose',async()=>service.geology.close());
   const identity=z.object({layerId:z.string().regex(/^[a-z][a-z0-9-]{0,79}$/u),revision:z.string().regex(/^[0-9]{1,18}$/u)}).strict();

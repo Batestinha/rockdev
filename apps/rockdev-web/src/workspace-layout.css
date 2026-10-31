@@ -1373,3 +1373,11 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 :root:not([data-theme="dark"]) .ant-tag-magenta { color: #9d226d; }
 :root:not([data-theme="dark"]) .ant-tag-lime { color: #4b6818; }
 :root:not([data-theme="dark"]) .ant-tag-yellow { color: #6d5b00; }
+
+.candidate-list-alert { flex-wrap:wrap; gap:12px; }
+.candidate-list-alert .ant-alert-content { flex:1 1 240px; min-width:0; overflow-wrap:break-word; }
+.candidate-list-alert .ant-alert-action { margin-inline-start:0; }
+@media (max-width:600px) {
+  .candidate-list-alert .ant-alert-action { flex-basis:100%; }
+  .candidate-list-alert .ant-alert-action .ant-btn { max-width:100%; height:auto; min-height:44px; white-space:normal; }
+}

@@ -62,6 +62,7 @@ COPY services/terrain-detector-worker/package.json services/terrain-detector-wor
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages packages
 COPY services services
@@ -84,6 +85,7 @@ COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-deliv
 COPY --from=build --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
 COPY --from=build --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 COPY --from=build --chown=0:0 --chmod=0444 /src/ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
@@ -100,6 +102,7 @@ COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-deliv
 COPY --from=build --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
 COPY --from=build --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
 COPY --from=build --chown=0:0 /src/services/map-pack-worker/dist /app/services/map-pack-worker/dist
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 COPY --from=build --chown=0:0 /src/scripts/build-national-pack-imagery.py /workspace/scripts/build-national-pack-imagery.py
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
@@ -113,6 +116,7 @@ USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -185,6 +189,7 @@ USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -197,6 +202,7 @@ USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -209,6 +215,7 @@ USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \

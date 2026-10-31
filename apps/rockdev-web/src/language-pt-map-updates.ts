@@ -1,4 +1,8 @@
 export const portugueseMapUpdates:Record<string,string>={
+  'Search Rockdev records and places in the configured area. Select a result to locate it.':'Pesquise registos do Rockdev e locais na área configurada. Selecione um resultado para o localizar.',
+  'Connect once to load map coverage':'Ligue-se uma vez para carregar a cobertura do mapa',
+  'Map coverage is unavailable':'A cobertura do mapa não está disponível',
+  'Loading map coverage…':'A carregar a cobertura do mapa…',
   'Loading map…':'A carregar o mapa…',
   'The map is taking longer than expected to load.':'O mapa está a demorar mais do que o previsto a carregar.',
   'Retry':'Tentar novamente',

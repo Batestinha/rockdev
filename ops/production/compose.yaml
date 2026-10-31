@@ -122,6 +122,11 @@ services:
     environment:
       ROCKDEV_DEPLOYMENT_MODE: production
       ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
+      ROCKDEV_GEOGRAPHY_PROFILE_FILE: /run/geography/profile.json
+      ROCKDEV_PUBLIC_ORIGIN: ${ROCKDEV_PUBLIC_ORIGIN:?set canonical Rockdev public origin}
+      ROCKEXPLORER_PROVIDER_ORIGIN: ${ROCKEXPLORER_PROVIDER_ORIGIN:?set private geography HTTPS origin}
+      ROCKEXPLORER_PROVIDER_TOKEN_FILE: /run/secrets/geography-provider-token
+      NODE_EXTRA_CA_CERTS: /run/secrets/geography-provider-ca
       ROCKDEV_HTTP_HOST: 0.0.0.0
       ROCKDEV_HTTP_PORT: "3300"
       ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
@@ -168,6 +173,12 @@ services:
         source: api_database_url
         target: database-url
       - <<: *node-secret
+        source: geography_provider_token
+        target: geography-provider-token
+      - <<: *node-secret
+        source: geography_provider_ca
+        target: geography-provider-ca
+      - <<: *node-secret
         source: platform_client_secret
         target: platform-client-secret
       - <<: *node-secret
@@ -201,12 +212,18 @@ services:
         source: detector_import_token
         target: detector-import-token
     volumes:
+      - type: bind
+        source: ${ROCKDEV_GEOGRAPHY_PROFILE_FILE:?set an absolute geography profile file}
+        target: /run/geography/profile.json
+        read_only: true
+        bind: { create_host_path: false }
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-cache, volume: { nocopy: true, subpath: national-cache } }
     networks:
       backend:
         aliases: [rockdev-explorer-api]
+      explorer-providers: {}
       egress: {}
       drawpile-auth: {}
       drawpile-export-publication: {}
@@ -324,6 +341,9 @@ services:
     image: ${ROCKDEV_MAP_PACK_WORKER_IMAGE:?set a digest-pinned map-pack worker image}
     mem_limit: 768m
     environment:
+      ROCKEXPLORER_PROVIDER_ORIGIN: ${ROCKEXPLORER_PROVIDER_ORIGIN:?set private geography HTTPS origin}
+      ROCKEXPLORER_PROVIDER_TOKEN_FILE: /run/secrets/geography-provider-token
+      NODE_EXTRA_CA_CERTS: /run/secrets/geography-provider-ca
       ROCKDEV_MAP_PACK_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_MAP_PACK_PMTILES_EXECUTABLE: /opt/geospatial/bin/pmtiles
       ROCKDEV_MAP_PACK_ARCHIVE_ROOT: /map-data
@@ -332,13 +352,19 @@ services:
       ROCKDEV_MAP_PACK_POLL_MILLISECONDS: "5000"
     secrets:
       - <<: *node-secret
+        source: geography_provider_token
+        target: geography-provider-token
+      - <<: *node-secret
+        source: geography_provider_ca
+        target: geography-provider-ca
+      - <<: *node-secret
         source: map_pack_worker_database_url
         target: database-url
     volumes:
       - { type: volume, source: detector-data, target: /var/lib/rockdev-detector, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-data, target: /map-data, read_only: true, volume: { nocopy: true } }
       - { type: volume, source: map-pack-data, target: /var/lib/rockdev-map-packs, volume: { nocopy: true } }
-    networks: [backend, egress]
+    networks: [backend, egress, explorer-providers]
     depends_on:
       database: { condition: service_healthy }
     healthcheck:
@@ -1433,6 +1459,10 @@ volumes:
     name: topomare-rockdev-drawpile-exports-v1
 
 secrets:
+  geography_provider_token:
+    file: ${ROCKEXPLORER_PROVIDER_TOKEN_FILE:?set private app-specific geography token}
+  geography_provider_ca:
+    file: ${ROCKEXPLORER_PROVIDER_CA_FILE:?set geography provider CA}
   explorer_provider_cert:
     file: ${ROCKDEV_EXPLORER_PROVIDER_CERT_FILE:?set private provider public certificate}
   explorer_provider_key:

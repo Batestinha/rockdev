@@ -3,7 +3,7 @@ import {CharacteristicFilterQueryParameterV2Schema,CharacteristicFilterQueryV2Sc
 import {CharacteristicReadValueSchema} from "./characteristics.js";
 import {IsoDateTimeSchema,UuidSchema} from "./common.js";
 import {RockdevBrowseArchiveFilterSchema,RockdevBrowseSortSchema} from "./rockdev-topo.js";
-import {RockdevPlaceDisplayNameSchema,RockdevPlaceViewportQuerySchema} from "./rockdev-places.js";
+import {RockdevPlaceDisplayNameSchema,RockdevMapViewportQuerySchema} from "./rockdev-places.js";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 
 export const ROCKDEV_BROWSE_PAGE_V2_CONTRACT="topomare.rockdev.browse-page.v2" as const;
@@ -22,15 +22,17 @@ export const RockdevBrowseQueryV2Schema=z.object({
   limit:z.coerce.number().int().min(1).max(100).default(50),
 }).strict();
 export type RockdevBrowseQueryV2=z.infer<typeof RockdevBrowseQueryV2Schema>;
-export const RockdevPlaceViewportQueryV7Schema=RockdevPlaceViewportQuerySchema.innerType()
+export const RockdevMapNodeViewportQuerySchema=RockdevMapViewportQuerySchema.innerType()
   .omit({characteristicFilters:true}).extend({characteristicFilters:CharacteristicFilterQueryParameterV2Schema,
     archive:RockdevBrowseArchiveFilterSchema.default("ACTIVE"),
     q:RockdevBrowseQueryV2Schema.shape.q,kind:RockdevBrowseQueryV2Schema.shape.kind,
     stage:RockdevBrowseQueryV2Schema.shape.stage}).strict()
   .superRefine((query,context)=>{
     if(query.west>=query.east||query.south>=query.north)context.addIssue({code:"custom",message:"place viewport is inverted"});
-    if(query.east-query.west>30||query.north-query.south>20)context.addIssue({code:"custom",message:"place viewport exceeds its bound"});
   });
+export const RockdevPlaceViewportQueryV7Schema=RockdevMapNodeViewportQuerySchema.superRefine((query,context)=>{
+  if(query.east-query.west>30||query.north-query.south>20)context.addIssue({code:"custom",message:"place viewport exceeds its bound"});
+});
 export const RockdevBrowseNodeKindV2Schema=z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA","PHOTO","PROBLEM","CANDIDATE","BRANCH"]);
 const NodeId=z.string().regex(/^(?:place|photo|problem|candidate):[0-9a-f-]{36}$|^branch:(?:ungrouped|candidates)$/u);
 export const RockdevBrowsePathPartV2Schema=z.object({nodeId:NodeId,name:RockdevPlaceDisplayNameSchema,kind:RockdevBrowseNodeKindV2Schema}).strict();

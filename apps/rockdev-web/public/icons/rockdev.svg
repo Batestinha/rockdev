@@ -1,7 +1,0 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="RockDev">
-  <rect width="512" height="512" rx="104" fill="#143f31"/>
-  <path d="M92 353 181 152l88 68 61-93 90 226Z" fill="#eef0e8"/>
-  <path d="m181 152 88 68-53 133H92Zm149-25 90 226H256l13-133Z" fill="#9fc8b5"/>
-  <circle cx="352" cy="158" r="24" fill="#f2b84b"/>
-  <path d="M117 380h278" stroke="#eef0e8" stroke-width="24" stroke-linecap="round"/>
-</svg>

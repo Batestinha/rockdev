@@ -1,4 +1,7 @@
+import {GeographyClient} from '@topomare/geography-client';
+import {forwardGeography} from './shared-geography.js';
 import {registerExplorerToolProvider} from './explorer-tool-provider.js';
+import {RockdevMapAppearanceService} from './map-appearance-service.js';
 import type {NavigationService} from './navigation-service.js';
 import {geologyVectorPng} from '@topomare/rockdev-map-delivery';
 import {createHash,timingSafeEqual} from 'node:crypto';
@@ -7,7 +10,7 @@ import {open} from 'node:fs/promises';
 import {basename,join} from 'node:path';
 import {PMTiles} from 'pmtiles';
 import {z} from 'zod';
-import type {FastifyInstance,FastifyRequest} from 'fastify';
+import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import type {RockdevNationalMapCatalog} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {NationalTileError,imageryDiagnosticsHeader,type NationalTileService} from './national-tile-service.js';
@@ -19,13 +22,16 @@ const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 const tileParams=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
 export function registerExplorerProvider(input:{server:FastifyInstance;pool:DatabasePool;token:string;catalog?:RockdevNationalMapCatalog;
-  archiveRoot?:string;tiles?:NationalTileService;layers:MapLayerService;media?:RockdevMediaGateway;navigation?:NavigationService}){
+  sharedGeography?:GeographyClient;archiveRoot?:string;tiles?:Pick<NationalTileService,'browserTile'>;layers:MapLayerService;media?:RockdevMediaGateway;navigation?:Pick<NavigationService,'route'>}){
   const base='/v1/providers/rockdb-explorer',archives=new Map<string,PMTiles>();
   const authenticate=async(request:FastifyRequest)=>{
     const actual=Buffer.from(request.headers.authorization??''),expected=Buffer.from(`Bearer ${input.token}`);
     if(request.headers.cookie||actual.length!==expected.length||!timingSafeEqual(actual,expected))throw Object.assign(new Error('provider_authentication_required'),{statusCode:401});
   };
-  const opts={onRequest:authenticate};
+  const opts={onRequest:authenticate,preHandler:async(request:FastifyRequest,reply:FastifyReply)=>{if(input.sharedGeography&&!request.url.slice(base.length).startsWith('/media/'))return forwardGeography(input.sharedGeography,'/v1'+request.url.slice(base.length),request,reply);}};
+  const appearance=new RockdevMapAppearanceService(input.pool);
+  input.server.get(base+'/map-appearance',opts,async(_request,reply)=>
+    reply.header('cache-control','private, no-store').send(await appearance.read()));
   const overlayCache=overlayDisplayTileCache(input.pool);
   const readOverlay=<T>(read:(client:import('pg').PoolClient)=>Promise<T>)=>budgetOverlayRead(input.pool,async()=>{
     const client=await input.pool.connect();try{await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=10000');

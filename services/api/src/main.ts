@@ -1,3 +1,6 @@
+import {GeographyClient} from '@topomare/geography-client';
+import {proxyArchiveCatalog} from './rockdev/shared-geography.js';
+import {activateGeographyProfile,loadGeographyProfile} from './rockdev/geography-profile.js';
 import {CatalogSourceImporter,startCatalogSourceImports} from './rockdev/catalog-source-importer.js';
 import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalog-projection.js';
 import {HttpPlatformOsm} from './platform-osm.js';
@@ -37,6 +40,7 @@ import { createServer } from "./server.js";
 
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
+if(config.geographyProfileFile)await activateGeographyProfile(pool,await loadGeographyProfile(config.geographyProfileFile));
 const platformServiceToken = new PlatformClientCredentialsTokenProvider({
   issuer: config.platformAuthorization.issuer,
   clientId: config.platformAuthorization.clientId,
@@ -100,12 +104,15 @@ const drawpileExternalAuth = config.drawpileExternalAuth
       },
     )
   : undefined;
-const mapCatalog = config.mapCatalogFile
+const sharedGeography=config.sharedGeography?new GeographyClient(config.sharedGeography.origin,config.sharedGeography.token):undefined;
+if(process.env.ROCKDEV_DEPLOYMENT_MODE!=='development'&&!sharedGeography)throw Error('Production geography requires the Rockexplorer service');
+const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.json('/v1/catalog'),process.env.ROCKDEV_PUBLIC_ORIGIN??(()=>{throw Error('ROCKDEV_PUBLIC_ORIGIN is required for same-origin geographic archives');})()):config.mapCatalogFile
   ? await loadRockdevMapCatalog(config.mapCatalogFile)
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const catalogSourceImports=config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
 const server = createServer({
+  ...(sharedGeography?{sharedGeography}:{}),
   ...(catalogSourceImports?{catalogSourceImports}:{}),
   platformOsm:new HttpPlatformOsm(config.platformAuthorization.origin,()=>platformServiceToken.token()),
   osm:{origin:osmOrigin(process.env.ROCKDEV_OSM_ORIGIN??'https://www.openstreetmap.org'),publishingEnabled:process.env.ROCKDEV_OSM_PUBLISH_ENABLED==='true'},
@@ -158,7 +165,9 @@ const stopDrawingRevisionWorker = drawingRevisionProducer && config.drawingRevis
       config.drawingRevisionProducer.pollMs,
     )
   : async () => undefined;
+let catalogPoll:ReturnType<typeof setInterval>|undefined,shuttingDown=false;
 const shutdown = async (): Promise<void> => {
+  if(shuttingDown)return;shuttingDown=true;if(catalogPoll)clearInterval(catalogPoll);
   await stopPublicScoutingContext();
   await stopCatalogProjection();
   await stopCatalogSourceImports();
@@ -177,3 +186,16 @@ process.on("SIGTERM", () => void shutdown());
 const activityProvider = await startActivityProvider(query => readRockdevActivity(pool, query));
 server.addHook("onClose", async () => { await activityProvider?.close(); });
 await server.listen({ host: config.httpHost, port: config.httpPort });
+
+// Recreate services holding a frozen catalog after a verified publication.
+// A provider outage keeps the existing catalog and does not stop this app.
+if(sharedGeography&&mapCatalog&&'catalogVersion' in mapCatalog){
+  let checking=false;
+  catalogPoll=setInterval(()=>{if(checking||shuttingDown)return;checking=true;
+    void sharedGeography.json<{catalogVersion:string}>('/v1/catalog').then(async current=>{
+      if(typeof current.catalogVersion==='string'&&current.catalogVersion!==mapCatalog.catalogVersion){
+        await shutdown();process.exitCode=75;
+      }
+    }).catch(()=>{}).finally(()=>{checking=false;});
+  },60000);catalogPoll.unref();
+}

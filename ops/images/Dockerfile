@@ -104,6 +104,7 @@ COPY services/terrain-detector-worker/package.json services/terrain-detector-wor
 COPY services/mergin-attachment-worker/package.json services/mergin-attachment-worker/package.json
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
+COPY vendor/geography-client-*.tgz vendor/
 RUN npm ci
 COPY packages packages
 COPY services services
@@ -140,7 +141,7 @@ USER 62004:62004
 
 FROM node-runtime AS api
 COPY --chmod=0555 ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
-CMD ["node", "services/api/dist/main.js"]
+CMD ["node", "services/api/dist/catalog-supervisor.js"]
 
 FROM node-runtime AS recording-provider
 CMD ["node", "services/api/dist/rockdev/recording-provider-main.js"]

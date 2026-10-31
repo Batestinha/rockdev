@@ -1,3 +1,8 @@
+import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
+import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
+import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/shared-geography.js';
+import {geographyProfile} from './rockdev/geography-profile.js';
+import {publicGeography} from '@topomare/rockdev-contracts';
 import {CatalogImportConflictError,type CatalogSourceImporter} from './rockdev/catalog-source-importer.js';
 import {undrawnProblems} from './rockdev/undrawn-problems.js';
 import {osmPublicPayload} from './rockdev/osm-public-payload.js';
@@ -326,6 +331,7 @@ export function createServer(input: {
     maximumPngBytes: number;
   };
   mapCatalog?: RockdevNationalMapCatalog;
+  sharedGeography?:GeographyClient;
   navigationOrigin?:string;
   outdoorMapEnabled?:boolean;
   offlineNavigationEnabled?:boolean;
@@ -377,7 +383,7 @@ export function createServer(input: {
   });
   const places = new RockdevPlaceService(input.pool, input.access, placeCommands);
   const groupingPolicy=new RockdevGroupingPolicyService(input.pool);
-  const mapAppearance=new RockdevMapAppearanceService(input.pool);
+  const mapAppearance=input.sharedGeography?sharedAppearance(input.sharedGeography):new RockdevMapAppearanceService(input.pool);
   const mapPreferences=new MapPreferencesService(input.pool);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
   const collaboration = new CollaborationService(input.pool);
@@ -389,7 +395,7 @@ export function createServer(input: {
   const browse = new RockdevBrowseService(input.pool);
   const browseV2 = new RockdevBrowseV2Service(input.pool);
   const accessRoutes = new RockdevAccessRouteService(input.pool);
-  const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data');
+  const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data',input.sharedGeography);
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
   const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork);
   const osmContributions=new OsmContributionService(input.pool,new OsmClient(input.osm?.origin??'https://master.apis.dev.openstreetmap.org'),input.osm?.publishingEnabled===true);
@@ -404,7 +410,7 @@ export function createServer(input: {
   const nationalAcquisition = new NationalAcquisitionService(input.pool);
   const nationalRawAssets = new NationalRawAssetsService(input.pool,input.dgtAgentImageDigest);
   const nationalCatalog=input.mapCatalog?mapCatalogV4(input.mapCatalog):undefined;
-  const navigation=input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,input.mapCatalog?.territory):undefined;
+  const navigation=input.sharedGeography?sharedNavigation(input.sharedGeography):input.navigationOrigin?new NavigationService(input.navigationOrigin,fetch,input.mapCatalog?.territory):undefined;
   const publicMapCatalog=nationalCatalog?RockdevMapCatalogV6Schema.parse({...nationalCatalog,
     schemaVersion:6,contract:'topomare.rockdev.map-catalog.v6',trailRoutingGraph:undefined,
     navigationEnabled:Boolean(navigation)||(Boolean(input.offlineNavigationEnabled)&&(input.mapCatalog?.schemaVersion===5||input.mapCatalog?.schemaVersion===6)&&input.mapCatalog.navigationDatasets.length>0),
@@ -412,7 +418,7 @@ export function createServer(input: {
     navigationDatasets:input.offlineNavigationEnabled&&(input.mapCatalog?.schemaVersion===5||input.mapCatalog?.schemaVersion===6)?input.mapCatalog.navigationDatasets:[],
   }):undefined;
   const mapLayers=new MapLayerService(input.pool);
-  const nationalTiles=nationalCatalog&&input.nationalMap?new NationalTileService(nationalCatalog,
+  const nationalTiles=input.sharedGeography?sharedNationalTiles(input.sharedGeography):nationalCatalog&&input.nationalMap?new NationalTileService(nationalCatalog,
     new NationalTileCache(input.pool,input.nationalMap.cacheRoot),{archiveRoot:input.nationalMap.archiveRoot,
       publishedImagery:{candidates:(revision,z,x,y)=>mapLayers.imageryCandidates(revision,z,x,y)},
       health:async(source,failure)=>{await input.pool.query(`INSERT INTO rockdev.national_provider_health
@@ -468,7 +474,7 @@ export function createServer(input: {
     input.access,
     nationalCatalog,
   );
-  const nationalMapPacks = new NationalMapPackService(input.pool, publicMapCatalog,approachNetwork);
+  const nationalMapPacks = new NationalMapPackService(input.pool, publicMapCatalog,approachNetwork,input.sharedGeography);
 
   server.get("/v6/rockdev/browse/paths",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async()=>{
@@ -516,6 +522,8 @@ export function createServer(input: {
       return reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
   });
   server.setErrorHandler((error, _request, reply) => {
+    if(error instanceof GeographyProviderError)return reply.code(error.statusCode).send({error:error.code});
+    if(error&&typeof error==='object'&&'constraint' in error&&error.constraint==='rockdev_working_geography')return reply.code(422).send({error:'outside_working_coverage',message:'This location is outside the configured working area.'});
     if (error instanceof ZodError) {
       return reply.code(400).send({ error: "invalid_request", issues: error.issues });
     }
@@ -556,7 +564,7 @@ export function createServer(input: {
       return await input.access.runAuthorized(
         {
           credential,
-          method: request.method as "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
+          method: request.method as "GET" | "HEAD" | "POST" | "PUT" | "PATCH" | "DELETE",
           path: request.url,
           permissionKey,
           ...(sourceApproval ? { sourceApproval } : {}),
@@ -587,6 +595,7 @@ export function createServer(input: {
   };
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
+    if(error instanceof GeographyProviderError)return reply.code(error.statusCode).send({error:error.code,message:"Geographic data is temporarily unavailable. Please try again."});
     if(error instanceof ReviewedFactsError)return reply.code(error.status).send({error:error.code});
     if(error instanceof PublicationError)return reply.code(error.status).send({error:error.code,...error.detail});
     if(error instanceof ZodError)return reply.code(400).send({error:"invalid_request",issues:error.issues});
@@ -842,9 +851,17 @@ export function createServer(input: {
       });
     }));
 
-  registerExplorerProvider({server,pool:input.pool,token:input.catalogEvidenceToken,...(navigation?{navigation}:{}),layers:mapLayers,...(publicMapCatalog?{catalog:publicMapCatalog}:{}),...(input.nationalMap?{archiveRoot:input.nationalMap.archiveRoot}:{}),...(nationalTiles?{tiles:nationalTiles}:{}),...(input.rockdevMediaGateway?{media:input.rockdevMediaGateway}:{})});
-  registerMapLayerRoutes({server,pool:input.pool,service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
+  registerExplorerProvider({server,pool:input.pool,...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),token:input.catalogEvidenceToken,...(navigation?{navigation}:{}),layers:mapLayers,...(publicMapCatalog?{catalog:publicMapCatalog}:{}),...(input.nationalMap?{archiveRoot:input.nationalMap.archiveRoot}:{}),...(nationalTiles?{tiles:nationalTiles}:{}),...(input.rockdevMediaGateway?{media:input.rockdevMediaGateway}:{})});
+  registerMapLayerRoutes({server,pool:input.pool,...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
+  server.get('/v1/rockdev/geography/archives/:file',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    if(!input.sharedGeography)return reply.code(503).send({error:'geography_unavailable'});
+    const file=z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._-]*\.pmtiles$/u).parse((request.params as {file:string}).file);
+    const response=await input.sharedGeography.response('/v1/archives/'+file,undefined,undefined,request.headers.range?{range:request.headers.range}:{},request.method==='HEAD');
+    for(const name of ['content-range','content-length','accept-ranges','etag','cache-control','x-content-sha256']){const value=response.headers.get(name);if(value)reply.header(name,value);}
+    return reply.code(response.status).type('application/octet-stream').send(request.method==='HEAD'?undefined:await input.sharedGeography.bytes(response,16*1024**2));
+  }));
+  server.get('/v1/rockdev/geography',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{const p=geographyProfile();if(!p)return reply.code(503).send({error:'geography_not_configured'});return publicGeography(p);}));
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
     return reply.header('cache-control','private, no-store').send(publicMapCatalog);
@@ -1211,7 +1228,7 @@ export function createServer(input: {
 
   }
 
-  registerDiscoveryRoutes({server,pool:input.pool,places,authorize:authorized,domainError,
+  registerDiscoveryRoutes({server,pool:input.pool,...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),places,authorize:authorized,domainError,
     service:discovery,mediaGateway:input.rockdevMediaGateway,
     serviceAuthorized:request=>Boolean(input.discoveryWorker&&tokenMatches(request.headers.authorization,input.discoveryWorker.token))});
 
@@ -1497,14 +1514,14 @@ export function createServer(input: {
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{
-        const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
+        const query=RockdevMapNodeViewportQuerySchema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
         const overview=zoom<=MAP_PLACE_EXPANSION_ZOOMS.REGION&&!query.q&&!query.kind&&!query.stage&&
           query.archive!=="ARCHIVED"&&query.characteristicFilters.length===0;
         const viewportInput={west,south,east,north,zoom,limit,includeArchived:query.archive!=="ACTIVE",
           includeBusted:shouldIncludeBusted(query.includeBusted,query.stage),characteristicFilters:[]};
         const feed=overview?await places.rootRegionViewport(actor.topomareUserId,viewportInput,true):
-          await places.viewport(actor.topomareUserId,viewportInput,true);
+          await places.mapViewport(actor.topomareUserId,viewportInput);
         const archived=await browseV2.archivedPlaceIds(feed.places.map(place=>place.placeId));
         const browseMatches=query.q||query.kind||query.stage||query.archive==='ARCHIVED'?await browseV2.matchingMapBrowseIds({q:query.q,
           ...(query.kind?{kind:query.kind}:{}),...(query.stage?{stage:query.stage}:{}),archive:query.archive,

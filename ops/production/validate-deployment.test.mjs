@@ -481,7 +481,7 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.equal(model.services["dgt-acquisition-agent"], undefined);
   assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
   assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
-  assert.equal(Object.keys(model.secrets).length, 74);
+  assert.equal(Object.keys(model.secrets).length, 76);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
@@ -583,7 +583,7 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
     assert.equal(enabledEnvironment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "true");
     assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_DISCOVERY_ENABLED"), "false");
-    assert.equal(Object.keys(model.secrets).length, 76);
+    assert.equal(Object.keys(model.secrets).length, 78);
     assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
       allowExample: true,
     }));
@@ -647,7 +647,7 @@ test("retired Mergin browser handoff has no API credential or configuration", ()
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 74);
+  assert.equal(Object.keys(model.secrets).length, 76);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,
@@ -907,18 +907,28 @@ test("activity overlay remains opt-in, private and confined to its owning servic
 });
 
 
-test("navigation uses a private, bounded image service selected by its release image", async()=>{
+test("shared navigation keeps its old private image dormant for explicit rollback", async()=>{
   const directory=await mkdtemp(join(tmpdir(),"rockdev-navigation-compose-"));
   try{
     const file=join(directory,"release.env"), image="ghcr.io/batestinha/rockdev-navigation@sha256:"+"a".repeat(64);
     await writeFile(file,(await readFile(environmentPath,"utf8"))+"\nROCKDEV_NAVIGATION_IMAGE="+image+"\n");
     const env=parseEnvironment(await readFile(file,"utf8")),model=renderCompose(file);
     assert.doesNotThrow(()=>validateRenderedCompose(model,env,{allowExample:true}));
-    for(const mutate of [m=>m.services.navigation.ports=[{published:"8002"}],m=>m.services.navigation.networks.egress={},
-      m=>m.services.navigation.user="0:0",m=>m.services.navigation.mem_limit*=2,m=>m.services.navigation.restart="always",
-      m=>m.services.navigation.volumes=[{source:"/",target:"/host"}],m=>m.services.api.environment.ROCKDEV_NAVIGATION_ORIGIN="https://other.invalid"]){
+    assert.equal(model.services.navigation,undefined);assert.equal(model.services.api.depends_on?.navigation,undefined);
+    for(const mutate of [m=>m.services.navigation={image},m=>m.services.api.depends_on.navigation={condition:'service_healthy'},m=>m.services.api.environment.ROCKDEV_NAVIGATION_ORIGIN='http://navigation:8002']){
       const changed=structuredClone(model);mutate(changed);assert.throws(()=>validateNavigationBoundary(changed,env),/navigation_boundary_invalid/);
     }
-    assert.throws(()=>validateNavigationBoundary(model,environment),/navigation_service_flag_mismatch/);
+    const legacy=new Map(env);legacy.delete('ROCKEXPLORER_PROVIDER_ORIGIN');assert.throws(()=>validateNavigationBoundary(model,legacy),/navigation_service_flag_mismatch/);
   }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('geography profile binds only the configured file read-only without creating missing paths',()=>{
+  const model=renderCompose(environmentPath.pathname);
+  const mount=model.services.api.volumes.find(m=>m.target==='/run/geography/profile.json');
+  assert.equal(model.services.api.environment.ROCKDEV_GEOGRAPHY_PROFILE_FILE,mount.target);
+  assert.equal(mount.source,environment.get('ROCKDEV_GEOGRAPHY_PROFILE_FILE'));
+  for(const change of [{read_only:false},{source:'/etc/passwd'},{bind:{create_host_path:true}}]){
+    const altered=structuredClone(model);Object.assign(altered.services.api.volumes.find(m=>m.target===mount.target),change);
+    assert.throws(()=>validateRenderedCompose(altered,environment,{allowExample:true}),/compose_source_bind:api/u);
+  }
 });

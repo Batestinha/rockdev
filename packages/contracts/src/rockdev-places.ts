@@ -279,7 +279,7 @@ export const RockdevPlaceTreeQuerySchema = z.object({
   characteristicFilters:PlaceCharacteristicFilterQuerySchema,
 }).strict();
 
-export const RockdevPlaceViewportQuerySchema = z.object({
+export const RockdevMapViewportQuerySchema = z.object({
   includeArchived: RockdevPlaceArchiveQuerySchema,
   includeBusted: RockdevIncludeBustedQuerySchema,
   west: z.coerce.number().min(-180).max(180),
@@ -293,6 +293,11 @@ export const RockdevPlaceViewportQuerySchema = z.object({
   if (query.west >= query.east || query.south >= query.north) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "place viewport is inverted" });
   }
+});
+
+// Detailed inventory calls keep their local query budget. The map has a
+// separate, globally bounded overview contract and a fixed result cap.
+export const RockdevPlaceViewportQuerySchema = RockdevMapViewportQuerySchema.superRefine((query, context) => {
   if (query.east - query.west > 30 || query.north - query.south > 20) {
     context.addIssue({ code: z.ZodIssueCode.custom, message: "place viewport exceeds its bound" });
   }

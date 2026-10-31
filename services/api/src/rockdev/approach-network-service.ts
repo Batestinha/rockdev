@@ -1,7 +1,8 @@
+import type {GeographyClient} from '@topomare/geography-client';
 import {createHash} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {readPinnedApproachShard} from '@topomare/rockdev-map-delivery';
-import {ApproachNetworkManifestSchema,ApproachSnapError,approachNetworkShardsForAnchors,
+import {ApproachNetworkShardSchema,ApproachNetworkManifestSchema,ApproachSnapError,approachNetworkShardsForAnchors,
   ApproachRecordSchema,ApproachRecordV3Schema,canonicalJson,snapApproach,type NationalPackApproachNetwork,type ApproachCoordinate,type ApproachFollowSection,type ApproachNetworkManifest,
   type ApproachNetworkShard} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
@@ -25,16 +26,18 @@ export function sameApproachSnapEvidence(expected:SnapEvidence,actual:SnapEviden
 }
 
 export class ApproachNetworkService{
-  constructor(private readonly pool:DatabasePool,private readonly mapStoreRoot:string){
+  constructor(private readonly pool:DatabasePool,private readonly mapStoreRoot:string,private readonly geography?:GeographyClient){
     if(!isAbsolute(mapStoreRoot))throw Error('Approach network needs an absolute immutable map-store root');
   }
   async current(snapshotClient?:PoolClient){
+    if(this.geography)return this.geography.rpc<{releaseId:string;manifestSha256:string}|null>('network.current');
     const row=(await (snapshotClient??this.pool).query<{release_id:string;manifest_sha256:string}>(`SELECT release.release_id,release.manifest_sha256
       FROM rockdev.shared_approach_runtime_state state JOIN rockdev.approach_network_releases release ON release.release_id=state.network_release_id
       WHERE state.singleton AND state.enabled`)).rows[0];
     return row?{releaseId:row.release_id,manifestSha256:row.manifest_sha256}:null;
   }
   async manifest(releaseId:string,expectedSha?:string,snapshotClient?:PoolClient):Promise<{manifest:ApproachNetworkManifest;sha256:string}>{
+    if(this.geography){const result=await this.geography.rpc<{manifest:unknown;sha256:string}>('network.manifest',[releaseId]);const manifest=ApproachNetworkManifestSchema.parse(result.manifest);if(manifest.releaseId!==releaseId||digest(canonicalJson(manifest))!==result.sha256||expectedSha&&expectedSha!==result.sha256)throw Error('Pinned approach network manifest digest does not match');return {manifest,sha256:result.sha256};}
     const row=(await (snapshotClient??this.pool).query<{manifest:unknown;manifest_sha256:string}>(
       `SELECT manifest,manifest_sha256 FROM rockdev.approach_network_releases WHERE release_id=$1`,[releaseId])).rows[0];
     if(!row)throw new ApproachSnapError('MISSING_COVERAGE','This pinned network release is unavailable. Retain the draft and restore its saved network coverage.');
@@ -44,6 +47,7 @@ export class ApproachNetworkService{
     return {manifest,sha256:row.manifest_sha256};
   }
   async shard(manifest:ApproachNetworkManifest,shardId:string):Promise<{shard:ApproachNetworkShard;bytes:Buffer;sha256:string}>{
+    if(this.geography){const descriptor=manifest.shards.find(s=>s.shardId===shardId);if(!descriptor)throw new ApproachSnapError('MISSING_COVERAGE','Pinned network shard is unavailable');const {bytes}=await this.geography.binary('network.shard',[manifest.releaseId,shardId]);if(bytes.length!==descriptor.byteSize||digest(bytes)!==descriptor.sha256)throw Error('Pinned approach network shard integrity');const shard=ApproachNetworkShardSchema.parse(JSON.parse(bytes.toString('utf8')));if(shard.releaseId!==manifest.releaseId||shard.shardId!==shardId||canonicalJson(shard.bounds)!==canonicalJson(descriptor.bounds))throw Error('Pinned network shard identity differs');return {shard,bytes,sha256:descriptor.sha256};}
     return readPinnedApproachShard(this.mapStoreRoot,manifest,shardId);
   }
   async snap(binding:{releaseId:string;manifestSha256:string},anchors:ApproachCoordinate[],radiusMetres:number){

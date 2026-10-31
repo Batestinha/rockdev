@@ -14,11 +14,11 @@ import { lifecyclePresentation, placeKindPresentation } from "./presentation-reg
 import {CharacteristicTags} from "@topomare/rockexplorer";
 import {useLanguage} from "./language.js";
 
-const territoryLabel = { MAINLAND: "Mainland Portugal", MADEIRA: "Madeira", AZORES: "Azores" };
+import {savedGeographyProfile} from './geography-profile.js';
 const EMPTY_CHARACTERISTIC_FILTERS:PlaceCharacteristicFilter[]=[];
 export function geographicResultContext(entry: GeographicSearchEntry, t:(english:string)=>string=(value)=>value): string {
   return [t(entry.category.replaceAll("_", " ").toLowerCase()), entry.locality
-    ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, t(territoryLabel[entry.territory])].filter(Boolean).join(" · ");
+    ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, t(savedGeographyProfile()?.regions.find(r=>r.id===entry.territory)?.label??entry.territory)].filter(Boolean).join(" · ");
 }
 
 export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includeBusted=false, online, offlinePlaces, refreshVersion,
@@ -80,7 +80,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
     {canSearchGeography&&!geographicOnly?<Segmented aria-label={t("Search scope")} value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
       options={[{ label: t("All"), value: "ALL" }, { label: t("Rockdev"), value: "ROCKDEV" }, { label: t("Places & POIs"), value: "GEOGRAPHIC" }]}/> : null}
     <Typography.Paragraph>{description ?? (online
-      ? t("Search Rockdev records and places across Portugal. Select a result to locate it.")
+      ? t("Search Rockdev records and places in the configured area. Select a result to locate it.")
       : t("Search the downloaded field workspace and map regions."))}</Typography.Paragraph>
     {canSearchGeography ? <Typography.Paragraph type="secondary">{t("Kind and state filters apply to Rockdev results.")}</Typography.Paragraph> : null}
     {error ? <Alert type="error" message={tm(error)} action={<Button onClick={refresh}>{t("Refresh search")}</Button>}/> : null}
@@ -100,7 +100,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}
-    {actualScope !== "ROCKDEV" ? <GeographicResults group={result?.geographic} loading={loading} onSelect={entry=>onSelectGeographic?.(entry as GeographicSearchEntry)} onRetry={refresh} footer={pagination('geographic')}/> : null}
+    {actualScope !== "ROCKDEV" ? <GeographicResults group={result?{...result.geographic,entries:result.geographic.entries.map(e=>({...e,regionLabel:savedGeographyProfile()?.regions.find(r=>r.id===e.territory)?.label??e.territory}))}:undefined} loading={loading} onSelect={entry=>onSelectGeographic?.(entry as GeographicSearchEntry)} onRetry={refresh} footer={pagination('geographic')}/> : null}
     </div>
   </section>;
 }

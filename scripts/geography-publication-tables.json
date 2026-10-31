@@ -1,0 +1,490 @@
+[
+  {
+    "table": "geographic_search_snapshots",
+    "source": "geographic_search_snapshots",
+    "columns": [
+      "snapshot_id",
+      "source_url",
+      "source_sha256",
+      "snapshot_at",
+      "license",
+      "attribution",
+      "coverage",
+      "entry_count",
+      "active",
+      "created_at"
+    ]
+  },
+  {
+    "table": "geographic_search_entries",
+    "source": "geographic_search_entries",
+    "columns": [
+      "snapshot_id",
+      "feature_id",
+      "name",
+      "normalized_name",
+      "aliases",
+      "search_text",
+      "category",
+      "locality",
+      "territory",
+      "location",
+      "bounds",
+      "importance",
+      "properties"
+    ]
+  },
+  {
+    "table": "imagery_source_manifests",
+    "source": "discovery_sources",
+    "columns": [
+      "manifest_sha256",
+      "source_id",
+      "source_version",
+      "modality",
+      "territory",
+      "manifest",
+      "geography",
+      "created_by",
+      "created_at"
+    ]
+  },
+  {
+    "table": "imagery_publications",
+    "source": "discovery_map_publications",
+    "columns": [
+      "revision",
+      "job_id",
+      "scan_job_id",
+      "source_sha256",
+      "modality",
+      "native_crs",
+      "cell_x",
+      "cell_y",
+      "native_resolution",
+      "valid_core_pixels",
+      "total_core_pixels",
+      "geography",
+      "receipt",
+      "created_at"
+    ]
+  },
+  {
+    "table": "imagery_overview_publications",
+    "source": "imagery_overview_publications",
+    "columns": [
+      "revision",
+      "parent_revision",
+      "job_id",
+      "receipt",
+      "created_at"
+    ]
+  },
+  {
+    "table": "lneg_raster_releases",
+    "source": "lneg_raster_releases",
+    "columns": [
+      "id",
+      "revision",
+      "manifest_sha256",
+      "manifest",
+      "created_at"
+    ]
+  },
+  {
+    "table": "lneg_raster_maps",
+    "source": "lneg_raster_maps",
+    "columns": [
+      "release_id",
+      "id",
+      "scale_denominator",
+      "metadata",
+      "originals",
+      "printed_legends",
+      "tiles",
+      "footprint",
+      "alignment_error_metres"
+    ]
+  },
+  {
+    "table": "lneg_raster_control",
+    "source": "lneg_raster_control",
+    "columns": [
+      "singleton",
+      "release_id",
+      "activated_at"
+    ]
+  },
+  {
+    "table": "geology_data_releases",
+    "source": "geology_data_releases",
+    "columns": [
+      "id",
+      "revision",
+      "manifest_sha256",
+      "manifest",
+      "retained_at"
+    ]
+  },
+  {
+    "table": "geology_data_activations",
+    "source": "geology_data_activations",
+    "columns": [
+      "sequence",
+      "release_id",
+      "activated_at"
+    ]
+  },
+  {
+    "table": "map_appearance_revisions",
+    "source": "map_appearance_revisions",
+    "columns": [
+      "revision",
+      "region_color",
+      "area_color",
+      "sector_color",
+      "updated_at",
+      "actor_user_id",
+      "mutation_id",
+      "request_sha256"
+    ]
+  },
+  {
+    "table": "land_data_releases",
+    "source": "land_data_releases",
+    "columns": [
+      "id",
+      "source_key",
+      "manifest",
+      "created_at"
+    ]
+  },
+  {
+    "table": "land_data_sources",
+    "source": "land_data_sources",
+    "columns": [
+      "key",
+      "enabled",
+      "active_release_id",
+      "state",
+      "failure",
+      "next_refresh_at",
+      "claim_token",
+      "claim_until",
+      "attempt_started_at",
+      "reserved_bytes",
+      "dataset_key",
+      "last_checked_at",
+      "source_descriptor",
+      "source_fingerprint",
+      "refresh_deferred_reason",
+      "refresh_deferred_until",
+      "requested_at",
+      "requested_by"
+    ]
+  },
+  {
+    "table": "geographic_sources",
+    "source": "scanning_source_packages",
+    "columns": [
+      "id",
+      "key",
+      "label",
+      "adapter_key",
+      "adapter_kind",
+      "adapter_config",
+      "refresh_days",
+      "enabled",
+      "revision",
+      "active_snapshot_id",
+      "last_complete_at",
+      "next_refresh_at",
+      "created_by",
+      "created_at",
+      "updated_at"
+    ]
+  },
+  {
+    "table": "source_snapshots",
+    "source": "scanning_source_snapshots",
+    "columns": [
+      "id",
+      "source_id",
+      "state",
+      "reason",
+      "acquired_at",
+      "completed_at",
+      "sha256",
+      "source_version",
+      "feature_count",
+      "failure",
+      "requested_by",
+      "source_revision",
+      "adapter",
+      "created_at",
+      "acquisition",
+      "normalized_sha256"
+    ]
+  },
+  {
+    "table": "source_features",
+    "source": "scanning_source_features",
+    "columns": [
+      "snapshot_id",
+      "feature_key",
+      "name",
+      "properties",
+      "geometry"
+    ]
+  },
+  {
+    "table": "source_publication_policies",
+    "source": "overlay_sources",
+    "columns": [
+      "source_id",
+      "definition",
+      "manifest_version",
+      "publication_allowed",
+      "created_at"
+    ]
+  },
+  {
+    "table": "icnf_terrestrial_masks",
+    "source": "icnf_terrestrial_masks",
+    "columns": [
+      "id",
+      "land_release_id",
+      "boundary_id",
+      "manifest",
+      "created_at"
+    ]
+  },
+  {
+    "table": "icnf_terrestrial_mask_parts",
+    "source": "icnf_terrestrial_mask_parts",
+    "columns": [
+      "mask_id",
+      "kind",
+      "part",
+      "geometry"
+    ]
+  },
+  {
+    "table": "icnf_overlay_releases",
+    "source": "icnf_overlay_releases",
+    "columns": [
+      "id",
+      "fingerprint",
+      "processing_version",
+      "sources",
+      "terrestrial_mask_id",
+      "created_at"
+    ]
+  },
+  {
+    "table": "icnf_overlay_activation",
+    "source": "icnf_overlay_activation",
+    "columns": [
+      "singleton",
+      "release_id",
+      "failure",
+      "attempted_at"
+    ]
+  },
+  {
+    "table": "overlay_display_releases",
+    "source": "overlay_display_releases",
+    "columns": [
+      "id",
+      "layer_id",
+      "fingerprint",
+      "processing_version",
+      "descriptor",
+      "source_bindings",
+      "created_at"
+    ]
+  },
+  {
+    "table": "overlay_display_parts",
+    "source": "overlay_display_parts",
+    "columns": [
+      "release_id",
+      "part",
+      "zoom_band",
+      "category",
+      "rock_type_ids",
+      "mixed",
+      "kind",
+      "geometry"
+    ]
+  },
+  {
+    "table": "overlay_display_activation",
+    "source": "overlay_display_activation",
+    "columns": [
+      "layer_id",
+      "release_id",
+      "failure",
+      "attempted_at"
+    ]
+  },
+  {
+    "table": "overlay_feature_parts",
+    "source": "overlay_feature_parts",
+    "columns": [
+      "snapshot_id",
+      "feature_key",
+      "part",
+      "geometry"
+    ]
+  },
+  {
+    "table": "icnf_overlay_parts",
+    "source": "icnf_overlay_parts",
+    "columns": [
+      "release_id",
+      "kind",
+      "zoom_band",
+      "part",
+      "geometry"
+    ]
+  },
+  {
+    "table": "reviewed_boundaries",
+    "source": "dgt_reviewed_mainland_boundaries",
+    "columns": [
+      "id",
+      "mutation_id",
+      "boundary",
+      "source_sha256",
+      "request_sha256",
+      "reviewed_by",
+      "reviewed_at"
+    ]
+  },
+  {
+    "table": "icnf_overlay_source_boundaries",
+    "source": "icnf_overlay_source_boundaries",
+    "columns": [
+      "release_id",
+      "snapshot_id",
+      "part",
+      "geometry"
+    ]
+  },
+  {
+    "table": "approach_network_releases",
+    "source": "approach_network_releases",
+    "columns": [
+      "release_id",
+      "manifest_sha256",
+      "manifest",
+      "published_at"
+    ]
+  },
+  {
+    "table": "navigation_runtime_state",
+    "source": "shared_approach_runtime_state",
+    "columns": [
+      "singleton",
+      "network_release_id"
+    ]
+  },
+  {
+    "table": "discovery_exclusion_features",
+    "source": "discovery_exclusion_features",
+    "columns": [
+      "snapshot_id",
+      "feature_id",
+      "kind",
+      "geometry",
+      "properties"
+    ]
+  },
+  {
+    "table": "discovery_water_snapshots",
+    "source": "discovery_water_snapshots",
+    "columns": [
+      "snapshot_id",
+      "source_sha256",
+      "receipt",
+      "territories",
+      "verified_at"
+    ]
+  },
+  {
+    "table": "dataset_refresh_schedules",
+    "source": "dataset_refresh_schedules",
+    "columns": [
+      "key",
+      "title",
+      "interval_days",
+      "enabled",
+      "next_check_at",
+      "last_checked_at",
+      "source_published_at",
+      "observed_fingerprint",
+      "state",
+      "failure",
+      "deferred_reason",
+      "claim_token",
+      "claim_until",
+      "requested_generation",
+      "claimed_generation",
+      "active_version_id",
+      "last_imported_at"
+    ]
+  },
+  {
+    "table": "dataset_refresh_checks",
+    "source": "dataset_refresh_checks",
+    "columns": [
+      "id",
+      "key",
+      "checked_at",
+      "outcome",
+      "fingerprint",
+      "source_published_at",
+      "evidence",
+      "failure"
+    ]
+  },
+  {
+    "table": "dataset_refresh_versions",
+    "source": "dataset_refresh_versions",
+    "columns": [
+      "id",
+      "key",
+      "check_id",
+      "fingerprint",
+      "source_published_at",
+      "evidence",
+      "created_at"
+    ]
+  },
+  {
+    "table": "dataset_refresh_publications",
+    "source": "dataset_refresh_publications",
+    "columns": [
+      "id",
+      "version_id",
+      "published_at",
+      "action",
+      "previous_version_id",
+      "receipt"
+    ]
+  },
+  {
+    "table": "land_data_checks",
+    "source": "land_data_checks",
+    "columns": [
+      "id",
+      "source_key",
+      "checked_at",
+      "outcome",
+      "descriptor",
+      "fingerprint",
+      "failure"
+    ]
+  }
+]

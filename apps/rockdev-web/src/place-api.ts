@@ -1,3 +1,4 @@
+import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
 import {
   canonicalJson, UuidSchema, rockdevPlacePageScope, RockdevPlacePageResponseSchema,
   RockdevMapAppearanceV1Schema,RockdevMapAppearanceUpdateV1Schema,
@@ -128,7 +129,7 @@ export async function loadFilteredPlaceViewport(input:unknown,signal?:AbortSigna
 }
 
 export async function loadMapNodeViewport(input:unknown,signal?:AbortSignal){
-  const query=RockdevPlaceViewportQueryV7Schema.parse(input),parameters=new URLSearchParams();
+  const query=RockdevMapNodeViewportQuerySchema.parse(input),parameters=new URLSearchParams();
   for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
     key==="characteristicFilters"?JSON.stringify(value):String(value));
   const response=await request(`/v1/rockdev/map-nodes/viewport?${parameters}`,signal?{signal}:{});

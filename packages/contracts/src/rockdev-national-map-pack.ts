@@ -11,8 +11,8 @@ import { GeographicSearchSnapshotSchema, type GeographicSearchSnapshot } from ".
 import {FrozenPackImagerySchema,NationalPackPresentationSchema,PackImageryProvenanceSchema,type FrozenPackImagery} from './rockdev-pack-imagery.js';
 
 export const NationalPackBoundsSchema = z.object({
-  west: z.number().min(-31.7).max(-5.8), east: z.number().min(-31.7).max(-5.8),
-  south: z.number().min(29).max(42.5), north: z.number().min(29).max(42.5),
+  west: z.number().min(-180).max(180), east: z.number().min(-180).max(180),
+  south: z.number().min(-85.05112878).max(85.05112878), north: z.number().min(-85.05112878).max(85.05112878),
 }).strict().refine(b => b.west < b.east && b.south < b.north &&
   (b.east-b.west)*(b.north-b.south)*12392*Math.cos((b.north+b.south)*Math.PI/360) <= 500,
 "Choose a map extent no larger than 500 square kilometres");
@@ -211,7 +211,7 @@ export function createNationalMapPackPlan(catalog: RockdevNationalMapCatalog, in
   const request = NationalMapPackRequestSchema.parse(input);
   if (request.catalogVersion !== catalog.catalogVersion) throw new Error("Refresh the map before requesting this download");
   const b = request.bounds, bounds:[number,number,number,number] = [b.west,b.south,b.east,b.north];
-  if (!polygonBounds(catalog.territory).some(p => boundsIntersect(p,bounds))) throw new Error("The selection is outside Portugal");
+  if (!polygonBounds(catalog.territory).some(p => boundsIntersect(p,bounds))) throw new Error("The selection is outside the configured map coverage");
   const files: NationalMapPackPlan["files"] = [];
   const annotations = catalog.sources.find(source => source.kind === "VECTOR_PMTILES" && source.role === "VECTOR_BASEMAP" && source.vectorSchema === "PROTOMAPS");
   if (!annotations) throw new Error("Place names and POIs are unavailable for this map download");

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "e3a7468da136b41a4d34d8afae86c3a4480bcea34d9b968d288acbd8cb2a4354",
+  "catalogueSha256": "f656613f035cbc6524e2c803b5708d637aff0614b579256537d9426efb8e00c9",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3466,6 +3466,28 @@
       "routeTemplate": "/v1/rockdev/boulders/:boulderId/photo-order",
       "parameterPatterns": {
         "boulderId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.geography",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.geography.archive",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/archives/:file",
+      "parameterPatterns": {
+        "file": "[A-Za-z0-9][A-Za-z0-9._-]*\\.pmtiles"
+      }
+    },
+    {
+      "id": "rockdev.head.v1.geography.archive",
+      "method": "HEAD",
+      "routeTemplate": "/v1/rockdev/geography/archives/:file",
+      "parameterPatterns": {
+        "file": "[A-Za-z0-9][A-Za-z0-9._-]*\\.pmtiles"
       }
     }
   ]

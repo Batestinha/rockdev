@@ -10,7 +10,7 @@ function service(rows: unknown[]) {
   const queries: Array<{ sql: string; values: unknown[] }> = [];
   const pool = { query: async (sql: string, values: unknown[]) => {
     queries.push({ sql, values });
-    return { rows };
+    return { rows:sql.includes("working_photo_numbering")?[]:rows };
   } };
   return { workflow: new RockdevTopoWorkflowService(pool as never, {} as never), queries };
 }

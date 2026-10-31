@@ -1,3 +1,7 @@
+import {readFileSync} from 'node:fs';
+import {GeographyProfileSchema,geographyContains} from '@topomare/rockdev-contracts';
+const profile=GeographyProfileSchema.parse(JSON.parse(readFileSync(new URL('../../../ops/geography/portugal.json',import.meta.url),'utf8')));
+const contains=(point:readonly [number,number])=>geographyContains(profile.workingArea,point);
 import {describe,expect,it} from 'vitest';
 import {parseEspeleoPtKml} from '../src/rockdev/espeleopt-import.js';
 
@@ -16,7 +20,7 @@ const kml=`<?xml version="1.0" encoding="UTF-8"?>
 
 describe('espeleoPT export',()=>{
   it('maps caves and unexplored prospects to direct boulder leads with their record links',()=>{
-    const {records,skipped}=parseEspeleoPtKml(kml);
+    const {records,skipped}=parseEspeleoPtKml(kml,contains);
     expect(skipped).toBe(3);
     expect(records).toEqual([
       {scope:'DIRECT',recordKey:'cave:11',location:{type:'Point',coordinates:[-8.8,39.5]},footprint:null,uncertaintyMetres:25,label:'Gruta Exemplo',

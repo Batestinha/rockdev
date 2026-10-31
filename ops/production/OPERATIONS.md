@@ -7,6 +7,13 @@ only public gateway and RockDB remains the only canonical Catalog. Keep all four
 closed, or restricted to the deployment runner, until the staged cutover section. No production
 container mounts repository source and no production operator script runs directly on the host.
 
+Map startup depends on Platform's exact geography and archive registrations.
+Deploy the matching Platform contract before Rockdev when adding GET/HEAD map
+archive access. Archive HEAD must preserve its method in the authorization
+request and signed decision. Refresh the diagnostic operation projection from
+that Platform catalogue and verify both archive ranges and a rendered map through
+the public app; direct Rockexplorer health alone does not prove browser access.
+
 Host maintenance must leave `topomare-storage-monitor.timer` active. Every application unit has a
 `Requires=topomare-storage-monitor.timer` dependency, so stopping that timer propagates a stop to the
 application stacks. To hold storage checks during a bounded maintenance operation, runtime-mask only

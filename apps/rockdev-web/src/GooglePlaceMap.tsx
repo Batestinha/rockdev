@@ -320,7 +320,6 @@ export function GooglePlaceMap(props: Props) {
           // Rockdev's OSM-label switch controls its own retained source data.
           // Google's native POI labels are not equivalent to those preferences.
           mode: "SATELLITE",
-          bounds: { west: -32.5, south: 28.5, east: -5.2, north: 43 },
           gestureHandling: "GREEDY", defaultUIHidden: true });
       },
       attach: (instance, sdk) => {

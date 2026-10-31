@@ -84,5 +84,5 @@ describe('v2 transition',()=>{
     expect(RockdevCatalogProjectionV2Schema.safeParse({...payload,revision:8}).success).toBe(false);
     expect(RockdevCatalogProjectionV2Schema.safeParse({...payload,nodes:[{...node,publication:null}]}).success).toBe(false);
   });
-  it('requires the policy on place status',()=>{expect(PlacePublicationStatusV1Schema.shape.policy.options).toEqual(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL']);});
+  it('requires the policy on place status',()=>{expect(PlacePublicationStatusV1Schema.shape.policy.options).toEqual(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL','STAGE_AUTOMATIC']);});
 });
