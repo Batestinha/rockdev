@@ -1,7 +1,7 @@
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {TrailFieldsSchema,trailFields,trailGeometryFromSections,type ApproachSection,type TrailRecord,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
-import {loadTrail,loadTrailPage,mergeTrails,saveTrail,splitTrail,TrailRequestError} from './trail-api.js';
+import {loadTrail,loadTrailPage,loadTrailViewport,mergeTrails,saveTrail,splitTrail,TrailRequestError} from './trail-api.js';
 import {newBranchDraft,newTrailDraft,trailDrawingCoordinates,TrailDraftSchema,type TrailDraft} from './trail-drawing.js';
 import {trailJournalRecords,type TrailJournalItem} from './offline-trails.js';
 import {authoredTrailFeatures} from './trail-map.js';
@@ -18,7 +18,7 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
   const [conflict,setConflict]=useState<{current:TrailRecord;item?:TrailJournalItem}>(),[draftSaved,setDraftSaved]=useState(false);
   const draftRef=useRef(draft);draftRef.current=draft;
   const write=useRef(Promise.resolve()),generation=useRef(0),retry=useRef<{signature:string;operation:RockdevOfflineTrailOperation}|undefined>(undefined),inspectGeneration=useRef(0);
-  const viewKey=viewport?JSON.stringify([Math.max(-180,viewport.west),Math.max(-85,viewport.south),Math.min(180,viewport.east),Math.min(85,viewport.north)]):'';
+  const viewKey=viewport?JSON.stringify([viewport.west,viewport.south,viewport.east,viewport.north]):'';
   const saved=(offline.snapshot?.workspace.schemaVersion===15||offline.snapshot?.workspace.schemaVersion===16)?offline.snapshot.workspace.trails.records:EMPTY_TRAILS;
   useEffect(()=>{setRecords([]);setSearchRecords([]);setSelectedRecord(undefined);setSelectedId(undefined);setDraft(undefined);setOpen(initialOpen);setEditing(false);
     try{setEnabled(localStorage.getItem(key)!=='false');}catch{setEnabled(true);}generation.current++;},[actor,key]);
@@ -46,15 +46,10 @@ export function useAuthoredTrails(active:boolean,viewport:OsmViewport|undefined,
   },[draft,draftSaved]);
   useEffect(()=>{
     if(!offline.online||!active||!enabled||!viewKey)return;
-    const abort=new AbortController(),bbox=JSON.parse(viewKey) as number[];
-    const timer=setTimeout(()=>{void (async()=>{
-      const next:TrailRecord[]=[];let cursor:string|undefined;
-      for(let page=0;page<5;page++){
-        const result=await loadTrailPage({bbox,...(cursor?{cursor}:{})},abort.signal);next.push(...result.records);
-        cursor=result.nextCursor??undefined;if(!cursor)break;
-      }
-      abort.signal.throwIfAborted();setRecords(next);setLoadError(undefined);setLimited(!!cursor);
-    })().catch(cause=>{if(!abort.signal.aborted)setLoadError(cause instanceof Error?cause.message:'Trails could not load.');});},200);
+    const abort=new AbortController(),bbox=JSON.parse(viewKey) as [number,number,number,number];
+    const timer=setTimeout(()=>{void loadTrailViewport(bbox,abort.signal).then(result=>{
+      abort.signal.throwIfAborted();setRecords(result.records);setLoadError(undefined);setLimited(result.limited);
+    }).catch(cause=>{if(!abort.signal.aborted)setLoadError(cause instanceof Error?cause.message:'Trails could not load.');});},200);
     return()=>{clearTimeout(timer);abort.abort();};
   },[active,enabled,offline.online,viewKey,revision]);
   useEffect(()=>{
