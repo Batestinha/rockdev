@@ -83,6 +83,7 @@ export default defineConfig(({ mode,command }) => {
           "icons/rockdev-180.png",
           "icons/rockdev-192.png",
           "icons/rockdev-512.png",
+          "icons/rockdev-maskable-512.png",
         ],
         manifest: {
           id: "/",
@@ -99,7 +100,7 @@ export default defineConfig(({ mode,command }) => {
           icons: [
             { src: "/icons/rockdev-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
             { src: "/icons/rockdev-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-            { src: "/icons/rockdev-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+            { src: "/icons/rockdev-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
           ],
         },
         injectManifest: {
