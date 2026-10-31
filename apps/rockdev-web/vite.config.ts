@@ -79,11 +79,11 @@ export default defineConfig(({ mode,command }) => {
         registerType: "prompt",
         injectRegister: false,
         includeAssets: [
-          "icons/rockdev.svg",
-          "icons/rockdev-180.png",
-          "icons/rockdev-192.png",
-          "icons/rockdev-512.png",
-          "icons/rockdev-maskable-512.png",
+          "icons/rockdev-app.svg",
+          "icons/rockdev-app-180.png",
+          "icons/rockdev-app-192.png",
+          "icons/rockdev-app-512.png",
+          "icons/rockdev-app-maskable-512.png",
         ],
         manifest: {
           id: "/",
@@ -98,9 +98,9 @@ export default defineConfig(({ mode,command }) => {
           orientation: "any",
           categories: ["productivity", "navigation"],
           icons: [
-            { src: "/icons/rockdev-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
-            { src: "/icons/rockdev-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
-            { src: "/icons/rockdev-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
+            { src: "/icons/rockdev-app-192.png", sizes: "192x192", type: "image/png", purpose: "any" },
+            { src: "/icons/rockdev-app-512.png", sizes: "512x512", type: "image/png", purpose: "any" },
+            { src: "/icons/rockdev-app-maskable-512.png", sizes: "512x512", type: "image/png", purpose: "maskable" },
           ],
         },
         injectManifest: {
