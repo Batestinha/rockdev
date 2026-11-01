@@ -70,7 +70,7 @@
     "test:place-creation-regressions": "node scripts/tests/place-creation-matrix.mjs",
     "test:live-cliff-navigation": "node scripts/tests/live-cliff-navigation.mjs",
     "test:cesium-mobile-gestures": "node scripts/tests/cliff-navigation-matrix.mjs --gestures 1",
-    "build:backend-test-dependencies": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-pixel-decoder run build && npm --workspace @topomare/rockdev-mergin-attachment-worker run build",
+    "build:backend-test-dependencies": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-pixel-decoder run build && npm --workspace @topomare/rockdev-mergin-attachment-worker run build && npm --workspace @topomare/rockdev-web-ui run build",
     "test:backend:unit": "npm run build:backend-test-dependencies && node --test scripts/test/backend-integration.test.mjs && node scripts/run-backend-unit.mjs",
     "test:backend": "bash scripts/backend-test.sh",
     "test:backend:python": "node scripts/run-backend-python.mjs",
