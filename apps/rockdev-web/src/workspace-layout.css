@@ -1247,10 +1247,11 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
   --map-bottom-inset: 2px; --map-legend-top: 10px; --map-native-credit-height: 0px;
   --map-frame-height: max(320px, calc(100dvh - var(--workspace-map-top, 180px) - 8px));
   /* One bottom offset for the location button; the control column ends above it. On short maps it
-     stays just below the tool row instead of climbing over it (100% is the frame's height where used). */
+     stays just below the tool row and the Legend/Layers pills (36px + 8px gap) instead of covering them
+     (100% is the frame's height where used). */
   --map-location-size: 44px;
   --map-location-bottom: min(max(64px, calc(var(--map-bottom-inset) + var(--map-native-credit-height) + 16px)),
-    calc(100% - var(--map-legend-top) - 48px - var(--map-location-size)));
+    calc(100% - var(--map-legend-top) - 92px - var(--map-location-size)));
 }
 /* Keep the native Google SDK canvas clear of the mobile sheet. */
 .rockdev-map-frame:has([data-map-renderer="google-maps"]:not([hidden])) { --map-native-credit-height: 48px; }

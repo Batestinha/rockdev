@@ -15,6 +15,7 @@ import {reviewCandidate,reviewedPlace,candidatePage,zeroStatus,learningEvidence,
 import {rasterMapLayers} from './map-layer-fixture.ts';
 import {phoneRequestFixture,phoneSector} from './workspace-phone-fixtures.mjs';
 import {isolatedBrowserHeaders,workspaceDrawpileBoundary} from './workspace-drawpile-boundary.mjs';
+import {geographyFixture} from './geography-fixture.mjs';
 import {currentScannerDetectorStatus} from './workspace-current-scanning-fixture.mjs';
 import {RockdevMapCatalogV6Schema,RockdevBrowsePageV2Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,buildMapNodesV1,
   Map3DConfigurationSchema,ScanningSelectionListSchema,ScanningSourceListSchema,RockdevGroupingPolicyPreviewRequestV1Schema,
@@ -458,6 +459,7 @@ async function intercept({ requestId, request }) {
       scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:[],nextCursor:null});
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
     if (path === "/api/v4/rockdev/coverage/status") return await fulfill(requestId, coverageStatus);
+    if (path === "/api/v1/rockdev/geography") return await fulfill(requestId, await geographyFixture());
     throw new Error(`Unrecognized API fixture: ${path}`);
   } catch (error) {
     if (String(error).includes("Invalid InterceptionId")) return;
