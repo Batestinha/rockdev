@@ -13,7 +13,9 @@ const single:ThematicFeature={...mixed,key:'geo:2',rockTypeIds:['granite'],mixed
 const rgb=(hex:string)=>[1,3,5].map(at=>parseInt(hex.slice(at,at+2),16));
 function stubCanvas(){
   vi.stubGlobal('ImageData',class{constructor(readonly data:Uint8ClampedArray,readonly width:number,readonly height:number){}});
-  vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false,createElement:()=>({width:0,height:0,getContext:()=>({putImageData:()=>{}})})}));
+  class Canvas{width=0;height=0;getContext(){return {putImageData:()=>{}};}}
+  vi.stubGlobal('HTMLCanvasElement',Canvas);vi.stubGlobal('HTMLImageElement',class{});vi.stubGlobal('ImageBitmap',class{});vi.stubGlobal('OffscreenCanvas',class{});
+  vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false,createElement:()=>new Canvas()}));
 }
 afterEach(()=>{vi.unstubAllGlobals();});
 
