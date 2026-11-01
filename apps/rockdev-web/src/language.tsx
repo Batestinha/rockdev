@@ -338,6 +338,7 @@ const portuguese: Record<string, string> = {
   "All": "Todos",
   "Rockdev": "RockDev",
   "Map place · OpenStreetMap": "Local do mapa · OpenStreetMap",
+  "Typed coordinates · latitude, longitude": "Coordenadas introduzidas · latitude, longitude",
   "No Rockdev places match": "Não foram encontrados locais RockDev",
   "Map place": "Local do mapa",
   "Inspect": "Inspecionar",

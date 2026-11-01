@@ -4,7 +4,7 @@ const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailP
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
 import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
-import {ListSurface,PlaceSections} from '@topomare/rockexplorer';
+import {ListSurface,PlaceSections,isCoordinateEntry} from '@topomare/rockexplorer';
 import {useContainerAccess} from '@topomare/rockexplorer/map/use-container-access';
 import {ExplorerWorkspace,ExplorerProvider,MapControls,ExplorerPanelHost} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
@@ -2365,7 +2365,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             filtered={visibleVectorKinds.length!==mapVectorKinds.length||visibleVectorStages.length!==mapVectorStages.length||detectorMinimumScore>0||detectorExcluded}/>:null}</div>
           {geographicSelection?<WorkspacePanel open title={geographicSelection.name} onClose={closePanel}>
             <Space direction="vertical" size="small" className="site-detail-stack">
-              <Tag>{t("Map place · OpenStreetMap")}</Tag>
+              <Tag>{t(isCoordinateEntry(geographicSelection)?"Coordinates":"Map place · OpenStreetMap")}</Tag>
               <Typography.Text type="secondary">{geographicResultContext(geographicSelection,t)}</Typography.Text>
               <Typography.Text>{geographicSelection.location.coordinates[1].toFixed(6)}, {geographicSelection.location.coordinates[0].toFixed(6)}</Typography.Text>
               <Space wrap><Button size="small" icon={<Crosshair size={14}/>} onClick={() => setGeographicLocateRevision(value => value + 1)}>{t("Locate")}</Button></Space>
