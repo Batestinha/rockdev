@@ -989,7 +989,10 @@ services:
   drawpile-command-agent:
     <<: *runtime
     image: ${ROCKDEV_DRAWPILE_COMMAND_AGENT_IMAGE:?set a digest-pinned command-agent image}
-    mem_limit: 384m
+    # The native Drawpile helper replays the whole session to checkpoint a revision. A boulder
+    # with several route layers needs ~300 MiB on top of the ~110 MiB agent; at 384m the kernel
+    # OOM-killed every checkpoint and topo previews never updated (2026-11-01).
+    mem_limit: 1g
     environment:
       NODE_EXTRA_CA_CERTS: /run/secrets/recording-provider-certificate
       ROCKDEV_DRAWPILE_AGENT_HTTPS_HOST: 0.0.0.0
