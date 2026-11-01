@@ -10,7 +10,8 @@ import type {WorkspaceMapEditing} from './workspace-map-editing.js';
 import {useLanguage} from './language.js';
 
 export type ApproachMapState={
-  center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;selectedPoint?:number;selectedSection?:number;
+  center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
+  /** Follow-paths points that snapped: from the clicked point to where it joins the path. */snapLinks?:[ApproachCoordinate,ApproachCoordinate][];selectedPoint?:number;selectedSection?:number;
   comparisonPaths?:ApproachCoordinate[][];editing?:boolean;readOnly?:boolean;free?:boolean;radiusMetres?:number;
   reviewLabels?:{start:string;end:string};
   endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;freeStart?:boolean;
@@ -39,6 +40,7 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   if(state.drawing&&state.free)line('anchors',state.drawing.anchors,'FREE','#ff9e3d','new');
   if(state.candidate)line('candidate',state.candidate.coordinates,state.candidate.mode,'#ff9e3d');
   for(const coordinates of state.comparisonPaths??[])line('candidate',coordinates);
+  for(const link of state.snapLinks??[])line('snap-link',link);
   if(state.footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:state.footprint});
   if(state.radiusMetres)for(const anchor of state.drawing?.anchors??[])features.push({type:'Feature',properties:{kind:'radius'},geometry:{type:'Polygon',coordinates:[approachSnapRadiusRing(anchor,state.radiusMetres)]}});
   if(!state.editing)return {data:{type:'FeatureCollection',features},vertices:[]};

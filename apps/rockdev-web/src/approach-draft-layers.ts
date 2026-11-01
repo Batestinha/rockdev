@@ -8,4 +8,5 @@ export function approachDraftLayers(source:string,prefix:string):LayerSpecificat
   {id:prefix+'connectors',type:'line',source,filter:['==',['get','source'],'connector'],paint:{'line-color':'#ff9e3d','line-width':4,'line-dasharray':[1,2]}},
   {id:prefix+'connector-end',type:'circle',source,filter:['==',['get','kind'],'connector-end'],paint:{'circle-radius':5,'circle-color':'#fff','circle-stroke-color':'#ff9e3d','circle-stroke-width':2}},
   {id:prefix+'preview',type:'line',source,filter:['==',['get','kind'],'candidate'],paint:{'line-color':'#ff9e3d','line-width':4,'line-opacity':.7}},
+  {id:prefix+'snap-links',type:'line',source,filter:['==',['get','kind'],'snap-link'],paint:{'line-color':'#ffffff','line-width':1.5,'line-opacity':.9,'line-dasharray':[2,2]}},
 ];}

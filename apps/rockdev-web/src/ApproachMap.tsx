@@ -13,8 +13,8 @@ export function ApproachMap(props:ComponentProps<typeof StandaloneApproachMap>){
   const {catalog:_catalog,online:_online,onError:_onError,...state}=props;
   return workspace?<WorkspaceApproachMapControls {...state} onMapChange={workspace}/>:<StandaloneApproachMap {...props}/>;
 }
-function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparisonPaths=[],editing=false,readOnly=false,reviewLabels,free,freeFinalEndpoint=false,freeStart=false,radiusMetres,endpoints=[],footprint,existing,selectedPoint,selectedSection,onSelectPoint,onPick,onDrag,onError}:{
-  catalog?:RockdevMapCatalog;online:boolean;center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;
+function StandaloneApproachMap({catalog,online,center,drawing,candidate,snapLinks,comparisonPaths=[],editing=false,readOnly=false,reviewLabels,free,freeFinalEndpoint=false,freeStart=false,radiusMetres,endpoints=[],footprint,existing,selectedPoint,selectedSection,onSelectPoint,onPick,onDrag,onError}:{
+  catalog?:RockdevMapCatalog;online:boolean;center:ApproachCoordinate;drawing?:ApproachDrawing;candidate?:ApproachSection;snapLinks?:[ApproachCoordinate,ApproachCoordinate][];
   free?:boolean;freeFinalEndpoint?:boolean;freeStart?:boolean;radiusMetres?:number;endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];
   comparisonPaths?:ApproachCoordinate[][];editing?:boolean;readOnly?:boolean;existing?:string[];selectedPoint?:number;selectedSection?:number;onSelectPoint?:(index:number,section?:number)=>void;
   reviewLabels?:{start:string;end:string};
@@ -48,7 +48,7 @@ function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparis
   },[catalog?.catalogVersion,online]);
   useEffect(()=>{
     const instance=map.current,source=instance?.getSource('approach-edit') as GeoJSONSource|undefined;if(!instance||!source)return;
-    const draft=approachMapDraft({center,comparisonPaths,editing,readOnly,...(drawing?{drawing}:{}),...(candidate?{candidate}:{}),
+    const draft=approachMapDraft({center,comparisonPaths,editing,readOnly,...(drawing?{drawing}:{}),...(candidate?{candidate}:{}),...(snapLinks?{snapLinks}:{}),
       ...(free!==undefined?{free}:{}),freeFinalEndpoint,freeStart,...(radiusMetres?{radiusMetres}:{}),endpoints,...(footprint?{footprint}:{}),
       ...(existing?{existing}:{}),...(selectedPoint!==undefined?{selectedPoint}:{}),...(selectedSection!==undefined?{selectedSection}:{}),...(reviewLabels?{reviewLabels}:{})});
     source.setData(draft.data);for(const marker of markers.current)marker.remove();markers.current=[];
@@ -64,7 +64,7 @@ function StandaloneApproachMap({catalog,online,center,drawing,candidate,comparis
             point.lat+(event.key==='ArrowUp'?step:event.key==='ArrowDown'?-step:0)];callbacks.current.onDrag?.(drag.section,drag.index,next);});}
     };
     for(const point of draft.vertices)vertex(point.coordinate,point.label,point.text,point.selected,point.drag?{section:point.drag.section,index:point.drag.vertex}:undefined);
-  },[drawing,candidate,comparisonPaths,editing,readOnly,reviewLabels,onDrag,free,freeFinalEndpoint,freeStart,radiusMetres,endpoints,footprint,existing,selectedPoint,selectedSection,ready]);
+  },[drawing,candidate,snapLinks,comparisonPaths,editing,readOnly,reviewLabels,onDrag,free,freeFinalEndpoint,freeStart,radiusMetres,endpoints,footprint,existing,selectedPoint,selectedSection,ready]);
   const [locationError,setLocationError]=useState<string>();
   return <div className="approach-map-group">
     <div ref={container} className="approach-map" role="region" aria-label={t("Approach drawing map")}/>

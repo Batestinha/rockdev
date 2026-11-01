@@ -213,7 +213,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     </>:null}
     {membership?<ApproachOwnersEditor key={`${membership.approachId}:${membership.membershipRevision}`} open={membershipOpen} approach={membership}
       contexts={contexts} online={online} network={network} {...(saved?{workspace:saved}:{})} {...(mapCatalog?{catalog:mapCatalog}:{})}
-      radius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??25} onRadiusSave={offline.rememberApproachSnapRadius}
+      radius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??10} onRadiusSave={offline.rememberApproachSnapRadius}
       onSubmit={async operation=>{await submit(operation);setMembership(undefined);}} onClose={()=>setMembershipOpen(false)}/>:null}
     <ApproachEditorSurface open={openDrawing} title={editing?t('Edit shared approach geometry'):t('Draw an approach to this sector')} width="min(1100px, 96vw)" footer={null} onCancel={()=>setOpenDrawing(false)}>
       {editing?<><Select aria-label={t('Part of the path to edit')} value={editing.segmentId} style={{width:'100%'}} options={editing.approach.segments.filter(segment=>editing.approach.paths.some(path=>path.segmentIds.includes(segment.segmentId)))
@@ -231,7 +231,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
             return {...rest,...(parkingId?{parkingId}:{}),...(coordinate&&value.history?{history:attachApproachDrawingStart(value.history,coordinate)}:{})};})}/></Space>:null}
       {openDrawing?<ApproachDrawingEditor key={`${editing?.segmentId??newPath?.segmentId}:${newPath?.parkingId??''}`} {...(mapCatalog?{catalog:mapCatalog}:{})}
         online={online} network={network} {...(start?{start}:{})} {...(fixedEnd?{end:fixedEnd}:place.kind==='SECTOR'&&place.footprint?{sectorBoundary:{name:place.name,footprint:place.footprint}}:{})} initialSections={drawingSegment?.sections??[]}
-        initialRadius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??saved?.access.snapRadiusMetres??25}
+        initialRadius={offline.snapshot?.approachSnapRadiusMetres??server?.snapRadiusMetres??saved?.access.snapRadiusMetres??10}
         {...(editing?.history??newPath?.history?{initialHistory:(editing?.history??newPath?.history)!}:{})} onHistory={editHistory}
         onRadiusSave={offline.rememberApproachSnapRadius} onSave={saveDrawing}/>:null}
       <Button danger onClick={()=>themedConfirm({title:t('Discard this approach drawing?'),okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:()=>{setOpenDrawing(false);setEditing(undefined);setNewPath(undefined);}})}>{t('Discard drawing')}</Button>

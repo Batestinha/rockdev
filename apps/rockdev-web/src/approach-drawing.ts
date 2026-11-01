@@ -2,7 +2,9 @@ import {ApproachCoordinateSchema,ApproachSectionSchema,ApproachFollowSectionSche
   type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
 import {z} from 'zod';
 import {PathNetworkUpsertSchema,PathSectionMetadataSchema,UuidSchema,PathTopologySchema} from '@topomare/rockdev-contracts';
-export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),pathEdits:z.array(PathNetworkUpsertSchema).max(128).optional(),pathEditsObservedAt:z.string().datetime().optional(),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),directParking:z.boolean().optional(),activePath:PathSectionMetadataSchema.optional(),anchorNodeIds:z.array(UuidSchema).max(4096).optional(),activeOsm:PathTopologySchema.shape.osm}).strict();
+export const ApproachDrawingSchema=z.object({sections:z.array(ApproachSectionSchema).max(128),pathEdits:z.array(PathNetworkUpsertSchema).max(128).optional(),pathEditsObservedAt:z.string().datetime().optional(),anchors:z.array(ApproachCoordinateSchema).max(4096),mode:z.enum(['FREE','FOLLOW']).optional(),directParking:z.boolean().optional(),activePath:PathSectionMetadataSchema.optional(),anchorNodeIds:z.array(UuidSchema).max(4096).optional(),activeOsm:PathTopologySchema.shape.osm,
+  /** Follow-paths choice per point (keyed by anchor node id): snap to a mapped path or start new trail. Absent = automatic. */
+  anchorOverrides:z.record(UuidSchema,z.enum(['SNAP','NEW'])).optional()}).strict();
 export type ApproachDrawing=z.infer<typeof ApproachDrawingSchema>;
 export const ApproachDrawingHistorySchema=z.object({past:z.array(ApproachDrawingSchema).max(50),present:ApproachDrawingSchema,future:z.array(ApproachDrawingSchema).max(50)}).strict();
 export type ApproachDrawingHistory=z.infer<typeof ApproachDrawingHistorySchema>;
