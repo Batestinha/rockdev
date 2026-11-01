@@ -232,3 +232,53 @@ describe("DGT immutable evidence locking", () => {
       .not.toMatch(/\bFOR\s+(?:NO\s+KEY\s+)?UPDATE\b|\bFOR\s+(?:KEY\s+)?SHARE\b/iu);
   });
 });
+
+describe("DGT preview queue and agent image policies", () => {
+  const current = `sha256:${"a".repeat(64)}`, older = `sha256:${"b".repeat(64)}`;
+  const request = (id: string, minute: number) => ({
+    id, collection_keys: ["MDT_50CM"], requested_at: new Date(`2026-10-17T03:0${minute}:00.000Z`),
+    geometry: JSON.stringify({ type: "Polygon", coordinates: [[[-9.5, 38.7], [-9.49, 38.7], [-9.49, 38.71], [-9.5, 38.7]]] }),
+    polygon_area_square_metres: 1000, envelope_area_square_metres: 2000,
+  });
+  const policy = (digestValue: string) => ({
+    id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d10", collection_key: "MDT_50CM", provider_collection_id: "MDT-50cm",
+    provider_catalog_sha256: "c".repeat(64), allowed_asset_keys: ["data"], allowed_origins: ["https://cdd.dgterritorio.gov.pt"],
+    allowed_path_prefixes: ["/dgt-be/v1/download/"], gdal_profile: "DGT_MDT_50CM_GEOTIFF_V1", license_sha256: "d".repeat(64),
+    attribution: "© Direção-Geral do Território · CC BY 4.0", agent_image_digest: digestValue, policy_sha256: "e".repeat(64),
+    approved_at: new Date("2026-10-10T17:44:44.000Z"), approved_by: actorId, approval_evidence: null,
+  });
+  const first = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d11", second = "018fd3dd-7f55-7c33-b2c7-66c6f7f14d12";
+  function pool(policyDigests: string[]) {
+    let policyReads = 0;
+    return { query: vi.fn().mockImplementation((sql: string) => {
+      if (sql.includes("FROM rockdev.dgt_acquisition_preview_requests request")) {
+        expect(sql).toContain("LIMIT 32");
+        return Promise.resolve({ rows: [request(first, 1), request(second, 2)] });
+      }
+      if (sql.includes("FROM rockdev.dgt_catalog_snapshots")) {
+        return Promise.resolve({ rows: [{ id: "018fd3dd-7f55-7c33-b2c7-66c6f7f14d13", catalog_sha256: "f".repeat(64) }] });
+      }
+      if (sql.includes("JOIN rockdev.dgt_collection_policies policy")) {
+        return Promise.resolve({ rows: [policy(policyDigests[policyReads++]!)] });
+      }
+      throw new Error(`unexpected query: ${sql}`);
+    }) };
+  }
+
+  it("skips a request whose matched policies target another agent image instead of blocking the queue", async () => {
+    // The oldest request's snapshot was matched before the agent image changed.
+    const work = await new RockdevDgtAcquisitionService(pool([older, current]) as never, current).nextPreviewRequest();
+    expect(work?.previewId).toBe(second);
+    expect(work?.policies.map((item) => item.agentImageDigest)).toEqual([current]);
+  });
+
+  it("offers nothing when every pending request needs another agent image", async () => {
+    await expect(new RockdevDgtAcquisitionService(pool([older, older]) as never, current).nextPreviewRequest())
+      .resolves.toBeUndefined();
+  });
+
+  it("keeps offering the oldest request when no agent image is configured", async () => {
+    const work = await new RockdevDgtAcquisitionService(pool([older]) as never).nextPreviewRequest();
+    expect(work?.previewId).toBe(first);
+  });
+});
