@@ -23,6 +23,7 @@ import {attachApproachDrawingStart,type ApproachDrawingHistory} from './approach
 import {loadSharedPlaceAccess,loadSharedParkingContext,submitSharedApproachOperation} from './shared-access-api.js';
 import {loadMapCatalog} from './map-catalog-api.js';
 import {downloadApproachFile,exportApproachGpx,parkingDrivingLinks,shareApproachFile} from './approach-export.js';
+import {sectorPresentedPath} from './approach-sector-clip.js';
 import {characteristicStarOptions} from './TopoProblemDetails.js';
 import {ApproachMetrics} from './ApproachMetrics.js';
 import {themedConfirm} from './antd-feedback.js';
@@ -157,7 +158,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       ]:[])
     ]}>
     {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}
-      <ApproachMetrics approach={item.approach} path={item.path} catalog={mapCatalog} online={online}
+      <ApproachMetrics approach={item.approach} path={sectorPresentedPath(item.path,place.placeId)} catalog={mapCatalog} online={online}
         {...(editable?{onRatings:async(values:import('./ApproachMetrics.js').ApproachRatingOverrides)=>{await submit({...common(),kind:'APPROACH_PATH',approachId:item.approach.approachId,pathId:item.path.pathId,selectedSectorIds:[place.placeId],
           ownerContext:contexts.filter(c=>c.approachId===item.approach.approachId&&c.pathId===item.path.pathId&&c.sectorId===place.placeId),
           distanceRating:{expectedRevision:values.revision,expectedGeometryRevision:values.geometryRevision,value:values.distance},
@@ -171,7 +172,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {editable?<label>{t('Parking attachment (optional)')}<Select allowClear disabled={busy} style={{width:'100%'}} aria-label={t('Saved approach parking attachment')} value={item.approach.parkingId} placeholder={t('No parking attachment')}
         options={parkings.map(parking=>({value:parking.parkingId,label:parking.name}))} onChange={parkingId=>attempt(()=>submit({...common(),kind:'APPROACH_IDENTITY',approachId:item.approach.approachId,expectedIdentityRevision:item.approach.identityRevision,parkingId:parkingId??null,ownerContext:contexts.filter(context=>context.approachId===item.approach.approachId)}))}/></label>:null}
       <details className="workspace-management"><summary>{t('Technical details')}</summary><Space direction="vertical" size={2}>
-        <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:item.path.coordinates.at(-1)![1],value2:item.path.coordinates.at(-1)![0]})}</Typography.Text>
+        <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:sectorPresentedPath(item.path,place.placeId).coordinates.at(-1)![1],value2:sectorPresentedPath(item.path,place.placeId).coordinates.at(-1)![0]})}</Typography.Text>
         <Typography.Text type="secondary" copyable={{text:item.path.pathId}}>{t('Path identifier')}: {item.path.pathId}</Typography.Text>
         <Typography.Text type="secondary">{t('Shared with {count} sectors',{count:new Set(item.approach.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId)).size})}</Typography.Text></Space></details>
     </details>
