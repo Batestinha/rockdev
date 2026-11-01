@@ -149,7 +149,7 @@ describe.skipIf(!file)("current map pack SQL boundaries",()=>{
         await client.query('INSERT INTO rockdev.national_map_pack_file_receipts(pack_id,ordinal,sha256,byte_size) VALUES($1,$2,$3,$4)',
           [packed.pack.packId,index,digest.sha256,digest.byteSize]);
       }
-      const networkWorker=new NationalMapPackWorker({databaseUrl:'postgresql://unused',archiveRoot,dataRoot:root,pmtilesExecutable:'/unused',pollMilliseconds:1000});
+      const networkWorker=new NationalMapPackWorker({databaseUrl:'postgresql://unused',archiveRoot,dataRoot:root,pmtilesExecutable:'/unused',pollMilliseconds:1000,diskReserveFraction:0});
       for(let step=0;step<4;step++)await expect(networkWorker.step(client)).resolves.toBe(true);
       expect((await client.query('SELECT state,failure_code FROM rockdev.national_map_pack_work WHERE pack_id=$1',[packed.pack.packId])).rows)
         .toEqual([{state:'READY',failure_code:null}]);

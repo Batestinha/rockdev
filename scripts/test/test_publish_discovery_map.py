@@ -12,6 +12,8 @@ from rasterio.transform import from_origin
 spec=importlib.util.spec_from_file_location('publisher',Path(__file__).parents[1]/'publish-discovery-map.py')
 publisher=importlib.util.module_from_spec(spec)
 spec.loader.exec_module(publisher)
+# Shared CI runners keep less than the production 20% free (production default).
+publisher.RESERVE_FRACTION=0
 
 class MapPublicationTests(unittest.TestCase):
     def test_numeric_values_and_holes_are_independent_of_style(self):

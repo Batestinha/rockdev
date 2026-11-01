@@ -7,6 +7,7 @@ import {createServer} from 'vite';
 import react from '@vitejs/plugin-react';
 import {checkSearchAreaOverlays} from './search-area-overlay-checks.mjs';
 import {checkOpportunityClusters} from './opportunity-cluster-checks.mjs';
+import {geographyFixture} from './geography-fixture.mjs';
 
 const scratch=await mkdtemp(join(tmpdir(),'rockdev-area-overlays-'));
 console.log(JSON.stringify({ownedScratch:scratch,removalCondition:'runner finally'}));
@@ -21,6 +22,7 @@ try{
   page.on('pageerror',error=>errors.push(String(error)));let starts=0;
   await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
+    if(url.pathname==='/api/v1/rockdev/geography')return route.fulfill({json:await geographyFixture()});
     if(url.pathname==='/api/v1/rockdev/maps/google-3d/configuration')return route.fulfill({json:{selectionRevision:1,available:true,allowance:{allowed:true}}});
     if(url.pathname==='/api/v2/rockdev/maps/3d/starts'){
       const input=request.postDataJSON();assert.equal(input.provider,'google-maps');starts++;

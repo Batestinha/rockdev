@@ -19,31 +19,27 @@ try{
     const point=await page.evaluate(c=>{const p=window.accessFixture.map.project(c);return {x:p.x,y:p.y};},coordinate);
     await page.locator('canvas.maplibregl-canvas').click({position:point});
    }
-   await panel.getByText(/Ponto 5: não há um caminho utilizável a menos de 25 m/).waitFor();
+   // Point 5 is far from the walking network: in Follow paths it starts new trail automatically
+   // (no manual 'Draw missing section' repair), keeping the routed prefix and the parking connector.
+   await page.waitForFunction(()=>/ [1-9]\d* m novos/u.test(document.querySelector('.workspace-approach-editor')?.innerText??''));
+   assert.equal(await panel.getByText(/não há um caminho utilizável/).count(),0);
    const before=await page.evaluate(()=>window.accessFixture.history.present);
-   assert.equal(before.sections.length,1);assert.equal(before.sections[0].path.classification,'OFF_PATH');
-   assert.deepEqual(before.sections[0].coordinates[0],server.fixture.parking);assert.equal(before.anchors.length,4);
-   const alert=panel.locator('.ant-alert');await alert.scrollIntoViewIfNeeded();
-   const layout=await alert.evaluate(e=>{const content=e.querySelector('.ant-alert-content').getBoundingClientRect(),actions=e.querySelector('.ant-alert-action').getBoundingClientRect();return {width:e.clientWidth,scroll:e.scrollWidth,contentWidth:content.width,actionsBelow:actions.top>=content.bottom-1,height:e.getBoundingClientRect().height};});
-   assert(layout.contentWidth>180&&layout.actionsBelow&&layout.scroll<=layout.width+2&&layout.height<300,JSON.stringify(layout));
-   await page.screenshot({path:path.join(output,viewport.width+'-point-5-warning.png')});
-   await panel.getByRole('button',{name:'Desenhar troço em falta',exact:true}).click();
-   await page.waitForFunction(()=>window.accessFixture.history.present.mode==='FREE'&&window.accessFixture.history.present.sections.length===2);
-   const tail=await page.evaluate(()=>window.accessFixture.history.present);
-   assert.equal(tail.sections[1].mode,'FOLLOW');assert(tail.sections[1].steps.length>0);
-   assert.deepEqual(tail.sections[1].anchors,before.anchors.slice(0,3));assert.deepEqual(tail.anchors,before.anchors.slice(2));
+   assert.equal(before.anchors.length,4);
+   await page.screenshot({path:path.join(output,viewport.width+'-point-5-new-trail.png')});
    await panel.getByText('Destino alcançado',{exact:true}).waitFor();
    await panel.getByRole('button',{name:'Rever percurso',exact:true}).click();
    const connector=await page.evaluate(async()=>{const data=await window.accessFixture.map.getSource('rockdev-approach-draft').getData();return data.features.find(f=>f.properties?.source==='connector');});
    assert(connector&&connector.geometry.coordinates.length===2);
    await page.evaluate(coordinates=>{const bounds=coordinates.reduce((b,p)=>b?[[Math.min(b[0][0],p[0]),Math.min(b[0][1],p[1])],[Math.max(b[1][0],p[0]),Math.max(b[1][1],p[1])]]:[p,p],null);
-    window.accessFixture.map.fitBounds(bounds,{padding:70,maxZoom:19,duration:0});},[...connector.geometry.coordinates,...tail.sections[1].coordinates.slice(0,2)]);
+    window.accessFixture.map.fitBounds(bounds,{padding:70,maxZoom:19,duration:0});},connector.geometry.coordinates);
    await page.waitForFunction(()=>!window.accessFixture.map.isMoving());
    await page.screenshot({path:path.join(output,viewport.width+'-mixed-review.png')});
    await panel.getByRole('button',{name:'Guardar aproximação',exact:true}).click();await panel.waitFor({state:'hidden'});
    const saved=await page.evaluate(()=>window.accessFixture.saved.at(-1));assert.deepEqual(saved.map(s=>s.mode),['FREE','FOLLOW','FREE']);
-   assert.equal(saved[0].path.classification,'OFF_PATH');assert.deepEqual(saved.at(-1).coordinates.at(-1),before.anchors.at(-1));
-   assert.deepEqual(errors,[]);reports.push({viewport,layout,point:5,parkingConnector:true,preservedRoutedPrefix:true,interiorArrival:true,passed:true});
+   assert.equal(saved[0].path.classification,'OFF_PATH');assert.deepEqual(saved[0].coordinates[0],server.fixture.parking);
+   assert.equal(saved[2].path.classification,'UNVERIFIED');assert(saved[1].coordinates.length>2);
+   const end=saved.at(-1).coordinates.at(-1),target=points.at(-1);assert(Math.hypot(end[0]-target[0],end[1]-target[1])<1e-5,'New trail must end at point 5');
+   assert.deepEqual(errors,[]);reports.push({viewport,point:5,parkingConnector:true,preservedRoutedPrefix:true,automaticNewTrail:true,passed:true});
   }catch(error){await page.screenshot({path:path.join(output,viewport.width+'-failure.png')});await writeFile(path.join(output,viewport.width+'-failure.json'),JSON.stringify({error:String(error),errors,body:await page.locator('body').innerText()},null,2));throw error;}finally{await page.close();}
  }
 }finally{await writeFile(path.join(output,'report.json'),JSON.stringify({reports,reads:server.reads},null,2));await browser?.close();await server.close();}

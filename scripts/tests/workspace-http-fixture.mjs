@@ -22,6 +22,7 @@ import {RockdevBrowsePageV2Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceR
   DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema,
   RockdevGroupingPolicyPreviewV1Schema,RockdevGroupingPolicyApplyRequestV1Schema,RockdevGroupingPolicyApplyResponseV1Schema} from '@topomare/rockdev-contracts';
 
+import {geographyFixture} from './geography-fixture.mjs';
 import {createCurrentScanningFixture,currentScannerDetectorStatus} from './workspace-current-scanning-fixture.mjs';
 export async function workspaceHttpFixture({base,session,fixtureRole='admin',pointCommunity=false}){
  const delay=ms=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -206,6 +207,7 @@ async function intercept({ requestId, request }) {
     if(path==='/api/v1/rockdev/maps/google-3d/configuration')return await fulfill(requestId,{selectionRevision:1,available:false,allowance:{allowed:true}});
     if(path==='/api/v4/rockdev/map-preferences')return await fulfill(requestId,{schemaVersion:1,actorId:'10000000-0000-4000-8000-000000000099',categories:['OUTDOORS']});
     if(path==='/api/v1/rockdev/map-appearance')return await fulfill(requestId,mapAppearance);
+    if(path==='/api/v1/rockdev/geography')return await fulfill(requestId,await geographyFixture());
     if(path==='/api/v1/rockdev/grouping-policy')return await fulfill(requestId,{schemaVersion:1,revision:groupingRevision,
       distances:groupingDistances,updatedAt:'2026-09-28T00:00:00.000Z',updatedBy:null});
     if(path==='/api/v5/rockdev/detector/priorities')return await fulfill(requestId,ruleStatus());

@@ -70,7 +70,7 @@ try{
  assert.equal(approach.name,'Path fixture sector approach 1');assert.equal(approach.identityRevision,3);
  assert.equal(approach.parkingId,null);assert.equal(approach.paths[0]!.sectorBindings![0]!.status,'BOUND');
  const invalid={...create,...common(),approachId:randomUUID(),segments:[{segmentId:componentId,sections:[{mode:'FREE' as const,coordinates:coordinates.slice(0,3)}]}]};
- await assert.rejects(approaches.create(actor,invalid),/sector boundary/);
+ await assert.rejects(approaches.create(actor,invalid),/owning sector or on its boundary/);
  await approaches.identity(actor,approachId,{...common(),expectedIdentityRevision:approach.identityRevision,parkingId:parking,ownerContext:access.ownerContext.filter(c=>c.approachId===approachId)});
  let uploads=0,loseAck=true;
  const fetcher:typeof fetch=async input=>{const path=new URL(String(input)).pathname;
@@ -91,8 +91,8 @@ try{
  const grades=C.approachGradeSummary(approach.segments.flatMap(s=>s.sections));
  assert.equal(grades.highestKnownGrade,'T2');assert.equal(grades.complete,true);
  assert.deepEqual(grades.distribution.map(value=>value.grade),['T1','T2']);
- const right=await network.get(split.upserts[1]!.metadata.segmentId),bad=structuredClone(right);bad.coordinates[bad.coordinates.length-1]=[-8.9989,38.001];bad.metadata.revision++;
- await assert.rejects(network.edit(actor,{...common(),replacements:[],upserts:[{expectedRevision:1,metadata:bad.metadata,coordinates:bad.coordinates,topology:bad.topology}]}),/sector boundary/);
+ const right=await network.get(split.upserts[1]!.metadata.segmentId),bad=structuredClone(right);bad.coordinates[bad.coordinates.length-1]=[-9.0005,38.001];bad.metadata.revision++;
+ await assert.rejects(network.edit(actor,{...common(),replacements:[],upserts:[{expectedRevision:1,metadata:bad.metadata,coordinates:bad.coordinates,topology:bad.topology}]}),/owning sector or on its boundary/);
  assert.equal((await network.get(right.metadata.segmentId)).metadata.revision,1);assert.equal((await trails.get(trailId)).revision,2);
  const bundles=new OsmPathBundleService(pool,client,true);
  let bundle=await bundles.propose(actor,{mutationId:randomUUID(),sections:split.upserts.map(s=>({segmentId:s.metadata.segmentId,revision:1}))});

@@ -36,19 +36,31 @@ try{
   });
   for(const theme of ['light','dark'])for(const viewport of [{width:1280,height:900},{width:390,height:844}]){
     const page=await browser.newPage();await page.setViewportSize(viewport);await page.goto(`${origin}/?theme=${theme}`);
-    await page.getByText('Ascent/descent unknown',{exact:true}).waitFor();
-    await page.getByText('Highest known SAC: T4',{exact:true}).waitFor();
-    assert.match(await page.getByLabel('Approach effort and exposure').innerText(),/Human confirmed/);
+    // Ratings sit in compact tags; ascent, SAC distribution and observation state live in the Ratings dialog.
+    const metrics=page.locator('.approach-metrics'),compact=metrics.locator('.approach-metrics__compact');
+    const ratings=async()=>{await compact.getByRole('button',{name:'Ratings'}).click();const dialog=page.getByRole('dialog',{name:'Approach ratings'});await dialog.waitFor();return dialog;};
+    const expand=async dialog=>{const details=dialog.locator('details');if(!await details.evaluate(element=>element.open))await details.locator('summary').click();};
+    const close=async dialog=>{await dialog.locator('.ant-modal-footer').getByRole('button',{name:'Close'}).click();await dialog.waitFor({state:'hidden'});};
+    await compact.getByText(/^\d+ m · T4$/).waitFor();
+    assert.match(await metrics.innerText(),/Exposure\s*★\s*✎/);
+    let dialog=await ratings();await dialog.getByText('Ascent/descent unknown',{exact:true}).waitFor();await close(dialog);
     await page.getByRole('button',{name:'Load hill terrain'}).click();
-    const effort=page.getByLabel('Approach effort and exposure');await effort.getByText(/↑\d+ m · ↓\d+ m/).waitFor();
-    const measured=/↑(\d+) m · ↓(\d+) m/.exec(await effort.innerText());assert(measured);
+    await compact.getByText(/ · \d+%$/).waitFor();
+    dialog=await ratings();await dialog.getByText(/↑\d+ m · ↓\d+ m/).waitFor();
+    const measured=/↑(\d+) m · ↓(\d+) m/.exec(await dialog.innerText());assert(measured);
     assert(Number(measured[1])>50&&Number(measured[1])<65);assert(Number(measured[2])>50&&Number(measured[2])<65);
-    const details=page.getByText('Terrain and difficulty details',{exact:true});await details.focus();await details.press('Enter');
-    assert.match(await page.getByLabel('Approach effort and exposure').innerText(),/m T1.*m T4/);
-    await page.getByRole('button',{name:'Change path revision'}).click();await page.getByText('The path has changed since this observation.').waitFor();
-    await page.getByRole('button',{name:'Remove grade evidence'}).click();await page.getByText('100% ungraded',{exact:true}).waitFor();
-    assert.equal(await page.getByText('Highest known SAC: T4',{exact:true}).count(),0);
-    await page.getByRole('button',{name:'Load terrain with a gap'}).click();await page.getByText('Ascent/descent unknown',{exact:true}).waitFor();
+    await expand(dialog);
+    assert.match(await dialog.innerText(),/m T1.*m T4/);
+    assert.match(await dialog.innerText(),/Exposure observation: .* · Current path/);await close(dialog);
+    await page.getByRole('button',{name:'Change path revision'}).click();
+    // A geometry change retires the manual exposure observation back to the SAC estimate.
+    await page.waitForFunction(()=>!/✎/u.test(document.querySelector('.approach-metrics')?.textContent??'✎'));
+    dialog=await ratings();await expand(dialog);
+    assert.match(await dialog.innerText(),/Exposure observation: .* · Needs review/);await close(dialog);
+    await page.getByRole('button',{name:'Remove grade evidence'}).click();await compact.getByText(/^\d+ m · \d+%$/).waitFor();
+    dialog=await ratings();assert.match(await dialog.innerText(),/\d+ m ungraded\./);await close(dialog);
+    await page.getByRole('button',{name:'Load terrain with a gap'}).click();
+    dialog=await ratings();await dialog.getByText('Ascent/descent unknown',{exact:true}).waitFor();await close(dialog);
     assert.deepEqual(await page.evaluate(()=>window.rockdevSymbolRegression()),{artworkLoaded:true,directCandidatesAreBoulders:true,retainedRockfall:true,
       savedBoulder:true,savedArea:true,manualArea:true,distinctConcepts:true});
     const symbols=page.getByLabel('Current map symbols');
@@ -57,8 +69,8 @@ try{
     assert.equal(await markup('CLIFF_TO_APRON'),await markup('ROCKFALL_RECEIVING'));
     assert.notEqual(await markup('COMPLEX_CLUSTER'),await markup('EXPOSED_BEDROCK'));
     assert.equal(await symbols.locator('[data-symbol] image').evaluateAll(images=>images.every(image=>image.getBBox().width>0)),true);
-    await symbols.getByText('Map & layers',{exact:true}).click();
-    for(const label of [/Boulders\n/,/Rock clusters/,/Rockfall receiving areas/,/Exposed bedrock/,/Search areas · created by hand/])assert.match(await symbols.innerText(),label);
+    // The standalone legend is a static key (layer controls only exist on the map).
+    for(const label of [/Boulder\n/,/Rock cluster\n/,/Rockfall receiving area\n/,/Exposed Bedrock\n/,/Search area · created by hand/])assert.match(await symbols.innerText(),label);
     assert.doesNotMatch(await symbols.innerText(),/short cliff|earlier scanner/i);
     assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     if(process.env.ROCKDEV_FRONTEND_SCREENSHOT_DIRECTORY)await page.screenshot({path:path.join(process.env.ROCKDEV_FRONTEND_SCREENSHOT_DIRECTORY,`approaches-${theme}-${viewport.width}.png`),fullPage:true});
