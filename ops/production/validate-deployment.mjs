@@ -429,7 +429,7 @@ export function validateRenderedCompose(
       invariant(typeof mount !== "object" || mount.type !== "bind" ||
         (serviceName === "api" && mount.target === "/run/geography/profile.json" &&
           mount.source === environment.get("ROCKDEV_GEOGRAPHY_PROFILE_FILE") &&
-          mount.read_only === true && mount.bind?.create_host_path === false) ||
+          mount.read_only === true && mount.bind?.create_host_path !== true) ||
         (activityEnabled(environment) && serviceName === "api" && mount.target === "/run/topomare-activity"),
       `compose_source_bind:${serviceName}`);
     }

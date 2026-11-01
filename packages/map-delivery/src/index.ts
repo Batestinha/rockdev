@@ -47,7 +47,8 @@ export interface TileExtent {west:number;south:number;east:number;north:number}
 export class NationalTileCache implements TileCache {
   private touching=false;
   private readonly touches=new Map<string,number>();
-  constructor(private readonly pool:DatabasePool, private readonly root:string, private readonly maximumBytes=128*GIB) {}
+  constructor(private readonly pool:DatabasePool, private readonly root:string, private readonly maximumBytes=128*GIB,
+    /** Fraction of the filesystem kept free; tests on shared runners pass 0. */ private readonly reserveFraction=0.2) {}
   async get(key:string):Promise<Buffer|undefined> {
     if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error("invalid cache key");
     let handle;
@@ -91,7 +92,7 @@ export class NationalTileCache implements TileCache {
           AND (pinned_until IS NULL OR pinned_until<clock_timestamp())),0)::text expired FROM rockdev.national_tile_cache`)).rows[0]!;
       const total=Number(usage.bytes);
       let disk=await statfs(this.root);
-      let required=Math.max(Number(usage.expired),total+data.length-this.maximumBytes,Math.ceil(disk.blocks*disk.bsize*0.2)-disk.bavail*disk.bsize+data.length);
+      let required=Math.max(Number(usage.expired),total+data.length-this.maximumBytes,Math.ceil(disk.blocks*disk.bsize*this.reserveFraction)-disk.bavail*disk.bsize+data.length);
       if(required>0) {
         const oldest=await client.query<{cache_key:string;byte_size:string}>(`SELECT cache_key,byte_size FROM rockdev.national_tile_cache
           WHERE pinned_until IS NULL OR pinned_until<clock_timestamp() ORDER BY last_used_at LIMIT 1000 FOR UPDATE`);
@@ -115,7 +116,7 @@ export class NationalTileCache implements TileCache {
           VALUES($1,'REMOVED','RETIRED_MAP_CACHE',$2,$3,$4)`,[operationId,`national-cache/${operationId}`,evidence,createHash('sha256').update(canonicalJson(evidence)).digest('hex')]);
       }
       disk=await statfs(this.root);
-      if(required>0 || disk.bavail*disk.bsize-data.length<disk.blocks*disk.bsize*0.2) { await client.query("COMMIT"); return; }
+      if(required>0 || disk.bavail*disk.bsize-data.length<disk.blocks*disk.bsize*this.reserveFraction) { await client.query("COMMIT"); return; }
       // Reserve bytes durably before writing. A crash can leave a counted cache
       // miss; it cannot leave uncounted final tiles outside the storage budget.
       await client.query(`INSERT INTO rockdev.national_tile_cache(cache_key,byte_size,pinned_until) VALUES($1,$2,clock_timestamp()+interval '1 minute')

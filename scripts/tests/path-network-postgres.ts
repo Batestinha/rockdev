@@ -70,7 +70,7 @@ try{
  assert.equal(approach.name,'Path fixture sector approach 1');assert.equal(approach.identityRevision,3);
  assert.equal(approach.parkingId,null);assert.equal(approach.paths[0]!.sectorBindings![0]!.status,'BOUND');
  const invalid={...create,...common(),approachId:randomUUID(),segments:[{segmentId:componentId,sections:[{mode:'FREE' as const,coordinates:coordinates.slice(0,3)}]}]};
- await assert.rejects(approaches.create(actor,invalid),/sector boundary/);
+ await assert.rejects(approaches.create(actor,invalid),/owning sector or on its boundary/);
  await approaches.identity(actor,approachId,{...common(),expectedIdentityRevision:approach.identityRevision,parkingId:parking,ownerContext:access.ownerContext.filter(c=>c.approachId===approachId)});
  let uploads=0,loseAck=true;
  const fetcher:typeof fetch=async input=>{const path=new URL(String(input)).pathname;

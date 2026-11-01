@@ -45,7 +45,7 @@ with rasterio.open(sys.argv[1],'w',driver='GTiff',width=130,height=130,count=1,d
       const input=join(root,'retained-work.json'),output=join(root,'retained-receipt.json');await writeFile(input,JSON.stringify(payload));
       // The retained offline decoder remains exercised, without issuing retired
       // runtime publication work or making these products current map layers.
-      await run(python!,[fileURLToPath(new URL('../../../scripts/publish-discovery-map.py',import.meta.url)),'--input',input,'--output',output,'--root',root,'--image-digest',imageDigest],{timeout:120000});
+      await run(python!,[fileURLToPath(new URL('../../../scripts/publish-discovery-map.py',import.meta.url)),'--input',input,'--output',output,'--root',root,'--image-digest',imageDigest],{timeout:120000,env:{...process.env,ROCKDEV_GEODATA_RESERVE_FRACTION:'0'}});
       const receipt=MapPublicationReceiptSchema.parse(JSON.parse(await readFile(output,'utf8')));
       expect(receipt).toMatchObject({status:'COMPLETED',scanJobId:source.jobId,sourceSha256:source.sourceManifestSha256,rasterSha256:sha,coreBounds:[0,0,512,512]});
       if(mode==='empty'){expect(receipt.validCorePixels).toBe(0);expect(receipt.products).toEqual([]);}
