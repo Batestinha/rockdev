@@ -65,7 +65,7 @@ export class RockdevSharedApproachServiceV3{
           if(record.paths.some(path=>pathIds.has(path.pathId)&&matchesApproachPathFiltersV3(path,query.characteristicFilters)))approaches.push(record);}
       }
       const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres
-        FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??25;
+        FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??10;
       const pref=place.kind==='SECTOR'?(await client.query<{revision:string}>(`SELECT revision::text
         FROM rockdev.sector_approach_preferences WHERE sector_id=$1`,[placeId])).rows[0]?.revision??'1':null;
       const response=RockdevAccessPlaceResponseV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.access.v3',placeId,placeKind:place.kind,
@@ -134,7 +134,7 @@ export class RockdevSharedApproachServiceV3{
     const networkReleases=[];
     for(const binding of bindings.values())networkReleases.push({binding,manifest:(await this.network.manifest(binding.releaseId,binding.manifestSha256,client)).manifest});
     const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences
-      WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??25;
+      WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??10;
     return RockdevOfflineApproachContextV3Schema.parse({approaches,parkings,ownerContext:this.context(approaches),networkReleases,
       currentNetwork:current,snapRadiusMetres:radius,sectorPreferences:sectorIds.map(sectorId=>({sectorId,
         revision:Number(sectorPreferences.find(preference=>preference.sector_id===sectorId)?.revision??1)}))});

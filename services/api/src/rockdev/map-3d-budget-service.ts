@@ -1,4 +1,4 @@
-import {createHash} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {canonicalJson,MAP_3D_MONTHLY_DEFAULTS,Map3DBaselineRequestSchema,Map3DDevelopmentRequestSchema,
   Map3DStartRequestSchema,Map3DDevelopmentBindingSchema,type Map3DDevelopmentStatus,type Map3DBudgetStatus,type Map3DProvider} from '@topomare/rockdev-contracts';
@@ -31,7 +31,33 @@ export class Map3DBudgetService {
       const value=await work(client,clock!.now);await client.query('COMMIT');return value;
     }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
   }
+  /** Provider allowances reset monthly, so an ended period starts the next one on the same calendar
+   * (limit, scope, time zone) without waiting for an administrator. Usage of the new month is what this
+   * deployment recorded locally; a later verified baseline for the same month can still raise it. */
+  private async rollOver(client:PoolClient,provider:Map3DProvider,now:Date){
+    for(let months=0;months<24;months++){
+      const {rows:[ended]}=await client.query<{request_id:string;actor_id:string;scope:string;time_zone:string;monthly_limit:number;
+        period_end:Date;next_end:Date}>(`SELECT b.request_id,b.actor_id,b.scope,b.time_zone,b.monthly_limit,b.period_end,
+        ((date_trunc('month',b.period_end AT TIME ZONE b.time_zone)+interval '1 month') AT TIME ZONE b.time_zone) AS next_end
+        FROM rockdev.map_3d_budget_state s JOIN rockdev.map_3d_baselines b ON b.request_id=s.baseline_id
+        WHERE s.provider=$1 AND b.period_end<=$2`,[provider,now]);
+      if(!ended)return;
+      const requestId=randomUUID(),start=ended.period_end,end=ended.next_end;
+      const {rows:[counts]}=await client.query<{local:number;legacy:number}>(`SELECT
+        (SELECT count(*)::int FROM rockdev.map_3d_admissions WHERE provider=$1 AND reserved_at>=$2 AND reserved_at<$3) AS local,
+        (SELECT count(*)::int FROM rockdev.google_3d_load_allowances WHERE reserved_at>=$2 AND reserved_at<$3) AS legacy`,
+      [provider,start,end]);
+      await client.query(`INSERT INTO rockdev.map_3d_baselines(request_id,provider,actor_id,fingerprint,scope,
+        period_start,period_end,time_zone,monthly_limit,reported_usage,report_cutoff,unreported_external_usage,provenance)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,0,$6,0,$10)`,[requestId,provider,ended.actor_id,
+        digest({rollover:ended.request_id,start:start.toISOString()}),ended.scope,start,end,ended.time_zone,ended.monthly_limit,
+        'automatic-monthly-rollover:'+ended.request_id]);
+      await client.query(`UPDATE rockdev.map_3d_budget_state SET baseline_id=$2,monthly_used=$3,bank=0,last_release_day=NULL,
+        today_release=0,carried_balance=0 WHERE provider=$1`,[provider,requestId,counts!.local+counts!.legacy]);
+    }
+  }
   private async read(client:PoolClient,provider:Map3DProvider,now:Date):Promise<State|undefined>{
+    await this.rollOver(client,provider,now);
     const {rows:[state]}=await client.query<State>(`SELECT s.*,b.scope,b.period_start,b.period_end,b.time_zone,
       b.monthly_limit,b.report_cutoff,
       ((($2::timestamptz AT TIME ZONE b.time_zone)::date+1)::timestamp AT TIME ZONE b.time_zone) AS next_release,

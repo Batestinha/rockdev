@@ -6,7 +6,7 @@ import {IsoDateTimeSchema,Sha256Schema} from './common.js';
 export const ApproachCoordinateSchema=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)]);
 export type ApproachCoordinate=z.infer<typeof ApproachCoordinateSchema>;
 export const ApproachSnapRadiusSchema=z.number().finite().min(1).max(100);
-export const DEFAULT_APPROACH_SNAP_RADIUS_METRES=25;
+export const DEFAULT_APPROACH_SNAP_RADIUS_METRES=10;
 const Bounds=z.tuple([z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85),
   z.number().finite().min(-180).max(180),z.number().finite().min(-85).max(85)])
   .refine(b=>b[0]<b[2]&&b[1]<b[3],'Network bounds must be ordered');

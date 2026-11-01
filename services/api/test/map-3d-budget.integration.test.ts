@@ -99,13 +99,18 @@ describe.skipIf(!enabled)('v2 provider budgets in a real isolated PostgreSQL ser
     expect(await service.status('cesium-ion')).toMatchObject({monthlyRemaining:0,monthlyUsed:1,developmentUsed:1,reason:'MONTHLY_LIMIT'});
     expect(await service.developmentStatus(actor,{...grant,sessionId})).toMatchObject({active:true,remainingStarts:4});
   });
-  it('fails closed at period expiry without carrying yesterday’s bank or auto-verifying a reset',async()=>{
+  it('rolls an ended period into the next provider month without carrying the old bank',async()=>{
     const input=baseline();await service.baseline(actor.topomareUserId,input);
     // Only the isolated owner simulates a past period. API has no such privilege.
-    await owner.query("UPDATE rockdev.map_3d_baselines SET period_start=now()-interval '1 day',report_cutoff=now()-interval '2 seconds',period_end=now()-interval '1 second' WHERE request_id=$1",[input.requestId]);
-    expect(await service.status('google-maps')).toMatchObject({verified:false,allowed:false,availableToday:0});
-    await expect(service.reserve(actor,start())).rejects.toMatchObject({code:'budget_unverified'});
-    expect((await owner.query('SELECT count(*)::int AS n FROM rockdev.map_3d_admissions')).rows[0].n).toBe(0);
+    await owner.query(`UPDATE rockdev.map_3d_baselines SET period_start=$2::timestamptz-interval '1 month',report_cutoff=$2::timestamptz-interval '1 month',
+      period_end=$2 WHERE request_id=$1`,[input.requestId,period.start]);
+    await owner.query("UPDATE rockdev.map_3d_budget_state SET monthly_used=40,bank=7,carried_balance=5 WHERE provider='google-maps'");
+    const status=await service.status('google-maps');
+    expect(status).toMatchObject({verified:true,allowed:true,monthlyUsed:0,availableToday:2,periodStart:period.start.toISOString(),periodEnd:period.end.toISOString()});
+    expect((await owner.query("SELECT count(*)::int AS n FROM rockdev.map_3d_baselines WHERE provenance LIKE 'automatic-monthly-rollover:%'")).rows[0].n).toBe(1);
+    await service.reserve(actor,start());
+    // An administrator can still verify the same month afterwards.
+    expect(await service.baseline(actor.topomareUserId,baseline())).toMatchObject({verified:true,monthlyUsed:1});
   });
   it('never accepts a baseline that raises the established free monthly caps',async()=>{
     await expect(service.baseline(actor.topomareUserId,baseline('cesium-ion',{monthlyLimit:1001}))).rejects.toMatchObject({code:'free_allowance_exceeded'});
@@ -113,11 +118,11 @@ describe.skipIf(!enabled)('v2 provider budgets in a real isolated PostgreSQL ser
     const input=baseline('cesium-ion');await service.baseline(actor.topomareUserId,input);
     await expect(owner.query('UPDATE rockdev.map_3d_baselines SET monthly_limit=1001 WHERE request_id=$1',[input.requestId])).rejects.toMatchObject({code:'23514'});
   });
-  it('does not replenish an expired baseline with an overlapping replacement period',async()=>{
+  it('counts this month’s local starts after a rollover and never refunds them',async()=>{
     const input=baseline('cesium-ion');await service.baseline(actor.topomareUserId,input);await service.reserve(actor,start('cesium-ion'));
-    await owner.query("UPDATE rockdev.map_3d_baselines SET report_cutoff=clock_timestamp()-interval '2 seconds',period_end=clock_timestamp()-interval '1 second' WHERE request_id=$1",[input.requestId]);
-    expect(await service.status('cesium-ion')).toMatchObject({verified:false,allowed:false});
-    await expect(service.baseline(actor.topomareUserId,baseline('cesium-ion'))).rejects.toMatchObject({code:'baseline_period_overlap'});
+    await owner.query(`UPDATE rockdev.map_3d_baselines SET period_start=$2::timestamptz-interval '1 month',report_cutoff=$2::timestamptz-interval '1 month',
+      period_end=$2 WHERE request_id=$1`,[input.requestId,period.start]);
+    expect(await service.status('cesium-ion')).toMatchObject({verified:true,monthlyUsed:1});
     expect((await owner.query('SELECT monthly_used FROM rockdev.map_3d_budget_state WHERE provider=$1',['cesium-ion'])).rows[0].monthly_used).toBe(1);
   });
   it('counts old unattributed post-report starts conservatively against both providers',async()=>{
