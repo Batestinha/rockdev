@@ -259,6 +259,8 @@ try {
   await click('Retry'); await eventually(() => has('Root 2'));
   assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 101, 'Retry must preserve the cursor without duplicating rows');
   await click('Tree'); await eventually(() => has('Ungrouped'));
+  // A loading button ignores clicks; wait for the tree's first page to settle before paging.
+  await eventually(() => evaluate(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Load more results' && b.getClientRects().length && !b.classList.contains('ant-btn-loading') && !b.disabled)`));
   await click('Load more results'); await eventually(() => has('Root 2'));
   await evaluate(`(() => {const row=[...document.querySelectorAll('.explorer-tree-row')]
     .find(element=>[...element.firstElementChild.querySelectorAll('button')].some(button=>button.textContent.trim()==='Root 2'));
