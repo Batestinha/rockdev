@@ -380,6 +380,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const changeMapKeyOpen=useCallback((open:boolean)=>{setMapKeyOpen(open);if(open){setLegendOpen(false);writeMapControlPreferences(mapControlSessionStorage(),{open:false});}},[]);
   const [creditContainer,setCreditContainer]=useState<HTMLDivElement|null>(null);
   const [query, setQuery] = useState(()=>initialLocation().query??'');
+  // Picking a search result settles the search: the map shows every place again instead of only name matches,
+  // until the search text changes.
+  const [settledQuery, setSettledQuery] = useState<string>();
+  const mapQuery = settledQuery === query ? '' : query;
   const [inventoryKind,setInventoryKind]=useState<BrowseKind|undefined>(()=>initialLocation().kind);
   const [inventoryLifecycle,setInventoryLifecycle]=useState<BrowseStage|undefined>(()=>initialLocation().stage);
   const [includeArchived,setIncludeArchived]=useState(()=>['ARCHIVED','ALL'].includes(initialLocation().browseArchive??''));
@@ -950,7 +954,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             if(inventoryLifecycle&&place.lifecycle!==inventoryLifecycle)return false;
             const bustedSearchArea=showBustedSearchAreas&&place.kind==="SEARCH_AREA"&&place.lifecycle==="BUSTED";
             if(!includeBusted&&!bustedSearchArea&&place.lifecycle==="BUSTED")return false;
-            if(query.trim()&&!place.name.normalize("NFKC").toLowerCase().includes(query.trim().normalize("NFKC").toLowerCase()))return false;
+            if(mapQuery.trim()&&!place.name.normalize("NFKC").toLowerCase().includes(mapQuery.trim().normalize("NFKC").toLowerCase()))return false;
             const path:RockdevPlaceV5[]=[];let current:RockdevPlaceV5|undefined=byId.get(place.placeId);
             while(current&&path.length<33){path.push(current);current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;}
             if(!includeBusted&&path.some(ancestor=>ancestor.placeId!==place.placeId&&ancestor.lifecycle==="BUSTED"))return false;
@@ -976,7 +980,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       startTransition(()=>setLoading(true));
-      const request=Promise.all(placeViewports.map(placeViewport=>loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,q:query,
+      const request=Promise.all(placeViewports.map(placeViewport=>loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,q:mapQuery,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal))).then(feeds=>{
           const places=[...new Map(feeds.flatMap(feed=>feed.places).map(place=>[place.placeId,place])).values()];
@@ -994,7 +998,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   },[active,offline.online,offline.snapshot,offlinePlaces,reloadVersion,viewport,view,includeArchived,browseArchive,
-    query,inventoryKind,inventoryLifecycle,includeBusted,mapIncludeBusted,showBustedSearchAreas,characteristicFilters,unavailableOfflineFilter]);
+    mapQuery,inventoryKind,inventoryLifecycle,includeBusted,mapIncludeBusted,showBustedSearchAreas,characteristicFilters,unavailableOfflineFilter]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -1286,8 +1290,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       place.location.coordinates[1]>=viewport.south&&place.location.coordinates[1]<=viewport.north)&&
     (!inventoryKind||inventoryKind==="BOULDER"||inventoryKind===place.featureKind)&&
     (!inventoryLifecycle||inventoryLifecycle===place.lifecycle)&&!characteristicFilters.length&&
-    (!query||place.name.normalize("NFKC").toLowerCase().includes(query.normalize("NFKC").toLowerCase()))),
-    [offlineBoulderDrafts,viewport,inventoryKind,inventoryLifecycle,characteristicFilters,query]);
+    (!mapQuery||place.name.normalize("NFKC").toLowerCase().includes(mapQuery.normalize("NFKC").toLowerCase()))),
+    [offlineBoulderDrafts,viewport,inventoryKind,inventoryLifecycle,characteristicFilters,mapQuery]);
   const filteredPlaces=useMemo(()=>offline.online?[...(placeFeed?.places??[]),...connectedDrafts]:placeFeed?.places.filter(place=>
     (!inventoryLifecycle||place.lifecycle===inventoryLifecycle)&&
     (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind))&&
@@ -2283,10 +2287,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             kind={inventoryKind as RockdevPlaceKind|undefined} lifecycle={inventoryLifecycle as RockdevPlaceLifecycle|undefined}
             includeArchived={includeArchived} includeBusted={includeBusted} online={offline.online} offlinePlaces={offlinePlaces}
             refreshVersion={reloadVersion} initialScope="ALL"
-            onSelectPlace={(id,entry)=>{searchLocateRequest.current++;selectMapPlace(id);setView('MAP');
+            onSelectPlace={(id,entry)=>{searchLocateRequest.current++;setSettledQuery(query);selectMapPlace(id);setView('MAP');
               if(entry.location)setDiscoveryLocate(current=>({coordinate:entry.location!.coordinates as [number,number],revision:(current?.revision??0)+1}));}}
             onSelectGeographic={entry=>{
-              searchLocateRequest.current++;openPanel('geographic:'+entry.name,{next:{geographic:entry}});
+              searchLocateRequest.current++;setSettledQuery(query);openPanel('geographic:'+entry.name,{next:{geographic:entry}});
               setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);setView('MAP');
             }}/>:null}
 
