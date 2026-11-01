@@ -70,7 +70,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     const timer=setTimeout(()=>{client.current??=new ApproachNetworkClient(retainedPaths);
       void client.current.snap(effectiveNetwork,history.present.anchors,radius,controller.signal,history.present.pathEdits,anchorModes).then(result=>{
         // New-trail legs come back without path facts; they carry this author's metadata like drawn points.
-        const sections=result.sections.map(s=>s.mode==='FREE'&&!s.path?{...s,path:metadata()}:s);
+        const sections=authored(result.sections);
         if(mounted.current&&generation.current===current)setCandidate({...result,sections,anchors:history.present.anchors,anchorModes,radiusMetres:radius,network:effectiveNetwork});
       }).catch(cause=>{if(mounted.current&&generation.current===current&&!controller.signal.aborted){
         const failure=cause instanceof ApproachSnapError?cause:undefined,index=failure?.anchorIndex;
@@ -93,6 +93,8 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   };
   const metadata=():PathSectionMetadata=>({schemaVersion:1,segmentId:crypto.randomUUID(),revision:1,classification:'UNVERIFIED',
     sources:(authoring.sources??[authoring.source]).map(s=>({...s,recordedAt:new Date().toISOString()})),evidence:{method:'UNKNOWN',notes:'',photoIds:[]},attributes:{},derivedFrom:[]});
+  /** New-trail legs come back from routing without path facts; give them this author's metadata. */
+  const authored=(sections:ApproachSection[])=>sections.map(s=>s.mode==='FREE'&&!s.path?{...s,path:metadata()}:s);
   const freePath=(d:import('./approach-drawing.js').ApproachDrawing)=>{d.activePath=revisedPath(d.activePath??metadata());
     for(const source of authoring.sources??[authoring.source])if(!d.activePath.sources.some(s=>s.sourceId===source.sourceId&&s.edition===source.edition))d.activePath.sources.push({...source,recordedAt:new Date().toISOString()});};
   const insertPoint=(coordinate:ApproachCoordinate)=>change(h=>{const next=changeApproachDrawing(h,d=>{const index=Math.min(selected+1,d.anchors.length);d.anchors.splice(index,0,coordinate);d.anchorNodeIds!.splice(index,0,crypto.randomUUID());d.activeOsm?.nodeIds.splice(index,0,null);if(mode==='FREE')freePath(d);});
@@ -103,7 +105,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     try{
       const next=await editSavedApproachPoint(expected,edit,{allowStart:!start,allowEnd:!end,
         match:async(anchors,pathEdits)=>{if(!effectiveNetwork)throw Error('Mapped paths are unavailable. Your points are kept. Retry when coverage is available or choose Draw points.');
-          client.current??=new ApproachNetworkClient(retainedPaths);return client.current.snap(effectiveNetwork,anchors,radius,undefined,pathEdits);},
+          client.current??=new ApproachNetworkClient(retainedPaths);const result=await client.current.snap(effectiveNetwork,anchors,radius,undefined,pathEdits);return {...result,sections:authored(result.sections)};},
         revise:section=>{section.path=revisedPath(section.path??metadata());
           for(const source of authoring.sources??[authoring.source])if(!section.path.sources.some(s=>s.sourceId===source.sourceId&&s.edition===source.edition))section.path.sources.push({...source,recordedAt:new Date().toISOString()});},
       });
@@ -132,7 +134,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
     try{client.current??=new ApproachNetworkClient(retainedPaths);const anchors=s.coordinates.length<=128?s.coordinates:[s.coordinates[0]!,s.coordinates.at(-1)!];
       const result=await client.current.snap(effectiveNetwork,anchors,radius,undefined,expected.present.pathEdits);
       if(!mounted.current||currentHistory.current!==expected)return;
-      change(h=>changeApproachDrawing(h,d=>{d.sections.splice(index,1,...result.sections);if(JSON.stringify(d.pathEdits)!==JSON.stringify(result.pathEdits))d.pathEditsObservedAt=new Date().toISOString();d.pathEdits=result.pathEdits;}));}
+      change(h=>changeApproachDrawing(h,d=>{d.sections.splice(index,1,...authored(result.sections));if(JSON.stringify(d.pathEdits)!==JSON.stringify(result.pathEdits))d.pathEditsObservedAt=new Date().toISOString();d.pathEdits=result.pathEdits;}));}
     catch(e){setError(e instanceof Error?e.message:'No mapped path follows this section.');}finally{if(mounted.current)setClassifying(false);}};
   const finishActive=(h=currentHistory.current)=>{if(h.present.anchors.length<2)return h;
     const currentMode=h.present.mode??'FREE';
@@ -151,7 +153,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
           client.current??=new ApproachNetworkClient(retainedPaths);
           const prefix=await client.current.snap(effectiveNetwork,expected.present.anchors.slice(0,matchFailure.anchorIndex),radius,undefined,expected.present.pathEdits);
           if(!mounted.current||currentHistory.current!==expected)return;
-          next=commitMatchedApproach(expected,prefix,matchFailure.anchorIndex);
+          next=commitMatchedApproach(expected,{...prefix,sections:authored(prefix.sections)},matchFailure.anchorIndex);
         }
       }
       const changed=changeApproachDrawing(next,d=>{d.mode=nextMode;if(nextMode==='FREE'&&d.anchors.length>1)freePath(d);});
