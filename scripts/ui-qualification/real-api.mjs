@@ -9,6 +9,7 @@ import {resolve,join,extname,sep} from 'node:path';
 import pg from 'pg';
 import * as playwright from 'playwright-core';
 import {createServer} from '../../services/api/src/server.ts';
+import {activateGeographyProfile,loadGeographyProfile} from '../../services/api/src/rockdev/geography-profile.ts';
 import {AccessService} from '../../services/api/src/access-service.ts';
 import {PlatformRockdevAuthorizationError} from '../../services/api/src/platform-rockdev-authorization-provider.ts';
 import {RockdevPlaceService} from '../../services/api/src/rockdev/place-service.ts';
@@ -53,6 +54,8 @@ try{
   let place;
   const mapCatalog=RockdevMapCatalogV6Schema.parse({...catalog,schemaVersion:6,contract:'topomare.rockdev.map-catalog.v6',
     navigationEnabled:false,navigationDatasets:[],sources:catalog.sources.filter(s=>s.kind==='XYZ_RASTER')});
+  // The workspace map waits for /v1/rockdev/geography; activate the production profile as main.ts does.
+  await activateGeographyProfile(pool,await loadGeographyProfile(resolve('ops/geography/portugal.json')));
   api=createServer({logger:false,pool,access,mapCatalog,catalogProposals:{},catalogEvidenceToken:'isolated-ui-qualification-token-0000001',
     featureFlags:{spatialEpoch:true,dgtAcquisition:true,discovery:true,offlineSyncV9:true,offlineSyncV10:true}});
   const apiBase=await api.listen({host:'127.0.0.1',port:0});let base;
