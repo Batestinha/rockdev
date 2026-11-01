@@ -707,16 +707,29 @@ export class RockdevDgtAcquisitionService {
       AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells cell
         LEFT JOIN eligible_ids eligible ON eligible.id=cell.id
         WHERE cell.preview_id=request.id AND eligible.id IS NULL)
-      ORDER BY request.requested_at, request.id LIMIT 1
+      ORDER BY request.requested_at, request.id LIMIT 32
     `);
-    const row = result.rows[0];
-    if (!row) return undefined;
+    if (!result.rows.length) return undefined;
     const catalog = await this.pool.query<{ id: string; catalog_sha256: string }>(`
       SELECT id, catalog_sha256 FROM rockdev.dgt_catalog_snapshots
       ORDER BY observed_at DESC, submitted_at DESC, id DESC LIMIT 1
     `);
     const catalogRow = catalog.rows[0];
     if (!catalogRow) return undefined;
+    // A request whose matched policies target another agent image cannot run;
+    // the agent would reject it on every tick. Skip it so it neither fails the
+    // worker nor blocks later requests and the catalog refresh.
+    for (const row of result.rows) {
+      const work = await this.previewWork(row, catalogRow);
+      if (work) return work;
+    }
+    return undefined;
+  }
+
+  private async previewWork(row: {
+    id: string; geometry: string; collection_keys: unknown; requested_at: Date;
+    polygon_area_square_metres: number; envelope_area_square_metres: number;
+  }, catalogRow: { id: string; catalog_sha256: string }) {
     const collectionKeys = z.array(RockdevDgtCollectionKeySchema).min(1).max(8)
       .parse(row.collection_keys);
     const policies = await this.pool.query<PolicyDbRow>(`
@@ -733,6 +746,12 @@ export class RockdevDgtAcquisitionService {
       ORDER BY policy.collection_key
     `, [catalogRow.id, collectionKeys]);
     if (policies.rows.length !== collectionKeys.length) return undefined;
+    // The preview binds the snapshot's matched policies (completePreview and the
+    // acquisition job check that exact set). The agent refuses policies for
+    // another image, so such a request waits until a catalog refresh re-matches
+    // its collections to a policy approved for the executing image.
+    if (this.agentImageDigest &&
+        policies.rows.some((policy) => policy.agent_image_digest !== this.agentImageDigest)) return undefined;
     return RockdevDgtAgentPreviewWorkSchema.parse({
       kind: "PREVIEW",
       previewId: row.id,

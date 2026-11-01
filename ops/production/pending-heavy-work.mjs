@@ -162,7 +162,7 @@ async function main() {
   try {
     const discoveryEnabled = process.env.ROCKDEV_DISCOVERY_ENABLED === "true";
     const jobs = await pendingHeavyWork(database, {
-      dgt: new RockdevDgtAcquisitionService(database),
+      dgt: new RockdevDgtAcquisitionService(database, process.env.ROCKDEV_DGT_AGENT_IMAGE_DIGEST),
       discovery: new DiscoveryService(database),
       nationalAcquisition: new NationalAcquisitionService(database),
       nationalRawAssets: new NationalRawAssetsService(database),
