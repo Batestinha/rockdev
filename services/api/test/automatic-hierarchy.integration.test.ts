@@ -97,7 +97,7 @@ describe.skipIf(!file)('automatic hierarchy and problem stages',()=>{
       WHERE kind='AUTOMATIC' AND detail ? 'moves'`)).rows[0].n).toBeGreaterThan(0);
   }));
 
-  it('raises the first problem to Early, keeps Advanced until the last archive, and filters the Catalog graph',async()=>fixture(async(owner,pool)=>{
+  it('raises a photographed boulder to Early, keeps Advanced while a photo is active, and filters the Catalog graph',async()=>fixture(async(owner,pool)=>{
     const developed=await boulder(owner,0,-7.5),potential=await boulder(owner,20,-7.5);
     await reconcilePlaceGroups(owner,actor,randomUUID());
     const group=(await hierarchy(owner,[developed]))[0]!.region;
@@ -130,6 +130,12 @@ describe.skipIf(!file)('automatic hierarchy and problem stages',()=>{
     await topo.archiveProblem(actor,created.lineId,{mutationId:randomUUID(),reason:'Archived in test'});
     expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('DEVELOPMENT_ADVANCED');
     await topo.archiveProblem(actor,second.lineId,{mutationId:randomUUID(),reason:'Last problem archived in test'});
+    // Since migration 345 the active photo, not the problem count, holds the development stage.
+    expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('DEVELOPMENT_ADVANCED');
+    await owner.query('RESET ROLE');
+    await owner.query(`UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,
+      archive_reason='Photo archived in test' WHERE boulder_id=$1`,[developed,actor]);
+    await owner.query('SET LOCAL ROLE rockdev_api');
     expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('POTENTIAL_UNVISITED');
     expect((await owner.query(`SELECT previous_stage::text,next_stage::text FROM rockdev.automatic_stage_events
       WHERE boulder_id=$1 ORDER BY occurred_at`,[developed])).rows).toEqual([
@@ -141,7 +147,12 @@ describe.skipIf(!file)('automatic hierarchy and problem stages',()=>{
     await reconcilePlaceGroups(owner,actor,randomUUID());
     expect((await hierarchy(owner,[developed]))[0]!.sector).toBeNull();
     await topo.restoreProblem(actor,created.lineId,{mutationId:randomUUID(),reason:'Restored in test'});
+    expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('BUSTED');
+    await owner.query('RESET ROLE');
+    await owner.query('UPDATE rockdev.photo_submissions SET archived_at=NULL,archived_by=NULL,archive_reason=NULL WHERE boulder_id=$1',[developed]);
+    await owner.query('SET LOCAL ROLE rockdev_api');
     expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('DEVELOPMENT_STARTED');
+    await reconcilePlaceGroups(owner,actor,randomUUID());
     expect((await hierarchy(owner,[developed]))[0]!.sector).not.toBeNull();
   }));
 });

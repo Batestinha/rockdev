@@ -46,7 +46,9 @@ try{
   await workspace.goto(base);
   await workspace.getByText('Descobrir · Desenvolver · Publicar').waitFor();
   await workspace.getByRole('button',{name:'Terminar sessão'}).waitFor();
-  await workspace.getByText('Português',{exact:true}).click();
+  // Signed in, language lives in the header's Preferences panel.
+  await workspace.getByRole('button',{name:'Preferências',exact:true}).click();
+  await workspace.getByText('Português',{exact:true}).last().click();
   await workspace.getByText('English',{exact:true}).last().click();
   await workspace.getByText('Discover · Develop · Publish').waitFor();
   await workspace.getByRole('button',{name:'Sign out'}).waitFor();

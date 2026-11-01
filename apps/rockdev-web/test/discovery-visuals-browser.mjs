@@ -1,6 +1,7 @@
 // Development only. Build and browser phases run sequentially in bounded scopes.
 // Example (from repository root):
 // node --import tsx apps/rockdev-web/test/discovery-visuals-browser.mjs build /absolute/proof
+import {geographyFixture} from '../../../scripts/tests/geography-fixture.mjs';
 // node --import tsx apps/rockdev-web/test/discovery-visuals-browser.mjs run /absolute/proof
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
@@ -192,6 +193,7 @@ async function intercept({ requestId, request }) {
       contract:'topomare.rockdev.map-nodes.v1',nodes:[],places:places.places,truncated:places.truncated});
     if (path === "/api/v4/rockdev/coverage") return await fulfill(requestId, coverage);
     if (path === "/api/v4/rockdev/coverage/status") return await fulfill(requestId, coverageStatus);
+    if (path === "/api/v1/rockdev/geography") return await fulfill(requestId, await geographyFixture());
     throw new Error(`Unrecognized API fixture: ${path}`);
   } catch (error) {
     if (String(error).includes("Invalid InterceptionId")) return;

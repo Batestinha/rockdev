@@ -33,15 +33,18 @@ try{
       });
       assert(heading.fits&&heading.titleWidth>140&&heading.backBelow&&!heading.overflow,'Panel navigation must fit without covering its title: '+JSON.stringify(heading));
       const panel=page.locator('.shared-approach-panel:visible');
-      const dimensions=await panel.evaluate(element=>({width:element.clientWidth,scroll:element.scrollWidth,headers:[...element.querySelectorAll('.ant-card-head')].map(head=>{
-        const title=head.querySelector('.ant-card-head-title'),extra=head.querySelector('.ant-card-extra'),a=title.getBoundingClientRect(),b=extra?.getBoundingClientRect();
+      // Parking and approaches render as shared Rockexplorer access cards: title then the ⋮ actions menu.
+      const filterToggle=panel.locator('details:has(.approach-filter-grid) > summary');if(await filterToggle.count())await filterToggle.first().click();
+      const dimensions=await panel.evaluate(element=>({width:element.clientWidth,scroll:element.scrollWidth,headers:[...element.querySelectorAll('.rockexplorer-access-card > header')].map(head=>{
+        const title=head.firstElementChild,extra=head.querySelector('.ant-dropdown-trigger'),a=title.getBoundingClientRect(),b=extra?.getBoundingClientRect();
         return {title:title.textContent,width:title.clientWidth,scroll:title.scrollWidth,height:title.clientHeight,scrollHeight:title.scrollHeight,
           overlap:!!b&&a.left<b.right&&a.right>b.left&&a.top<b.bottom&&a.bottom>b.top};
       }),filters:[...element.querySelectorAll('.approach-filter-grid label')].map(label=>{const a=label.querySelector('span').getBoundingClientRect(),b=label.querySelector('.ant-select').getBoundingClientRect();return {labelAbove:a.bottom<=b.top,width:b.width};})}));
       await writeFile(path.join(output,name+'-layout.json'),JSON.stringify(dimensions,null,2));
       assert(dimensions.headers.length>=2,'Parking and approach cards must both be present');
       assert(dimensions.headers.every(h=>!h.overlap&&h.scroll<=h.width+2&&h.scrollHeight<=h.height+2),'Card titles and actions must not overlap or truncate: '+JSON.stringify(dimensions));
-      assert.equal(dimensions.filters.length,3);assert(dimensions.filters.every(f=>f.labelAbove&&f.width>100));
+      // Filters exist only when a sector offers more than one approach.
+      assert([0,3].includes(dimensions.filters.length));assert(dimensions.filters.every(f=>f.labelAbove&&f.width>100));
       assert(dimensions.scroll<=dimensions.width+2,'Approach panel must fit its host');
       await panel.locator('[id^="access-parking-"]').first().scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,name+'-parking.png')});
       await panel.getByRole('button',{name:/^(Draw approach|Desenhar aproximação)$/}).click();

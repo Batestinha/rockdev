@@ -6,6 +6,7 @@ import {deflateSync} from 'node:zlib';
 import {createServer} from 'vite';
 import {chromium,firefox} from 'playwright-core';
 import {cesiumFixture} from './cesium-fixture.mjs';
+import {geographyFixture} from './geography-fixture.mjs';
 import {checkCesiumSearchAreas} from './cesium-search-area-checks.mjs';
 import {cesiumCityFixture} from './cesium-city-fixture.mjs';
 import {measureMapPan,measureMapRotation,assertNavigationBudget,preserveMapView} from './browser-map-pan.mjs';
@@ -59,6 +60,7 @@ try{
   await page.route('**/*',async route=>{
     const request=route.request(),url=new URL(request.url());
     const headers={'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'};
+    if(url.pathname==='/api/v1/rockdev/geography')return route.fulfill({json:await geographyFixture()});
     if(url.hostname==='tile.googleapis.com'&&url.pathname==='/v1/3dtiles/root.json'){
       // The server already dispatched this paid root. Any browser HTTP root
       // request, including an automatic retry, would be an extra paid start.

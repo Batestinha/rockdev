@@ -1,6 +1,7 @@
 import {initializePreferences} from '../src/workspace-preferences.js';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
+import {ExplorerProvider} from '@topomare/rockexplorer';
 import {Input} from 'antd';
 import maplibregl from 'maplibre-gl';
 import {PlaceMap} from '../src/PlaceMap.js';
@@ -29,12 +30,13 @@ fixture.seedOfflineGeography=async(entries:GeographicSearchEntry[])=>storeGeogra
   bounds:{west:-9.15,south:38.42,east:-9.08,north:38.48},entries});
 
 function Harness(){
-  const {t,setLanguage}=useLanguage();
+  const {t,setLanguage,dateLocale}=useLanguage();
   const [q,setQ]=useState(''),[online,setOnline]=useState(true),[selectedPlace,setSelectedPlace]=useState<string>();
   const [selectedGeo,setSelectedGeo]=useState<GeographicSearchEntry>();
   const [locate,setLocate]=useState<{coordinate:[number,number];revision:number}>();
   fixture.setOnline=setOnline;fixture.setQuery=setQ;fixture.setLanguage=setLanguage;fixture.selectedPlace=selectedPlace;fixture.selectedGeo=selectedGeo;
-  return <main style={{display:'grid',gridTemplateColumns:'minmax(600px,1fr) 380px',gap:12}}>
+  // The workspace provides Rockexplorer's language (search result groups come from it); mirror that here.
+  return <ExplorerProvider t={t} locale={dateLocale}><main style={{display:'grid',gridTemplateColumns:'minmax(600px,1fr) 380px',gap:12}}>
     <div style={{height:680}}><PlaceMap hierarchyPlaces={[place]} selectedPlaceId={selectedPlace}
       {...(selectedGeo?{geographicSelection:selectedGeo}:{})}
       geographicLocateRevision={selectedGeo?1:0}
@@ -50,7 +52,7 @@ function Harness(){
         onSelectGeographic={entry=>{setSelectedPlace(undefined);setSelectedGeo(entry);}}/>:null}
       <output aria-label="Selected result">{selectedPlace??selectedGeo?.name??''}</output>
     </aside>
-  </main>;
+  </main></ExplorerProvider>;
 }
 initializePreferences({language:'en',theme:'light'});
 createRoot(document.getElementById('root')!).render(<LanguageProvider><Harness/></LanguageProvider>);

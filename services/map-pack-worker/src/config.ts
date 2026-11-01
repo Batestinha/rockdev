@@ -18,6 +18,8 @@ const EnvironmentSchema = z.object({
 }).passthrough();
 
 export interface MapPackWorkerConfig {
+  /** Fraction of the data filesystem that must stay free after each write (default 0.2). */
+  diskReserveFraction?: number;
   geography?:{origin:string;token:string};
   discoveryRoot?: string;
   nationalPython?: string;

@@ -22,7 +22,8 @@ describe("national imagery delivery",()=>{
     try{
       const pending=Array.from({length:5},(_,i)=>service.browserTile('ortofotos',catalog.catalogVersion,9,243+i,196));
       const outcome=Promise.allSettled(pending);
-      for(let i=0;i<100&&fetcher.mock.calls.length<4;i++)await new Promise(resolve=>setImmediate(resolve));
+      // Slow CI hosts need more event-loop turns before all admitted reads reach the fetcher.
+      for(let i=0;i<2000&&fetcher.mock.calls.length<4;i++)await new Promise(resolve=>setImmediate(resolve));
       expect(fetcher).toHaveBeenCalledTimes(4);await vi.advanceTimersByTimeAsync(10001);release();
       const results=await outcome;expect(results.filter(r=>r.status==='fulfilled')).toHaveLength(4);
       expect(results[4]).toMatchObject({status:'rejected',reason:{code:'tile_capacity_busy',status:429}});

@@ -20,6 +20,8 @@ async function exists(path:string):Promise<boolean> {
   try{const s=await lstat(path);if(!s.isFile()||s.isSymbolicLink())throw new Error("Map staging must be a regular file");return true;}
   catch(e){if((e as NodeJS.ErrnoException).code==="ENOENT")return false;throw e;}
 }
+// Free space each data root must keep after a write (default 20%), set per worker from its config.
+const diskReserves=new Map<string,number>();
 async function admit(root:string,required:number):Promise<number> {
   const entries=await readdir(root);if(entries.length>100_000)throw new Error("Map store has too many files");
   let total=0;
@@ -27,7 +29,7 @@ async function admit(root:string,required:number):Promise<number> {
     const s=await lstat(join(root,name));if(!s.isFile()||s.isSymbolicLink())throw new Error("Map store contains an unexpected filesystem object");total+=s.size;
   }
   const disk=await statfs(root);
-  if(total+required>100*GIB||disk.bavail*disk.bsize-required<disk.blocks*disk.bsize*.2)throw new Error("Map store capacity or bulk reserve reached");
+  if(total+required>100*GIB||disk.bavail*disk.bsize-required<disk.blocks*disk.bsize*(diskReserves.get(root)??.2))throw new Error("Map store capacity or bulk reserve reached");
   return 100*GIB-total;
 }
 async function run(command:string,args:string[],root:string,output?:string):Promise<void> {
@@ -52,7 +54,7 @@ async function run(command:string,args:string[],root:string,output?:string):Prom
 export class NationalMapPackWorker {
   private version:5|6|7|8|9|10|11|12|13=11;
   private readonly geography:GeographyClient|undefined;
-  constructor(private readonly config:MapPackWorkerConfig) {this.geography=config.geography?new GeographyClient(config.geography.origin,config.geography.token):undefined;}
+  constructor(private readonly config:MapPackWorkerConfig) {if(config.diskReserveFraction!==undefined)diskReserves.set(config.dataRoot,config.diskReserveFraction);this.geography=config.geography?new GeographyClient(config.geography.origin,config.geography.token):undefined;}
   private path(id:string,part:string|number):string{return join(this.config.dataRoot,`v${this.version}-${id}-${part}.part`);}
   private async event(client:PoolClient,id:string,event:string,detail:unknown={}):Promise<void> {
     await client.query("INSERT INTO rockdev.national_map_pack_events(pack_id,event,detail) VALUES($1,$2,$3::jsonb)"+
