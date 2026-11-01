@@ -589,7 +589,7 @@ try {
   // Resume worker targets as well as isolated frames. Leaving a GeoJSON worker
   // debugger-paused would falsely look like a map-rendering regression.
   await cdp('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true});
-  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':mode==='navigation'?'?navigation&workspace=discovery':['smoke','role','coverage'].includes(mode)?'':'?workspace=discovery'}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':mode==='coverage'?'?map=-9.09066,38.44043,15,0':mode==='navigation'?'?navigation&workspace=discovery':['smoke','role'].includes(mode)?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
   if(mode==='journey'){
     const {runExplorationChecks}=await import('./workspace-exploration-checks.mjs');

@@ -238,7 +238,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await eventually(()=>evaluate("!document.querySelector('.photo-upload-item')"));
     for(const width of [320,390]){await resize(width,844);await fit(`phone-${width}-protected-photo-cards`);}
     // Add problem goes straight to drawing; the photo's problems and details sit beside the canvas.
-    await named('Add problem');
+    // Add problem is an icon button (compact topo controls); find it by its accessible name.
+    await tap('Add problem',`[...document.querySelectorAll('button[aria-label="Add problem"]')].find(e=>e.getClientRects().length>0&&!e.disabled)`);
     await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
     await resize(320,450);await modalFit('phone-320-topo-workspace-controls');
     await resize(390,844);await modalFit('phone-topo-workspace-with-problem-list');
