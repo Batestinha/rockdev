@@ -2,7 +2,7 @@ import {listSharedPaths} from './path-network-api.js';
 import {z} from 'zod';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {ApproachSectionSchema,PathNetworkUpsertSchema,type PathNetworkEdit,type PathNetworkSection,ApproachNetworkBindingSchema,ApproachNetworkManifestSchema,ApproachSnapError,
-  approachNetworkShardsForAnchors,canonicalJson,type ApproachCoordinate,type ApproachNetworkManifest} from '@topomare/rockdev-contracts';
+  approachNetworkShardsForAnchors,canonicalJson,ApproachCoordinateSchema,type ApproachCoordinate,type ApproachNetworkManifest} from '@topomare/rockdev-contracts';
 import {ApproachWorkerInputSchema,type ApproachWorkerInput} from './approach-network-worker-core.js';
 import {ApproachGradeReader} from './approach-grade-reader.js';
 import {approachEdgeKey,type ApproachSection,type ApproachNetworkEdge} from '@topomare/rockdev-contracts';
