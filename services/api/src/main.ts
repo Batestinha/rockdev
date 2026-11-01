@@ -6,6 +6,7 @@ import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalo
 import {HttpPlatformOsm} from './platform-osm.js';
 import {osmOrigin} from './rockdev/osm-client.js';
 import {startPublicScoutingContextCache} from './rockdev/catalog-scouting-cache.js';
+import {placeExtents,startImageryWarm} from './rockdev/imagery-warm.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
 import {HttpReviewedFactBoundary} from './rockdev/reviewed-fact-boundary.js';
 import {ReviewedFactsService,startReviewedFactsWorker} from './rockdev/reviewed-facts-service.js';
@@ -148,6 +149,9 @@ const server = createServer({
   ...(config.dgtAgentImageDigest ? { dgtAgentImageDigest: config.dgtAgentImageDigest } : {}),
 });
 
+const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>placeExtents(pool),geography:sharedGeography,
+  onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
+  onRequested:summary=>server.log.info(summary,'Requested shared imagery warming')}):async()=>{};
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
 const stopCatalogSourceImports=catalogSourceImports?startCatalogSourceImports(catalogSourceImports,error=>server.log.error({err:error},'Catalog source import retained for retry')):async()=>undefined;
 const stopCatalogProjection=config.projectionToken?startCatalogProjection(new CatalogProjectionProducer(pool,config.rockdb.origin,config.projectionToken),error=>server.log.error({err:error},'Automatic RockDB projection retained for retry')):async()=>undefined;
@@ -169,6 +173,7 @@ let catalogPoll:ReturnType<typeof setInterval>|undefined,shuttingDown=false;
 const shutdown = async (): Promise<void> => {
   if(shuttingDown)return;shuttingDown=true;if(catalogPoll)clearInterval(catalogPoll);
   await stopPublicScoutingContext();
+  await stopImageryWarm();
   await stopCatalogProjection();
   await stopCatalogSourceImports();
   await stopReviewedFactsWorker();
