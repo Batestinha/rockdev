@@ -1,4 +1,4 @@
-import {GeographicResults} from '@topomare/rockexplorer';
+import {GeographicResults,isCoordinateEntry,type GeographicEntry} from '@topomare/rockexplorer';
 import {AccessibleTag} from './AccessibleTag.js';
 import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
@@ -16,7 +16,14 @@ import {useLanguage} from "./language.js";
 
 import {savedGeographyProfile} from './geography-profile.js';
 const EMPTY_CHARACTERISTIC_FILTERS:PlaceCharacteristicFilter[]=[];
+/** A typed coordinate as a Rockdev geographic entry: no source snapshot or
+ * territory, so it is never mistaken for an OpenStreetMap feature. */
+export function coordinateSearchEntry(entry:GeographicEntry):GeographicSearchEntry{
+  return {origin:"GEOGRAPHIC",featureId:entry.featureId,name:entry.name,aliases:[],category:entry.category,locality:null,localityRelation:"UNKNOWN",
+    territory:"coordinates",location:entry.location,bounds:null,sourceSnapshotId:"coordinates",importance:1};
+}
 export function geographicResultContext(entry: GeographicSearchEntry, t:(english:string)=>string=(value)=>value): string {
+  if(isCoordinateEntry(entry))return t("Typed coordinates · latitude, longitude");
   return [t(entry.category.replaceAll("_", " ").toLowerCase()), entry.locality
     ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, t(savedGeographyProfile()?.regions.find(r=>r.id===entry.territory)?.label??entry.territory)].filter(Boolean).join(" · ");
 }
@@ -100,7 +107,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}
-    {actualScope !== "ROCKDEV" ? <GeographicResults group={result?{...result.geographic,entries:result.geographic.entries.map(e=>({...e,regionLabel:savedGeographyProfile()?.regions.find(r=>r.id===e.territory)?.label??e.territory}))}:undefined} loading={loading} onSelect={entry=>onSelectGeographic?.(entry as GeographicSearchEntry)} onRetry={refresh} footer={pagination('geographic')}/> : null}
+    {actualScope !== "ROCKDEV" ? <GeographicResults group={result?{...result.geographic,entries:result.geographic.entries.map(e=>({...e,regionLabel:savedGeographyProfile()?.regions.find(r=>r.id===e.territory)?.label??e.territory}))}:undefined} loading={loading} query={q} onSelect={entry=>onSelectGeographic?.(isCoordinateEntry(entry)?coordinateSearchEntry(entry):entry as GeographicSearchEntry)} onRetry={refresh} footer={pagination('geographic')}/> : null}
     </div>
   </section>;
 }

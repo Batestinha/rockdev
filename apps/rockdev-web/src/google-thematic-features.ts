@@ -1,6 +1,7 @@
 import type {GoogleMaps3DLibrary} from './google-maps-loader.js';
 import {createGoogleCoveragePolygon,googleCoverageFillColor} from './google-coverage-polygons.js';
 import type {ThematicFeature} from './thematic-features.js';
+import {rockPatternMeanColor} from './rock-type-pattern.js';
 /** Retain unchanged native geometry and attach replacements before retiring the
  * previous viewport. React effect cleanup must not blank every dataset. */
 export class GoogleThematicScene {
@@ -14,7 +15,7 @@ export class GoogleThematicScene {
     const keep=new Set(features.map(feature=>feature.key)),prepared=new Map<string,{signature:string;elements:HTMLElement[]}>();
     try{
       for(const feature of features){
-        const signature=JSON.stringify([feature.geometry,feature.outline,feature.color,feature.opacity,feature.highlight,feature.label,feature.name,feature.stack,feature.lineWidth,feature.authorityRoute,feature.authoredTrail]);
+        const signature=JSON.stringify([feature.geometry,feature.outline,feature.color,feature.opacity,feature.highlight,feature.label,feature.name,feature.stack,feature.lineWidth,feature.authorityRoute,feature.authoredTrail,feature.mixed,feature.rockTypeIds]);
         if(this.records.get(feature.key)?.signature===signature)continue;
         prepared.set(feature.key,{signature,elements:googleThematicFeatures(sdk,[feature],point=>this.inspect(point),(event,f)=>this.route?.(event,f))});
       }
@@ -48,7 +49,7 @@ export function googleThematicFeatures(sdk:GoogleMaps3DLibrary,features:readonly
 
     }else{
       for(const rings of f.geometry.type==='Polygon'?[f.geometry.coordinates]:f.geometry.coordinates){
-        const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor(f.color,f.opacity),strokeColor:f.color,
+        const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor(f.mixed&&f.rockTypeIds?.length?rockPatternMeanColor(f.rockTypeIds):f.color,f.opacity),strokeColor:f.color,
           strokeWidth:f.outline!==undefined?0:f.highlight?3:1.5,zIndex:f.highlight?998:(f.stack??0),interactive:false});elements.push(polygon.element);
       }
       for(const line of f.outline??[])elements.push(new (sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({

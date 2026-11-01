@@ -17,3 +17,10 @@ export function rockPatternCanvas(types:readonly string[],doc:Document=document)
   const canvas=doc.createElement('canvas'),pixels=rockPatternPixels(types);canvas.width=32;canvas.height=32;
   canvas.getContext('2d')!.putImageData(new ImageData(pixels.data,32,32),0,0);return canvas;
 }
+/** Solid stand-in for engines without fill patterns (Google 3D): the mean of
+ * the exact stripe texture 2D draws, so its hue still reflects the components. */
+export function rockPatternMeanColor(types:readonly string[]){
+  const {data}=rockPatternPixels(types),sum=[0,0,0],count=data.length/4;
+  for(let i=0;i<data.length;i+=4)for(let c=0;c<3;c++)sum[c]=sum[c]!+data[i+c]!;
+  return '#'+sum.map(v=>Math.round(v/count).toString(16).padStart(2,'0')).join('');
+}
