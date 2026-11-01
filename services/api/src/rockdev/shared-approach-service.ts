@@ -48,7 +48,7 @@ export class RockdevSharedApproachService{
           const pathId=record.owners.find(o=>o.sectorId===placeId)!.pathId,path=record.paths.find(p=>p.pathId===pathId)!;
           if(matchesApproachPathFilters(path,q.characteristicFilters))approaches.push(record);}
       }
-      const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??25;
+      const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??10;
       const pref=place.kind==='SECTOR'?(await client.query<{revision:string}>(`SELECT revision::text FROM rockdev.sector_approach_preferences WHERE sector_id=$1`,[placeId])).rows[0]?.revision??'1':null;
       const response=RockdevAccessPlaceResponseV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.access.v2',placeId,placeKind:place.kind,
         parkings:legacy.parkings,accessPoints:place.kind==='SECTOR'?legacy.accessPoints:[],approaches,
@@ -115,7 +115,7 @@ export class RockdevSharedApproachService{
     }
     const networkReleases=[];
     for(const binding of bindings.values())networkReleases.push({binding,manifest:(await this.network.manifest(binding.releaseId,binding.manifestSha256,client)).manifest});
-    const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??25;
+    const radius=(await client.query<{snap_radius_metres:number}>(`SELECT snap_radius_metres FROM rockdev.account_approach_preferences WHERE actor_user_id=$1`,[actorUserId])).rows[0]?.snap_radius_metres??10;
     return RockdevOfflineApproachContextSchema.parse({approaches,parkings,entryPoints,ownerContext,networkReleases,currentNetwork:current,snapRadiusMetres:radius,
       sectorPreferences:sectorIds.map(sectorId=>({sectorId,revision:Number(sectorPreferences.find(p=>p.sector_id===sectorId)?.revision??1)}))});
   }
