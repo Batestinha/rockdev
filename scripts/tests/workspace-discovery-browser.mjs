@@ -589,7 +589,7 @@ try {
   // Resume worker targets as well as isolated frames. Leaving a GeoJSON worker
   // debugger-paused would falsely look like a map-rendering regression.
   await cdp('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true});
-  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':mode==='coverage'?'?map=-9.09066,38.44043,15,0':mode==='navigation'?'?navigation&workspace=discovery':['smoke','role'].includes(mode)?'':'?workspace=discovery'}` });
+  await cdp("Page.navigate", { url: `${base}/${entry}${mode==='phone'?'?phone&map=-9.09066,38.44043,17,0':mode==='layout'?'?map=-9.09066,38.44043,17,0':mode==='coverage'?'?map=-9.09066,38.44043,15,0':mode==='run'?'?workspace=discovery&map=-9.09066,38.44043,17,0':mode==='navigation'?'?navigation&workspace=discovery':['smoke','role'].includes(mode)?'':'?workspace=discovery'}` });
   await eventually(()=>evaluate("!!document.querySelector('.rockdev-map-legend > summary')"));
   if(mode==='journey'){
     const {runExplorationChecks}=await import('./workspace-exploration-checks.mjs');
@@ -832,7 +832,7 @@ try {
       try{await click(selector);}finally{await evaluate("document.querySelector('[data-fixture-control=trusted-click]')?.removeAttribute('data-fixture-control')");}
       return;
     }
-    await eventually(()=>evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>(b.textContent===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&(['Back to map','Back to list','Previous object'].includes(b.textContent)||b.textContent.startsWith('Back to ')))&&b.getClientRects().length>0&&!b.disabled);if(!b)return false;b.click();return true;})()`));
+    await eventually(()=>evaluate(`(() => {const b=[...document.querySelectorAll('button')].find(b=>(b.textContent===${JSON.stringify(text)}||b.getAttribute('aria-label')===${JSON.stringify(text)}||${JSON.stringify(text)}==='Back'&&(['Back to map','Back to list','Previous object'].includes(b.textContent)||b.textContent.startsWith('Back to ')))&&b.getClientRects().length>0&&!b.disabled);if(!b)return false;b.click();return true;})()`));
   }
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
   // Stage visibility lives in the Filters drawer; open it around each change and close it again.
@@ -841,13 +841,14 @@ try {
     await eventually(()=>evaluate(`${open?'!!':'!'}document.querySelector('.ant-drawer-open .results-filters')`));await delay(350);}
   async function toggleStage(){await setFilters(true);await click(switchSelector);await setFilters(false);}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
-  async function switchWorkspace(label){await evaluate(`(()=>{const label=${JSON.stringify(label)};
+  // After a viewport change the toolbar re-renders; retry until its Map/List tabs exist.
+  async function switchWorkspace(label){await eventually(async()=>{await evaluate(`(()=>{const label=${JSON.stringify(label)};
     const tab=[...document.querySelectorAll('[data-explorer-toolbar] .rockexplorer-views-nav button')].find(t=>t.textContent===(label==='Places'?'List':'Map'));
     if(!tab)throw Error('Workspace absent');tab.click();
     if(label!=='Places'&&label!=='Map'){
       const launcher=[...document.querySelectorAll('.workspace-panel-launcher button[data-destination],.workspace-account-actions button')].find(b=>b.textContent===label);
       if(!launcher)throw Error('Workspace panel absent');launcher.click();
-    }})()`);}
+    }})()`);return true;});}
   async function reloadPage(){const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
     await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&document.readyState==='complete'&&!!window.workspaceDiscoveryFixture?.map`));}
   async function toggleCoverage(){

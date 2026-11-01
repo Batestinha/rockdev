@@ -97,7 +97,8 @@ const server = createServer(async (request, response) => {
       if(request.method==='DELETE'&&url.pathname.startsWith(`${descriptionPath}/lease/`))return send({released:true});
       if(request.method==='PATCH'&&url.pathname===descriptionPath)return send({
         error:'provider_unavailable',message:'Synthetic connection loss'},503);
-      if(request.method==='POST'&&url.pathname===`/api/v6/rockdev/topo-problems/${secondProblemId}/editor-launches`)
+      // Open topo editor starts on the first unfinished problem; any launch fails here to exercise recovery.
+      if(request.method==='POST'&&[problemId,secondProblemId].some(id=>url.pathname===`/api/v6/rockdev/topo-problems/${id}/editor-launches`))
         return send({error:'editor_unavailable',message:'Synthetic editor launch rejection'},503);
       const lifecycle=url.pathname.match(/^\/api\/v6\/rockdev\/(topo-problems|drawing-documents)\/([^/]+)\/(archive|restore)$/);
       if(request.method==='POST'&&lifecycle){
@@ -108,6 +109,10 @@ const server = createServer(async (request, response) => {
       }
       throw Error('Unexpected fixture mutation');
     }
+    // The list also asks for opportunities (records=CANDIDATES); this fixture has none.
+    if (url.pathname.endsWith('/browse') && url.searchParams.get('records') === 'CANDIDATES')
+      return send(RockdevBrowsePageV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',
+        mode:url.searchParams.get('mode')??'TREE',nextCursor:null,filterCatalogVersion:1,nodes:[]}));
     const key = url.pathname + ':' + (url.searchParams.get('cursor') ?? 'first');
     requests.push({ path: url.pathname, cursor: url.searchParams.get('cursor') });
     counts[key] = (counts[key] ?? 0) + 1;
@@ -208,7 +213,14 @@ async function setOffline(offline) {
     downloadThroughput:-1, uploadThroughput:-1});
 }
 const has = text => evaluate(`Boolean(document.body?.innerText.includes(${JSON.stringify(text)}))`);
-const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(text)}); if (!element) throw Error('Control missing'); element.click(); })()`);
+const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.getClientRects().length && (e.textContent.trim() === ${JSON.stringify(text)} || e.getAttribute('aria-label') === ${JSON.stringify(text)})); if (!element) throw Error('Control missing'); element.click(); })()`);
+// Problem actions (edit, archive, restore) live in each problem's ⋮ menu.
+const menu = async text => {
+  await evaluate(`(() => { const trigger=[...document.querySelectorAll('.rockexplorer-problem-menu')].find(e => e.getClientRects().length); if (!trigger) throw Error('Problem menu missing'); trigger.click(); })()`);
+  const item = `[...document.querySelectorAll('.ant-dropdown-menu-item')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(text)})`;
+  await eventually(() => evaluate(`Boolean(${item})`));
+  await evaluate(`${item}.click()`);
+};
 try {
   if (playwrightPage) {
     playwrightPage.on('pageerror',error=>errors.push(error.message));
@@ -248,16 +260,16 @@ try {
   assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 101, 'Retry must preserve the cursor without duplicating rows');
   await click('Tree'); await eventually(() => has('Ungrouped'));
   await click('Load more results'); await eventually(() => has('Root 2'));
-  await evaluate(`(() => {const row=[...document.querySelectorAll('.unified-browse-tree-row')]
+  await evaluate(`(() => {const row=[...document.querySelectorAll('.explorer-tree-row')]
     .find(element=>[...element.firstElementChild.querySelectorAll('button')].some(button=>button.textContent.trim()==='Root 2'));
-    const button=[...row.firstElementChild.querySelectorAll('button')].find(value=>value.getAttribute('aria-label')==='Show on map');
+    const button=[...row.firstElementChild.querySelectorAll('button')].find(value=>value.textContent.trim()==='Show on map');
     if(!button)throw Error('Show on map is missing');button.click();})()`);
   await eventually(()=>evaluate(`window.shownMapPlaceId==='${ids[1]}'`));
-  const headingTop=await evaluate("document.querySelector('.place-inventory-heading').getBoundingClientRect().top");
-  await evaluate("(()=>{const results=document.querySelector('.place-inventory-body');results.scrollTop=results.scrollHeight;})()");
-  assert.equal(await evaluate("document.querySelector('.place-inventory-body').scrollTop>0"),true,
+  const headingTop=await evaluate("document.querySelector('.explorer-inventory-heading').getBoundingClientRect().top");
+  await evaluate("(()=>{const results=document.querySelector('.explorer-inventory-body');results.scrollTop=results.scrollHeight;})()");
+  assert.equal(await evaluate("document.querySelector('.explorer-inventory-body').scrollTop>0"),true,
     'The long result list must actually scroll');
-  assert(Math.abs(await evaluate("document.querySelector('.place-inventory-heading').getBoundingClientRect().top")-headingTop)<1,
+  assert(Math.abs(await evaluate("document.querySelector('.explorer-inventory-heading').getBoundingClientRect().top")-headingTop)<1,
     'List controls must remain stationary while results scroll');
   if(!mobile)assert.equal(await evaluate(`(() => {const panel=document.querySelector('.place-inventory-mode .rockdev-tool-rail');
     const rect=panel?.getBoundingClientRect();return rect&&rect.top>=0&&rect.top<innerHeight&&rect.right<=innerWidth;})()`),true,
@@ -268,7 +280,7 @@ try {
   assert.equal(await has('No photos'), false, 'Failed media is not a successful empty collection');
   await click('Retry'); await eventually(() => has('Preview unavailable'));
   await click('Retry preview'); await eventually(() => evaluate(`Boolean(document.querySelector('img.boulder-photo')?.complete)`));
-  await click('Edit problem');
+  await menu('Edit problem');
   await eventually(()=>evaluate(`Boolean(document.querySelector('input[id$="-PROBLEM_NAME"]'))`));
   await evaluate(`(() => {const input=document.querySelector('input[id$="-PROBLEM_NAME"]');input.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));})()`);
   await eventually(()=>writes.some(write=>write.path.endsWith('/PROBLEM_NAME/lease')));
@@ -285,25 +297,23 @@ try {
   await click('Close');
   await eventually(()=>has('Edited fixture problem again'));
   await eventually(()=>has('Highball'));
-  for(const [control,confirm,next] of [['Archive problem','Archive','Restore problem'],['Restore problem','Restore','Archive problem']]) {
-    await click(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
+  for(const [control,confirm,archived] of [['Archive problem','Archive',true],['Restore problem','Restore',false]]) {
+    await menu(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
     await evaluate(`(() => {const input=document.querySelector('textarea#reason');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
-    await click(confirm);await eventually(()=>has(next));
+    await click(confirm);await eventually(()=>problemArchived===archived);
     await eventually(()=>evaluate(`[...document.querySelectorAll('.ant-modal-content')].every(element=>element.getClientRects().length===0)`));
   }
+  // The editor opens directly on the first unfinished problem (its own list switches between problems).
   await click('Open topo editor');
-  await eventually(()=>has('Choose a problem to edit'));
-  assert.equal(await has('Second line'),true,'The multi-problem editor chooser must name the other problem');
-  assert.equal(await has('PHOTO'),false,'The editor chooser must not present the protected photo as a problem');
-  await click('Second line');
   await eventually(()=>has('Synthetic editor launch rejection'));
+  assert.equal(await has('PHOTO'),false,'The protected photo must not be presented as a problem');
   await click('Close');
   await eventually(async()=>{
     if(playwrightContext)return playwrightContext.pages().length===1;
     const tabs=await (await fetch(`http://127.0.0.1:${debuggerPort}/json/list`)).json();
     return tabs.filter(tab=>tab.type==='page').length===1;
   });
-  await click('Edit problem');
+  await menu('Edit problem');
   await eventually(()=>evaluate(`Boolean(document.querySelector('textarea[id$="-DESCRIPTION"]'))`));
   await evaluate(`(() => {const input=document.querySelector('textarea[id$="-DESCRIPTION"]');input.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));})()`);
   await eventually(()=>writes.some(write=>write.path===`/api/v11/rockdev/collaboration/PROBLEM/${problemId}/DESCRIPTION/lease`&&write.method==='POST'));
@@ -332,7 +342,7 @@ try {
   await eventually(()=>has('Root 001'));
   await click('Load more results');await eventually(()=>has('Root 2'));
   await click('Root 2');await eventually(()=>has('Edited fixture problem again'));
-  await click('Edit problem');
+  await menu('Edit problem');
   await eventually(()=>evaluate(`document.querySelector('textarea[id$="-DESCRIPTION"]')?.value==='Unsaved after connection loss'`));
   assert.equal(metadataRevision,3);assert.equal(problemArchived,false);assert.equal(topoArchived,false);
   assert.equal(writes.filter(write=>write.method==='PATCH'&&write.path.endsWith('/PROBLEM_NAME')).length,2);
