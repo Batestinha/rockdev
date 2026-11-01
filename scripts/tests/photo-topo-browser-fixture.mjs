@@ -87,7 +87,7 @@ export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
         presentationName:body.problemName??`Problem ${stableCode}`,metadataRevision:1,replayed:false}));return true;
     }
     // The open editor refreshes problem colours every few seconds.
-    match = path.match(/^\/api\/v6\/rockdev\/editor-launches\/([^/]+)\/presentation$/u);
+    match = path.match(/^\/api\/v[67]\/rockdev\/editor-launches\/([^/]+)\/presentation$/u);
     if (match && request.method === 'GET' && launches.has(match[1])) {
       const problemId=launches.get(match[1]),doc=[...documents.values()].find(item=>item.record.lines.some(line=>line.id===problemId));
       const line=doc?.record.lines.find(line=>line.id===problemId);if(!line)throw Error('Editor presentation names an unknown problem');

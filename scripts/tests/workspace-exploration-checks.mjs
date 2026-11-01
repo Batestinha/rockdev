@@ -56,8 +56,9 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
       await activate('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item:first-child');
       const input='.ant-modal:not([style*="display: none"]) input[maxlength="240"]';
       await eventually(()=>evaluate(`!!document.querySelector(${JSON.stringify(input)})&&!document.querySelector(${JSON.stringify(input)}).disabled`));
-      await activate(input);
-      await eventually(()=>evaluate(`document.activeElement===document.querySelector(${JSON.stringify(input)})`));
+      // The dialog can still be animating in when first tapped; tap again until the field takes focus.
+      await eventually(async()=>{if(await evaluate(`document.activeElement===document.querySelector(${JSON.stringify(input)})`))return true;
+        await activate(input);return evaluate(`document.activeElement===document.querySelector(${JSON.stringify(input)})`);});
       await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
       await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'a',code:'KeyA',windowsVirtualKeyCode:65,modifiers:2});
       const name=`Fixture boulder 36 ${width}`;

@@ -34,9 +34,12 @@ ELEVATION = [(-100,"253494"),(0,"2c7fb8"),(500,"41b6c4"),(1500,"ffffcc"),(3000,"
 SLOPE = [(0,"edf8e9"),(15,"74c476"),(30,"ffff33"),(45,"fd8d3c"),(60,"bd0026"),(90,"54278f")]
 
 
+RESERVE_FRACTION = float(os.environ.get("ROCKDEV_GEODATA_RESERVE_FRACTION", ".2"))
+
+
 def admit(root, required=32*1024**2):
     disk = os.statvfs(root)
-    if disk.f_bavail*disk.f_frsize-required < disk.f_blocks*disk.f_frsize*.2:
+    if disk.f_bavail*disk.f_frsize-required < disk.f_blocks*disk.f_frsize*RESERVE_FRACTION:
         raise ValueError("Map publication reached the geodata free-space reserve")
 
 

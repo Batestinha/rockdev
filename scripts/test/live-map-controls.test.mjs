@@ -6,7 +6,7 @@ test('live checks open the actual controls and named section before using switch
   const opened=[];
   const group={evaluate:async()=>false,locator:selector=>({click:async()=>opened.push('underlays '+selector)})};
   const controls={evaluate:async()=>false,locator:selector=>selector===':scope > summary'?
-    {click:async()=>opened.push('controls '+selector)}:(assert.equal(selector,'[data-map-control-section="underlays"]'),group)};
+    {click:async()=>opened.push('controls '+selector)}:(assert.equal(selector,'[data-map-control-section="environment"]'),group)};
   assert.equal(await openMapControlSection({locator:selector=>(assert.equal(selector,'.rockdev-map-legend'),controls)},'underlays'),group);
   assert.deepEqual(opened,['controls :scope > summary','underlays :scope > summary']);
   await assert.rejects(openMapControlSection({},'retired-imagery'));

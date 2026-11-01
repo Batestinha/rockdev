@@ -13,7 +13,7 @@ describe.skipIf(!file)("bounded national imagery cache",()=>{
     if(url.hostname!=="127.0.0.1"||url.port!==(process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_PORT??"55487")||url.pathname!=="/rockdev")throw new Error("requires the owned isolated national fixture");
     const pool=new pg.Pool({connectionString:url.toString(),options:"-c role=rockdev_api",max:2});
     const root=await mkdtemp(join(tmpdir(),"national-cache-")),keys=Array.from({length:4},()=>randomBytes(32).toString("hex"));
-    const cache=new NationalTileCache(pool,root,10),bytes=Buffer.from("123456");
+    const cache=new NationalTileCache(pool,root,10,0),bytes=Buffer.from("123456");
     try {
       await cache.put(keys[0]!,bytes);expect(await cache.get(keys[0]!)).toEqual(bytes);
       await cache.put(keys[1]!,bytes);expect(await cache.get(keys[0]!)).toBeUndefined();
@@ -32,7 +32,7 @@ describe.skipIf(!file)("bounded national imagery cache",()=>{
       const total=(await pool.query("SELECT sum(byte_size)::int n FROM rockdev.national_tile_cache WHERE cache_key=ANY($1::text[])",[keys])).rows[0].n;
       expect(total).toBe(6);
       await pool.query("UPDATE rockdev.national_tile_cache SET last_used_at=clock_timestamp()-interval '8 days' WHERE cache_key=$1",[keys[2]]);
-      await new NationalTileCache(pool,root,100).put(keys[0]!,bytes);
+      await new NationalTileCache(pool,root,100,0).put(keys[0]!,bytes);
       expect(await cache.get(keys[2]!)).toBeUndefined();expect(await cache.get(keys[0]!)).toEqual(bytes);
       await symlink(join(root,keys[0]!),join(root,keys[3]!));
       await expect(cache.get(keys[3]!)).rejects.toThrow();

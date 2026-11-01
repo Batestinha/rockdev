@@ -33,14 +33,14 @@ try{
     await panel.getByRole('button',{name:'Redo',exact:true}).click();
     await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Review path'&&!b.disabled));
     if(!rough&&viewport.width===1280){
-     // This real sector-boundary point is 59 m from the walking network.
-     // A failed match must explain the gap and preserve the user's click.
+     // This real sector-boundary point is 59 m from the walking network. In Follow paths an
+     // automatic point that far from any path starts new trail, keeping the user's click.
      await page.evaluate(()=>window.accessFixture.map.jumpTo({center:[-9.090908793066546,38.4403602456028],zoom:18}));
      const point=await page.evaluate(()=>{const m=window.accessFixture.map,p=m.project(m.getCenter());return {x:p.x,y:p.y};});
      await page.locator('canvas.maplibregl-canvas').click({position:point});
-     await panel.getByText(/Point 8: no routable path within 25 m/).waitFor();
+     await page.waitForFunction(()=>/ [1-9]\d* m new/u.test(document.body.innerText));
      assert.equal(await page.evaluate(()=>window.accessFixture.history.present.anchors.length),anchors.length+1);
-     assert(await panel.getByRole('button',{name:'Review path',exact:true}).isDisabled());
+     assert.equal(await panel.getByText(/no routable path/).count(),0);
      await panel.getByRole('button',{name:'Undo',exact:true}).click();
      await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent.trim()==='Review path'&&!b.disabled));
      await panel.getByRole('button',{name:'Locate path',exact:true}).click();await page.waitForFunction(()=>!window.accessFixture.map.isMoving());

@@ -32,7 +32,7 @@ async function fixture(){
   const root=await mkdtemp(join(tmpdir(),'rockdev-v11-staging-'));roots.push(root);
   const pixels=await sharp({create:{width:256,height:256,channels:4,background:'#648530'}}).png().toBuffer();
   const sources=[{sourceId:'dgt-ortofotos-2025',sourceVersion:'2025-rgb',origin:'CATALOG' as const}];
-  const worker=()=>new NationalMapPackWorker({dataRoot:root,archiveRoot:root,databaseUrl:'postgresql://unused',pollMilliseconds:5000,pmtilesExecutable:'/unused/no-command-needed'}) as unknown as {
+  const worker=()=>new NationalMapPackWorker({dataRoot:root,archiveRoot:root,diskReserveFraction:0,databaseUrl:'postgresql://unused',pollMilliseconds:5000,pmtilesExecutable:'/unused/no-command-needed'}) as unknown as {
     buildFile(client:PoolClient,plan:NationalMapPackPlan,index:number,output:string):Promise<boolean>};
   return {root,pixels,sources,worker};
 }
