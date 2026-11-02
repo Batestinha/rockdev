@@ -147,7 +147,7 @@ describe("Rockdev application updates", () => {
     const updates = await import("../src/application-update.js");
     const update = updates.updateRockdevApplication();
     const outcome = expect(update).rejects.toThrow("could not finish downloading");
-    await vi.advanceTimersByTimeAsync(30_000); await outcome;
+    await vi.advanceTimersByTimeAsync(180_000); await outcome;
     network.resolve(state.registration); await settle();
     expect(state.reload).not.toHaveBeenCalled();
   });
@@ -159,10 +159,24 @@ describe("Rockdev application updates", () => {
     const updates = await import("../src/application-update.js");
     const update = updates.updateRockdevApplication();
     const outcome = expect(update).rejects.toThrow("could not finish downloading");
-    await vi.advanceTimersByTimeAsync(30_000); await outcome;
+    await vi.advanceTimersByTimeAsync(180_000); await outcome;
     state.serviceWorker.controller = replacement; replacement.change("activated");
     state.serviceWorker.dispatchEvent(new Event("controllerchange")); await settle();
     expect(state.reload).not.toHaveBeenCalled();
+  });
+
+  it("keeps waiting while an older worker delays activation, then reloads", async () => {
+    const state = browser();
+    const replacement = new Worker(); replacement.state = "installed";
+    state.registration.waiting = replacement;
+    const updates = await import("../src/application-update.js");
+    let failed = false;
+    void updates.updateRockdevApplication().catch(() => { failed = true; });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(failed).toBe(false); expect(state.reload).not.toHaveBeenCalled();
+    state.serviceWorker.controller = replacement; replacement.change("activated");
+    state.serviceWorker.dispatchEvent(new Event("controllerchange")); await settle();
+    expect(failed).toBe(false); expect(state.reload).toHaveBeenCalledOnce();
   });
 
   it("can retry a rejected download without unregistering or clearing storage", async () => {

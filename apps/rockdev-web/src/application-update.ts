@@ -1,5 +1,7 @@
 import {afterExplorerReady,prepareShellInBackground,ensureOfflineShell} from '@topomare/rockexplorer/map/offline-preparation';
-const UPDATE_TIMEOUT_MS = 30_000;
+// Only a bound on a stuck update: a slow phone connection or an older worker
+// finishing its last download can legitimately take minutes.
+const UPDATE_TIMEOUT_MS = 180_000;
 const UPDATE_CHECK_INTERVAL_MS = 60_000;
 const listeners = new Set<() => void>();
 let updateAvailable = false;
