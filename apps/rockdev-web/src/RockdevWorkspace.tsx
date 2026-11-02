@@ -536,6 +536,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   const [cesiumLoading, setCesiumLoading] = useState(false);
   const [cesiumError, setCesiumError] = useState<string>();
+  // The error also marks that 3D should retry on the next toggle, so only its notice times out.
+  const [cesiumNoticeExpired,setCesiumNoticeExpired]=useState(false);
+  useEffect(()=>{setCesiumNoticeExpired(false);if(!cesiumError)return;
+    const timer=setTimeout(()=>setCesiumNoticeExpired(true),10_000);return()=>clearTimeout(timer);},[cesiumError]);
   const [cesiumAttempt, setCesiumAttempt] = useState(0);
   const [mapAdmissions,setMapAdmissions]=useState<Partial<Record<Map3DProvider,boolean>>>({});
   const last3DProvider=useRef<Map3DProvider>('cesium-ion');
@@ -2213,7 +2217,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>}/>:null}
                   {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message={t("Place hierarchy feed is unavailable")} description={placeFeedError}/>:null}
                   {hierarchy.error&&view==='MAP'?<Alert type="warning" message={t('Map context is incomplete')} description={hierarchy.error}/>:null}
-                  {cesiumError?<Alert type="info" className="google-map-error" message={cesiumError}/>:null}
+                  {cesiumError&&!cesiumNoticeExpired?<Alert type="info" className="google-map-error" message={cesiumError}/>:null}
                 </div>
               </div>
               {terrainMeasurement ? (
