@@ -1,7 +1,13 @@
 # Named place zoom levels
 
-Both renderers and the map-node viewport API use `buildMapNodesV1`. Saved
-workspace snapshots run the same function locally after applying filters.
+Every map engine uses Rockexplorer's `buildMapNodesV1`. The map-node viewport
+API uses the copy in `@topomare/rockdev-contracts`, whose thresholds a test keeps equal.
+Saved workspace snapshots run the same function locally after applying filters.
+
+Regions and areas open at the fixed zooms below. A sector opens at the zoom where it
+fits the screen, at most 18, in 2D, Google and 3D; the fixed sector zoom applies only
+when its outline is unknown or it is off screen. Roads, trails, labels and other map
+objects start at the levels in Rockexplorer's `map/zoom-levels.ts`.
 
 | Visible container through this zoom | Next level above it | Explore zoom |
 | --- | --- | --- |
