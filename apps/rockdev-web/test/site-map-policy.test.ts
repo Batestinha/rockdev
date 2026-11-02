@@ -9,6 +9,8 @@ import {
   mapSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
   candidateQueryBounds,
+  candidateViewportRefused,
+  CANDIDATE_QUERY_MAX_AREA_SQUARE_DEGREES,
   mapViewportNeedsUpdate,
   PLACE_HIT_LAYER_IDS,
   siteMapContainerClassName,
@@ -237,5 +239,25 @@ describe('candidate query bounds',()=>{
     const first=candidateQueryBounds(view,undefined,false,.04);
     expect(candidateQueryBounds(view,first,true,.04)).toEqual({...view,footprints:false});
     expect(candidateQueryBounds({west:-9.06,south:38.45,east:-9.03,north:38.47},first,false,.04).footprints).toBe(true);
+  });
+  const area=(b:{west:number;south:number;east:number;north:number})=>(b.east-b.west)*(b.north-b.south);
+  it('keeps every requested box inside the area the server accepts',()=>{
+    for(const viewport of [{west:-9,south:36,east:-4,north:41},{west:-9.5,south:37.1,east:-6.75,north:41.33},{west:-9,south:36,east:-4.01,north:40.99}]){
+      expect(candidateViewportRefused(viewport)).toBe(false);
+      const box=candidateQueryBounds(viewport,undefined,false,.04);
+      expect(area(box)).toBeLessThanOrEqual(CANDIDATE_QUERY_MAX_AREA_SQUARE_DEGREES);
+      expect(box.west).toBeLessThanOrEqual(viewport.west);expect(box.north).toBeGreaterThanOrEqual(viewport.north);
+    }
+  });
+  it('loads candidates when zooming in from the refused national opening view',()=>{
+    // Viewports logged from a phone on 2026-11-02: the opening z6 view is refused, then z7.07 and z9.95.
+    const opening={west:-10.155,south:36.066,east:-5.585,north:42.958},z7={west:-9.146,south:37.6,east:-6.966,north:40.96},z10={west:-7.47,south:39.05,east:-7.17,north:39.51};
+    expect(candidateViewportRefused(opening)).toBe(true);
+    // The workspace keeps no bounds for a refused viewport, so the first readable one starts fresh.
+    const first=candidateQueryBounds(z7,undefined,false,.04);
+    expect(area(first)).toBeLessThanOrEqual(CANDIDATE_QUERY_MAX_AREA_SQUARE_DEGREES);
+    expect(first.west).toBeCloseTo(-9.691,2);
+    // Zooming in stays inside markers already read, without a second request.
+    expect(candidateQueryBounds(z10,first,false,.04)).toBe(first);
   });
 });

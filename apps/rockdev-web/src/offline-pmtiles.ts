@@ -18,6 +18,7 @@ import type {AddProtocolAction} from 'maplibre-gl';
 
 const RANGE_CACHE = "topomare-rockdev-pmtiles-ranges-v1";
 const MAXIMUM_RANGE_BYTES = 32 * 1024 * 1024;
+const SAVED_RANGE_LOOKUP_MS = 250;
 const USTAR_BLOCK_BYTES = 512;
 
 async function readExactRange(response: Response, expectedBytes: number,signal?:AbortSignal): Promise<ArrayBuffer> {
@@ -47,7 +48,7 @@ async function readExactRange(response: Response, expectedBytes: number,signal?:
   return result.buffer;
 }
 
-class PersistentRangeSource implements Source {
+export class PersistentRangeSource implements Source {
   constructor(
     private readonly url: string,
     private readonly sourceVersion: string,
@@ -73,6 +74,13 @@ class PersistentRangeSource implements Source {
     const cacheRequest = new Request(this.cacheKey(offset, length));
     let networkError:MapResourceError|undefined;
     if (navigator.onLine) {
+      // Bytes saved under the etag the archive just reported are the same bytes the network would
+      // return. The header read at offset 0 stays on the network: the PMTiles client rereads it after
+      // an etag mismatch, so that is how a replaced archive stops matching what was saved.
+      if(etag&&offset>0){
+        const saved=await this.readSavedForEtag(openedCache,cacheRequest,length,etag,signal);
+        if(saved)return saved;
+      }
       try {
         const headers = new Headers({ range: `bytes=${offset}-${offset + length - 1}` });
         if (etag) headers.set("if-match", etag);
@@ -122,6 +130,23 @@ class PersistentRangeSource implements Source {
       data: await readExactRange(cached,expected,signal),
       ...(cached.headers.get("etag") ? { etag: cached.headers.get("etag")! } : {}),
     };
+  }
+
+  /** A saved copy may only ever save time: a slow, blocked or unusable cache falls through to the network. */
+  private async readSavedForEtag(openedCache:Promise<Cache|undefined>,cacheRequest:Request,length:number,etag:string,signal:AbortSignal):Promise<RangeResponse|undefined>{
+    const read=async():Promise<RangeResponse|undefined>=>{
+      try {
+        const cached=await (await openedCache)?.match(cacheRequest);
+        if(!cached)return undefined;
+        const range=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(cached.headers.get('content-range')??''),expected=range?Number(range[2])-Number(range[1])+1:0;
+        if(cached.headers.get('etag')!==etag||expected<1||expected>length){void cached.body?.cancel().catch(()=>undefined);return undefined;}
+        return {data:await readExactRange(cached,expected,signal),etag};
+      } catch {return undefined;}
+    };
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const saved=await Promise.race([read(),new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),SAVED_RANGE_LOOKUP_MS);})]);
+    clearTimeout(timer);abortMapRequest(signal);
+    return saved;
   }
 
   private cacheKey(offset: number, length: number): string {

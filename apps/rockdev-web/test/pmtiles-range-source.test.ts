@@ -50,9 +50,13 @@ describe('PMTiles transport and optional persistence',()=>{
     await expect(source().getBytes(4,4)).rejects.toMatchObject({kind:'INVALID_RANGE'});
   });
   it('signals a changed archive to the PMTiles library, never mixing cached versions',async()=>{
-    const cache=setup();cache.match.mockResolvedValue(response({etag:'"v1"'}));
+    // Nothing saved for the session's etag: the network reports the new archive.
+    setup();
     await expect(source().getBytes(4,4,undefined,'"v1"')).rejects.toBeInstanceOf(EtagMismatch);
-    expect(cache.match).not.toHaveBeenCalled();
+    // Saved bytes of the old archive are never served under the new archive's etag.
+    const cache=setup();cache.match.mockResolvedValue(response({etag:'"v1"'}));
+    expect(new Uint8Array((await source().getBytes(4,4,undefined,'"v2"')).data)).toEqual(new Uint8Array([1,2,3,4]));
+    expect(fetch).toHaveBeenCalledTimes(1);
   });
   it('rejects stale cached ETags after a transport failure',async()=>{
     const cache=setup();cache.match.mockResolvedValue(response({etag:'"v1"'}));

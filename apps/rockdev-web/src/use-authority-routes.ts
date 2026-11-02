@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useState} from 'react';
 import type {RockdevMapCatalog} from '@topomare/rockdev-contracts';
-import {authorityRouteSources,loadAuthorityRoutes,routeTiles} from './authority-routes.js';
+import {authorityRouteSources,loadAuthorityRoutes,mergeRouteProgress,routeTiles} from './authority-routes.js';
 import type {OsmViewport} from './osm-overlay-features.js';
 import type {ThematicFeature} from './thematic-features.js';
 const KEY='rockdev.official-routes.v1';
@@ -11,7 +11,7 @@ export function useAuthorityRoutes(catalog:RockdevMapCatalog|undefined,online:bo
   const tileKey=view?sources.map(s=>s.sourceVersion+':'+routeTiles(s,view).map(t=>`${t.z}/${t.x}/${t.y}`).join(',')).join('|'):'';
   useEffect(()=>{
     if(!active||!enabled||!view)return;const controller=new AbortController();setError(undefined);
-    const timer=setTimeout(()=>void loadAuthorityRoutes(sources,view,controller.signal).then(next=>{if(!controller.signal.aborted)setRetained(next);})
+    const timer=setTimeout(()=>void loadAuthorityRoutes(sources,view,controller.signal,ready=>{if(!controller.signal.aborted)setRetained(shown=>mergeRouteProgress(ready,shown));}).then(next=>{if(!controller.signal.aborted)setRetained(next);})
       .catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:'Official routes unavailable');}),150);
     return()=>{clearTimeout(timer);controller.abort();};
   },[active,enabled,sources,tileKey]);
