@@ -28,11 +28,13 @@ export async function pathNetworkLeaves(db:Db,id:string,seen=new Set<string>()):
 export async function resolveNetworkSections(db:Db,sections:C.ApproachSection[],ordered=true):Promise<C.ApproachSection[]>{
   const resolved:C.ApproachSection[]=[];
   for(const section of sections){
-    if(section.mode==='FOLLOW'){resolved.push({...section,connectors:(await resolveNetworkSections(db,section.connectors)).filter((s):s is Extract<C.ApproachSection,{mode:'FREE'}>=>s.mode==='FREE')});continue;}
+    // A FOLLOW section's connectors are separate pieces (one per snapped point), not one ordered line.
+    if(section.mode==='FOLLOW'){resolved.push({...section,connectors:(await resolveNetworkSections(db,section.connectors,false)).filter((s):s is Extract<C.ApproachSection,{mode:'FREE'}>=>s.mode==='FREE')});continue;}
     if(!section.path){resolved.push(section);continue;}
     const leaves=await pathNetworkLeaves(db,section.path.segmentId);
     if(!leaves.length){resolved.push(section);continue;}
-    resolved.push(...C.resolvePathTraversal(section,leaves));
+    try{resolved.push(...C.resolvePathTraversal(section,leaves));}
+    catch(error){throw Error(`${error instanceof Error?error.message:String(error)} (path section ${section.path.segmentId})`);}
   }
   if(ordered)C.joinApproachCoordinates(resolved.map(s=>s.coordinates));return resolved;
 }
@@ -93,6 +95,7 @@ export async function refreshPathOwners(db:Db,actor:string,mutationId:string,ids
     WHERE segment_id=ANY($1::uuid[]) ORDER BY owner_kind,owner_id LIMIT 4097`,[ids])).rows;
   if(owners.length>4096)throw Error('This edit affects more than 4096 saved paths; use a bounded network maintenance operation.');
   for(const owner of owners){if(skip?.kind===owner.owner_kind&&skip.id===owner.owner_id)continue;
+   try{
     if(owner.owner_kind==='TRAIL'){
       const row=(await db.query<{payload:C.TrailRecord}>('SELECT payload FROM rockdev.authored_trails WHERE id=$1 AND retired_at IS NULL FOR UPDATE',[owner.owner_id])).rows[0];if(!row?.payload.sections)continue;
       const sections=await resolveNetworkSections(db,row.payload.sections,false);if(C.canonicalJson(sections)===C.canonicalJson(row.payload.sections))continue;
@@ -125,6 +128,13 @@ export async function refreshPathOwners(db:Db,actor:string,mutationId:string,ids
       await retainOwnerUses(db,'APPROACH',record.approachId,revision,record.segments.flatMap(s=>s.sections));
       await db.query('UPDATE rockdev.development_place_containers SET aggregate_revision=aggregate_revision+1,updated_at=clock_timestamp() WHERE id=ANY($1::uuid[])',[[...new Set(record.owners.map(o=>o.sectorId))]]);
     }
+   }catch(error){
+    // Another saved trail or approach shares the edited sections; say which one could not follow instead of a bare 500.
+    if(error instanceof C.RockdevTrailError)throw error;
+    const name=(await db.query<{name:string|null}>(owner.owner_kind==='TRAIL'?"SELECT payload->>'name' name FROM rockdev.authored_trails WHERE id=$1":
+      "SELECT payload->>'name' name FROM rockdev.shared_approaches WHERE id=$1",[owner.owner_id])).rows[0]?.name;
+    conflict(`The saved ${owner.owner_kind==='TRAIL'?'trail':'approach'} ${name??owner.owner_id.slice(0,8)} could not follow this change (${error instanceof Error?error.message:String(error)}). Edit it first, or keep this edit off its path.`);
+   }
   }
 }
 /** Live trails and approaches using each section, named by their own name or retained automatic name; trails first. */
