@@ -384,10 +384,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const changeMapKeyOpen=useCallback((open:boolean)=>{setMapKeyOpen(open);if(open){setLegendOpen(false);writeMapControlPreferences(mapControlSessionStorage(),{open:false});}},[]);
   const [creditContainer,setCreditContainer]=useState<HTMLDivElement|null>(null);
   const [query, setQuery] = useState(()=>initialLocation().query??'');
-  // Picking a search result settles the search: the map shows every place again instead of only name matches,
-  // until the search text changes.
-  const [settledQuery, setSettledQuery] = useState<string>();
-  const mapQuery = settledQuery === query ? '' : query;
   const [inventoryKind,setInventoryKind]=useState<BrowseKind|undefined>(()=>initialLocation().kind);
   const [inventoryLifecycle,setInventoryLifecycle]=useState<BrowseStage|undefined>(()=>initialLocation().stage);
   const [includeArchived,setIncludeArchived]=useState(()=>['ARCHIVED','ALL'].includes(initialLocation().browseArchive??''));
@@ -963,7 +959,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             if(inventoryLifecycle&&place.lifecycle!==inventoryLifecycle)return false;
             const bustedSearchArea=showBustedSearchAreas&&place.kind==="SEARCH_AREA"&&place.lifecycle==="BUSTED";
             if(!includeBusted&&!bustedSearchArea&&place.lifecycle==="BUSTED")return false;
-            if(mapQuery.trim()&&!place.name.normalize("NFKC").toLowerCase().includes(mapQuery.trim().normalize("NFKC").toLowerCase()))return false;
             const path:RockdevPlaceV5[]=[];let current:RockdevPlaceV5|undefined=byId.get(place.placeId);
             while(current&&path.length<33){path.push(current);current=current.parentPlaceId?byId.get(current.parentPlaceId):undefined;}
             if(!includeBusted&&path.some(ancestor=>ancestor.placeId!==place.placeId&&ancestor.lifecycle==="BUSTED"))return false;
@@ -989,7 +984,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       startTransition(()=>setLoading(true));
-      const request=Promise.all(placeViewports.map(placeViewport=>loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,q:mapQuery,
+      const request=Promise.all(placeViewports.map(placeViewport=>loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal))).then(feeds=>{
           const places=[...new Map(feeds.flatMap(feed=>feed.places).map(place=>[place.placeId,place])).values()];
@@ -1007,7 +1002,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }, 180);
     return () => { window.clearTimeout(timer); controller.abort(); };
   },[active,offline.online,offline.snapshot,offlinePlaces,reloadVersion,viewport,view,includeArchived,browseArchive,
-    mapQuery,inventoryKind,inventoryLifecycle,includeBusted,mapIncludeBusted,showBustedSearchAreas,characteristicFilters,unavailableOfflineFilter]);
+    inventoryKind,inventoryLifecycle,includeBusted,mapIncludeBusted,showBustedSearchAreas,characteristicFilters,unavailableOfflineFilter]);
 
   useEffect(() => {
     if (!offline.online && offline.snapshot) {
@@ -1305,25 +1300,23 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     (!viewport||place.location.coordinates[0]>=viewport.west&&place.location.coordinates[0]<=viewport.east&&
       place.location.coordinates[1]>=viewport.south&&place.location.coordinates[1]<=viewport.north)&&
     (!inventoryKind||inventoryKind==="BOULDER"||inventoryKind===place.featureKind)&&
-    (!inventoryLifecycle||inventoryLifecycle===place.lifecycle)&&!characteristicFilters.length&&
-    (!mapQuery||place.name.normalize("NFKC").toLowerCase().includes(mapQuery.normalize("NFKC").toLowerCase()))),
-    [offlineBoulderDrafts,viewport,inventoryKind,inventoryLifecycle,characteristicFilters,mapQuery]);
+    (!inventoryLifecycle||inventoryLifecycle===place.lifecycle)&&!characteristicFilters.length),
+    [offlineBoulderDrafts,viewport,inventoryKind,inventoryLifecycle,characteristicFilters]);
   const filteredPlaces=useMemo(()=>offline.online?[...(placeFeed?.places??[]),...connectedDrafts]:placeFeed?.places.filter(place=>
     (!inventoryLifecycle||place.lifecycle===inventoryLifecycle)&&
-    (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind))&&
-    (!query||place.name.normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase())))??[],
-    [offline.online,placeFeed?.places,connectedDrafts,inventoryLifecycle,inventoryKind,query]);
+    (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind)))??[],
+    [offline.online,placeFeed?.places,connectedDrafts,inventoryLifecycle,inventoryKind]);
   const contextPlaces=useMemo(()=>[...new Map([...filteredPlaces,...hierarchy.places,...(selectedPlace?[selectedPlace]:[])]
     .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);
   const hierarchyExpansion=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,new Set()).expansion,
     [contextPlaces,hierarchyContextOpen,selectedPlaceId]);
   const savedOpportunitySources=useSavedOpportunitySources(contextPlaces,offline.online,reloadVersion);
   const mapHierarchyPlaces=useMemo(()=>filterHierarchyPlaces(contextPlaces,{kinds:visibleVectorKinds,stages:visibleVectorStages,
-    query,...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),
+    ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),
     characteristics:characteristicFilters,remoteMatchedIds:new Set(filteredPlaces.map(place=>place.placeId)),
     bustedSearchAreas:showBustedSearchAreas,
     ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}).filter(place=>place.kind!=='SEARCH_AREA'||matchesOpportunitySource(placeSourceKeys(place,savedOpportunitySources.sources),opportunitySources)),
-    [contextPlaces,visibleVectorKinds,visibleVectorStages,query,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,opportunitySources,savedOpportunitySources.sources]);
+    [contextPlaces,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,opportunitySources,savedOpportunitySources.sources]);
   mapHitPlaces.current=mapHierarchyPlaces;
   const mapContainerContext=useMemo(()=>{
     const visible=new Set(mapHierarchyPlaces.map(place=>place.placeId));
@@ -1428,9 +1421,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
       matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
-      (!inventoryLifecycle||candidate.status===inventoryLifecycle)&&
-      (!query||(candidate.origin?.label??t(candidatePresentation[candidate.candidateKind].label)).normalize('NFKC').toLowerCase().includes(query.normalize('NFKC').toLowerCase()))),
-        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,query,showBustedSearchAreas,t,opportunitySources]);
+      (!inventoryLifecycle||candidate.status===inventoryLifecycle)),
+        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,showBustedSearchAreas,opportunitySources]);
   const discoveryOpportunities=useMemo(()=>orderedOpportunities(mapHierarchyPlaces,visibleDetectorCandidates,viewport?[(viewport.west+viewport.east)/2,(viewport.south+viewport.north)/2]:[-8,39]),[mapHierarchyPlaces,visibleDetectorCandidates,viewport]);
   const mapDetectorCandidates=useMemo(()=>withSelectedCandidateFootprint(visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate),
     [visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate]);
@@ -2309,10 +2301,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             kind={inventoryKind as RockdevPlaceKind|undefined} lifecycle={inventoryLifecycle as RockdevPlaceLifecycle|undefined}
             includeArchived={includeArchived} includeBusted={includeBusted} online={offline.online} offlinePlaces={offlinePlaces}
             refreshVersion={reloadVersion} initialScope="ALL"
-            onSelectPlace={(id,entry)=>{searchLocateRequest.current++;setSettledQuery(query);selectMapPlace(id);setView('MAP');
+            onSelectPlace={(id,entry)=>{searchLocateRequest.current++;selectMapPlace(id);setView('MAP');
               if(entry.location)setDiscoveryLocate(current=>({coordinate:entry.location!.coordinates as [number,number],revision:(current?.revision??0)+1}));}}
             onSelectGeographic={entry=>{
-              searchLocateRequest.current++;setSettledQuery(query);openPanel('geographic:'+entry.name,{next:{geographic:entry}});
+              searchLocateRequest.current++;openPanel('geographic:'+entry.name,{next:{geographic:entry}});
               setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);setView('MAP');
             }}/>:null}
 

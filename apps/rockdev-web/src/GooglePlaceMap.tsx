@@ -187,6 +187,10 @@ export function GooglePlaceMap(props: Props) {
       selected:false} satisfies GoogleClusterPointProperties,
   })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[opportunities]);
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}),props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset]);
+  // A reloaded feed brings sectors the last camera report could not fit.
+  useEffect(()=>{if(!props.active||!osmViewport)return;
+    props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}));
+  },[props.active,props.hierarchyPlaces,props.mapBottomInset]);
   const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
     [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
     [props.hierarchyPlaces,props.selectedPlaceId,props.selectedNodePlaceIds]);

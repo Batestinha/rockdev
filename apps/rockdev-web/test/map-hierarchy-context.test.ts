@@ -9,7 +9,7 @@ const place=(placeId:string,kind:RockdevPlaceV4['kind'],parentPlaceId:string|nul
 } as unknown as RockdevPlaceV4);
 const tree=[place('r','REGION',null),place('rr','REGION',null),place('a','AREA','r'),place('aa','AREA','r'),
   place('s','SECTOR','a'),place('ss','SECTOR','a'),place('b','BOULDER','s'),place('bb','BOULDER','ss'),place('ab','BOULDER','aa')];
-const options={kinds:mapVectorKinds,stages:defaultMapVectorStages,query:'',characteristics:[],remoteMatchedIds:new Set<string>()};
+const options={kinds:mapVectorKinds,stages:defaultMapVectorStages,characteristics:[],remoteMatchedIds:new Set<string>()};
 describe('shared map navigation context',()=>{
   it('publishes configured MapLibre footprint colors without mutating hierarchy or geometry',()=>{
     const context=hierarchyContext(tree,'b',new Set(tree.map(p=>p.placeId))),colors={REGION:'#123456',AREA:'#654321',SECTOR:'#ABCDEF'};
@@ -41,9 +41,8 @@ describe('shared map navigation context',()=>{
       expect(filterHierarchyPlaces(tree,{...options,expansion}).map(p=>p.placeId).sort()).toEqual([...expected].sort());
     }
   });
-  it('applies stage, search and characteristic filters to selected children too',()=>{
+  it('applies stage and characteristic filters to selected children too',()=>{
     expect(filterHierarchyPlaces(tree,{...options,stages:['BUSTED']})).toEqual([]);
-    expect(filterHierarchyPlaces(tree,{...options,query:'bb'}).map(p=>p.placeId)).toEqual(['bb']);
     expect(filterHierarchyPlaces(tree,{...options,characteristics:[{key:'TIDE_DEPENDENT'}]})).toEqual([]);
   });
   it('closing the selection clears footprints and restores automatic zoom browsing',()=>{

@@ -3,6 +3,7 @@ import {updateHitHighlight} from '@topomare/rockexplorer/map/hit-highlight';
 import {attachAccessPresentation} from '@topomare/rockexplorer/map/access-presentation';
 import {updateContainerFootprints} from '@topomare/rockexplorer/map/container-footprints';
 import {exploreMapNode,mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera';
+import {mapFailure} from '@topomare/rockexplorer/map/map-health';
 import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
@@ -794,8 +795,9 @@ export function PlaceMap({
   useEffect(()=>{const instance=map.current;if(!instance||!loaded.current)return;
     onRasterError?.(undefined);
     const failed=new Set<string>();
-    const error=(event:{sourceId?:string})=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);
-      if(layer&&rasterStates.some(s=>s.id===layer.id&&s.visible)){
+    const error=(event:Parameters<typeof mapFailure>[0])=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);
+      // No data, such as open water, is a coverage boundary and not a failed load.
+      if(layer&&mapFailure(event)&&rasterStates.some(s=>s.id===layer.id&&s.visible)){
         failed.add(layer.title);
         onRasterError?.(`${[...failed].join(', ')} could not load some map tiles. Check the connection or toggle the layer to retry.`);
       }};

@@ -10,5 +10,6 @@ describe('Rockdev map zoom levels',()=>{
  });
  it.each(['GooglePlaceMap.tsx','CesiumPlaceMap.tsx'])('%s opens sectors with the shared fit',file=>{
   expect(source(file)).toContain('sectorOpeningViewport(');
+  expect(source(file)).toMatch(/onViewportChange\?\.\(sectorOpeningViewport\(view|onViewportChange\?\.\(sectorOpeningViewport\(osmViewport/);
  });
 });
