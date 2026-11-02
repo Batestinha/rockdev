@@ -5,7 +5,7 @@ import {filterMapPlaces,type MapVectorKind,type MapVectorStage} from './map-vect
 
 import {hierarchyContext as sharedHierarchyContext,containerFootprintGeoJson} from '@topomare/rockexplorer/map/container-footprints';
 export {containerFootprintGeoJson};
-export type MapContainerFootprint={place:ContainerPlace;active:boolean;interactive:boolean};
+export type MapContainerFootprint={place:ContainerPlace;active:boolean;interactive:boolean;faded?:boolean};
 export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:string|undefined,eligibleIds:ReadonlySet<string>,zoom=0,viewport?:import('@topomare/rockexplorer/map/hierarchy').MapNodeViewportBoundsV1){
   return sharedHierarchyContext(places,selectedId,eligibleIds,zoom,viewport) as {expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[];accessSectorIds:string[]};
 }

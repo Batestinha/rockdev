@@ -127,15 +127,15 @@ export class CesiumSceneOverlays {
         verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
         disableDepthTestDistance:Number.POSITIVE_INFINITY}}:{})});
   }
-  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed:boolean|readonly number[]=false,restricted=false,zIndex=2,casing?:string){
+  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed:boolean|readonly number[]=false,restricted=false,zIndex=2,casing?:string,alpha=1){
     if(coordinates.length<2)return;
     source.entities.add({id,polyline:{positions:coordinates.map(position),width:width+(casing?2:0),clampToGround:true,zIndex,
       classificationType:ClassificationType.CESIUM_3D_TILE,
       material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:16,...(typeof dashed==='boolean'?{}:{dashPattern:outdoorDashMask(dashed)})}):
-        restricted||casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing??RESTRICTED_TRAIL_CASING),outlineWidth:casing?1:2}):color(stroke)}});
+        restricted||casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing??RESTRICTED_TRAIL_CASING),outlineWidth:casing?1:2}):color(stroke,alpha)}});
   }
   private area(source:CustomDataSource,id:string,geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon,
-    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string}){
+    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string;lineOpacity?:number}){
     const polygons=geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates;
     polygons.forEach((rings,index)=>{
       if(!rings[0]?.length)return;const key=id+':'+index;
@@ -144,7 +144,7 @@ export class CesiumSceneOverlays {
         material:color(fill,opacity),classificationType:ClassificationType.CESIUM_3D_TILE,...(boundary?{zIndex:boundary.zIndex}:{}),
       }});
       if(action)(source===this.osm?this.osmActions:this.actions).set(key,action);
-      rings.forEach((ring,i)=>{if(width)this.line(source,key+':edge:'+i,ring,stroke,width,dashed,false,boundary?.zIndex??2,boundary?.casing);
+      rings.forEach((ring,i)=>{if(width)this.line(source,key+':edge:'+i,ring,stroke,width,dashed,false,boundary?.zIndex??2,boundary?.casing,boundary?.lineOpacity);
         if(action)(source===this.osm?this.osmActions:this.actions).set(key+':edge:'+i,action);});
     });
   }
@@ -229,10 +229,10 @@ export class CesiumSceneOverlays {
       if(props.scanningOrigin)this.marker(source,'origin',props.scanningOrigin,'Scanning plan expansion center',this.glyph('⌖','#0e7490'),28);
       if(props.draftMarker)this.marker(source,'draft',props.draftMarker,'Draft position',this.glyph('+','#facc15'),32);
       for(const item of orderedContainerFootprints(props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]))){
-        const place=item.place;if(!place.footprint)continue;const style=containerFootprintStyle(place.kind,item.active,props.containerColors);
+        const place=item.place;if(!place.footprint)continue;const style=containerFootprintStyle(place.kind,item.active,props.containerColors,item.faded);
         this.area(source,'footprint:'+place.placeId,place.footprint,style.color,style.opacity,style.width,
           style.color,item.interactive?{priority:1,hits:()=>[placeMapHit(place)!],run:()=>props.onSelect(place.placeId)}:undefined,
-          false,{zIndex:style.order,casing:style.casing});
+          false,item.faded?{zIndex:style.order,lineOpacity:style.lineOpacity}:{zIndex:style.order,casing:style.casing});
       }
       const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
         props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);

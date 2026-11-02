@@ -516,9 +516,9 @@ export function GooglePlaceMap(props: Props) {
     const instance=map.current,sdk=library.current;
     if(!instance||!sdk||!props.active)return;
     const footprints=props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]);
-    for(const {place,active,interactive} of orderedContainerFootprints(footprints)){
+    for(const {place,active,interactive,faded} of orderedContainerFootprints(footprints)){
       if(!place.footprint)continue;
-      const {polygon,casing}=createGoogleContainerPolygons(sdk,place.footprint.coordinates,place.kind,active,props.containerColors);
+      const {polygon,casing}=createGoogleContainerPolygons(sdk,place.footprint.coordinates,place.kind,active,props.containerColors,faded);
       if(casing){instance.append(casing.element);selectedPolygons.current.push(casing.element);}
       polygon.element.setAttribute('aria-label',`${place.name} footprint`);
       if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{

@@ -66,15 +66,15 @@ export function createGoogleCoveragePolygon(
 }
 
 /** Decorative casing has no interactive SDK element and never contributes a hit. */
-export function createGoogleContainerPolygons(sdk:GoogleMaps3DLibrary,rings:GeoJSON.Position[][],kind:string,active:boolean,colors?:ContainerBoundaryColors):{
+export function createGoogleContainerPolygons(sdk:GoogleMaps3DLibrary,rings:GeoJSON.Position[][],kind:string,active:boolean,colors?:ContainerBoundaryColors,faded=false):{
   polygon:GoogleCoveragePolygon;casing?:GoogleCoveragePolygon;
 }{
-  const style=containerFootprintStyle(kind,active,colors);
+  const style=containerFootprintStyle(kind,active,colors,faded);
   const polygon=createGoogleCoveragePolygon(sdk,rings,{fillColor:googleCoverageFillColor(style.color,style.opacity),
-    strokeColor:style.color,strokeWidth:style.width,zIndex:style.order+1});
+    strokeColor:faded?googleCoverageFillColor(style.color,style.lineOpacity):style.color,strokeWidth:style.width,zIndex:style.order+1});
   // Older supported SDKs may expose only interactive polygons. Do not make a
   // second hit target or fail a usable map merely to add decorative casing.
-  const casing=sdk.Polygon3DElement?createGoogleCoveragePolygon(sdk,rings,{fillColor:'#00000000',strokeColor:style.casing,
+  const casing=sdk.Polygon3DElement&&!faded?createGoogleCoveragePolygon(sdk,rings,{fillColor:'#00000000',strokeColor:style.casing,
     strokeWidth:style.width+2*style.casingWidth,zIndex:style.order,interactive:false}):undefined;
   return {polygon,...(casing?{casing}:{})};
 }

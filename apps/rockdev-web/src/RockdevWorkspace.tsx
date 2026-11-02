@@ -191,7 +191,7 @@ import type { RockdevMapViewport } from "./RockdevOfflinePanel.js";
 import {TerrainProfileView} from './TerrainProfileView.js';
 import {resolvePlaceCreationName} from './place-creation-name.js';
 import {ScannerRevisionHistory} from './ScannerRevisionHistory.js';
-import { loadScannerHistory, loadDetectorCandidate, loadDetectorMapSnapshot, loadDetectorStatus } from "./detector-review-api.js";
+import { AREA_FOOTPRINT_MAX_SPAN_DEGREES, loadScannerHistory, loadDetectorCandidate, loadDetectorMapSnapshot, loadDetectorStatus } from "./detector-review-api.js";
 import {
   createPointProposal,
   createBoulder,
@@ -233,7 +233,9 @@ import { searchAreaDraftFootprint } from "./search-area-radius.js";
 import { placeProspect } from "./place-artwork.js";
 import {
   isValidDraftMarkerCoordinate,
+  candidateQueryBounds,
   mapViewportNeedsUpdate,
+  type CandidateQueryBounds,
 } from "./site-map-policy.js";
 import {themedConfirm} from './antd-feedback.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
@@ -468,7 +470,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelStackRef=useRef(panelStack);
   const panelSnapshotRef=useRef<PanelSnapshot>(HOME_PANEL);
   const [offlineQueueOpen,setOfflineQueueOpen]=useState(false);
-  const [pendingContainerExploreId,setPendingContainerExploreId]=useState<string>();
+  const [pendingContainerExploreId,setPendingContainerExploreId]=useState<string|undefined>(()=>initialLocation().place);
   const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number}>();
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
@@ -940,7 +942,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setPanelOpen(true);if(compactLayout)setSheetDetent('intermediate');}},[Boolean(accessMap)]);
 
   const updateViewport = useCallback((next: RockdevMapViewport) => {
-    setViewport((current) => mapViewportNeedsUpdate(current, next) ? next : current);
+    // Everything keyed to the viewport is background work: keep it off the input lane while panning.
+    startTransition(()=>setViewport((current) => mapViewportNeedsUpdate(current, next) ? next : current));
   }, []);
 
   useEffect(() => {
@@ -1080,8 +1083,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return()=>controller.abort();
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
+  const detectorQuery=useRef<CandidateQueryBounds>(undefined);
+  const detectorBounds=useMemo(()=>detectorQuery.current=viewport?candidateQueryBounds(viewport,detectorQuery.current,detectorSnapshot.current.truncated,AREA_FOOTPRINT_MAX_SPAN_DEGREES):undefined,[viewport]);
   useEffect(() => {
-    if (!active || view !== "MAP" || !offline.online || !viewport || !mapReady) {
+    if (!active || view !== "MAP" || !offline.online || !viewport || !detectorBounds || !mapReady) {
       setDetectorLoading(false);
       return;
     }
@@ -1101,11 +1106,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     startTransition(()=>{setDetectorLoading(true);setDetectorError(undefined);});
     const timer = window.setTimeout(() => {
       void loadDetectorMapSnapshot({
-        west: viewport.west,
-        south: viewport.south,
-        east: viewport.east,
-        north: viewport.north,
-
+        west: detectorBounds.west,
+        south: detectorBounds.south,
+        east: detectorBounds.east,
+        north: detectorBounds.north,
+        footprints: detectorBounds.footprints,
         minimumScore: lidarOnly?detectorMinimumScore:0,
         ...(visibleVectorStages.length===1 ? {status:visibleVectorStages[0]} : {}),
         includeExcluded:lidarOnly&&detectorExcluded,
@@ -1134,7 +1139,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     detectorReloadVersion,
     reloadVersion,
     offline.online,
-    viewport,
+    detectorBounds,
+    // The 5-degree refusal above reads the live span; only a change across it should re-run.
+    Boolean(viewport&&(viewport.east-viewport.west>5||viewport.north-viewport.south>5)),
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
