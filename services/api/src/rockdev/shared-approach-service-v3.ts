@@ -408,9 +408,12 @@ export class RockdevSharedApproachServiceV3{
       if(!served||first[0]!==parking[0]||first[1]!==parking[1])throw new RockdevSharedApproachError('invalid_endpoint',
         'Every complete path must start at its exact parking coordinate and that parking must serve its Sector hierarchy');
     }
-    for(const segment of record.segments)for(const section of segment.sections)if(section.mode==='FOLLOW'){
-      try{await this.network.validate(section);}catch(error){if(error instanceof RockdevSharedApproachError)throw error;
-        throw new RockdevSharedApproachError('invalid_geometry',error instanceof Error?error.message:'Network evidence is invalid');}}
+    // A saved Follow section is pinned to an immutable network release, so only new or changed sections need verifying.
+    const saved=new Set((old?.segments??[]).flatMap(segment=>segment.sections).filter(section=>section.mode==='FOLLOW').map(section=>canonicalJson(section)));
+    const pending=new Map(record.segments.flatMap(segment=>segment.sections).flatMap(section=>{
+      if(section.mode!=='FOLLOW')return [];const key=canonicalJson(section);return saved.has(key)?[]:[[key,section] as const];}));
+    try{await this.network.validateAll([...pending.values()]);}catch(error){if(error instanceof RockdevSharedApproachError)throw error;
+      throw new RockdevSharedApproachError('invalid_geometry',error instanceof Error?error.message:'Network evidence is invalid');}
   }
   private async lockSectors(client:PoolClient,sectorIds:string[],requireActive=true){
     const ids=[...new Set(sectorIds)].sort();

@@ -16,7 +16,7 @@ describe('Follow evidence from different JavaScript engines',()=>{
     const service=new ApproachNetworkService({} as DatabasePool,'/fixture');
     const snap=vi.spyOn(service,'snap').mockResolvedValue(expected),before=structuredClone(section);
     await expect(service.validate(section)).resolves.toBeUndefined();
-    expect(snap).toHaveBeenCalledWith(section.network,section.anchors,25);
+    expect(snap).toHaveBeenCalledWith(section.network,section.anchors,25,undefined);
     expect(section).toEqual(before);
   });
   it('allows only microscopic interpolation noise',()=>{

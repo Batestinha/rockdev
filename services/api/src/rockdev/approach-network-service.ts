@@ -3,10 +3,11 @@ import {createHash} from 'node:crypto';
 import {isAbsolute} from 'node:path';
 import {readPinnedApproachShard} from '@topomare/rockdev-map-delivery';
 import {ApproachNetworkShardSchema,ApproachNetworkManifestSchema,ApproachSnapError,approachNetworkShardsForAnchors,
-  ApproachRecordSchema,ApproachRecordV3Schema,canonicalJson,snapApproach,type NationalPackApproachNetwork,type ApproachCoordinate,type ApproachFollowSection,type ApproachNetworkManifest,
+  ApproachRecordSchema,ApproachRecordV3Schema,canonicalJson,prepareApproachNetwork,snapApproach,type ApproachNetworkPrepared,type NationalPackApproachNetwork,type ApproachCoordinate,type ApproachFollowSection,type ApproachNetworkManifest,
   type ApproachNetworkShard} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import type {PoolClient} from 'pg';
+type SnapMemo={manifests:Map<string,ApproachNetworkManifest>;shards:Map<string,ApproachNetworkShard>;prepared:Map<string,ApproachNetworkPrepared>};
 const digest=(bytes:string|Buffer)=>createHash('sha256').update(bytes).digest('hex');
 
 type SnapEvidence=Pick<ApproachFollowSection,'coordinates'|'steps'|'connectors'>;
@@ -50,20 +51,32 @@ export class ApproachNetworkService{
     if(this.geography){const descriptor=manifest.shards.find(s=>s.shardId===shardId);if(!descriptor)throw new ApproachSnapError('MISSING_COVERAGE','Pinned network shard is unavailable');const {bytes}=await this.geography.binary('network.shard',[manifest.releaseId,shardId]);if(bytes.length!==descriptor.byteSize||digest(bytes)!==descriptor.sha256)throw Error('Pinned approach network shard integrity');const shard=ApproachNetworkShardSchema.parse(JSON.parse(bytes.toString('utf8')));if(shard.releaseId!==manifest.releaseId||shard.shardId!==shardId||canonicalJson(shard.bounds)!==canonicalJson(descriptor.bounds))throw Error('Pinned network shard identity differs');return {shard,bytes,sha256:descriptor.sha256};}
     return readPinnedApproachShard(this.mapStoreRoot,manifest,shardId);
   }
-  async snap(binding:{releaseId:string;manifestSha256:string},anchors:ApproachCoordinate[],radiusMetres:number){
-    const {manifest}=await this.manifest(binding.releaseId,binding.manifestSha256),descriptors=approachNetworkShardsForAnchors(manifest,anchors);
+  async snap(binding:{releaseId:string;manifestSha256:string},anchors:ApproachCoordinate[],radiusMetres:number,memo?:SnapMemo){
+    const manifestKey=`${binding.releaseId}:${binding.manifestSha256}`;
+    let manifest=memo?.manifests.get(manifestKey);
+    if(!manifest){({manifest}=await this.manifest(binding.releaseId,binding.manifestSha256));memo?.manifests.set(manifestKey,manifest);}
+    const descriptors=approachNetworkShardsForAnchors(manifest,anchors);
     if(descriptors.length>256||descriptors.reduce((sum,s)=>sum+s.byteSize,0)>64*1024*1024)
       throw new ApproachSnapError('SEARCH_LIMIT','This selection exceeds the authoring network limit. Add shorter Follow sections or use Free.');
     const shards:ApproachNetworkShard[]=[];
     // Keep file verification bounded; no parallel accumulation of national data.
-    for(const descriptor of descriptors)shards.push((await this.shard(manifest,descriptor.shardId)).shard);
-    const result=snapApproach(shards,anchors,radiusMetres);
+    for(const descriptor of descriptors){const key=`${binding.releaseId}:${descriptor.shardId}`;
+      let shard=memo?.shards.get(key);if(!shard){({shard}=await this.shard(manifest,descriptor.shardId));memo?.shards.set(key,shard);}shards.push(shard);}
+    const preparedKey=`${binding.releaseId}:${descriptors.map(d=>d.shardId).join(',')}`;
+    let prepared=memo?.prepared.get(preparedKey);
+    if(!prepared&&memo){prepared=prepareApproachNetwork(shards);memo.prepared.set(preparedKey,prepared);}
+    const result=snapApproach(shards,anchors,radiusMetres,prepared?{prepared}:{});
     if(result.coordinates.length>16_384||result.steps.length>8192)throw new ApproachSnapError('SEARCH_LIMIT','This section is too long. Split it into shorter Follow sections.');
     return result;
   }
-  async validate(section:ApproachFollowSection){
-    const expected=await this.snap(section.network,section.anchors,section.radiusMetres);
+  async validate(section:ApproachFollowSection,memo?:SnapMemo){
+    const expected=await this.snap(section.network,section.anchors,section.radiusMetres,memo);
     if(!sameApproachSnapEvidence(expected,section))throw Error('Preview and commit the Follow section again before saving; its path differs from the saved trail network.');
+  }
+  /** One save verifies each manifest and shard once and yields between sections so other requests keep moving. */
+  async validateAll(sections:readonly ApproachFollowSection[]){
+    const memo:SnapMemo={manifests:new Map(),shards:new Map(),prepared:new Map()};
+    for(const section of sections){await this.validate(section,memo);await new Promise(resolve=>setImmediate(resolve));}
   }
   async freezePack(bounds:{west:number;south:number;east:number;north:number},sectorIds:string[],client:PoolClient):Promise<NationalPackApproachNetwork[]>{
     const current=await this.current(client);

@@ -7,7 +7,10 @@ export class ApproachSnapError extends Error{
     readonly anchorIndex?:number,readonly distanceMetres?:number){super(message);}
 }
 type Projection={edge:ApproachNetworkEdge;fraction:number;coordinate:ApproachCoordinate;distance:number};
-function cumulative(edge:ApproachNetworkEdge):number[]{const d=[0];for(let i=1;i<edge.coordinates.length;i++)d.push(d.at(-1)!+approachMetres(edge.coordinates[i-1]!,edge.coordinates[i]!));return d;}
+// Edges of a pinned release are immutable; repeated snaps over the same parsed shards share their lengths.
+const cumulativeLengths=new WeakMap<ApproachNetworkEdge,number[]>();
+function cumulative(edge:ApproachNetworkEdge):number[]{let d=cumulativeLengths.get(edge);if(d)return d;d=[0];
+  for(let i=1;i<edge.coordinates.length;i++)d.push(d.at(-1)!+approachMetres(edge.coordinates[i-1]!,edge.coordinates[i]!));cumulativeLengths.set(edge,d);return d;}
 function interpolate(a:ApproachCoordinate,b:ApproachCoordinate,t:number):ApproachCoordinate{return [a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t];}
 function position(edge:ApproachNetworkEdge,fraction:number):ApproachCoordinate{
   const d=cumulative(edge),target=d.at(-1)!*fraction;
@@ -51,7 +54,7 @@ function shortest(edges:readonly ApproachNetworkEdge[],start:Projection,end:Proj
   for(const edge of edges){const breaks=[0,1];
     if(edge.edgeId===start.edge.edgeId)breaks.push(start.fraction);
     if(edge.edgeId===end.edge.edgeId)breaks.push(end.fraction);
-    const ordered=[...new Set(breaks)].sort((a,b)=>a-b),length=approachLength(edge.coordinates);
+    const ordered=[...new Set(breaks)].sort((a,b)=>a-b),length=cumulative(edge).at(-1)!;
     for(let i=1;i<ordered.length;i++){const a=ordered[i-1]!,b=ordered[i]!;
       if(edge.direction!=='BACKWARD')add(node(edge,a),node(edge,b),length*(b-a),{edgeId:edge.edgeId,fromFraction:a,toFraction:b});
       if(edge.direction!=='FORWARD')add(node(edge,b),node(edge,a),length*(b-a),{edgeId:edge.edgeId,fromFraction:b,toFraction:a});
@@ -69,9 +72,10 @@ function shortest(edges:readonly ApproachNetworkEdge[],start:Projection,end:Proj
   }
   throw new ApproachSnapError('DISCONNECTED','These anchors have no connected pedestrian path. Choose another branch or add a Free section.');
 }
-export function snapApproach(shards:readonly ApproachNetworkShard[],anchors:readonly ApproachCoordinate[],radiusMetres:number,
-  options:{maximumVisitedNodes?:number;maximumEdges?:number;maximumCoordinates?:number}={}){
-  if(radiusMetres<1||radiusMetres>100||!Number.isFinite(radiusMetres)||anchors.length<2||anchors.length>128)throw Error('Invalid snapping radius or anchor count');
+export type ApproachNetworkPrepared={byId:Map<string,ApproachNetworkEdge>;edges:ApproachNetworkEdge[]};
+type SnapLimits={maximumVisitedNodes?:number;maximumEdges?:number;maximumCoordinates?:number};
+/** Merge and check shards once; several snaps over the same shards can reuse the result. */
+export function prepareApproachNetwork(shards:readonly ApproachNetworkShard[],options:SnapLimits={}):ApproachNetworkPrepared{
   const byId=new Map<string,ApproachNetworkEdge>(),nodes=new Map<string,ApproachCoordinate>();
   if(new Set(shards.map(s=>s.releaseId)).size>1)throw Error('Network shards must come from one pinned release');
   let coordinateCount=0;
@@ -85,8 +89,13 @@ export function snapApproach(shards:readonly ApproachNetworkShard[],anchors:read
       const previous=nodes.get(id);if(previous&&!sameApproachPosition(previous,point))throw Error('Original OSM node has conflicting coordinates');nodes.set(id,point);
     }
   }
-    if(byId.size>Math.min(options.maximumEdges??150_000,150_000))throw new ApproachSnapError('SEARCH_LIMIT','This network selection is too large. Save or edit a smaller area.');
-  const edges=[...byId.values()].sort((a,b)=>a.edgeId<b.edgeId?-1:a.edgeId>b.edgeId?1:0),steps:ApproachEdgeStep[]=[];
+  if(byId.size>Math.min(options.maximumEdges??150_000,150_000))throw new ApproachSnapError('SEARCH_LIMIT','This network selection is too large. Save or edit a smaller area.');
+  return {byId,edges:[...byId.values()].sort((a,b)=>a.edgeId<b.edgeId?-1:a.edgeId>b.edgeId?1:0)};
+}
+export function snapApproach(shards:readonly ApproachNetworkShard[],anchors:readonly ApproachCoordinate[],radiusMetres:number,
+  options:SnapLimits&{prepared?:ApproachNetworkPrepared}={}){
+  if(radiusMetres<1||radiusMetres>100||!Number.isFinite(radiusMetres)||anchors.length<2||anchors.length>128)throw Error('Invalid snapping radius or anchor count');
+  const {byId,edges}=options.prepared??prepareApproachNetwork(shards,options),steps:ApproachEdgeStep[]=[];
   const legs:ApproachEdgeStep[][]=[];
   const connectors:{mode:'FREE';coordinates:ApproachCoordinate[]}[]=[],parts:ApproachCoordinate[][]=[];
   const projected=anchors.map((point,index)=>{

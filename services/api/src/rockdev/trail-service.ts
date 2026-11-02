@@ -155,7 +155,8 @@ export class RockdevTrailService{
         if(C.canonicalJson(C.trailGeometryFromSections(sections))!==C.canonicalJson(request.geometry))throw Error('Trail sections must match its complete geometry.');
         // A branch drawn from the middle of a line joins it there: the line gains the branch's first point.
         if(!C.trailSectionsConnected(sections)){await joinSections(client,sections);request.geometry=C.trailGeometryFromSections(sections);}
-        for(const section of sections)if(section.mode==='FOLLOW'){if(!this.network)throw Error('Mapped path validation is unavailable.');await this.network.validate(section);}}
+        const followed=sections.filter((section):section is C.ApproachFollowSection=>section.mode==='FOLLOW');
+        if(followed.length){if(!this.network)throw Error('Mapped path validation is unavailable.');await this.network.validateAll(followed);}}
       const at=new Date().toISOString();let record:C.TrailRecord;
       if(action==='CREATE'){
         const existing=(await client.query<{payload:unknown}>('SELECT payload FROM rockdev.authored_trails WHERE id=$1',[trailId])).rows[0];
