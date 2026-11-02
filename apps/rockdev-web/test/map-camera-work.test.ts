@@ -12,6 +12,10 @@ describe('work done per camera move',()=>{
  it('does not rebuild scan coverage on every workspace render',()=>{
   expect(readFileSync(new URL('../src/RockdevWorkspace.tsx',import.meta.url),'utf8')).toContain('selectedScanCellIds={selectedScanCellIds}');
  });
+ it('publishes the viewport only after the camera settles',()=>{
+  const source=readFileSync(new URL('../src/RockdevWorkspace.tsx',import.meta.url),'utf8');
+  expect(source).toContain('VIEWPORT_SETTLE_MS=200');expect(source).toMatch(/clearTimeout\(pendingViewport\.current\);\s*pendingViewport\.current=setTimeout/);
+ });
  it('reads cluster images without forcing a GPU read-back',()=>{
   expect(readFileSync(new URL('../src/opportunity-cluster-images.ts',import.meta.url),'utf8')).toMatch(/willReadFrequently:true/);
  });

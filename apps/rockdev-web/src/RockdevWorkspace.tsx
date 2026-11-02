@@ -354,6 +354,7 @@ interface RockdevWorkspaceProps {
   catalogReviewConfigurationError?: string;
   onBootstrap?: (bootstrap: RockdevBootstrapV5 | undefined) => void;
 }
+const VIEWPORT_SETTLE_MS=200;
 export function RockdevWorkspace(props: RockdevWorkspaceProps) {
   return <PhotoUploadsProvider><RockdevWorkspaceBody {...props}/></PhotoUploadsProvider>;
 }
@@ -939,9 +940,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(accessMap){setMainView('map');setCanvasTool('BROWSE');setTerrainTool('NONE');
     setPanelOpen(true);if(compactLayout)setSheetDetent('intermediate');}},[Boolean(accessMap)]);
 
+  // Everything keyed to the viewport is background work. Publishing it only once the camera settles
+  // means a burst of wheel steps or short pans updates the screen once, not once per step.
+  const pendingViewport=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  useEffect(()=>()=>clearTimeout(pendingViewport.current),[]);
   const updateViewport = useCallback((next: RockdevMapViewport) => {
-    // Everything keyed to the viewport is background work: keep it off the input lane while panning.
-    startTransition(()=>setViewport((current) => mapViewportNeedsUpdate(current, next) ? next : current));
+    clearTimeout(pendingViewport.current);
+    pendingViewport.current=setTimeout(()=>startTransition(()=>setViewport((current) => mapViewportNeedsUpdate(current, next) ? next : current)),VIEWPORT_SETTLE_MS);
   }, []);
 
   useEffect(() => {
