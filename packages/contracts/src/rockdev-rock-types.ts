@@ -59,7 +59,7 @@ export function toggleRockType(selection:readonly string[],taxon:RockTypeTaxon,c
   return ROCK_TYPE_LEAVES.filter(leaf=>next.has(leaf.id)).map(leaf=>leaf.id);
 }
 const SPECIFIC_ROCK_TERMS:readonly (readonly [RegExp,string])[]=[
-  [/\bort(?:h?o)gn[ea]iss/u,'gneiss'],[/\bmetaquartzovaques?\b/u,'metagreywacke'],[/\bquar?tzofilitos?\b/u,'phyllite'],
+  [/\bort(?:h?o)gn[ea]iss/u,'gneiss'],[/\bmetaquartzovaques?\b/u,'metagreywacke'],[/\bquart?zofilitos?\b/u,'phyllite'],
   [/\bliditos?\b/u,'chert'],[/\b(tufitos?|metatufos?|piroclastos?)\b/u,'tuff'],
 ];
 
