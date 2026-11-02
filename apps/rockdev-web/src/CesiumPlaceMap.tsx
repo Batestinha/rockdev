@@ -375,7 +375,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     overlays.current?.setRoadsVisible(!!props.roadsEnabled);
     if(!renderReady.current||!overlays.current||!props.active||!props.mapCatalog||!view)return;
     const abort=new AbortController();setOsmMessage(undefined);
-    void loadOsmSceneFeatures(props.mapCatalog,view,props.overlaySourceIds,{pois:props.poisEnabled!==false,
+    void loadOsmSceneFeatures(props.mapCatalog,view,props.overlaySourceIds,{water:true,pois:props.poisEnabled!==false,
       roads:!!props.roadsEnabled,
       ...(props.trailsEnabled===undefined?{}:{trails:props.trailsEnabled}),...(props.viaFerratasEnabled===undefined?{}:{viaFerratas:props.viaFerratasEnabled}),
       names:props.namesEnabled!==false,buildings:props.buildingsEnabled===true,...(props.poiCategories?{poiCategories:props.poiCategories}:{})},abort.signal,

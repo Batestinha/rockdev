@@ -5,6 +5,7 @@ import type {GoogleMaps3DLibrary} from './google-maps-loader.js';
 import {buildingMapFacts,type BuildingMapFacts} from './map-annotations.js';
 import {createGoogleCoveragePolygon} from './google-coverage-polygons.js';
 import {osmRoadStyle,OSM_ROAD_CASING} from './osm-roads.js';
+import {osmWaterStyle} from './osm-water.js';
 
 /** Same retained Rockdev/OSM data as MapLibre and Cesium, not Google Places.
  * No provider terrain measurements or additional billable APIs are involved. */
@@ -13,6 +14,12 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
   onHit?:(event:Event)=>void;
 }):HTMLElement|undefined {
   const p=feature.properties,g=feature.geometry,name=osmLabelText(p);
+  if(feature.kind==='WATER'){
+    if(g.type!=='LineString')return;
+    const style=osmWaterStyle(p);
+    return new (sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
+      altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:style.seasonal?style.color+'99':style.color,strokeWidth:style.width,zIndex:5}) as unknown as HTMLElement;
+  }
   if(feature.kind==='ROAD'&&g.type==='LineString'){
     const style=p.highway?outdoorWayFacts(p):osmRoadStyle(p);
     const element=new (options.onHit?sdk.Polyline3DInteractiveElement:(sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement))({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
