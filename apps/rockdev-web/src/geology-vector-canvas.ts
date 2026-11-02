@@ -1,3 +1,4 @@
+import {geologyUnitColor} from '@topomare/rockexplorer/map/rock-type-pattern';
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import {classifyRockTypeUnit,type MapLayerDescriptor} from '@topomare/rockdev-contracts';
@@ -29,7 +30,7 @@ export async function geologyVectorCanvas(layer:MapLayerDescriptor&{visibleRockT
   const rockTypes=layer.visibleRockTypes&&new Set(layer.visibleRockTypes);
   const context=canvas.getContext('2d')!;const units=new VectorTile(new Pbf(bytes)).layers.units;
   if(units)for(let i=0;i<units.length;i++){
-    signal.throwIfAborted();const feature=units.feature(i);if(!unitShown(feature.properties,rockTypes))continue;const fill=feature.properties.kind==='fill',color=String(feature.properties.color);
+    signal.throwIfAborted();const feature=units.feature(i);if(!unitShown(feature.properties,rockTypes))continue;const fill=feature.properties.kind==='fill',color=typeof feature.properties.rockTypeIds==='string'?geologyUnitColor(feature.properties.rockTypeIds):String(feature.properties.color);
     if(!/^#[a-f0-9]{6}$/iu.test(color))throw new MapResourceError('DECODE');
     context.beginPath();for(const ring of feature.loadGeometry()){
       ring.forEach((point,index)=>{const x=point.x/units.extent*256,y=point.y/units.extent*256;index?context.lineTo(x,y):context.moveTo(x,y);});if(fill)context.closePath();

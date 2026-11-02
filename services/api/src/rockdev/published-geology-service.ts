@@ -80,7 +80,8 @@ export class PublishedGeologyService {
         const [west,south,east,north]=publishedTileBounds(z,x,y),features=[];let bytes=0;
         // Display generalization is explicit by zoom; point inspection always
         // uses the finest source. Coarser coverage fills genuine source gaps.
-        const minimumScale=z>=12?50000:z>=10?200000:1000000;
+        // One change of source only, at z12: the 1:1M and 1:200k maps disagree on about a fifth of the land.
+        const minimumScale=z>=12?50000:200000;
         for(const scale of [1000000,200000,50000] as const){
           if(scale<minimumScale)continue;
           const coverage=await snapshot.forBounds({west,south,east,north},scale);

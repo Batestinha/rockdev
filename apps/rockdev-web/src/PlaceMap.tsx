@@ -352,6 +352,7 @@ export function PlaceMap({
 }: WorkspaceMapProps) {
   const {t}=useLanguage();
   const nativeThematic=useRef<NativeThematicLayers|undefined>(undefined);
+  const geologyShown=rasterStates.some(state=>state.id==='lneg-geological-sheets'&&state.visible);
   const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
   const mapHitsRef=useRef(onMapHits);
   const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay}),
@@ -737,8 +738,8 @@ export function PlaceMap({
     nativeThematic.current??=new NativeThematicLayers(m);
   },[mapRevision]);
   useEffect(()=>{
-    nativeThematic.current?.update(active?nativeThematicLayers:[],nativeThematicRevision,onNativeThematicReport??(()=>{}));
-  },[nativeThematicLayers,nativeThematicRevision,onNativeThematicReport,active,mapRevision]);
+    nativeThematic.current?.update(active?nativeThematicLayers:[],nativeThematicRevision,onNativeThematicReport??(()=>{}),geologyShown);
+  },[nativeThematicLayers,nativeThematicRevision,onNativeThematicReport,active,mapRevision,geologyShown]);
 
   useEffect(()=>{
     const m=map.current;if(!m||!loaded.current)return;
