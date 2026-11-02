@@ -171,12 +171,21 @@ export interface MapViewportSnapshot {
 }
 
 export type CandidateQueryBounds={west:number;south:number;east:number;north:number;footprints:boolean};
+/** The map read refuses larger viewports; DiscoveryMapQuerySchema bounds the area of what it accepts. */
+export const CANDIDATE_VIEWPORT_MAX_SPAN_DEGREES=5;
+export const CANDIDATE_QUERY_MAX_AREA_SQUARE_DEGREES=25;
+export function candidateViewportRefused(viewport:{west:number;south:number;east:number;north:number}){
+  return viewport.east-viewport.west>CANDIDATE_VIEWPORT_MAX_SPAN_DEGREES||viewport.north-viewport.south>CANDIDATE_VIEWPORT_MAX_SPAN_DEGREES;
+}
 /** Candidate reads cover a margin around the viewport, so panning inside it reuses the markers already
- * on the map. A truncated read is only a sample of its bounds, so it is not reused and gets no margin. */
+ * on the map. A truncated read is only a sample of its bounds, so it is not reused and gets no margin.
+ * The margin shrinks as the viewport nears the area the server accepts, so a read is never refused for it. */
 export function candidateQueryBounds(viewport:{west:number;south:number;east:number;north:number},previous:CandidateQueryBounds|undefined,previousTruncated:boolean,footprintMaximumSpan:number):CandidateQueryBounds{
   const footprints=viewport.east-viewport.west<=footprintMaximumSpan;
   if(previous&&!previousTruncated&&previous.footprints===footprints&&viewport.west>=previous.west&&viewport.east<=previous.east&&viewport.south>=previous.south&&viewport.north<=previous.north)return previous;
-  const margin=previousTruncated?0:.25,dx=(viewport.east-viewport.west)*margin,dy=(viewport.north-viewport.south)*margin;
+  const width=viewport.east-viewport.west,height=viewport.north-viewport.south;
+  const fit=Math.sqrt(CANDIDATE_QUERY_MAX_AREA_SQUARE_DEGREES*.999/Math.max(width*height,1e-12));
+  const margin=previousTruncated?0:Math.max(0,Math.min(.25,(fit-1)/2)),dx=width*margin,dy=height*margin;
   return {west:Math.max(-180,viewport.west-dx),east:Math.min(180,viewport.east+dx),south:Math.max(-85.0511,viewport.south-dy),north:Math.min(85.0511,viewport.north+dy),footprints};
 }
 

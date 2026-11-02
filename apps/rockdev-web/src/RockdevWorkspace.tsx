@@ -234,6 +234,7 @@ import { placeProspect } from "./place-artwork.js";
 import {
   isValidDraftMarkerCoordinate,
   candidateQueryBounds,
+  candidateViewportRefused,
   mapViewportNeedsUpdate,
   type CandidateQueryBounds,
 } from "./site-map-policy.js";
@@ -1084,9 +1085,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
   const detectorQuery=useRef<CandidateQueryBounds>(undefined);
-  const detectorBounds=useMemo(()=>detectorQuery.current=viewport?candidateQueryBounds(viewport,detectorQuery.current,detectorSnapshot.current.truncated,AREA_FOOTPRINT_MAX_SPAN_DEGREES):undefined,[viewport]);
+  // A refused viewport is never read, so it leaves no bounds for a later viewport to reuse.
+  const detectorViewportRefused=Boolean(viewport&&candidateViewportRefused(viewport));
+  const detectorBounds=useMemo(()=>detectorQuery.current=viewport&&!detectorViewportRefused?candidateQueryBounds(viewport,detectorQuery.current,detectorSnapshot.current.truncated,AREA_FOOTPRINT_MAX_SPAN_DEGREES):undefined,[viewport,detectorViewportRefused]);
   useEffect(() => {
-    if (!active || view !== "MAP" || !offline.online || !viewport || !detectorBounds || !mapReady) {
+    if (!active || view !== "MAP" || !offline.online || !viewport || !mapReady) {
       setDetectorLoading(false);
       return;
     }
@@ -1096,7 +1099,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;
     }
-    if (viewport.east - viewport.west > 5 || viewport.north - viewport.south > 5) {
+    if (detectorViewportRefused||!detectorBounds) {
       setDetectorCandidates([]);
       setDetectorLoading(false);setDetectorTruncated(false);
       setDetectorError("Zoom into a bounded area to load discovery candidates.");
@@ -1121,6 +1124,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         if(!controller.signal.aborted)startTransition(()=>setDetectorError(undefined));
       }).catch((caught) => {
         if (!controller.signal.aborted) {
+          // Failed bounds hold no markers to reuse: the next viewport must read again, even inside them.
+          detectorQuery.current=undefined;
           if(caught instanceof Error&&caught.message==='Scanner revision changed. Reload current candidates.'){
             setScannerRevisions(undefined);setScannerHistory(undefined);setDetectorCandidates([]);setDetectorReloadVersion(v=>v+1);return;
           }
@@ -1140,8 +1145,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     reloadVersion,
     offline.online,
     detectorBounds,
-    // The 5-degree refusal above reads the live span; only a change across it should re-run.
-    Boolean(viewport&&(viewport.east-viewport.west>5||viewport.north-viewport.south>5)),
+    detectorViewportRefused,
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
