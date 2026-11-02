@@ -8,7 +8,10 @@ const record=(point:[number,number])=>({paths:[{pathId:'path',coordinates:[[-9.0
 describe('sector endpoint validation',()=>{
  it('binds an interior endpoint to its actual sector revision',async()=>{
   const result=await bindApproachSectors(db,record([-8.995,38.005]));
-  expect(result.paths[0]!.sectorBindings).toEqual([{sectorId:'sector',geometryRevision:2,coordinate:[-8.995,38.005],status:'BOUND'}]);
+  // The path ends inside; its arrival is where it first crosses the west border (x=-9).
+  const [binding]=result.paths[0]!.sectorBindings!;
+  expect(binding).toMatchObject({sectorId:'sector',geometryRevision:2,status:'BOUND'});
+  expect(binding!.coordinate[0]).toBeCloseTo(-9,9);expect(binding!.coordinate[1]).toBeCloseTo(38+0.005/6,9);
  });
  it('still rejects a new endpoint outside the sector and leaves legacy reads visible for repair',async()=>{
   await expect(bindApproachSectors(db,record([-9.002,38.005]))).rejects.toThrow('inside its owning sector');
