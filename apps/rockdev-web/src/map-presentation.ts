@@ -23,6 +23,11 @@ export type MapPresentation={
   overlays:{roads:boolean;trails:boolean;viaFerratas?:boolean;pois:boolean;approaches:boolean;scanCoverage:boolean};
   filters:{kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];characteristics:CharacteristicFilterQueryV2;archived:boolean};
 };
+/** The same contents keep the same array: map effects depend on its identity, and a new
+ * array on every workspace render would rebuild the whole map style on every camera report. */
+export function stableList<T>(previous:readonly T[]|undefined,next:readonly T[]):readonly T[]{
+  return previous&&previous.length===next.length&&previous.every((value,index)=>value===next[index])?previous:next;
+}
 /** One presentation interpretation at the adapter boundary. Individual native
  * renderers keep their camera/session; toggling a layer never remounts a map. */
 export function presentWorkspaceMap(props:WorkspaceMapProps):WorkspaceMapProps {

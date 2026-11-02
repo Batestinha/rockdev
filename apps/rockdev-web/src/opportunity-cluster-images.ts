@@ -6,7 +6,7 @@ export const clusterImageExpression:ExpressionSpecification=['concat',prefix,['t
 export const clusterCountLabel=(count:number)=>count<1000?String(count):count<10000?(Math.round(count/100)/10)+'k':Math.round(count/1000)+'k';
 export function clusterImage(count:number,selected:boolean){
   const canvas=document.createElement('canvas');canvas.width=canvas.height=132;
-  const context=canvas.getContext('2d')!;context.scale(2,2);
+  const context=canvas.getContext('2d',{willReadFrequently:true})!;context.scale(2,2);
   const radius=count>=100?27:count>=25?21:16;
   context.beginPath();context.arc(33,33,radius,0,Math.PI*2);
   context.fillStyle=candidateClusterColors[count>=100?2:count>=25?1:0];context.fill();

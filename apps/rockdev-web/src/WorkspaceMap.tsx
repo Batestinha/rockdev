@@ -11,7 +11,7 @@ import {deferredWorkflow,workflowChunkUrl} from './deferred-workflow.js';
 const Retained3DMap=deferredWorkflow(async()=>({default:(await import('./Retained3DMap.js')).Retained3DMap}),workflowChunkUrl('Retained3DMap'),'Retained3DMap');
 import {type MapCamera,type MapViewMode} from './map-view-policy.js';
 import {MapCameraHandoff,type CameraReader} from './map-camera-handoff.js';
-import {presentWorkspaceMap} from './map-presentation.js';
+import {presentWorkspaceMap,stableList} from './map-presentation.js';
 
 function readCamera():MapCamera|undefined {
   const raw=new URLSearchParams(window.location.search).get('map');if(!raw)return;
@@ -26,7 +26,10 @@ function ConfiguredWorkspaceMap({configuredCamera,viewMode,active,cesiumSelectio
     onLoading:(loading:boolean)=>void;onFailure:(provider:Map3DProvider,message:string)=>void;
     onAdmissionChange:(provider:Map3DProvider,admitted:boolean)=>void;
   }){
-  const props=presentWorkspaceMap({...rawProps,...(rawProps.trailDraft?{approachDraft:rawProps.trailDraft}:{})}),{t}=useLanguage();
+  const presented=presentWorkspaceMap({...rawProps,...(rawProps.trailDraft?{approachDraft:rawProps.trailDraft}:{})}),{t}=useLanguage();
+  const overlayIds=useRef<readonly string[]|undefined>(undefined);
+  overlayIds.current=stableList(overlayIds.current,presented.overlaySourceIds??[]);
+  const props={...presented,overlaySourceIds:overlayIds.current as string[]};
   const locationControl=useRef<HTMLDivElement>(null),privateCamera=useRef(false),lastLocate=useRef<number|undefined>(undefined);
   const recentred=useRef<{coordinate:[number,number];mode:MapViewMode}|undefined>(undefined);
   // Centred means the camera still shows the fix it was recentred on: no gesture, no new fix, same renderer.
