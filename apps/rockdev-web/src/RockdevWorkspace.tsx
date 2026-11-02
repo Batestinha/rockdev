@@ -178,6 +178,7 @@ import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
 import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
 import { ContainerGeometryEditor, type ContainerGeometryIntent } from "./ContainerGeometryEditor.js";
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
+import {clipSegmentAtArrival,sectorArrival} from './approach-sector-clip.js';
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
 import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
@@ -1351,10 +1352,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>value.sectorId===sectorId&&!value.retiredAt)){
         const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
         const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred:owner.preferred,preferenceTier:owner.preferenceTier};
-        for(const segmentId of path.segmentIds){const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);if(!segment)continue;
-          const coordinates=joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),signature=JSON.stringify(coordinates),retained=lines.get(signature);
+        // Draw the path only up to where it first reaches this sector; later segments stay hidden.
+        const arrival=sectorArrival(path,sectorId);let arrived=false;
+        for(const segmentId of path.segmentIds){if(arrived)break;const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);if(!segment)continue;
+          const clipped=clipSegmentAtArrival(joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),approachConnectorRanges(segment.sections),arrival);arrived=clipped.reached;
+          const coordinates=clipped.coordinates,signature=JSON.stringify(coordinates),retained=lines.get(signature);
           if(retained){retained.preferred||=owner.preferred;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId))retained.choices.push(choice);}
-          else lines.set(signature,{lineId:`access-line-${segment.segmentId}`,coordinates,connectorRanges:approachConnectorRanges(segment.sections),preferred:owner.preferred,choices:[choice]});
+          else lines.set(signature,{lineId:`access-line-${segment.segmentId}${clipped.reached?`-${sectorId}`:''}`,coordinates,connectorRanges:clipped.ranges,preferred:owner.preferred,choices:[choice]});
         }
       }
     }

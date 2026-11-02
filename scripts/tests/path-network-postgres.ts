@@ -40,6 +40,14 @@ try{
  await approaches.create(actor,create);
  let access=await approaches.forPlace(actor,sector),approach=access.approaches.find(a=>a.approachId===approachId)!;
  assert.equal(approach.name,'Path fixture sector approach 1');
+ // Presentation stops where the path first reaches the sector, and follows the sector border when it moves.
+ const arrivalAt=async()=>(await approaches.forPlace(actor,sector)).approaches.find(a=>a.approachId===approachId)!.paths[0]!.sectorBindings!.find(b=>b.sectorId===sector)!;
+ let binding=await arrivalAt();assert.equal(binding.status,'BOUND');
+ assert(Math.abs(binding.coordinate[0]+8.999)<1e-9&&Math.abs(binding.coordinate[1]-38.001)<1e-9,'Arrival must be the border point');
+ await pool.query('UPDATE rockdev.development_place_containers SET footprint=ST_MakeEnvelope(-8.9996,38,-8.99,38.01,4326),aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE id=$1',[sector]);
+ binding=await arrivalAt();assert.equal(binding.status,'BOUND');
+ assert(Math.abs(binding.coordinate[0]+8.9996)<1e-9&&Math.abs(binding.coordinate[1]-38.0004)<1e-9,'Arrival must move to the grown border: '+JSON.stringify(binding.coordinate));
+ await pool.query('UPDATE rockdev.development_place_containers SET footprint=ST_MakeEnvelope(-8.999,38,-8.99,38.01,4326),aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE id=$1',[sector]);
  const exposureReview={...common(),selectedSectorIds:[sector],ownerContext:access.ownerContext,
    exposure:{expectedRevision:approach.paths[0]!.characteristicsRevision,expectedGeometryRevision:approach.paths[0]!.geometryRevision,value:'MODERATE' as const}};
  const exposureSaved=await approaches.path(actor,approachId,pathId,exposureReview);
