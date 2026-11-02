@@ -88,8 +88,11 @@ export function resolvePathTraversal(saved:Extract<ApproachSection,{mode:'FREE'}
     const a=pointIds(saved.coordinates[0]!),b=pointIds(saved.coordinates.at(-1)!);
     if(!a.length||!b.length)throw Error('Retained partial path needs its original entry and exit restored');from=a[0]!;to=b.at(-1)!;
   }
-  const a=pathNodeIndex(allIds,from,range&&'fromNodeId' in range?range.fromOccurrence:undefined),
+  let a=pathNodeIndex(allIds,from,range&&'fromNodeId' in range?range.fromOccurrence:undefined),
     b=range&&'fromNodeId' in range&&range.toOccurrence!==undefined?pathNodeIndex(allIds,to,range.toOccurrence):from===to?allIds.lastIndexOf(to):allIds.indexOf(to);
+  // An owner using the whole section follows a new revision of its geometry, whose vertices have new identities.
+  // An explicit partial traversal never guesses a new entry or exit.
+  if(!range&&(a<0||b<0||a===b)){a=0;b=allIds.length-1;}
   if(a<0||b<0||a===b)throw Error('A shared path lost its entry or exit connection');
   const reverse=a>b;
   const result:ApproachSection[]=[];
