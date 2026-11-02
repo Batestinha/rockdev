@@ -183,7 +183,7 @@ import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
 import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
 import {UnifiedSearchResults} from "./UnifiedSearchResults.js";
-import {workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceMapAttributions} from './workspace-map-layers.js';
+import {fixedRasterOrder,workspaceDisplayCatalog,workspaceOfflineSourceIds,workspaceMapAttributions} from './workspace-map-layers.js';
 import {readWorkspaceLocation,writeWorkspaceLocation,workspaceNavigationChanged,workspaceReturnView,type AdministrationView,type BrowseArchive,type BrowseMode,type BrowseSort,type BrowseKind,type BrowseStage,type MainView} from './workspace-location.js';
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
 import {offlineBoulderDraftPlaces} from "./offline-boulder-drafts.js";
@@ -1487,7 +1487,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [offline.online, onBootstrap,reloadVersion]);
 
   const googleRasterStates=useMemo(()=>raster.threeDStates.map(state=>({...state,visible:false})),[raster.threeDStates]);
-  const activeRasterStates=effectiveViewMode==='CESIUM_3D'?raster.threeDStates:effectiveViewMode==='GOOGLE_3D'?googleRasterStates:raster.states;
+  const chosenRasterStates=effectiveViewMode==='CESIUM_3D'?raster.threeDStates:effectiveViewMode==='GOOGLE_3D'?googleRasterStates:raster.states;
+  const activeRasterStates=useMemo(()=>fixedRasterOrder(chosenRasterStates),[chosenRasterStates]);
   const setActiveRasterStates=useCallback((next:typeof raster.states|((previous:typeof raster.states)=>typeof raster.states))=>{
     const states=typeof next==='function'?next(activeRasterStates):next;
     if(effectiveViewMode==='CESIUM_3D'){raster.setThreeDStates(states);return;}
@@ -2189,6 +2190,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     if(tool==='measure'){setInspectingPoint(false);if(measuring)setMeasuring(false);else{setDistancePoints([]);setMeasuring(true);}return;}
                     setMeasuring(false);setInspectingPoint(value=>!value);
                   }}/>} legend={<MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
+                  onKinds:setVisibleVectorKinds,onStages:changeVisibleVectorStages,
+                  trailsToggle:{checked:osm.layers.trails,onChange:trails=>osm.setLayers(current=>({...current,trails}))},
+                  roadsToggle:{checked:osm.layers.roads,onChange:roads=>osm.setLayers(current=>({...current,roads}))},
                   approaches:presentation.overlays.approaches===true,osmTrails:osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10,
                   rockdevTrails:authoredTrails.enabled,roads:osm.layers.roads&&osmPoisAvailable&&(viewport?.zoom??0)>=10,
                   viaFerratas:osm.layers.viaFerratas&&osmTrails.length>0&&(viewport?.zoom??0)>=10,officialRoutes:officialRoutes.enabled,

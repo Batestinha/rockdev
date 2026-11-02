@@ -56,6 +56,10 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
 export const defaultRasterState=(layer:MapLayerDescriptor,threeD=false)=>({id:layer.id,
   visible:!threeD&&layer.id==='ortofotos',opacity:layer.kind==='GEOLOGY'?0.65:1});
 
+const RASTER_ORDER=['lneg-geological-sheets','lneg-rock-types','discovery-imagery','ortofotos'];
+const rasterRank=(id:string)=>{const rank=RASTER_ORDER.indexOf(id);return rank<0?RASTER_ORDER.length:rank;};
+/** Layers have one fixed order, top first: geology over imagery. Older saved orders no longer apply. */
+export const fixedRasterOrder=<T extends {id:string}>(states:readonly T[]):T[]=>[...states].sort((a,b)=>rasterRank(a.id)-rasterRank(b.id));
 /** Keep the two geology choices together when importing the previous UI order. */
 export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerState[] {
   const rock=states.find(state=>state.id==='lneg-rock-types');

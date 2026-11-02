@@ -1,31 +1,42 @@
-import {Typography} from 'antd';
+import {Switch,Typography} from 'antd';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_LANDSCAPES,OUTDOOR_NEUTRAL,OUTDOOR_VIA_FERRATA,OUTDOOR_VISIBILITY,type MapLayerDescriptor,type DiscoverySources} from '@topomare/rockdev-contracts';
 import {useEffect,useRef,type ReactNode} from 'react';
-import {MapObjectKey} from './MapObjectKey.js';
-import {MapBehaviorKey} from './MapBehaviorKey.js';
+import {MapObjectRows} from './MapObjectKey.js';
+import {CandidateEvidenceKey,ContainerBehaviorKey,SearchAreasKey} from './MapBehaviorKey.js';
 import {OfficialRouteSwatch} from './OfficialRoutesLegend.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
 import {scanStages} from './discovery-progress.js';
 import {useLanguage} from './language.js';
-import {mapVectorKindGroups,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
+import {defaultMapVectorStages,mapVectorSections,mapVectorStages,toggleMapVectorGroup,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} from './presentation-registry.js';
 
-import {MapLegend as ExplorerLegend} from '@topomare/rockexplorer';
+import {MapLegend as ExplorerLegend,type LegendToggle} from '@topomare/rockexplorer';
 export interface MapKeyContent {
   sources?:DiscoverySources|undefined;places:boolean;candidates:boolean;kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
   approaches:boolean;osmTrails:boolean;rockdevTrails:boolean;roads:boolean;viaFerratas:boolean;officialRoutes:boolean;
   outdoor:boolean;pois:boolean;rasters:readonly MapLayerDescriptor[];scanCoverage:boolean;scanCellSize?:number|undefined;
+  onKinds?:((kinds:MapVectorKind[])=>void)|undefined;onStages?:((stages:MapVectorStage[])=>void)|undefined;
+  trailsToggle?:LegendToggle|undefined;roadsToggle?:LegendToggle|undefined;
 }
 export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:boolean;onOpenChange:(open:boolean)=>void}){
   const {t,dateLocale}=useLanguage();
+  const kindToggle=(title:string):LegendToggle|undefined=>{const members=mapVectorSections.find(section=>section.title===title)?.kinds??[];
+    return content.onKinds?{checked:members.some(kind=>content.kinds.includes(kind)),onChange:on=>content.onKinds!(toggleMapVectorGroup(content.kinds,members,on))}:undefined;};
+  const stageRows=(content.candidates?Object.entries(candidateStatusPresentation):Object.entries(lifecyclePresentation)) as [MapVectorStage,{color:string;glyph:ReactNode;label:string}][];
+  const stageRow=([stage,item]:[MapVectorStage,{color:string;glyph:ReactNode;label:string}])=>{const symbol=<span className="legend-row"><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{t(item.label)}</span></span>;
+    return content.onStages&&(mapVectorStages as readonly string[]).includes(stage)?<div className="map-tool-toggle" key={stage}>{symbol}
+      <Switch size="small" aria-label={t('Show {layer}',{layer:t(item.label)})} checked={content.stages.includes(stage)} onChange={on=>content.onStages!(on?mapVectorStages.filter(value=>value===stage||content.stages.includes(value)):content.stages.filter(value=>value!==stage))}/></div>:<div key={stage}>{symbol}</div>;};
   return <ExplorerLegend open={open} onOpenChange={onOpenChange} content={{...content,
-    objects:(content.places||content.candidates)?<>
-      <Typography.Paragraph type="secondary">{t('The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.')}</Typography.Paragraph>
-      <MapObjectKey sources={content.sources} kinds={content.kinds} places={content.places} candidates={content.candidates}/>
-      {(content.candidates?Object.entries(candidateStatusPresentation).filter(([stage])=>content.stages.includes(stage as MapVectorStage)):Object.entries(lifecyclePresentation)).map(([key,item])=><span className="legend-row" key={key}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{t(item.label)}</span></span>)}
-      <MapBehaviorKey/></>:null,
-    extensions:content.scanCoverage?<section className="map-key-section" aria-label={t('Scan coverage')}><Typography.Text strong>{t('Scan coverage')}</Typography.Text>
+    groups:[
+      ...(content.places?[{key:'development',title:'Places in development',toggle:kindToggle('Places in development'),body:<><MapObjectRows title="Places in development" sources={content.sources}/><ContainerBehaviorKey/></>}]:[]),
+      ...(content.candidates?[{key:'opportunities',title:'Opportunities',toggle:kindToggle('Opportunities'),body:<><MapObjectRows title="Opportunities" sources={content.sources}/>
+        <Typography.Paragraph type="secondary">{t('Magnifying glasses mark opportunities. Nearby opportunities share a numbered cluster; zoom in to see individual markers.')}</Typography.Paragraph>
+        <CandidateEvidenceKey/><SearchAreasKey/></>}]:[]),
+      ...(content.places||content.candidates?[{key:'lifecycle',title:'Lifecycle stages',toggle:content.onStages?{checked:content.stages.length>0,onChange:(on:boolean)=>content.onStages!(on?[...defaultMapVectorStages]:[])}:undefined,body:<>
+        <Typography.Paragraph type="secondary">{t('The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.')}</Typography.Paragraph>
+        {stageRows.map(stageRow)}</>}]:[]),
+    ],
+    lateGroups:content.scanCoverage?[{key:'scan',title:'Scan coverage',body:<>
       {(['NOT_SCANNED','READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}
-      <Typography.Paragraph type="secondary">{content.scanCellSize&&content.scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:content.scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</Typography.Paragraph>
-    </section>:null}}/>;
+      <Typography.Paragraph type="secondary">{content.scanCellSize&&content.scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:content.scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</Typography.Paragraph></>}]:[]}}/>;
 }
