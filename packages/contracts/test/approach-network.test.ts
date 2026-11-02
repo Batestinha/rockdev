@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {ApproachNetworkEdgeSchema,ApproachNetworkShardSchema,ApproachSnapError,approachEdgesFromWay,
-  approachLength,pedestrianDirection,snapApproach,type ApproachCoordinate,type ApproachNetworkEdge} from '../src/index.js';
+  approachLength,pedestrianDirection,prepareApproachNetwork,snapApproach,type ApproachCoordinate,type ApproachNetworkEdge} from '../src/index.js';
 
 const point=(x:number,y=0):ApproachCoordinate=>[-9+x/1000,38+y/1000];
 const edge=(id:string,from:string,to:string,a:ApproachCoordinate,b:ApproachCoordinate,tags:Record<string,string>={highway:'path'})=>
@@ -62,5 +62,15 @@ describe('pinned pedestrian approach network',()=>{
     failure(()=>snapApproach([shard([a])],[[-11,38],point(0)],25),'MISSING_COVERAGE');
     failure(()=>snapApproach([shard([a])],[point(0),point(1)],25,{maximumVisitedNodes:1}),'SEARCH_LIMIT');
     failure(()=>snapApproach([shard([a])],[point(0),point(1)],25,{maximumCoordinates:1}),'SEARCH_LIMIT');
+  });
+});
+describe('reusing a prepared network',()=>{
+  it('gives exactly the same result as preparing it for each snap',()=>{
+    const shards=[shard([edge('b','2','3',point(1),point(2,1)),edge('a','1','2',point(0),point(1)),edge('c','3','4',point(2,1),point(3,1))])];
+    const prepared=prepareApproachNetwork(shards);
+    for(const anchors of [[point(0),point(3,1)],[point(0.5),point(1),point(2.5,1)],[point(3,1),point(0)]]){
+      expect(snapApproach(shards,anchors,25,{prepared})).toEqual(snapApproach(shards,anchors,25));
+    }
+    expect(prepared.edges.map(e=>e.edgeId)).toEqual(['a','b','c']);
   });
 });
