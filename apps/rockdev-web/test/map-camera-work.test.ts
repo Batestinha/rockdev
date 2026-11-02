@@ -9,6 +9,9 @@ describe('work done per camera move',()=>{
  it('gives every map engine the stable overlay list',()=>{
   expect(readFileSync(new URL('../src/WorkspaceMap.tsx',import.meta.url),'utf8')).toContain('overlaySourceIds:overlayIds.current');
  });
+ it('does not rebuild scan coverage on every workspace render',()=>{
+  expect(readFileSync(new URL('../src/RockdevWorkspace.tsx',import.meta.url),'utf8')).toContain('selectedScanCellIds={selectedScanCellIds}');
+ });
  it('reads cluster images without forcing a GPU read-back',()=>{
   expect(readFileSync(new URL('../src/opportunity-cluster-images.ts',import.meta.url),'utf8')).toMatch(/willReadFrequently:true/);
  });

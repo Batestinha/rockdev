@@ -720,6 +720,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[panelStack,mainView,workspace,taskPanel,authoredTrails.open,pathWorkspaceView,adminSections,placeTab,selectedPlaceId,selectedDetectorCandidateId,browseMode,browseSort,browseArchive,browseBoulder,query,inventoryKind,inventoryLifecycle,characteristicFilters]);
   const prioritySelection=usePrioritySelection(offline.online,undefined,workspace==='discovery'&&discoveryNavigation.view==='scans');
   const selectedScanCells=prioritySelection.cells;
+  const selectedScanCellIds=useMemo(()=>selectedScanCells.map(c=>c.id),[selectedScanCells]);
   const [selectedScanArea,setSelectedScanArea]=useState<DiscoveryCoverageProperties>();
   const [scanDetailsOpen,setScanDetailsOpen]=useState(false);
   const scanMapSession=useRef<{cells:typeof prioritySelection.cells;sheet:SheetDetent}|undefined>(undefined);
@@ -2122,7 +2123,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     if(measuring){setDistancePoints(points=>points.length<200?[...points,coordinate]:points);return;}
                     if(inspectingPoint){setInspectingPoint(false);openPanel('coordinate:'+coordinate.join(','),{next:{coordinate}});setDetailsCoordinate(coordinate);openPanelFull();return;}
                     if(pickingObjects)setObjectCoordinate(previous=>({point:coordinate,revision:(previous?.revision??0)+1,...(input?{input}:{})}));else void raster.inspect(coordinate);}}
-                  selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCells.map(c=>c.id)} prioritySelection={prioritySelection.displayCells}
+                  selectingScanCells={selectingScanCells} selectedScanCellIds={selectedScanCellIds} prioritySelection={prioritySelection.displayCells}
                   selectionMode={prioritySelection.mode} onSelectionGesture={g=>{void prioritySelection.gesture(g);}}
                   onScanCoverageSelect={cellId=>navigateMapSelection({kind:'SCAN_CELL',cellId,...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})})}
                   {...(discoveryLocate ? {discoveryLocate} : {})}
