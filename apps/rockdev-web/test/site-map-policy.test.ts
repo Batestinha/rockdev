@@ -8,6 +8,7 @@ import {
   mapItemSelectionCoordinate,
   mapSelectionNeedsCenter,
   mapSelectionVisibilityOperations,
+  candidateQueryBounds,
   mapViewportNeedsUpdate,
   PLACE_HIT_LAYER_IDS,
   siteMapContainerClassName,
@@ -221,5 +222,20 @@ describe('outdoor display source ownership',()=>{
     expect(operations).toContainEqual({layerId:'rockdev-base:context:earth',visibility:'visible'});
     expect(operations).toContainEqual({layerId:'rockdev-overlay:contours:contours',visibility:'none'});
     expect(operations).toContainEqual({layerId:'rockdev-overlay:contours:contour-labels',visibility:'none'});
+  });
+});
+
+describe('candidate query bounds',()=>{
+  const view={west:-9.1,south:38.4,east:-9,north:38.5};
+  it('adds a margin and reuses it while panning inside',()=>{
+    const first=candidateQueryBounds(view,undefined,false,.04);
+    expect(first.west).toBeCloseTo(-9.125);expect(first.north).toBeCloseTo(38.525);expect(first.footprints).toBe(false);
+    expect(candidateQueryBounds({west:-9.12,south:38.41,east:-9.02,north:38.51},first,false,.04)).toBe(first);
+    expect(candidateQueryBounds({west:-9.2,south:38.41,east:-9.1,north:38.51},first,false,.04)).not.toBe(first);
+  });
+  it('never reuses a truncated sample and refetches when footprints become needed',()=>{
+    const first=candidateQueryBounds(view,undefined,false,.04);
+    expect(candidateQueryBounds(view,first,true,.04)).toEqual({...view,footprints:false});
+    expect(candidateQueryBounds({west:-9.06,south:38.45,east:-9.03,north:38.47},first,false,.04).footprints).toBe(true);
   });
 });

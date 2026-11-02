@@ -4,9 +4,9 @@ import {legendArtworkBadge,machineCandidateBadge,humanPotentialBadge} from '../s
 import {candidateStatusPresentation,lifecyclePresentation} from '../src/presentation-registry.js';
 
 describe('marker sizes',()=>{
-  it('grows from the region size to the detail size and keeps selected markers 20% larger',()=>{
-    expect([8,11,13,15,16,18,20].map(zoom=>markerDisplaySize(zoom))).toEqual([44,44,59,74,81,96,96]);
-    expect([11,18].map(zoom=>markerDisplaySize(zoom,true))).toEqual([53,115]);
+  it('shrinks from the region size to the detail size and keeps selected markers 20% larger',()=>{
+    expect([8,11,13,15,16,18,20].map(zoom=>markerDisplaySize(zoom))).toEqual([44,44,39,35,33,28,28]);
+    expect([11,18].map(zoom=>markerDisplaySize(zoom,true))).toEqual([53,34]);
   });
   it('draws marker images large enough that no displayed size upscales them much',()=>{
     expect(markerDisplaySize(22,true)/MARKER_IMAGE_CSS_PIXELS).toBeLessThan(1.05);

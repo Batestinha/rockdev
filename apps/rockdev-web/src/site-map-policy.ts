@@ -170,6 +170,16 @@ export interface MapViewportSnapshot {
   zoom: number;
 }
 
+export type CandidateQueryBounds={west:number;south:number;east:number;north:number;footprints:boolean};
+/** Candidate reads cover a margin around the viewport, so panning inside it reuses the markers already
+ * on the map. A truncated read is only a sample of its bounds, so it is not reused and gets no margin. */
+export function candidateQueryBounds(viewport:{west:number;south:number;east:number;north:number},previous:CandidateQueryBounds|undefined,previousTruncated:boolean,footprintMaximumSpan:number):CandidateQueryBounds{
+  const footprints=viewport.east-viewport.west<=footprintMaximumSpan;
+  if(previous&&!previousTruncated&&previous.footprints===footprints&&viewport.west>=previous.west&&viewport.east<=previous.east&&viewport.south>=previous.south&&viewport.north<=previous.north)return previous;
+  const margin=previousTruncated?0:.25,dx=(viewport.east-viewport.west)*margin,dy=(viewport.north-viewport.south)*margin;
+  return {west:Math.max(-180,viewport.west-dx),east:Math.min(180,viewport.east+dx),south:Math.max(-85.0511,viewport.south-dy),north:Math.min(85.0511,viewport.north+dy),footprints};
+}
+
 export function mapViewportNeedsUpdate(
   current: (MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>}) | undefined,
   next: MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>},
