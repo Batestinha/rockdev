@@ -34,3 +34,10 @@ test('outgoing map blobs and exact synthetic tiles are classified only when requ
     assert.equal(expectedReloadNetworkDiagnostic({...original,stack,mapResources:true,navigation:{...original.navigation,committed:true}}),false);
   }
 });
+
+test('an outgoing goto between app pages classifies only map resources',()=>{
+  const navigation={...original.navigation,kind:'goto'};
+  assert.equal(expectedReloadNetworkDiagnostic({...original,navigation,mapResources:true}),false,'API failures during goto stay errors');
+  assert.equal(expectedReloadNetworkDiagnostic({...original,navigation,mapResources:true,
+    stack:'Cannot load blob:http://127.0.0.1:33113/11111111-1111-4111-8111-111111111111 due to access control checks.'}),true);
+});
