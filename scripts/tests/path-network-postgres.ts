@@ -196,5 +196,17 @@ try{
  assert.equal(listed.items.find(i=>i.kind==='EDIT')!.subject!.id,parking);
  assert.equal((await listOsmContributions(pool,'https://master.apis.dev.openstreetmap.org',actor,{view:'published',subjectId:parking})).items.length,1);
  assert.equal((await listOsmContributions(pool,'https://master.apis.dev.openstreetmap.org',randomUUID(),{view:'mine'})).items.length,0);
+ // A new-trail section shared by an approach and its automatic trail: re-drawing it in the approach moves the trail with it.
+ const redrawId=randomUUID(),redrawApproach=randomUUID(),redrawPath=randomUUID(),redrawSegment=randomUUID();
+ const redrawMetadata:C.PathSectionMetadata={...metadata,segmentId:redrawId};
+ const redrawn=(coordinates:C.ApproachCoordinate[],revision:number,seed:string):C.ApproachSection=>({mode:'FREE',coordinates,path:{...redrawMetadata,revision},topology:C.defaultPathTopology(seed,coordinates)});
+ await approaches.create(actor,{...common(),approachId:redrawApproach,name:null,parkingId:null,segments:[{segmentId:redrawSegment,sections:[redrawn([[-9.002,38.002],[-8.998,38.003]],1,redrawId)]}],
+  paths:[{pathId:redrawPath,segmentIds:[redrawSegment],notes:'',characteristics:[]}],owners:[{sectorId:sector,pathId:redrawPath}]});
+ assert.equal((await trails.get(redrawId)).revision,1);
+ const redrawAccess=await approaches.forPlace(actor,sector),redrawCurrent=redrawAccess.approaches.find(a=>a.approachId===redrawApproach)!;
+ const moved:C.ApproachCoordinate[]=[[-9.002,38.002],[-9.0005,38.004],[-8.998,38.0035]];
+ await approaches.segment(actor,redrawApproach,redrawSegment,{...common(),expectedSegmentRevision:redrawCurrent.segments[0]!.revision,
+  selectedOwners:[{sectorId:sector,pathId:redrawPath}],sections:[redrawn(moved,2,randomUUID())],ownerContext:redrawAccess.ownerContext.filter(c=>c.approachId===redrawApproach)});
+ const followed=await trails.get(redrawId);assert.equal(followed.revision,2);assert.deepEqual(followed.sections![0]!.coordinates,moved);
  console.log(JSON.stringify({passed:true,checks:['osm-owned sections reject RockDev edits','existing OSM object edit: stale baseline refused, exact diff published, unified list','automatic sector and locality names, concurrent counters, name clearing, exact retries and API role permissions','sector endpoint required','parking optional then attachable','split propagates to trail and approach atomically','section grades retained','notes and identity preserved','invalid endpoint edit rolls back every owner','bundle lost acknowledgement reconciles two ways and one shared junction without replay','promotion requires active successful refresh and preserves newer local changes','arbitrary interior junction propagates to saved approach while retaining endpoints']}));
 }finally{await pool.end();}

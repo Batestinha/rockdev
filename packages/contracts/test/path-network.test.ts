@@ -107,3 +107,19 @@ describe('section display names',()=>{
     expect(()=>PathNetworkPageSchema.parse({sections:[{...section(),owners:[trail]}],nextCursor:null})).toThrow();
   });
 });
+describe('owners of a re-drawn section',()=>{
+ const id='00000000-0000-4000-8000-0000000000a1',at='2026-11-02T00:00:00.000Z';
+ const metadata=(revision:number)=>({schemaVersion:1 as const,segmentId:id,revision,classification:'UNVERIFIED' as const,sources:[],evidence:{method:'DESK' as const,notes:'',photoIds:[]},attributes:{},derivedFrom:[]});
+ const before:[number,number][]=[[-8.9352,38.4895],[-8.9353,38.4894]],after:[number,number][]=[[-8.9352,38.4895],[-8.9355,38.4892],[-8.9356,38.4891]];
+ const record=(coordinates:[number,number][],revision:number,seed:string)=>({metadata:metadata(revision),coordinates,sha256:'a'.repeat(64),actorUserId:id,createdAt:at,topology:defaultPathTopology(seed,coordinates)}) as unknown as Parameters<typeof resolvePathTraversal>[1][number];
+ it('follows the new geometry when the whole section was in use',()=>{
+  const saved={mode:'FREE' as const,coordinates:before,path:metadata(1),topology:defaultPathTopology('old-seed',before)} as Parameters<typeof resolvePathTraversal>[0];
+  const [resolved,...rest]=resolvePathTraversal(saved,[record(after,2,'new-seed')]);
+  expect(rest).toEqual([]);expect(resolved!.coordinates).toEqual(after);expect('traversal' in resolved!).toBe(false);
+ });
+ it('keeps refusing a partial traversal whose entry or exit no longer exists',()=>{
+  const line:[number,number][]=[...before,[-8.9354,38.4893]];
+  const saved=networkSectionTraversal(record(line,1,'old-seed'),0,1) as Parameters<typeof resolvePathTraversal>[0];
+  expect(()=>resolvePathTraversal(saved,[record(after,2,'new-seed')])).toThrow(/entry or exit/);
+ });
+});
