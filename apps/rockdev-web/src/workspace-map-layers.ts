@@ -42,6 +42,7 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
     const raster=mapLibreRasterSource(source);let tiles=String(raster.url??(raster.tiles as string[])[0]);
     const saved=tiles.startsWith('pmtiles://');
     if(!saved&&local&&tiles.includes('/rockdev/map-tiles/ortofotos/'))tiles+=(tiles.includes('?')?'&':'?')+'localPublicationRevision='+encodeURIComponent(local.revision);
+    if(!saved&&tiles.includes('/rockdev/map-tiles/ortofotos/'))tiles=imageryTileRefresh(tiles,0);
     layers.push({id:'ortofotos',title:'Orthophotos',kind:'IMAGERY',modality:null,revision:source.sourceVersion,availability:'READY',
       minimumZoom:Number(raster.minzoom),maximumZoom:Math.min(19,Number(raster.maxzoom)),tiles,
       legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:saved,delivery:saved?'IMMUTABLE':'LIVE',
@@ -62,4 +63,11 @@ export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerS
   const next=states.filter(state=>state.id!==rock.id);
   next.splice(next.findIndex(state=>state.id==='lneg-geological-sheets')+1,0,rock);
   return next;
+}
+// Browsers keep imagery tiles for a day. Raise this when delivered pixels change without a new source revision.
+const IMAGERY_DELIVERY_VERSION=20261102;
+/** The tile route reads one `recovery` value: an outage refresh replaces it rather than adding another. */
+export function imageryTileRefresh(tiles:string,refresh:number){
+  const value='recovery='+(IMAGERY_DELIVERY_VERSION+refresh);
+  return /[?&]recovery=\d+/u.test(tiles)?tiles.replace(/recovery=\d+/u,value):tiles+(tiles.includes('?')?'&':'?')+value;
 }

@@ -1,5 +1,7 @@
 import {describe,expect,it} from 'vitest';
-import {icnfDatasetKeys,readIcnfDatasets,thematicLayerShown,withIcnfDatasets} from '../src/thematic-preferences.js';
+import {icnfDatasetKeys,readIcnfDatasets,thematicControlShown,thematicLayerShown,withIcnfDatasets} from '../src/thematic-preferences.js';
+import {imageryTileRefresh} from '../src/workspace-map-layers.js';
+import {readFileSync} from 'node:fs';
 const tiles='/v2/rockdev/overlays/a/b/tiles/{z}/{x}/{y}.mvt';
 const layers=[{key:'icnf.composite',tiles},{key:'icnf.rnap',tiles:'/x'},{key:'icnf.ramsar',tiles:'/y'},{key:'land.ownership',tiles:'/z'}];
 describe('ICNF datasets feed the ICNF overlay',()=>{
@@ -12,6 +14,16 @@ describe('ICNF datasets feed the ICNF overlay',()=>{
  it('hides the overlay when none are on, and never draws a dataset alone',()=>{
   expect(thematicLayerShown('icnf.composite',true,0)).toBe(false);expect(thematicLayerShown('icnf.composite',true,3)).toBe(true);
   expect(thematicLayerShown('icnf.rnap',true,3)).toBe(false);expect(thematicLayerShown('land.ownership',true,0)).toBe(true);
+ });
+ it('keeps ICNF usable with no datasets ticked, drawing nothing',()=>{
+  expect(thematicControlShown('icnf.composite',true)).toBe(true);expect(thematicLayerShown('icnf.composite',true,0)).toBe(false);
+  expect(thematicControlShown('icnf.rnap',true)).toBe(false);
+  expect(readFileSync(new URL('../src/OverlayLayersPanel.tsx',import.meta.url),'utf8')).toContain('states:model.panelStates');
+ });
+ it('fetches fresh imagery once, and an outage refresh replaces the value',()=>{
+  const once=imageryTileRefresh('/t/{z}.png?localPublicationRevision=6',0);expect(once).toBe('/t/{z}.png?localPublicationRevision=6&recovery=20261102');
+  expect(imageryTileRefresh(once,3)).toBe('/t/{z}.png?localPublicationRevision=6&recovery=20261105');
+  expect(imageryTileRefresh('/t/{z}.png',0)).toBe('/t/{z}.png?recovery=20261102');
  });
  it('moves rock types to the geological map online, keeping them for saved areas',()=>{
   expect(thematicLayerShown('geology.rock-types',true,1)).toBe(false);expect(thematicLayerShown('geology.rock-types',false,1)).toBe(true);

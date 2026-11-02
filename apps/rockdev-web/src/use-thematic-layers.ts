@@ -9,7 +9,7 @@ import {updateThematicDisplay,visibleThematicFeatures} from './thematic-display.
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
 import {availableMapOverlays} from './map-overlay-policy.js';
 import {browserLocalStorage} from './browser-storage.js';
-import {ICNF_DATASETS_KEY,icnfDatasetKeys,readIcnfDatasets,thematicLayerShown,withIcnfDatasets,THEMATIC_STORAGE_KEY as storageKey,THEMATIC_FILTER_KEY,readThematicStates,readCategoryFilters,filterThematicFeatures,selectedCategories,thematicStack} from './thematic-preferences.js';
+import {ICNF_DATASETS_KEY,icnfDatasetKeys,readIcnfDatasets,thematicControlShown,thematicLayerShown,withIcnfDatasets,THEMATIC_STORAGE_KEY as storageKey,THEMATIC_FILTER_KEY,readThematicStates,readCategoryFilters,filterThematicFeatures,selectedCategories,thematicStack} from './thematic-preferences.js';
 export function useThematicLayers(online:boolean,active:boolean,viewport:OsmViewport|undefined,admin=false,picking=false,options?:{threeD?:boolean;rockTypes:{selection:readonly string[];setSelection:(value:string[])=>void}}){
   const [onlineLayers,setLayers]=useState<OverlayLayerV2[]>([]),[states,setStates]=useState<OverlayLayerState[]>(()=>readThematicStates(browserLocalStorage(),options?.threeD));
   const offlineGeneration=offlineRockTypeGeneration();
@@ -45,8 +45,10 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   const icnfDatasets=useMemo(()=>({selected:selectedDatasets,set:(keys:string[])=>{setChosenDatasets(keys);
     try{localStorage.setItem(ICNF_DATASETS_KEY,JSON.stringify(keys));}catch{/* in-memory preferences remain usable */}}}),[selectedDatasets]);
   const effective=useMemo(()=>preferences.map(state=>{const key=layers.find(l=>l.id===state.id)?.key??'';
-    return {...state,visible:state.visible&&thematicLayerShown(key,online,selectedDatasets.length)};
-  }),[preferences,layers,online,selectedDatasets.length]);
+    // Picking scan objects still selects from the rock-type layer itself.
+    return {...state,visible:state.visible&&(picking&&key==='geology.rock-types'||thematicLayerShown(key,online,selectedDatasets.length))};
+  }),[preferences,layers,online,selectedDatasets.length,picking]);
+  const panelStates=useMemo(()=>preferences.map(state=>({...state,visible:state.visible&&thematicControlShown(layers.find(l=>l.id===state.id)?.key??'',online)})),[preferences,layers,online]);
   // Everything downstream draws the ICNF overlay from these tiles, in 2D and 3D alike.
   const drawnLayers=useMemo(()=>withIcnfDatasets(layers,selectedDatasets,datasetKeys.length),[layers,selectedDatasets,datasetKeys.length]);
   const scanPreview=useMemo(()=>picking?availableMapOverlays(scanningLayers).filter(l=>!layers.some(p=>p.id===l.id)&&scanPreviewIds.includes(l.id)):[],[picking,scanningLayers,layers,scanPreviewIds]);
@@ -89,7 +91,7 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   return {layers,scanningLayers,scanningStates,enableScanningLayer:(id:string)=>{
     if(layers.some(l=>l.id===id))change({id,visible:true,opacity:effective.find(s=>s.id===id)?.opacity??.18});
     else setScanPreviewIds(ids=>ids.includes(id)?ids:[...ids,id]);
-  },states:effective,preferences,icnfDatasets,rockTypesOnGeologicalMap:online,features,nativeLayers,nativeRevision:tileRevision,reportNative,statuses:{...display.statuses,...Object.fromEntries(nativeLayers.map(l=>[l.layer.id,nativeReport.statuses[l.layer.id]??'LOADING']))},error:catalogError??error,limited:display.limited,change,rockTypes,filteredEmpty,
+  },states:effective,panelStates,preferences,icnfDatasets,rockTypesOnGeologicalMap:online,features,nativeLayers,nativeRevision:tileRevision,reportNative,statuses:{...display.statuses,...Object.fromEntries(nativeLayers.map(l=>[l.layer.id,nativeReport.statuses[l.layer.id]??'LOADING']))},error:catalogError??error,limited:display.limited,change,rockTypes,filteredEmpty,
     categories:(layer:OverlayLayer)=>selectedCategories(layer,categoryFilters),
     availableCategories:(layer:OverlayLayer)=>new Set(nativeLayers.some(l=>l.layer.id===layer.id)?nativeReport.categories[layer.id]??[]:visibleFeatures.filter(f=>f.layerId===layer.id).map(f=>f.category)),
     setCategories:(layer:OverlayLayer,selected:string[])=>setCategoryFilters(current=>{

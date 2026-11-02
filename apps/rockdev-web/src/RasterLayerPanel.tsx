@@ -50,7 +50,7 @@ export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onCh
         <div className="map-tool-toggle"><Typography.Text strong>{t(layer.title)}</Typography.Text>
           <Switch size="small" aria-label={t("Show {layer}",{layer:t(layer.title)})} checked={state.visible} onChange={(visible:boolean)=>update(state.id,{visible})}/></div>
         {layer.id==='lneg-geological-sheets'&&rockTypes&&state.visible?<details className="geology-rock-toggles"><summary>{t('Rock types')} · {t('{count} rock types selected',{count:rockTypes.selection.length})}</summary>
-          <RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection}/></details>:null}
+          <RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection} note={'Turning off a type removes its units from the map. Units with mixed rocks stay while any of their types is on.'}/></details>:null}
         {layer.id==='lneg-rock-types'&&rockTypes?<Typography.Paragraph role="status" type="secondary" className="rock-type-layer-status">
           {rockTypes.selection.length===ROCK_TYPE_LEAVES.length?t('All rock types selected'):t('{count} rock types selected',{count:rockTypes.selection.length})}
           {' · '}{t(!state.visible?'Layer off':unavailable?'Shading unavailable':error?.includes('Rock types')?'Tile loading failed':rockTypes.selection.length===0?'No shading':state.opacity===0?'Opacity is zero':viewport&&viewport.zoom<layer.minimumZoom?'Zoom in to see shading':'Layer on')}

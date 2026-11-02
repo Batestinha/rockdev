@@ -504,6 +504,7 @@ const portuguese: Record<string, string> = {
   "Search rock types": "Pesquisar tipos de rocha",
   "Find a rock type": "Encontrar um tipo de rocha",
   "{count} selected": "{count} selecionados",
+  "Turning off a type removes its units from the map. Units with mixed rocks stay while any of their types is on.": "Desligar um tipo remove as suas unidades do mapa. As unidades com rochas mistas ficam enquanto algum dos seus tipos estiver ligado.",
   "Striped units contain mixed rocks. Filters affect shading only.": "As unidades com riscas contêm rochas mistas. Os filtros só alteram a coloração.",
   "RockDev offline storage is unavailable on this device.": "O armazenamento offline do RockDev não está disponível neste dispositivo.",
   "No saved RockDev field workspace was found": "Não foi encontrado um espaço de trabalho de campo RockDev guardado",

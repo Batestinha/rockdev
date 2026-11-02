@@ -4,6 +4,7 @@ import {attachAccessPresentation} from '@topomare/rockexplorer/map/access-presen
 import {updateContainerFootprints} from '@topomare/rockexplorer/map/container-footprints';
 import {exploreMapNode,mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {mapFailure} from '@topomare/rockexplorer/map/map-health';
+import {imageryTileRefresh} from './workspace-map-layers.js';
 import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
@@ -789,7 +790,7 @@ export function PlaceMap({
     if(!map.current||!loaded.current)return;
     maplibregl.addProtocol('rocktypes',rockTypeProtocol);
     const displayLayers=rasterLayers.map(layer=>layer.id==='ortofotos'&&imageryRefresh&&!layer.tiles.startsWith('pmtiles://')?
-      {...layer,tiles:`${layer.tiles}${layer.tiles.includes('?')?'&':'?'}recovery=${imageryRefresh}`}:layer);
+      {...layer,tiles:imageryTileRefresh(layer.tiles,imageryRefresh)}:layer);
     updateRasterLayers(map.current,displayLayers,rasterStates,online);
   },[rasterLayers,rasterStates,online,mapRevision,imageryRefresh]);
   useEffect(()=>{const instance=map.current;if(!instance||!loaded.current)return;

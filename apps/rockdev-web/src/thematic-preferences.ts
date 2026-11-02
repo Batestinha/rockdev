@@ -42,6 +42,8 @@ export function thematicLayerShown(key:string,online:boolean,selectedDatasets:nu
   if(key.startsWith('icnf.'))return false;
   return !(online&&key==='geology.rock-types');
 }
+/** What a control shows, apart from what is drawn: unticking every dataset leaves ICNF on and its list open. */
+export function thematicControlShown(key:string,online:boolean){return thematicLayerShown(key,online,1);}
 /** All datasets keep the published overlay and its tiles. A subset asks the server to merge only those. */
 export function withIcnfDatasets<T extends {key:string;tiles?:string|null}>(layers:readonly T[],selected:readonly string[],total:number):T[]{
   if(!selected.length||selected.length>=total)return [...layers];
