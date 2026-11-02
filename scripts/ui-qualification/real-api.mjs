@@ -160,7 +160,7 @@ try{
       page.on('framenavigated',frame=>{if(frame===page.mainFrame()&&navigation){navigation.committed=true;navigation.committedAt=Date.now();}});
       page.on('pageerror',e=>{
         const detail={message:e.message,stack:e.stack,time:Date.now(),step:currentStep,navigation:navigation?{...navigation}:null};
-        if(expectedReloadNetworkDiagnostic({engine,stack:e.stack,navigation,base}))report.navigationNetworkDiagnostics.push(detail);
+        if(expectedReloadNetworkDiagnostic({engine,stack:e.stack,navigation,base,mapResources:true}))report.navigationNetworkDiagnostics.push(detail);
         else {report.errors.push(e.message);(report.errorDetails??=[]).push(detail);}
       });
       context.on('requestfailed',request=>{
