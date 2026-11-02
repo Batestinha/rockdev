@@ -11,7 +11,8 @@ import {createGoogleOsmElement} from './google-osm-elements.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
-import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
+import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
+import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
 import { GoogleMapSession } from "./google-map-session.js";
 import {createGoogleParkingMarker} from './google-parking-marker.js';
 import {createGoogleAccessLine,createGoogleAccessLabel} from './google-access-line.js';
@@ -185,7 +186,7 @@ export function GooglePlaceMap(props: Props) {
     type:'Feature' as const,geometry:{type:'Point' as const,coordinates:item.coordinate},properties:{id:item.key,
       selected:false} satisfies GoogleClusterPointProperties,
   })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[opportunities]);
-  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion]);
+  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}),props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset]);
   const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
     [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
     [props.hierarchyPlaces,props.selectedPlaceId,props.selectedNodePlaceIds]);
@@ -292,7 +293,7 @@ export function GooglePlaceMap(props: Props) {
       camera.current = { center, zoom: googleZoom(center[1], instance.range, cameraHeight()), bearing: instance.heading };
       latest.current.onCameraChange(camera.current);
       const viewport=googleViewport(camera.current, instance.range, instance.tilt, instance.clientWidth||element.clientWidth, cameraHeight());
-      latest.current.onViewportChange?.(viewport);setOsmViewport(viewport);
+      latest.current.onViewportChange?.(sectorOpeningViewport(viewport,latest.current.hierarchyPlaces,{width:instance.clientWidth||element.clientWidth,height:cameraHeight(),bottomInset:latest.current.mapBottomInset}));setOsmViewport(viewport);
       setZoom(camera.current.zoom);
     };
     const scheduleReport = () => {

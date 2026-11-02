@@ -8,6 +8,7 @@ import './cesium-map.css';
 import type {Cesium3DEndpoint,Cesium3DObservation} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
+import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {moveSceneCamera,viewCamera,sceneViewport,pickSceneCoordinateAfterRender,fitSceneCoordinates,zoomSceneCamera,type SceneRayPicker} from './cesium-map-camera.js';
 import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {CompositeRasterProvider,compositeRasterStack} from './cesium-raster-provider.js';
@@ -98,7 +99,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
       // Camera moves/height sampling may leave offscreen depth buffers active.
       // Publish only a fresh main-frame camera, never that transient depth.
       if(renderReady.current)camera.current=viewCamera(v,camera.current,cameraSurface.current);
-      const bounds=sceneViewport(v,camera.current);
+      const bounds=sectorOpeningViewport(sceneViewport(v,camera.current),latest.current.hierarchyPlaces,{width:v.canvas.clientWidth,height:v.canvas.clientHeight,bottomInset:latest.current.mapBottomInset});
       // Sidebar/query updates are not input work. Let React yield if a fresh
       // gesture starts while the settled viewport propagates through the app.
       startTransition(()=>{if(renderReady.current)latest.current.onCameraChange?.(camera.current);

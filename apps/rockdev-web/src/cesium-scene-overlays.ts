@@ -7,7 +7,7 @@ import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIB
 import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   type Cartographic,type Entity,type Viewer} from 'cesium';
-import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockdev-contracts';
+import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
 import {markerImage,lifecyclePresentation,candidateDisplay,candidateStatusPresentation,placeMarkerKey,

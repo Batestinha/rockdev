@@ -1,4 +1,5 @@
 import {useLanguage} from './language.js';
+import {MAP_OBJECT_ZOOMS} from '@topomare/rockexplorer/map/zoom-levels';
 import {Switch,Typography} from 'antd';
 import {useEffect,useState} from 'react';
 import {OSM_LAYER_STORAGE_KEY,parseOsmLayerPreferences} from './osm-layer-preferences.js';
@@ -18,6 +19,6 @@ export function OsmLayerControls({trails,pois,onTrails,onPois,trailsAvailable,po
     <div className="map-tool-toggle"><Typography.Text strong>{layer.title}</Typography.Text>
       <Switch size="small" aria-label={t("Show {value1}", {value1: layer.title})} checked={layer.enabled} disabled={!layer.available} onChange={layer.onChange}/></div>
     {!layer.available?<Typography.Text type="secondary">{t("Source unavailable in this map.")}</Typography.Text>:
-      layer.enabled&&zoom<10?<Typography.Text type="secondary">{t("Zoom in to see {value1}.", {value1: layer.id==='trails' ? t("trails") : t("points of interest")})}</Typography.Text>:null}
+      layer.enabled&&zoom<(layer.id==='trails'?MAP_OBJECT_ZOOMS.trails:MAP_OBJECT_ZOOMS.namedPois)?<Typography.Text type="secondary">{t("Zoom in to see {value1}.", {value1: layer.id==='trails' ? t("trails") : t("points of interest")})}</Typography.Text>:null}
   </div>)}</>;
 }

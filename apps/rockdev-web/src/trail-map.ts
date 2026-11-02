@@ -1,4 +1,5 @@
 import {simplifyTrail} from '@topomare/rockexplorer/map/simplify-trail';
+import {MAP_OBJECT_ZOOMS} from '@topomare/rockexplorer/map/zoom-levels';
 export {simplifyTrail} from '@topomare/rockexplorer/map/simplify-trail';
 import {z} from 'zod';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,TrailRecordSchema,pathDifficulty,trailLines,type TrailRecord,type TrailCoordinate} from '@topomare/rockdev-contracts';
@@ -19,7 +20,7 @@ export function authoredTrailFeatures(records:readonly TrailRecord[],zoom:number
     if(vertices+coordinates.length>100_000){limited=true;continue;}vertices+=coordinates.length;
     features.push({key:'rockdev-trail:'+record.trailId+':'+part.index,name:record.name??'Unnamed trail',geometry:{type:'LineString',coordinates},
       authoredTrail:TrailMapInfoSchema.parse({trailId:record.trailId,name:record.name??'Unnamed trail',revision:record.revision,difficulty:part.difficulty}),color:trailColor(part.difficulty),lineWidth:3,opacity:1,highlight:false,stack:32,
-      ...(zoom>=15?{label:record.name??'Unnamed trail'}:{})});
+      ...(zoom>=MAP_OBJECT_ZOOMS.trailNames?{label:record.name??'Unnamed trail'}:{})});
    }
   }
   return {features,limited};
