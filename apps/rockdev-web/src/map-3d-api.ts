@@ -8,6 +8,7 @@ export class Map3DRequestError extends Error {
     code==='budget_limit'?'This provider’s available 3D budget is exhausted.':
     code==='admission_already_dispatched'?'This start was already spent. A lost response cannot be retried for free.':
     code==='development_session_invalid'?'The explicit development session is invalid or expired.':
+    code==='provider_quota_exceeded'?'The 3D tile provider’s daily quota is used up (Cesium’s shared Google tiles reset daily).':
     'The 3D provider could not start this view. Your map position is retained.');}
 }
 export async function map3DRequest(path:string,body?:unknown,signal?:AbortSignal):Promise<unknown>{
