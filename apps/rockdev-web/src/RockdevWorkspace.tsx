@@ -1848,7 +1848,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[map3DConfiguration.value,mapAdmissions,googleFeatureFallback,bootstrap?.capabilities.canAdmin,offline.actorId]);
   const map3DFailure=useCallback((provider:Map3DProvider,message:string)=>{
     recordMapAdmission(provider,false);
-    const fallback=provider==='cesium-ion'&&!googleFeatureFallback?choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,'google-maps',provider):undefined;
+    // A Cesium start that fails (e.g. its shared Google tile quota is used up) falls back to Google 3D whenever Google can
+    // start, even when Cesium is the pinned preference. Editors stay in MapLibre: Google 3D cannot edit drafts.
+    const fallback=provider==='cesium-ion'&&!googleFeatureFallback?choosePreferred3DProvider(map3DConfiguration.value,mapAdmissions,effectiveProviderPreference,'google-maps',provider)??
+      (mapAdmissions['google-maps']||canStart3D(map3DConfiguration.value,'google-maps')?'google-maps':undefined):undefined;
     setCesiumError(message+(fallback?' Falling back to Google 3D.':' Continue in MapLibre.'));
     if(fallback){last3DProvider.current=fallback;setViewMode(providerMode(fallback));}else setViewMode('DGT_2D');
   },[map3DConfiguration.value,mapAdmissions,recordMapAdmission,googleFeatureFallback,effectiveProviderPreference]);
