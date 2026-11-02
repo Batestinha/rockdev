@@ -30,3 +30,21 @@ export function filterThematicFeatures(features:readonly ThematicFeature[],layer
     !f.layerId||!land.has(f.layerId)||land.get(f.layerId)!.has(f.category??'UNKNOWN'));
 }
 export function thematicStack(key:string){return key==='geology.rock-types'?0:key==='land.classification'?1:key==='land.ownership'?2:3;}
+export const ICNF_DATASETS_KEY='rockdev.icnf-datasets.v1';
+export function readIcnfDatasets(storage:Pick<Storage,'getItem'>|undefined):string[]|undefined{
+  try{const raw=storage?.getItem(ICNF_DATASETS_KEY);return raw?z.array(z.string().max(60)).max(32).parse(JSON.parse(raw)):undefined;}catch{return undefined;}
+}
+export function icnfDatasetKeys(layers:readonly {key:string}[]){return layers.map(l=>l.key).filter(key=>key.startsWith('icnf.')&&key!=='icnf.composite');}
+/** ICNF datasets feed the ICNF overlay and are never drawn on their own. Online, rock types
+ * filter the geological map; saved areas still draw their rock-type layer. */
+export function thematicLayerShown(key:string,online:boolean,selectedDatasets:number){
+  if(key==='icnf.composite')return selectedDatasets>0;
+  if(key.startsWith('icnf.'))return false;
+  return !(online&&key==='geology.rock-types');
+}
+/** All datasets keep the published overlay and its tiles. A subset asks the server to merge only those. */
+export function withIcnfDatasets<T extends {key:string;tiles?:string|null}>(layers:readonly T[],selected:readonly string[],total:number):T[]{
+  if(!selected.length||selected.length>=total)return [...layers];
+  const sources=encodeURIComponent([...selected].sort().join(','));
+  return layers.map(layer=>layer.key==='icnf.composite'&&layer.tiles&&!layer.tiles.includes('?')?{...layer,tiles:`${layer.tiles}?sources=${sources}`}:layer);
+}

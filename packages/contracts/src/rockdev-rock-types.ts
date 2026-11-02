@@ -36,7 +36,7 @@ export const ROCK_TYPE_TREE:readonly RockTypeTaxon[]=[
   ]},
   {id:'metamorphic',name:'Metamorphic',portuguese:'Metamórficas',children:leaves('metamorphic',palette[4]!)},
   {id:'other',name:'Other rocks',portuguese:'Outras rochas',children:leaves('other',palette[5]!)},
-  {id:'unclassified',name:'Unclassified geology / deposits',portuguese:'Geologia não classificada / depósitos',color:'#969b99'},
+  {id:'unclassified',name:'Non-rock materials',portuguese:'Materiais não rochosos',color:'#969b99'},
 ];
 export function rockTypeLeaves(taxon:RockTypeTaxon):RockTypeTaxon[]{return taxon.children?taxon.children.flatMap(rockTypeLeaves):[taxon];}
 export const ROCK_TYPE_LEAVES=ROCK_TYPE_TREE.flatMap(rockTypeLeaves);

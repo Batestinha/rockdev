@@ -1,10 +1,16 @@
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
-import type {MapLayerDescriptor} from '@topomare/rockdev-contracts';
+import {classifyRockTypeUnit,type MapLayerDescriptor} from '@topomare/rockdev-contracts';
 import {openPersistentPmtiles} from './offline-pmtiles.js';
 import {MapResourceError,httpMapError} from './map-resource-error.js';
 /** The 3D imagery adapter draws the same vector geometry as the 2D map. */
-export async function geologyVectorCanvas(layer:MapLayerDescriptor,url:string,z:number,x:number,y:number,signal:AbortSignal){
+function unitShown(properties:Record<string,unknown>,rockTypes:ReadonlySet<string>|undefined){
+  if(!rockTypes)return true;
+  const ids=typeof properties.rockTypeIds==='string'?properties.rockTypeIds.split(',').filter(Boolean):
+    classifyRockTypeUnit({name:String(properties.name??''),lithology:typeof properties.lithology==='string'?properties.lithology:null});
+  return ids.some(id=>rockTypes.has(id));
+}
+export async function geologyVectorCanvas(layer:MapLayerDescriptor&{visibleRockTypes?:readonly string[]},url:string,z:number,x:number,y:number,signal:AbortSignal){
   let bytes:Uint8Array;
   if(layer.tiles.startsWith('pmtiles://')){
     const result=await openPersistentPmtiles(layer.tiles.slice(10),layer.revision).getZxy(z,x,y,signal);
@@ -20,9 +26,10 @@ export async function geologyVectorCanvas(layer:MapLayerDescriptor,url:string,z:
   }
   if(bytes.length>4*1024**2)throw new MapResourceError('BUDGET');
   const canvas=document.createElement('canvas');canvas.width=canvas.height=256;
+  const rockTypes=layer.visibleRockTypes&&new Set(layer.visibleRockTypes);
   const context=canvas.getContext('2d')!;const units=new VectorTile(new Pbf(bytes)).layers.units;
   if(units)for(let i=0;i<units.length;i++){
-    signal.throwIfAborted();const feature=units.feature(i),fill=feature.properties.kind==='fill',color=String(feature.properties.color);
+    signal.throwIfAborted();const feature=units.feature(i);if(!unitShown(feature.properties,rockTypes))continue;const fill=feature.properties.kind==='fill',color=String(feature.properties.color);
     if(!/^#[a-f0-9]{6}$/iu.test(color))throw new MapResourceError('DECODE');
     context.beginPath();for(const ring of feature.loadGeometry()){
       ring.forEach((point,index)=>{const x=point.x/units.extent*256,y=point.y/units.extent*256;index?context.lineTo(x,y):context.moveTo(x,y);});if(fill)context.closePath();

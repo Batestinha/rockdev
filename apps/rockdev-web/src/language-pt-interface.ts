@@ -95,6 +95,8 @@ export const portugueseInterface: Record<string,string> = {
   "More records": "Mais registos",
   "Open SNIC": "Abrir SNIC",
   "Advanced · individual datasets": "Avançado · conjuntos de dados individuais",
+  "Datasets": "Conjuntos de dados",
+  "No datasets selected.": "Nenhum conjunto de dados selecionado.",
   "Land context datasets": "Dados do contexto do solo",
   "Acquire dataset": "Obter dados",
   "Refresh dataset": "Atualizar dados",

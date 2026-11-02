@@ -9,7 +9,7 @@ import {updateThematicDisplay,visibleThematicFeatures} from './thematic-display.
 import {osmTiles,type OsmViewport} from './osm-overlay-features.js';
 import {availableMapOverlays} from './map-overlay-policy.js';
 import {browserLocalStorage} from './browser-storage.js';
-import {THEMATIC_STORAGE_KEY as storageKey,THEMATIC_FILTER_KEY,readThematicStates,readCategoryFilters,filterThematicFeatures,selectedCategories,thematicStack} from './thematic-preferences.js';
+import {ICNF_DATASETS_KEY,icnfDatasetKeys,readIcnfDatasets,thematicLayerShown,withIcnfDatasets,THEMATIC_STORAGE_KEY as storageKey,THEMATIC_FILTER_KEY,readThematicStates,readCategoryFilters,filterThematicFeatures,selectedCategories,thematicStack} from './thematic-preferences.js';
 export function useThematicLayers(online:boolean,active:boolean,viewport:OsmViewport|undefined,admin=false,picking=false,options?:{threeD?:boolean;rockTypes:{selection:readonly string[];setSelection:(value:string[])=>void}}){
   const [onlineLayers,setLayers]=useState<OverlayLayerV2[]>([]),[states,setStates]=useState<OverlayLayerState[]>(()=>readThematicStates(browserLocalStorage(),options?.threeD));
   const offlineGeneration=offlineRockTypeGeneration();
@@ -25,7 +25,7 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   const [catalogError,setCatalogError]=useState<string>();
   const [catalogRevision,refresh]=useState(0);
   const [tileRevision,retryTiles]=useState(0);
-  const [mode,setMode]=useState<'COMPOSITE'|'INDIVIDUAL'>(()=>{try{return localStorage.getItem('rockdev.icnf-mode.v1')==='INDIVIDUAL'?'INDIVIDUAL':'COMPOSITE';}catch{return 'COMPOSITE';}});
+  const [chosenDatasets,setChosenDatasets]=useState<string[]|undefined>(()=>readIcnfDatasets(browserLocalStorage()));
   useEffect(()=>{if(!online)return;const controller=new AbortController();
     const load=()=>void loadOverlayCatalog(controller.signal).then(value=>{
       value={...value,layers:availableMapOverlays(value.layers).sort((a,b)=>thematicStack(a.key)-thematicStack(b.key))};
@@ -40,16 +40,22 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
       .catch(()=>{if(!controller.signal.aborted)setScanningLayers([]);});return()=>controller.abort();
   },[online,admin,catalogRevision]);
   const preferences=useMemo(()=>layers.map(layer=>states.find(s=>s.id===layer.id)??{id:layer.id,visible:false,opacity:layer.key==='geology.rock-types'?.65:layer.key.startsWith('land.') ? .45 : .18}),[layers,states]);
+  const datasetKeys=useMemo(()=>icnfDatasetKeys(layers),[layers]);
+  const selectedDatasets=useMemo(()=>chosenDatasets?chosenDatasets.filter(key=>datasetKeys.includes(key)):datasetKeys,[chosenDatasets,datasetKeys]);
+  const icnfDatasets=useMemo(()=>({selected:selectedDatasets,set:(keys:string[])=>{setChosenDatasets(keys);
+    try{localStorage.setItem(ICNF_DATASETS_KEY,JSON.stringify(keys));}catch{/* in-memory preferences remain usable */}}}),[selectedDatasets]);
   const effective=useMemo(()=>preferences.map(state=>{const key=layers.find(l=>l.id===state.id)?.key??'';
-    return {...state,visible:state.visible&&(key==='icnf.composite'?mode==='COMPOSITE':key.startsWith('icnf.')?mode==='INDIVIDUAL':true)};
-  }),[preferences,layers,mode]);
+    return {...state,visible:state.visible&&thematicLayerShown(key,online,selectedDatasets.length)};
+  }),[preferences,layers,online,selectedDatasets.length]);
+  // Everything downstream draws the ICNF overlay from these tiles, in 2D and 3D alike.
+  const drawnLayers=useMemo(()=>withIcnfDatasets(layers,selectedDatasets,datasetKeys.length),[layers,selectedDatasets,datasetKeys.length]);
   const scanPreview=useMemo(()=>picking?availableMapOverlays(scanningLayers).filter(l=>!layers.some(p=>p.id===l.id)&&scanPreviewIds.includes(l.id)):[],[picking,scanningLayers,layers,scanPreviewIds]);
-  const renderLayers=useMemo(()=>[...layers,...scanPreview],[layers,scanPreview]);
+  const renderLayers=useMemo(()=>[...drawnLayers,...scanPreview],[drawnLayers,scanPreview]);
   const scanningStates=useMemo(()=>[...effective,...scanPreview.map(l=>({id:l.id,visible:true,opacity:.18}))],[effective,scanPreview]);
   const native=online&&active&&!options?.threeD;
-  const nativeLayers=useMemo<NativeThematicLayer[]>(()=>native?layers.filter(layer=>layer.tiles?.startsWith('/v2/rockdev/overlays/')&&effective.some(s=>s.id===layer.id&&s.visible))
+  const nativeLayers=useMemo<NativeThematicLayer[]>(()=>native?drawnLayers.filter(layer=>layer.tiles?.startsWith('/v2/rockdev/overlays/')&&effective.some(s=>s.id===layer.id&&s.visible))
     .map(layer=>({layer,state:effective.find(s=>s.id===layer.id)!,categories:selectedCategories(layer,categoryFilters),rockTypes:rockTypes.selection})):[],
-    [native,layers,effective,categoryFilters,rockTypes.selection]);
+    [native,drawnLayers,effective,categoryFilters,rockTypes.selection]);
   const decodedLayers=useMemo(()=>native?renderLayers.filter(layer=>!layer.tiles?.startsWith('/v2/rockdev/overlays/')):renderLayers,[native,renderLayers]);
   const tileKey=viewport?osmTiles(viewport,18).map(tile=>`${tile.z}/${tile.x}/${tile.y}`).join(','):'';
   // Opacity is a display preference; changing it must not restart tile requests.
@@ -62,12 +68,11 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   const features=useMemo(()=>filterThematicFeatures(visibleFeatures,renderLayers,categoryFilters,rockTypes.selection),
     [visibleFeatures,renderLayers,categoryFilters,rockTypes.selection]);
   const filteredEmpty={...Object.fromEntries(renderLayers.map(l=>[l.id,visibleFeatures.some(f=>f.layerId===l.id)&&!features.some(f=>f.layerId===l.id)])),...(native?nativeReport.filteredEmpty:{})};
-  const change=useCallback((state:OverlayLayerState)=>{const key=layers.find(l=>l.id===state.id)?.key??'';
-    if(state.visible&&key.startsWith('icnf.')){const nextMode=key==='icnf.composite'?'COMPOSITE':'INDIVIDUAL';setMode(nextMode);try{localStorage.setItem('rockdev.icnf-mode.v1',nextMode);}catch{}}
+  const change=useCallback((state:OverlayLayerState)=>{
     setStates(current=>{
     const next=[...current.filter(s=>s.id!==state.id),state].slice(-200);
     try{localStorage.setItem(storageKey,JSON.stringify(next));}catch{/* in-memory preferences remain usable */}return next;
-  });},[layers]);
+  });},[]);
   useEffect(()=>{
     setError(undefined);if(!active||!viewport){setDisplay({features:[],limited:false,statuses:{}});return;}
     setDisplay(previous=>updateThematicDisplay(previous,decodedLayers,requestStates,viewport));
@@ -84,7 +89,7 @@ export function useThematicLayers(online:boolean,active:boolean,viewport:OsmView
   return {layers,scanningLayers,scanningStates,enableScanningLayer:(id:string)=>{
     if(layers.some(l=>l.id===id))change({id,visible:true,opacity:effective.find(s=>s.id===id)?.opacity??.18});
     else setScanPreviewIds(ids=>ids.includes(id)?ids:[...ids,id]);
-  },states:effective,preferences,mode,features,nativeLayers,nativeRevision:tileRevision,reportNative,statuses:{...display.statuses,...Object.fromEntries(nativeLayers.map(l=>[l.layer.id,nativeReport.statuses[l.layer.id]??'LOADING']))},error:catalogError??error,limited:display.limited,change,rockTypes,filteredEmpty,
+  },states:effective,preferences,icnfDatasets,rockTypesOnGeologicalMap:online,features,nativeLayers,nativeRevision:tileRevision,reportNative,statuses:{...display.statuses,...Object.fromEntries(nativeLayers.map(l=>[l.layer.id,nativeReport.statuses[l.layer.id]??'LOADING']))},error:catalogError??error,limited:display.limited,change,rockTypes,filteredEmpty,
     categories:(layer:OverlayLayer)=>selectedCategories(layer,categoryFilters),
     availableCategories:(layer:OverlayLayer)=>new Set(nativeLayers.some(l=>l.layer.id===layer.id)?nativeReport.categories[layer.id]??[]:visibleFeatures.filter(f=>f.layerId===layer.id).map(f=>f.category)),
     setCategories:(layer:OverlayLayer,selected:string[])=>setCategoryFilters(current=>{
