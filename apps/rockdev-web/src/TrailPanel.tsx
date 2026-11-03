@@ -6,7 +6,7 @@ import {WorkspaceApproachMapContext} from './workspace-approach-map.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 import {useContext,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Alert,Button,Card,Checkbox,Collapse,Dropdown,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
-import {GitBranch,GitMerge,Map as MapIcon,MoreHorizontal,Pencil,Plus,RefreshCw,Undo2,Redo2,Trash2,Download,Route,Split} from 'lucide-react';
+import {GitBranch,GitMerge,Map as MapIcon,MoreHorizontal,Pencil,RefreshCw,Undo2,Redo2,Trash2,Download,Route,Split} from 'lucide-react';
 import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,trailOsmStatus,type PathSectionMetadata,type TrailCoordinate,type TrailOsmStatus,type TrailRecord} from '@topomare/rockdev-contracts';
 import {WorkspacePanel} from './WorkspacePanel.js';
 import {useLanguage} from './language.js';
@@ -131,7 +131,7 @@ export function TrailPanel({model,canEdit,onClosed,onMapChange,onOpenOffline,vis
           <Button onClick={()=>model.setEditing(false)}>{t('Close drawing')}</Button>
           <Button danger onClick={confirmDiscard}>{t('Discard drawing')}</Button></Space>
       </>:<>
-        <div className="paths-toolbar">{canEdit?<Dropdown trigger={['click']} menu={{items:[{key:'draw',label:t(draft?'Resume drawing':'Draw trail'),icon:<Pencil size={14}/>,onClick:model.begin}]}}><Button type="primary" icon={<Plus size={15}/>}>{t('Add')}</Button></Dropdown>:null}
+        <div className="paths-toolbar">{canEdit?<Button type="primary" icon={<Pencil size={15}/>} onClick={model.begin}>{t(draft?'Resume drawing':'Draw trail')}</Button>:null}
           <Dropdown trigger={['click']} menu={{items:[{key:'refresh',label:t('Refresh'),icon:<RefreshCw size={14}/>,onClick:model.refresh},
             {key:'offline',label:t('Save selection offline'),icon:<Download size={14}/>,disabled:!model.online||!model.unlocked||!model.items.length,onClick:()=>attempt(()=>model.download(model.items.map(item=>item.record.trailId)))}]}}>
             <Button aria-label={t('More path actions')} loading={model.busy} icon={<MoreHorizontal size={16}/>}/></Dropdown></div>

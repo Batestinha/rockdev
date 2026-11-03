@@ -11,3 +11,5 @@
 .approach-route-group__title { font-size:.8rem; letter-spacing:.04em; text-transform:uppercase; opacity:.75; }
 .approach-route-parking { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-block:6px; min-width:0; }
 .approach-route-parking > span { flex:1 1 120px; min-width:0; overflow-wrap:anywhere; }
+.site-detail-stack > .paths-toolbar { margin-top:12px; }
+.path-workspace-tabs { user-select:none; }
