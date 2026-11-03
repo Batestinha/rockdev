@@ -20,7 +20,7 @@ export function catalogSubject(sourceId:string,subjectId:string,rows:SourceFact[
   const subjectKind=active[0]?.fact.subjectKind.toLowerCase();
   const kind:CatalogRecordKind|undefined=subjectKind==='boulder'?'BOULDER':
     ['problem','route','pitch'].includes(subjectKind??'')?'PROBLEM':subjectKind==='region'?'REGION':
-      ['sector','wall','crag'].includes(subjectKind??'')?'SECTOR':['area','place'].includes(subjectKind??'')?'AREA':undefined;
+      ['sector','wall','crag'].includes(subjectKind??'')?'SECTOR':subjectKind==='area'?'AREA':undefined;
   const claims=(field:string)=>active.filter(row=>row.fact.field===field);
   const text=(field:string,max:number)=>{const value=claims(field)[0]?.fact.value;return typeof value==='string'?value.trim().slice(0,max):null;};
   const spatial=claims('spatial_observation').flatMap(row=>{const parsed=SourceSpatialObservationV1Schema.safeParse(row.fact.value);return parsed.success?[{...row,spatial:parsed.data}]:[];});
@@ -35,12 +35,13 @@ export function catalogSubject(sourceId:string,subjectId:string,rows:SourceFact[
     ['SOURCE','FIELD'].includes(position.fact.derivation.origin)&&position.fact.derivation.inputs.length===0?position:null;
   return {id:catalogRecordId(sourceId,subjectId),kind,withdrawn:active.length===0,sourceParentId:relation,scannerDerived,
     visibility:active.some(row=>row.fact.visibility==='MEMBERS')?'MEMBERS' as const:'PUBLIC' as const,
-    values:{name:text('name',240)||`Unnamed ${subjectKind??'place'}`,description:text('description',10000)??text('notes',10000)??'',
+    values:{name:text('name',240)||(text('source_label',200)?`${(subjectKind??'place').replace(/^./u,letter=>letter.toUpperCase())} ${text('source_label',200)}`:`Unnamed ${subjectKind??'place'}`),description:text('description',10000)??text('notes',10000)??'',
       location:location?.type==='Point'?location:null,footprint:area?.spatial.normalized?.geometry??position?.spatial.extent??null,
       grade:text('grade',50)} satisfies CatalogValues,
     evidence:evidence?{revisionId:evidence.fact.revisionId,observationId:evidence.fact.observationId,
       approval:evidence.fact.approval,citation:evidence.fact.citation,location:location!,sequence:evidence.sequence}:null,
     // Distinct contradictory source claims remain inspectable alongside the selected latest claim.
-    conflictingClaims:[...new Set(active.map(row=>row.fact.field))].filter(field=>new Set(claims(field).map(row=>discoveryDigest(row.fact.value))).size>1),
+    // A boulder has many map marks and relations; only single-valued fields can disagree.
+    conflictingClaims:[...new Set(active.map(row=>row.fact.field))].filter(field=>['name','description','notes','grade'].includes(field)&&new Set(claims(field).map(row=>discoveryDigest(row.fact.value))).size>1),
   };
 }

@@ -50,11 +50,11 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
       AND location IS NOT NULL AND standalone_lifecycle<>'BUSTED'
       AND NOT rockdev.product_place_is_quarantined(NULL,id) ORDER BY id LIMIT 10001`:`
     SELECT id,parent_id,created_at FROM rockdev.development_place_containers
-    WHERE kind=$1 AND tombstoned_at IS NULL AND source_kind<>'CATALOG'
+    WHERE kind=$1 AND tombstoned_at IS NULL AND (source_kind<>'CATALOG' OR footprint IS NOT NULL)
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY id LIMIT 10001`,childKind==="BOULDER"?[]:[childKind])).rows;
   if(children.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const groups=(await client.query<Group>(`SELECT id,parent_id,created_at,grouping_mode,kind,name,${retainNames?'name_components':"'{}'::text[] AS name_components"}
-    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL AND source_kind<>'CATALOG'
+    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY created_at,id LIMIT 10001`,[kind])).rows;
   if(groups.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const edges=(await client.query<Edge>(childKind==="BOULDER"?`
@@ -186,9 +186,40 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,m
       AND area.parent_id IS NOT NULL AND sector.depth<>2 RETURNING sector.id`)).rows;
   for(const row of revised)await recordGroupGeometry(client,row.id,actor,{kind:"AUTOMATIC_GROUP_DEPTH",mutationId});
   await refreshGroupFootprints(client,actor,mutationId,"REGION");
+  await nameImportedGroups(client);
   await transferRegroupedAccess(client,actor,mutationId,accessSnapshot);
   await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[previous]);
   await client.query("SELECT set_config('rockdev.structural_projection_actor_id',$1,true)",[previousProjection]);
+}
+
+// Places worth naming an Area after, nearest first: what a climber would call it.
+const AREA_NAME_CATEGORIES=['bay','beach','cape','cliff','peak','locality','hamlet','village','neighbourhood'];
+const AREA_NAME_METRES=1500,REGION_NAME_METRES=30000;
+/**
+ * Groups holding imported places get a nearby real name in place of a placeholder.
+ * Only placeholders change, so a source name or a person's rename is never replaced.
+ */
+export async function nameImportedGroups(client:PoolClient):Promise<void>{
+  const snapshot=(await client.query<{snapshot_id:string}>('SELECT snapshot_id FROM rockdev.geographic_search_snapshots WHERE active')).rows[0]?.snapshot_id;
+  if(!snapshot)return;
+  const groups=(await client.query<{id:string;kind:'AREA'|'REGION'}>(`WITH RECURSIVE imported AS (
+      SELECT parent_id id FROM rockdev.development_place_containers WHERE source_kind='CATALOG' AND tombstoned_at IS NULL AND parent_id IS NOT NULL
+      UNION SELECT parent.parent_id FROM rockdev.development_place_containers parent JOIN imported ON imported.id=parent.id WHERE parent.parent_id IS NOT NULL)
+    SELECT place.id,place.kind FROM rockdev.development_place_containers place JOIN imported ON imported.id=place.id
+    WHERE place.tombstoned_at IS NULL AND place.label_point IS NOT NULL AND place.kind IN ('AREA','REGION')
+      AND place.name=place.kind::text||' '||left(place.id::text,8)`)).rows;
+  for(const group of groups){
+    const area=group.kind==='AREA';
+    const named=(await client.query<{name:string}>(`SELECT entry.name FROM rockdev.geographic_search_entries entry
+      JOIN rockdev.development_place_containers place ON place.id=$2
+      WHERE entry.snapshot_id=$1 AND entry.category=ANY($3::text[])
+        AND ST_DWithin(entry.location::geography,place.label_point::geography,$4::double precision)
+      ORDER BY ST_Distance(entry.location::geography,place.label_point::geography),entry.feature_id LIMIT 1`,
+      [snapshot,group.id,area?AREA_NAME_CATEGORIES:['city','town'],area?AREA_NAME_METRES:REGION_NAME_METRES])).rows[0]?.name;
+    if(named)await client.query(`UPDATE rockdev.development_place_containers SET name=$2,
+      notes=CASE WHEN coalesce(notes,'')='' THEN 'Name chosen automatically from a nearby OpenStreetMap place.' ELSE notes END,
+      aggregate_revision=aggregate_revision+1 WHERE id=$1`,[group.id,named]);
+  }
 }
 
 export async function refreshGroupFootprints(client:PoolClient,actor:string|null,mutationId:string,only?:Kind):Promise<void>{
@@ -202,14 +233,14 @@ export async function refreshGroupFootprints(client:PoolClient,actor:string|null
         AND NOT rockdev.product_place_is_quarantined(NULL,b.id) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
         footprint_mode='AUTOMATIC',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
-      FROM hulls h WHERE p.id=h.id AND NOT ST_Equals(p.footprint,h.footprint) RETURNING p.id`:`WITH hulls AS (
+      FROM hulls h WHERE p.id=h.id AND (p.footprint IS NULL OR NOT ST_Equals(p.footprint,h.footprint)) RETURNING p.id`:`WITH hulls AS (
       SELECT p.id,ST_ConvexHull(ST_Collect(child.footprint))::geometry(Polygon,4326) footprint
       FROM rockdev.development_place_containers p JOIN rockdev.development_place_containers child ON child.parent_id=p.id
       WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND child.tombstoned_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(child.id,NULL) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
         footprint_mode='AUTOMATIC',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
-      FROM hulls h WHERE p.id=h.id AND NOT ST_Equals(p.footprint,h.footprint) RETURNING p.id`,kind==="SECTOR"?[]:[kind])).rows;
+      FROM hulls h WHERE p.id=h.id AND (p.footprint IS NULL OR NOT ST_Equals(p.footprint,h.footprint)) RETURNING p.id`,kind==="SECTOR"?[]:[kind])).rows;
     for(const row of changed)await recordGroupGeometry(client,row.id,actor,{kind:`AUTOMATIC_${kind}_FOOTPRINT`,mutationId});
   }
 }

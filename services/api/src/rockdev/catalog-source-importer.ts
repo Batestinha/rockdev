@@ -11,7 +11,7 @@ import {catalogSubject,mergeCatalogFields,type CatalogValues,type CatalogRecordK
 import {associatePhysicalPlace} from './discovery-place-matching.js';
 import {DiscoveryLearningService} from './discovery-learning-service.js';
 import {refreshDiscoveryContexts} from './discovery-context-service.js';
-import {reconcilePlaceGroups} from './place-grouping.js';
+import {nameImportedGroups,reconcilePlaceGroups} from './place-grouping.js';
 
 type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string};
 type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
@@ -134,7 +134,10 @@ export class CatalogSourceImporter {
             await c.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=coalesce(withdrawn_at,clock_timestamp()),sequence=$3,updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,entry.source_subject_id,entry.sequence]);
           }else{
             const merged=mergeCatalogFields(binding.baseline,current.values,subject.values);
-            for(const conflict of merged.conflicts)await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,baseline,local_value,incoming_value)
+            // Automatic grouping reshapes containers. Only a person's edit can disagree with a source.
+            const edited=binding.record_kind==='SECTOR'||binding.record_kind==='AREA'||binding.record_kind==='REGION'?
+              Boolean((await c.query('SELECT last_human_editor_id FROM rockdev.development_place_containers WHERE id=$1',[binding.record_id])).rows[0]?.last_human_editor_id):true;
+            for(const conflict of merged.conflicts.filter(item=>edited||(item.field!=='location'&&item.field!=='footprint')))await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,baseline,local_value,incoming_value)
               VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(source_id,source_subject_id,field,sequence) DO NOTHING`,
               [randomUUID(),entry.source_id,entry.source_subject_id,conflict.field,entry.sequence,JSON.stringify(conflict.baseline),JSON.stringify(conflict.local),JSON.stringify(conflict.incoming)]);
             if(subject.kind!==binding.record_kind||subject.conflictingClaims.length)await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,local_value,incoming_value)
@@ -142,6 +145,33 @@ export class CatalogSourceImporter {
             if(discoveryDigest(current.values)!==discoveryDigest(merged.values)||current.archived){await this.write(c,binding,merged.values);regroup ||= binding.record_kind==='BOULDER';}
             await c.query(`UPDATE rockdev.catalog_source_bindings SET baseline=$3,scanner_derived=catalog_source_bindings.scanner_derived OR $4,visibility=$5,sequence=$6,source_parent_subject_id=$7,withdrawn_at=NULL,updated_at=clock_timestamp()
               WHERE source_id=$1 AND source_subject_id=$2`,[entry.source_id,entry.source_subject_id,JSON.stringify(merged.baseline),subject.scannerDerived,subject.visibility,entry.sequence,subject.sourceParentId]);
+            // A place with only a point still needs a shape to reach the map and be grouped.
+            if(binding.record_kind==='SECTOR'||binding.record_kind==='AREA'||binding.record_kind==='REGION'){
+              const shaped=await c.query(`UPDATE rockdev.development_place_containers SET footprint=ST_Buffer(label_point::geography,25)::geometry,
+                footprint_mode='PROVISIONAL',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
+                WHERE id=$1 AND footprint IS NULL AND label_point IS NOT NULL`,[binding.record_id]);
+              regroup ||= Boolean(shaped.rowCount);
+            }
+            // A source parent is where automatic grouping starts: it keeps the source's
+            // name on the group while distance decides what belongs together afterwards.
+            if((binding.record_kind==='BOULDER'||binding.record_kind==='SECTOR')&&subject.sourceParentId){
+              const parent=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,subject.sourceParentId])).rows[0];
+              // The source parent can arrive after grouping chose an automatic one. It
+              // replaces that, never a person's edit or another imported parent.
+              const replaceable=(column:string)=>`(${column} IS NULL OR EXISTS(SELECT 1 FROM rockdev.development_place_containers current
+                WHERE current.id=${column} AND current.source_kind<>'CATALOG' AND current.grouping_mode='AUTOMATIC'))`;
+              if(binding.record_kind==='BOULDER'&&parent?.record_kind==='SECTOR'){
+                const moved=await c.query(`UPDATE rockdev.boulders boulder SET parent_place_id=$2,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1
+                  WHERE boulder.id=$1 AND boulder.parent_place_id IS DISTINCT FROM $2::uuid AND boulder.last_human_editor_id IS NULL AND ${replaceable('boulder.parent_place_id')}`,[binding.record_id,parent.record_id]);
+                regroup ||= Boolean(moved.rowCount);
+              }
+              if(binding.record_kind==='SECTOR'&&parent?.record_kind==='AREA'){
+                const moved=await c.query(`UPDATE rockdev.development_place_containers child SET parent_id=$2,
+                  depth=(SELECT depth+1 FROM rockdev.development_place_containers WHERE id=$2),aggregate_revision=child.aggregate_revision+1,geometry_revision=child.geometry_revision+1
+                  WHERE child.id=$1 AND child.parent_id IS DISTINCT FROM $2::uuid AND ${replaceable('child.parent_id')}`,[binding.record_id,parent.record_id]);
+                regroup ||= Boolean(moved.rowCount);
+              }
+            }
             if(binding.record_kind==='PROBLEM'&&subject.sourceParentId){
               const parent=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,subject.sourceParentId])).rows[0];
               // Editing metadata does not override its source parent. Attaching
@@ -159,6 +189,7 @@ export class CatalogSourceImporter {
       await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
     }
     if(regroup)await reconcilePlaceGroups(c,null,randomUUID());
+    await nameImportedGroups(c);
     return pending.length;
   });}
   private async create(c:PoolClient,id:string,kind:CatalogRecordKind,v:CatalogValues){

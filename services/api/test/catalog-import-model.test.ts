@@ -27,4 +27,11 @@ describe('ordinary catalog imports',()=>{
   const subject=catalogSubject('source','b1',[{sequence:2,fact:fact('name',null,{operation:'retract'})}]);
   expect(subject.withdrawn).toBe(true);expect(subject.evidence).toBeNull();
  });
+ it('names a subject from its printed label and keeps places out of the hierarchy',()=>{
+  const row=(field:string,value:unknown,subjectKind='boulder')=>({sequence:1,fact:{...fact(field,value),subjectKind}});
+  expect(catalogSubject('s','b1',[row('source_label','A') as never]).values.name).toBe('Boulder A');
+  expect(catalogSubject('s','b1',[row('name','Bikini') as never,row('source_label','J') as never]).values.name).toBe('Bikini');
+  expect(catalogSubject('s','p1',[row('name','Roulote Hot Dogs','place') as never]).kind).toBeUndefined();
+  expect(catalogSubject('s','a1',[row('name','Baia','area') as never]).kind).toBe('AREA');
+ });
 });
