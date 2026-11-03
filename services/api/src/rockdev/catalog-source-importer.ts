@@ -142,6 +142,26 @@ export class CatalogSourceImporter {
             if(discoveryDigest(current.values)!==discoveryDigest(merged.values)||current.archived){await this.write(c,binding,merged.values);regroup ||= binding.record_kind==='BOULDER';}
             await c.query(`UPDATE rockdev.catalog_source_bindings SET baseline=$3,scanner_derived=catalog_source_bindings.scanner_derived OR $4,visibility=$5,sequence=$6,source_parent_subject_id=$7,withdrawn_at=NULL,updated_at=clock_timestamp()
               WHERE source_id=$1 AND source_subject_id=$2`,[entry.source_id,entry.source_subject_id,JSON.stringify(merged.baseline),subject.scannerDerived,subject.visibility,entry.sequence,subject.sourceParentId]);
+            // A source parent is where automatic grouping starts: it keeps the source's
+            // name on the group while distance decides what belongs together afterwards.
+            if((binding.record_kind==='BOULDER'||binding.record_kind==='SECTOR')&&subject.sourceParentId){
+              const parent=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,subject.sourceParentId])).rows[0];
+              // The source parent can arrive after grouping chose an automatic one. It
+              // replaces that, never a person's edit or another imported parent.
+              const replaceable=(column:string)=>`(${column} IS NULL OR EXISTS(SELECT 1 FROM rockdev.development_place_containers current
+                WHERE current.id=${column} AND current.source_kind<>'CATALOG' AND current.grouping_mode='AUTOMATIC'))`;
+              if(binding.record_kind==='BOULDER'&&parent?.record_kind==='SECTOR'){
+                const moved=await c.query(`UPDATE rockdev.boulders boulder SET parent_place_id=$2,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1
+                  WHERE boulder.id=$1 AND boulder.parent_place_id IS DISTINCT FROM $2::uuid AND boulder.last_human_editor_id IS NULL AND ${replaceable('boulder.parent_place_id')}`,[binding.record_id,parent.record_id]);
+                regroup ||= Boolean(moved.rowCount);
+              }
+              if(binding.record_kind==='SECTOR'&&parent?.record_kind==='AREA'){
+                const moved=await c.query(`UPDATE rockdev.development_place_containers child SET parent_id=$2,
+                  depth=(SELECT depth+1 FROM rockdev.development_place_containers WHERE id=$2),aggregate_revision=child.aggregate_revision+1,geometry_revision=child.geometry_revision+1
+                  WHERE child.id=$1 AND child.parent_id IS DISTINCT FROM $2::uuid AND ${replaceable('child.parent_id')}`,[binding.record_id,parent.record_id]);
+                regroup ||= Boolean(moved.rowCount);
+              }
+            }
             if(binding.record_kind==='PROBLEM'&&subject.sourceParentId){
               const parent=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,subject.sourceParentId])).rows[0];
               // Editing metadata does not override its source parent. Attaching

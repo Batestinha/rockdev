@@ -50,11 +50,11 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
       AND location IS NOT NULL AND standalone_lifecycle<>'BUSTED'
       AND NOT rockdev.product_place_is_quarantined(NULL,id) ORDER BY id LIMIT 10001`:`
     SELECT id,parent_id,created_at FROM rockdev.development_place_containers
-    WHERE kind=$1 AND tombstoned_at IS NULL AND source_kind<>'CATALOG'
+    WHERE kind=$1 AND tombstoned_at IS NULL AND (source_kind<>'CATALOG' OR footprint IS NOT NULL)
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY id LIMIT 10001`,childKind==="BOULDER"?[]:[childKind])).rows;
   if(children.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const groups=(await client.query<Group>(`SELECT id,parent_id,created_at,grouping_mode,kind,name,${retainNames?'name_components':"'{}'::text[] AS name_components"}
-    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL AND source_kind<>'CATALOG'
+    FROM rockdev.development_place_containers WHERE kind=$1 AND tombstoned_at IS NULL
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY created_at,id LIMIT 10001`,[kind])).rows;
   if(groups.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const edges=(await client.query<Edge>(childKind==="BOULDER"?`
@@ -202,14 +202,14 @@ export async function refreshGroupFootprints(client:PoolClient,actor:string|null
         AND NOT rockdev.product_place_is_quarantined(NULL,b.id) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
         footprint_mode='AUTOMATIC',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
-      FROM hulls h WHERE p.id=h.id AND NOT ST_Equals(p.footprint,h.footprint) RETURNING p.id`:`WITH hulls AS (
+      FROM hulls h WHERE p.id=h.id AND (p.footprint IS NULL OR NOT ST_Equals(p.footprint,h.footprint)) RETURNING p.id`:`WITH hulls AS (
       SELECT p.id,ST_ConvexHull(ST_Collect(child.footprint))::geometry(Polygon,4326) footprint
       FROM rockdev.development_place_containers p JOIN rockdev.development_place_containers child ON child.parent_id=p.id
       WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND child.tombstoned_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(child.id,NULL) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
         footprint_mode='AUTOMATIC',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
-      FROM hulls h WHERE p.id=h.id AND NOT ST_Equals(p.footprint,h.footprint) RETURNING p.id`,kind==="SECTOR"?[]:[kind])).rows;
+      FROM hulls h WHERE p.id=h.id AND (p.footprint IS NULL OR NOT ST_Equals(p.footprint,h.footprint)) RETURNING p.id`,kind==="SECTOR"?[]:[kind])).rows;
     for(const row of changed)await recordGroupGeometry(client,row.id,actor,{kind:`AUTOMATIC_${kind}_FOOTPRINT`,mutationId});
   }
 }
