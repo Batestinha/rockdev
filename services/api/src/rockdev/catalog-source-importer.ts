@@ -11,7 +11,7 @@ import {catalogSubject,mergeCatalogFields,type CatalogValues,type CatalogRecordK
 import {associatePhysicalPlace} from './discovery-place-matching.js';
 import {DiscoveryLearningService} from './discovery-learning-service.js';
 import {refreshDiscoveryContexts} from './discovery-context-service.js';
-import {reconcilePlaceGroups} from './place-grouping.js';
+import {nameImportedGroups,reconcilePlaceGroups} from './place-grouping.js';
 
 type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string};
 type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
@@ -134,7 +134,10 @@ export class CatalogSourceImporter {
             await c.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=coalesce(withdrawn_at,clock_timestamp()),sequence=$3,updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,entry.source_subject_id,entry.sequence]);
           }else{
             const merged=mergeCatalogFields(binding.baseline,current.values,subject.values);
-            for(const conflict of merged.conflicts)await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,baseline,local_value,incoming_value)
+            // Automatic grouping reshapes containers. Only a person's edit can disagree with a source.
+            const edited=binding.record_kind==='SECTOR'||binding.record_kind==='AREA'||binding.record_kind==='REGION'?
+              Boolean((await c.query('SELECT last_human_editor_id FROM rockdev.development_place_containers WHERE id=$1',[binding.record_id])).rows[0]?.last_human_editor_id):true;
+            for(const conflict of merged.conflicts.filter(item=>edited||(item.field!=='location'&&item.field!=='footprint')))await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,baseline,local_value,incoming_value)
               VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(source_id,source_subject_id,field,sequence) DO NOTHING`,
               [randomUUID(),entry.source_id,entry.source_subject_id,conflict.field,entry.sequence,JSON.stringify(conflict.baseline),JSON.stringify(conflict.local),JSON.stringify(conflict.incoming)]);
             if(subject.kind!==binding.record_kind||subject.conflictingClaims.length)await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,local_value,incoming_value)
@@ -186,6 +189,7 @@ export class CatalogSourceImporter {
       await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
     }
     if(regroup)await reconcilePlaceGroups(c,null,randomUUID());
+    await nameImportedGroups(c);
     return pending.length;
   });}
   private async create(c:PoolClient,id:string,kind:CatalogRecordKind,v:CatalogValues){
