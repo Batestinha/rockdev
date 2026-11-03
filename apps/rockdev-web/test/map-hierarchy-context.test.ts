@@ -25,7 +25,7 @@ describe('shared map navigation context',()=>{
     expect(features).toHaveLength(6);
     expect(features.map(f=>f.properties?.color)).toEqual(['#A855F7','#A855F7','#22D3EE','#22D3EE','#F4511E','#F4511E']);
     expect(features.at(-1)?.properties).toMatchObject({placeId:'s',opacity:.12,width:3});
-    expect(features.find(f=>f.id==='a')?.properties).toMatchObject({opacity:.035,width:1.5,interactive:false});
+    expect(features.find(f=>f.id==='a')?.properties).toMatchObject({opacity:.01,lineOpacity:.3,width:1,interactive:false});
   });
   it('does not resurrect hidden siblings or their descendants after filtering out container kinds',()=>{
     const expansion=hierarchyContext(tree,'b',new Set()).expansion!;
