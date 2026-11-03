@@ -6,7 +6,8 @@ import {catalogStyle} from '../src/PlaceMap.js';
 import {DEFAULT_MAP_ANNOTATIONS,mapAnnotationLayers,poiCategoryVisible} from '../src/map-annotations.js';
 import {osmMapHit} from '../src/map-hits.js';
 import {MapPreferenceQueue} from '../src/map-preferences.js';
-import {abortableNavigation,boundedRouteBytes} from '../src/navigation-provider.js';
+import {abortableNavigation} from '@topomare/rockexplorer/map/offline-navigation';
+import {boundedRouteBytes} from '@topomare/rockexplorer/map/navigation-provider';
 import {outsideOutdoorFilter} from '../src/outdoor-sources.js';
 
 function memoryStorage():Storage{const data=new Map<string,string>();return {get length(){return data.size;},key:i=>[...data.keys()][i]??null,

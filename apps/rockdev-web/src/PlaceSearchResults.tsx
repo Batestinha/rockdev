@@ -1,4 +1,4 @@
-import {GeographicResults,isCoordinateEntry,type GeographicEntry} from '@topomare/rockexplorer';
+import {GeographicResults,isCoordinateEntry,useGeographicSearch,type GeographicEntry,type GeographicSearchSource} from '@topomare/rockexplorer';
 import {AccessibleTag} from './AccessibleTag.js';
 import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
@@ -8,8 +8,9 @@ import type {
 } from "@topomare/rockdev-contracts";
 import { Alert, Button, List, Segmented, Space, Tag, Typography } from "antd";
 import { MapPin, Mountain } from "lucide-react";
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadOfflineSearch, loadSearch } from "./search-api.js";
+import { loadGeographicSearchRegions } from "./geographic-search-offline.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
 import {CharacteristicTags} from "@topomare/rockexplorer";
 import {useLanguage} from "./language.js";
@@ -48,9 +49,8 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
   const [scope,setScope]=useState<RockdevSearchQueryV6["scope"]>(initialScope??(canSearchGeography?"ALL":"ROCKDEV"));
   const [result,setResult]=useState<RockdevSearchResponseV6>(),[loading,setLoading]=useState(false),[error,setError]=useState<string>();
   const [rockdevCursors, setRockdevCursors] = useState<(string | undefined)[]>([undefined]);
-  const [geographicCursors, setGeographicCursors] = useState<(string | undefined)[]>([undefined]);
   const [revision, setRevision] = useState(0);
-  const rockdevCursor = rockdevCursors.at(-1), geographicCursor = geographicCursors.at(-1);
+  const rockdevCursor = rockdevCursors.at(-1);
   const actualScope = geographicOnly?"GEOGRAPHIC":canSearchGeography ? scope : "ROCKDEV";
   // Keep one ranking origin while paging or locating a result. Moving the map
   // should not reorder the open results or invalidate their cursor.
@@ -58,13 +58,15 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
   const ranking = useRef<{key:string;proximity?:{longitude:number;latitude:number}} | undefined>(undefined);
   if (ranking.current?.key !== rankingKey) ranking.current = { key: rankingKey, ...(proximity ? {proximity} : {}) };
   const searchProximity = ranking.current?.proximity;
-  useEffect(() => { setRockdevCursors([undefined]); setGeographicCursors([undefined]); },
+  useEffect(() => { setRockdevCursors([undefined]); },
     [q,kind,lifecycle,includeArchived,includeBusted,characteristicFilters,actualScope,online,refreshVersion,ancestorPlaceId,limit]);
+  // Rockdev places are the application's own records; geography comes through the shared search below.
   useEffect(() => {
+    if (actualScope === "GEOGRAPHIC") { setResult(undefined); setLoading(false); setError(undefined); return; }
     const controller = new AbortController(); setLoading(true); setError(undefined); setResult(undefined);
     const timer = setTimeout(() => {
-      const query={q,scope:actualScope,kind,lifecycle,includeArchived,includeBusted,ancestorPlaceId,limit,characteristicFilters,
-        rockdevCursor, geographicCursor, ...searchProximity };
+      const query={q,scope:"ROCKDEV" as const,kind,lifecycle,includeArchived,includeBusted,ancestorPlaceId,limit,characteristicFilters,
+        rockdevCursor, ...searchProximity };
       const pending = online ? loadSearch(query, controller.signal) : loadOfflineSearch(query, offlinePlaces);
       void pending.then(value => { if (!controller.signal.aborted) setResult(value); })
         .catch(reason => { if (!controller.signal.aborted) { setResult(undefined); setError(reason instanceof Error ? reason.message : "Search is unavailable"); } })
@@ -72,18 +74,30 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
     }, 180);
     return () => { clearTimeout(timer); controller.abort(); };
   },[q,kind,lifecycle,includeArchived,includeBusted,characteristicFilters,actualScope,online,offlinePlaces,refreshVersion,ancestorPlaceId,limit,
-    rockdevCursor, geographicCursor, revision, searchProximity?.longitude, searchProximity?.latitude]);
-  const refresh = () => { setRockdevCursors([undefined]); setGeographicCursors([undefined]); setRevision(value => value + 1); };
+    rockdevCursor, revision, searchProximity?.longitude, searchProximity?.latitude]);
+  // Rockdev contributes its authenticated search call and its downloaded regions; the shared hook owns the rest.
+  const geographicSource=useMemo<GeographicSearchSource>(()=>({
+    search:async(query,signal)=>{
+      const response=await loadSearch({q:query.q,scope:"GEOGRAPHIC",kind,lifecycle,includeArchived,includeBusted,ancestorPlaceId,limit:query.limit,characteristicFilters,
+        geographicCursor:query.geographicCursor,longitude:query.longitude,latitude:query.latitude},signal);
+      const regions=savedGeographyProfile()?.regions;
+      return {...response.geographic,entries:response.geographic.entries.map(e=>({...e,regionLabel:regions?.find(r=>r.id===e.territory)?.label??e.territory}))};
+    },
+    regions:loadGeographicSearchRegions,
+  }),[kind,lifecycle,includeArchived,includeBusted,ancestorPlaceId,characteristicFilters]);
+  const geography=useGeographicSearch(geographicSource,{q:actualScope==="ROCKDEV"?"":q,offline:!online,refresh:refreshVersion+revision,proximity,limit});
+  const refresh = () => { setRockdevCursors([undefined]); setRevision(value => value + 1); };
   const pagination = (group: "rockdev" | "geographic") => {
-    const cursors = group === "rockdev" ? rockdevCursors : geographicCursors;
-    const setCursors = group === "rockdev" ? setRockdevCursors : setGeographicCursors;
-    const next = result?.[group].nextCursor;
-    return <Space><Button disabled={loading || cursors.length === 1} onClick={() => setCursors(values => values.slice(0, -1))}
+    const previous=group==="rockdev"?{disabled:loading||rockdevCursors.length===1,run:()=>setRockdevCursors(values=>values.slice(0,-1))}
+      :{disabled:geography.loading||!geography.canPrevious,run:geography.previous};
+    const next=group==="rockdev"?{disabled:loading||!result?.rockdev.nextCursor,run:()=>{const cursor=result?.rockdev.nextCursor;if(cursor)setRockdevCursors(values=>[...values,cursor]);}}
+      :{disabled:geography.loading||!geography.canNext,run:geography.next};
+    return <Space><Button disabled={previous.disabled} onClick={previous.run}
       aria-label={t("Previous {group} results",{group:t(group)})}>{t("Previous")}</Button>
-      <Button disabled={loading || !next} onClick={() => { if (next) setCursors(values => [...values, next]); }}
+      <Button disabled={next.disabled} onClick={next.run}
         aria-label={t("Next {group} results",{group:t(group)})}>{t("Next")}</Button></Space>;
   };
-  return <section aria-label={t("Place search results")} style={{ marginBottom: 16 }} aria-busy={loading}>
+  return <section aria-label={t("Place search results")} style={{ marginBottom: 16 }} aria-busy={loading||geography.loading}>
     {canSearchGeography&&!geographicOnly?<Segmented aria-label={t("Search scope")} value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
       options={[{ label: t("All"), value: "ALL" }, { label: t("Rockdev"), value: "ROCKDEV" }, { label: t("Places & POIs"), value: "GEOGRAPHIC" }]}/> : null}
     <Typography.Paragraph>{description ?? (online
@@ -107,7 +121,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}
-    {actualScope !== "ROCKDEV" ? <GeographicResults group={result?{...result.geographic,entries:result.geographic.entries.map(e=>({...e,regionLabel:savedGeographyProfile()?.regions.find(r=>r.id===e.territory)?.label??e.territory}))}:undefined} loading={loading} query={q} onSelect={entry=>onSelectGeographic?.(isCoordinateEntry(entry)?coordinateSearchEntry(entry):entry as GeographicSearchEntry)} onRetry={refresh} footer={pagination('geographic')}/> : null}
+    {actualScope !== "ROCKDEV" ? <GeographicResults group={geography.group} loading={geography.loading} query={q} onSelect={entry=>onSelectGeographic?.(isCoordinateEntry(entry)?coordinateSearchEntry(entry):entry as GeographicSearchEntry)} onRetry={geography.retry} footer={pagination('geographic')}/> : null}
     </div>
   </section>;
 }

@@ -33,7 +33,8 @@ import {DistanceMeasurePanel} from './DistanceMeasurePanel.js';
 import {distanceFeatures,type MapCoordinate} from './map-distance.js';
 import './coordinate-context.css';
 import type {MapPickInput} from './workspace-map-types.js';
-import {NavigationPanel,type RoutePickTarget} from './NavigationPanel.js';
+import {NavigationPanel} from './NavigationPanel.js';
+import {useRouteTool} from '@topomare/rockexplorer';
 import {useNavigation} from './use-navigation.js';
 import {useMapPreferences} from './use-map-preferences.js';
 import {offlinePlaceDrafts} from "./offline-field-journal.js";
@@ -382,7 +383,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
   const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia(COMPACT_WORKSPACE_QUERY).matches).open);
   const [mapKeyOpen,setMapKeyOpen]=useState(false);
-  const [routePick,setRoutePick]=useState<RoutePickTarget>();
   // Layers and Legend are separate floating panels; only one is open at a time.
   const changeLegendOpen=useCallback((open:boolean)=>{setLegendOpen(open);writeMapControlPreferences(mapControlSessionStorage(),{open});if(open)setMapKeyOpen(false);},[]);
   const changeMapKeyOpen=useCallback((open:boolean)=>{setMapKeyOpen(open);if(open){setLegendOpen(false);writeMapControlPreferences(mapControlSessionStorage(),{open:false});}},[]);
@@ -506,14 +506,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [mapContext,setMapContext]=useState<MapContextPoint>();
   const [detailsCoordinate,setDetailsCoordinate]=useState<MapCoordinate>(),[detailsRetry,setDetailsRetry]=useState(0);
   const [distancePoints,setDistancePoints]=useState<MapCoordinate[]>([]),[measuring,setMeasuring]=useState(false);
-  const [inspectingPoint,setInspectingPoint]=useState(false),[routeOpen,setRouteOpen]=useState(false);
-  // Phones have room for one floating map panel: Route, Layers and Legend replace each other.
-  // Each effect reacts only to its own panel opening, so opening one never closes both.
-  useEffect(()=>{if(routeOpen&&compactLayout){setLegendOpen(false);setMapKeyOpen(false);}},[routeOpen]);
-  useEffect(()=>{if((legendOpen||mapKeyOpen)&&compactLayout)setRouteOpen(false);},[legendOpen,mapKeyOpen]);
-  // Measure, Inspect and the route planner share the top-left map corner; only active guidance stays beside a tool.
-  useEffect(()=>{if((measuring||inspectingPoint)&&navigation.state.phase!=='NAVIGATING')setRouteOpen(false);},[measuring,inspectingPoint]);
-  useEffect(()=>{if(routeOpen){setMeasuring(false);setInspectingPoint(false);}},[routeOpen]);
+  const [inspectingPoint,setInspectingPoint]=useState(false);
   useEffect(()=>{if(!inspectingPoint)return;const cancel=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setInspectingPoint(false);}};
     window.addEventListener('keydown',cancel,true);return()=>window.removeEventListener('keydown',cancel,true);},[inspectingPoint]);
   useEffect(()=>{if(!measuring)return;const finish=(event:KeyboardEvent)=>{if(event.key==='Escape'){event.preventDefault();event.stopImmediatePropagation();setMeasuring(false);}};
@@ -613,6 +606,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const location=useMapLocation(active&&mainView==='map',offline.actorId);
   const navigation=useNavigation(offline.online,offline.actorId,location.source);
   const navigationAvailable=(mapCatalog?.schemaVersion===5||mapCatalog?.schemaVersion===6)&&mapCatalog.navigationEnabled;
+  const route=useRouteTool(navigation,{available:navigationAvailable,active:active&&mainView==='map'});
+  // Phones have room for one floating map panel: Route, Layers and Legend replace each other.
+  // Each effect reacts only to its own panel opening, so opening one never closes both.
+  useEffect(()=>{if(route.open&&compactLayout){setLegendOpen(false);setMapKeyOpen(false);}},[route.open]);
+  useEffect(()=>{if((legendOpen||mapKeyOpen)&&compactLayout)route.setOpen(false);},[legendOpen,mapKeyOpen]);
+  // Measure, Inspect and the route planner share the top-left map corner; only active guidance stays beside a tool.
+  useEffect(()=>{if(measuring||inspectingPoint)route.giveWay();},[measuring,inspectingPoint]);
+  useEffect(()=>{if(route.open){setMeasuring(false);setInspectingPoint(false);}},[route.open]);
   const poiPreferences=useMapPreferences(offline.actorId,offline.online);
   const offlineDrafts=useMemo(()=>offlinePlaceDrafts(offline.queue,offline.actorId),[offline.queue,offline.actorId]);
   const offlineBoulderDrafts=useMemo(()=>offlineBoulderDraftPlaces(offline.queue,offline.actorId),
@@ -2080,8 +2081,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} actions={[
         {label:t('Add boulder here'),disabled:!creatableKinds.includes('BOULDER'),reason:t('Place creation is not available for this account'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)},
         {label:t('Mark scouting area here'),disabled:!creatableKinds.includes('SEARCH_AREA'),reason:t('Place creation is not available for this account'),run:()=>openCreate('SEARCH_AREA',undefined,mapContext.coordinate)},
-        {label:t('Route from here'),disabled:!navigationAvailable,reason:t('Navigation is unavailable'),run:()=>{navigation.controller.stop();navigation.setOrigin(mapContext.coordinate);setRouteOpen(true);}},
-        {label:t('Route to here'),disabled:!navigationAvailable,reason:t('Navigation is unavailable'),run:()=>{navigation.controller.stop();navigation.setDestination(mapContext.coordinate);setRouteOpen(true);}},
+        ...route.contextActions(mapContext.coordinate),
         {label:t('Open details'),run:()=>{openPanel('coordinate:'+mapContext.coordinate.join(','),{next:{coordinate:mapContext.coordinate}});setDetailsCoordinate(mapContext.coordinate);setMainView('map');openPanelFull();}},
         {label:t('Measure distance'),run:()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');setPickingObjects(false);setInspectingPoint(false);setDistancePoints([mapContext.coordinate]);setMeasuring(true);}},
       ]}/>:null}
@@ -2191,7 +2191,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(geographicSelection ? { geographicSelection } : {})}
                   geographicLocateRevision={geographicLocateRevision}
                   terrainTool={terrainTool}
-                  coordinatePicking={!!routePick||(editorMap?.coordinatePicking??(createOpen&&!createdInline&&!queuedInline))}
+                  coordinatePicking={!!route.picking||(editorMap?.coordinatePicking??(createOpen&&!createdInline&&!queuedInline))}
                   online={offline.online}
                   markerPlacementEnabled={canvasTool === "PLACE_MARKER"}
                   {...(editorMap?.marker?{draftMarker:editorMap.marker}:draftMarker ? { draftMarker } : {})}
@@ -2204,7 +2204,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(accessOverlay?{accessOverlay,accessFitRevision}:{})}
                   {...(editorMap?.geometryFrame?{geometryFrame:editorMap.geometryFrame}:{})}
                   onCoordinatePick={(longitude, latitude) => {
-                    if(routePick){navigation.controller.stop();(routePick==='origin'?navigation.setOrigin:navigation.setDestination)([longitude,latitude]);setRoutePick(undefined);return;}
+                    if(route.consumeMapPoint([longitude,latitude]))return;
                     if(editorMap){editorMap.onCoordinatePick(longitude,latitude);return;}
                     manualPositionChanged();
                     createForm.setFieldsValue({
@@ -2222,9 +2222,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 <MapControls toolbar={<MapToolbar routeAvailable={navigationAvailable}
                   threeD={{active:effectiveViewMode!=='DGT_2D',loading:cesiumLoading,unavailableReason:cesiumUnavailableReason,
                     onToggle:()=>changeMapViewMode(effectiveViewMode==='DGT_2D'?'CESIUM_3D':'DGT_2D')}}
-                  active={[...(routeOpen?['route' as const]:[]),...(measuring?['measure' as const]:[]),...(inspectingPoint?['inspect' as const]:[])]}
+                  active={[...route.toolbarActive,...(measuring?['measure' as const]:[]),...(inspectingPoint?['inspect' as const]:[])]}
                   onTool={(tool:MapToolKey)=>{
-                    if(tool==='route'){setRouteOpen(open=>!open);return;}
+                    if(tool==='route'){route.toggle();return;}
                     setCanvasTool('BROWSE');setTerrainTool('NONE');setPickingObjects(false);
                     if(tool==='measure'){setInspectingPoint(false);if(measuring)setMeasuring(false);else{setDistancePoints([]);setMeasuring(true);}return;}
                     setMeasuring(false);setInspectingPoint(value=>!value);
@@ -2256,8 +2256,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                       ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
                     rasters:mapLegendRasters,datasets:<OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}}/>}/>
                 {/* The route planner floats on its own, outside the narrow map-control column. */}
-                {navigationAvailable?<NavigationPanel navigation={navigation} searchSelection={geographicSelection} open={routeOpen} onOpenChange={setRouteOpen}
-                  picking={routePick} onPick={setRoutePick}/>:null}
+                {navigationAvailable?<NavigationPanel {...route.panel} searchSelection={geographicSelection}/>:null}
                 <div className="workspace-map-notices">
                   {!compactLayout&&mainView==='map'?globalNotices:null}
                   {mapInteractionNotices}
@@ -2599,7 +2598,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               canEdit={bootstrap?.capabilities.canEditAccess===true} onChanged={refreshPlaces}
               {...(selectedSectorAccess?{sharedAccess:selectedSectorAccess}:{})} onSharedAccess={setSelectedSectorAccess}
               onShowAllAccess={()=>setAccessFitRevision(value=>value+1)}
-              {...(navigationAvailable?{onRoute:(coordinate:[number,number])=>{navigation.controller.stop();navigation.setDestination(coordinate);setRouteOpen(true);}}:{})}/>
+              {...(navigationAvailable?{onRoute:route.routeTo}:{})}/>
           </WorkspaceApproachMapContext.Provider>}:{})}
         onOpenOffline={()=>openTaskPanel('offline')}/>
       </PathAuthoringContext.Provider>

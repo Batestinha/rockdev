@@ -5,7 +5,7 @@ import {
   type GeographicOfflineRegion,type RockdevPlaceV5,type RockdevSearchResponseV6,
 } from "@topomare/rockdev-contracts";
 import { offlinePlacePage } from "./hierarchy-model.js";
-import { loadGeographicSearchRegions, MAXIMUM_GEOGRAPHIC_PACK_BYTES, searchDownloadedGeography, storeGeographicSearchRegion } from "./geographic-search-offline.js";
+import { MAXIMUM_GEOGRAPHIC_PACK_BYTES, storeGeographicSearchRegion } from "./geographic-search-offline.js";
 
 async function readJson(response: Response, maximum: number): Promise<unknown> {
   if (!response.ok) throw new Error(`Search request failed (${response.status})`);
@@ -47,11 +47,7 @@ export async function loadOfflineSearch(raw:unknown,places:RockdevPlaceV5[]|unde
         message: "Searching Rockdev places in the downloaded field workspace." };
     }
   }
-  if (query.scope !== "ROCKDEV") {
-    try { result.geographic = searchDownloadedGeography(query, await loadGeographicSearchRegions()); }
-    catch (error) { result.geographic = { state: "UNAVAILABLE", entries: [], nextCursor: null, snapshot: null, coverage: "UNAVAILABLE",
-      message: error instanceof Error ? error.message : "Downloaded geographic search is unavailable." }; }
-  }
+  // Downloaded geographic search belongs to the shared useGeographicSearch hook.
   return RockdevSearchResponseV6Schema.parse(result);
 }
 export async function downloadGeographicSearchRegion(rawBounds: unknown): Promise<GeographicOfflineRegion> {
