@@ -174,7 +174,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
     ]} renderItem={item=><List.Item key={item.key}><Typography.Text>{item.label}</Typography.Text><Typography.Text type="secondary">{item.value}</Typography.Text></List.Item>}/>
     <Checkbox checked={includePhotos} disabled={!onSavePhotos||active} onChange={event=>setIncludePhotos(event.target.checked)}>{t("Also save protected photos (can be large)")}</Checkbox>
     {navigationArea?<Checkbox checked={includeNavigation} disabled={active} onChange={event=>setIncludeNavigation(event.target.checked)}>{t('Include offline routing and navigation')}</Checkbox>:null}
-    {!offline.unlocked&&offline.supported?<Alert type="info" showIcon message={t(offline.configured?'Unlock offline storage to include places and drafts. You will be asked for your PIN.':'Set a PIN to protect saved places on this device. You will be asked to create one.')}/>:null}
+    {!offline.unlocked&&offline.supported&&offline.keyMode==='PIN'?<Alert type="info" showIcon message={t('Unlock offline storage to include places and drafts. You will be asked for your PIN.')}/>:null}
     <Button type="primary" icon={<Download size={16}/>} loading={busy&&!active} disabled={!online||!viewport||!sourceIds.length||active}
       onClick={start}>{t(flow?.phase==='DONE'||flow?.phase==='FAILED'?'Save this area offline':'Save area offline')}</Button>
     {!online?<Typography.Text type="secondary">{t('Connect to save a new area. Areas already saved stay available.')}</Typography.Text>:null}

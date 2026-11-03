@@ -1950,9 +1950,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const resumeTrailDraft=()=>{setPathWorkspaceView('trails');showTrails();authoredTrails.begin();};
   // Live editor drafts resume through their owning editor; device-registered drafts are merged in My work.
   const liveDrafts:LiveDraft[]=[
-    ...(createMutationId&&!createdInline&&!queuedInline&&!createOpen?[{id:'place-create',kind:'PLACE_CREATE' as const,title:'Unfinished new place',onResume:resumePlaceDraft,onDiscard:()=>{createForm.resetFields();setCreateMutationId(undefined);}}]:[]),
-    ...(positionTarget&&!positionOpen?[{id:'position',kind:'POSITION' as const,title:positionTarget.name,detail:'Position not saved yet',onResume:showPositionDraft,onDiscard:()=>{setPositionTarget(undefined);setRestoredPosition(undefined);}}]:[]),
-    ...(geometryIntent&&!geometryOpen?[{id:'boundary',kind:'BOUNDARY' as const,title:'Unsaved boundary',onResume:showGeometryDraft,onDiscard:()=>{setGeometryIntent(undefined);setRestoredGeometry(undefined);}}]:[]),
+    ...(createMutationId&&!createdInline&&!queuedInline&&!createOpen?[{id:'place-create',kind:'PLACE_CREATE' as const,title:String(createForm.getFieldValue('name')||'Unfinished new place'),detail:'Saved on this device',onResume:resumePlaceDraft,onDiscard:()=>{createForm.resetFields();setCreateMutationId(undefined);}}]:[]),
+    ...(positionTarget&&!positionOpen?[{id:'position',kind:'POSITION' as const,title:positionTarget.name,detail:'Saved on this device',onResume:showPositionDraft,onDiscard:()=>{setPositionTarget(undefined);setRestoredPosition(undefined);}}]:[]),
+    ...(geometryIntent&&!geometryOpen?[{id:'boundary',kind:'BOUNDARY' as const,title:'Unsaved boundary',detail:'Saved on this device',onResume:showGeometryDraft,onDiscard:()=>{setGeometryIntent(undefined);setRestoredGeometry(undefined);}}]:[]),
     ...(authoredTrails.draft&&!(authoredTrails.open&&authoredTrails.editing)?[{id:'trail',kind:'TRAIL' as const,title:authoredTrails.draft.name||'Unnamed trail',
       detail:authoredTrails.draftSaved?'Saved on this device':'Open in this tab',onResume:resumeTrailDraft,onDiscard:()=>void authoredTrails.discard()}]:[]),
   ];

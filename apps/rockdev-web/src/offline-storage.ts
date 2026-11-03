@@ -192,7 +192,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
 } {
   const candidate = z.object({ workspace: z.object({ schemaVersion: z.number() }).passthrough() })
     .passthrough().parse(value);
-  if ([6,7,8,9,11,12,13,14,15].includes(candidate.workspace.schemaVersion)) {
+  if ([6,7,8,9,11,12,13,14,15,16].includes(candidate.workspace.schemaVersion)) {
     const metadata = currentOfflineMapMetadata(candidate.workspace);
     return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
       ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };
