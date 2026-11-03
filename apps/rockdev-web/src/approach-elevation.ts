@@ -8,10 +8,13 @@ import {rawTerrainPixels} from './display-terrain-png.js';
 type Dem=Extract<RockdevMapSource,{kind:'RASTER_DEM_PMTILES'}>;
 export type ApproachElevationEstimate=ApproachElevationSummary&{source?:{id:string;version:string;sha256:string;title:string;
   nativeResolutionMetres:number;verticalDatum:string;displayProduct:boolean}};
+// The owner approved route estimates on this CC BY terrain, whose catalog flag only keeps it out of
+// detector analysis. Estimates say they come from display terrain; detector rules are unaffected.
+const ROUTE_ESTIMATE_TERRAIN=new Set(['dgt-mainland-topographic-terrain']);
 export function approachElevationSource(catalog:RockdevMapCatalog|undefined,coordinates:readonly ApproachCoordinate[]):Dem|undefined {
   if(!catalog||![4,5,6].includes(catalog.schemaVersion)||!coordinates.length)return;
   return catalog.sources.filter((s):s is Dem=>s.kind==='RASTER_DEM_PMTILES'&&s.encoding==='terrarium'&&
-    s.rights.analysisAllowed&&
+    (s.rights.analysisAllowed||ROUTE_ESTIMATE_TERRAIN.has(s.sourceId))&&
     s.nativeResolutionMetres!==undefined&&s.nativeResolutionMetres<=100&&
     (!('terrainModel' in s)||s.terrainModel==='DTM')&&coordinates.every(p=>mapSourceCoversPoint(s,p)))
     .sort((a,b)=>Number('terrainPurpose' in a&&a.terrainPurpose==='VISUALIZATION')-Number('terrainPurpose' in b&&b.terrainPurpose==='VISUALIZATION')||

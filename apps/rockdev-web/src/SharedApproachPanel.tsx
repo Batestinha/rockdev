@@ -26,6 +26,7 @@ import {downloadApproachFile,exportApproachGpx,parkingDrivingLinks,shareApproach
 import {sectorPresentedPath} from './approach-sector-clip.js';
 import {characteristicStarOptions} from './TopoProblemDetails.js';
 import {ApproachMetrics} from './ApproachMetrics.js';
+import {approachPreferenceKey,useAutomaticApproachPreference} from './approach-preference.js';
 import {themedConfirm} from './antd-feedback.js';
 
 type Owner=z.infer<typeof SectorApproachV3Schema>;
@@ -75,6 +76,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     approach.owners.some(owner=>owner.sectorId===place.placeId&&!owner.retiredAt));
   const alternatives:Alternative[]=approaches.flatMap(approach=>approach.owners.filter(owner=>owner.sectorId===place.placeId&&!owner.retiredAt)
     .map(owner=>({approach,owner,path:approach.paths.find(path=>path.pathId===owner.pathId)!})));
+  const preferenceInputs=useMemo(()=>alternatives.map(({approach,owner,path})=>({sectorId:place.placeId,approach,path:sectorPresentedPath(path,place.placeId),ranked:owner.preferenceTier!==null})),[alternatives,place.placeId]);
+  const automaticPreference=useAutomaticApproachPreference(preferenceInputs,catalog??saved?.mapCatalog??undefined,online);
   const filters=(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).flatMap(key=>
     pathFilters[key]?.length?[{key,acceptedStars:pathFilters[key]!}]:[]);
   const visible=alternatives.filter(item=>matchesApproachPathFiltersV3(item.path,filters));
@@ -157,7 +160,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         {key:'remove',label:t('Remove from Sector'),danger:true,onSelect:()=>themedConfirm({title:t('Stop using this approach for this sector? Other sectors keep it.'),okText:t('Remove from Sector'),okButtonProps:{danger:true},onOk:()=>removeAssociation(item)})},
       ]:[])
     ]}>
-    {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:null}
+    {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:automaticPreference.has(approachPreferenceKey(place.placeId,item.approach.approachId,item.path.pathId))?<Tag color="green" title={t('Calculated from distance, climb, steepness and exposure. Order preferences to choose another.')}>{t('Preferred · calculated')}</Tag>:null}
       <ApproachMetrics approach={item.approach} path={sectorPresentedPath(item.path,place.placeId)} catalog={mapCatalog} online={online}
         {...(editable?{onRatings:async(values:import('./ApproachMetrics.js').ApproachRatingOverrides)=>{await submit({...common(),kind:'APPROACH_PATH',approachId:item.approach.approachId,pathId:item.path.pathId,selectedSectorIds:[place.placeId],
           ownerContext:contexts.filter(c=>c.approachId===item.approach.approachId&&c.pathId===item.path.pathId&&c.sectorId===place.placeId),
@@ -252,7 +255,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       if(!preferenceRevision)throw Error('Refresh this Sector preference revision before saving.');await submit({...common(),kind:'APPROACH_PREFERENCES',sectorId:place.placeId,
         expectedRevision:preferenceRevision,preferences:alternatives.map(item=>({approachId:item.approach.approachId,pathId:item.path.pathId,
           tier:tiers[associationKey(item.owner)]??null}))});setRankOpen(false);})}>
-      <Typography.Paragraph>{t('Lowest assigned tier is preferred. Ties are allowed. Leave blank for an unranked alternative.')}</Typography.Paragraph>
+      <Typography.Paragraph>{t('Lowest assigned tier is preferred. Ties are allowed. Leave every approach blank to have the preferred one calculated from distance, climb, steepness and exposure.')}</Typography.Paragraph>
       {alternatives.map(item=><label key={associationKey(item.owner)} className="approach-preference-row">{item.approach.name||t('Unnamed approach')} · {item.path.pathId.slice(0,8)}
         <InputNumber min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={tiers[associationKey(item.owner)]??null} placeholder={t('Unranked')}
           onChange={tier=>setTiers(current=>({...current,[associationKey(item.owner)]:tier}))}/></label>)}
