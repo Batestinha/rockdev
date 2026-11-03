@@ -1362,6 +1362,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);
     return path?[{sectorId:access.placeId,approach,path:sectorPresentedPath(path,access.placeId),ranked:owner.preferenceTier!==null}]:[];}))),[mapAccess.values]);
   const automaticPreference=useAutomaticApproachPreference(preferenceInputs,mapCatalog,offline.online);
+  const [parkingVisible,setParkingVisible]=useState(()=>{try{return localStorage.getItem('rockdev-parking-visible')!=='false';}catch{return true;}});
+  const changeParkingVisible=useCallback((visible:boolean)=>{setParkingVisible(visible);try{localStorage.setItem('rockdev-parking-visible',String(visible));}catch{/* Storage may be disabled. */}},[]);
   const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>{
     if(!mapAccess.values.length)return;
     const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>(),parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
@@ -1383,11 +1385,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         }
       }
     }
-    return {sectorId:mapAccess.values[0]!.placeId,parkings:[...parkings.values()],lines:[...lines.values()],
+    return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:[...lines.values()],
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
-  },[automaticPreference,mapAccess.values,openAccessCard,t]);
+  },[parkingVisible,automaticPreference,mapAccess.values,openAccessCard,t]);
   const searchAreaDraft=useMemo(()=>{
     if(createOpen&&!createdInline&&!queuedInline&&createKind==="SEARCH_AREA"){
       const radius=SearchAreaRadiusMetresSchema.safeParse(createRadius);
@@ -2219,6 +2221,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     officialRoutes:<><OfficialRoutesLegend enabled={officialRoutes.enabled} onChange={officialRoutes.toggle} error={officialRoutes.error}/><TrailLegend model={authoredTrails} onOpen={()=>{setPathWorkspaceView('trails');showTrails();authoredTrails.setEditing(false);}}/></>,
                     roadsEnabled:osm.layers.roads,roadsAvailable:osmPoisAvailable,onRoadsEnabled:roads=>osm.setLayers(current=>({...current,roads})),
                     poisEnabled:osm.layers.pois,poisAvailable:osmPoisAvailable,onPoisEnabled:pois=>osm.setLayers(current=>({...current,pois})),zoom:viewport?.zoom??0,
+                    parkingEnabled:parkingVisible,onParkingEnabled:changeParkingVisible,
                     approachesEnabled:presentation.overlays.approaches,onApproachesEnabled:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
                       ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}}),
                     rasters:mapLegendRasters,datasets:<OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}}/>}/>

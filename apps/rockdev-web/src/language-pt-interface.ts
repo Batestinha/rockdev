@@ -1478,4 +1478,5 @@ export const portugueseInterface: Record<string,string> = {
   "high exposure": "exposição elevada",
   "exposure unknown": "exposição desconhecida",
   "max {value}%": "máx. {value}%",
+  "Trails · Rockdev": "Trilhos · Rockdev",
 };

@@ -3,13 +3,17 @@ import {opportunityClassLabel} from './opportunity-class-label.js';
 import {Typography} from 'antd';
 import {MapVectorSymbol} from './MapVectorSymbol.js';
 import {useLanguage} from './language.js';
-import {mapVectorKindGroups,mapVectorSections,type MapVectorKind} from './map-vector-filter.js';
+import {LegendToggleRow} from '@topomare/rockexplorer';
+import {mapVectorKindGroups,mapVectorSections,toggleMapVectorGroup,type MapVectorKind} from './map-vector-filter.js';
 
-/** One section's symbols, whatever is currently filtered: the legend's toggles need them all. */
-export function MapObjectRows({title,sources}:{title:string;sources?:DiscoverySources|undefined}){
+/** One section's symbols with their own toggles, whatever is currently filtered, so any of them can be turned back on. */
+export function MapObjectRows({title,sources,kinds,onKinds}:{title:string;sources?:DiscoverySources|undefined;kinds?:readonly MapVectorKind[]|undefined;onKinds?:((kinds:MapVectorKind[])=>void)|undefined}){
   const {t}=useLanguage(),section=mapVectorSections.find(item=>item.title===title);if(!section)return null;
   return <><Typography.Paragraph type="secondary">{t(section.description)}</Typography.Paragraph>
-    {mapVectorKindGroups.filter(group=>section.kinds.includes(group.id)).map(group=>{const label=opportunityClassLabel(group.id,t(group.label),sources);return <span className="legend-row" key={group.id}><MapVectorSymbol kind={group.id}/><span title={label.full} aria-label={label.full}>{label.short}</span></span>;})}</>;
+    {mapVectorKindGroups.filter(group=>section.kinds.includes(group.id)).map(group=>{const label=opportunityClassLabel(group.id,t(group.label),sources);
+      return kinds&&onKinds?<LegendToggleRow key={group.id} symbol={<MapVectorSymbol kind={group.id}/>} label={label.short} title={label.full}
+        checked={group.kinds.some(kind=>kinds.includes(kind))} onChange={on=>onKinds(toggleMapVectorGroup(kinds,group.kinds,on))}/>
+        :<span className="legend-row" key={group.id}><MapVectorSymbol kind={group.id}/><span title={label.full} aria-label={label.full}>{label.short}</span></span>;})}</>;
 }
 /** Shared by the map key and the standalone legend so the grouping stays consistent. */
 export function MapObjectKey({kinds,places=true,candidates=true,sources}:{sources?:DiscoverySources|undefined;kinds:readonly MapVectorKind[];places?:boolean;candidates?:boolean}){

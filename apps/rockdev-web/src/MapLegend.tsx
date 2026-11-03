@@ -32,6 +32,7 @@ export interface MapLegendControls {
   viaFerratasEnabled?:boolean;onViaFerratasEnabled?:(visible:boolean)=>void;officialRoutes?:ReactNode;
   poisEnabled:boolean;poisAvailable:boolean;onPoisEnabled:(visible:boolean)=>void;
   approachesEnabled?:boolean;onApproachesEnabled?:(visible:boolean)=>void;
+  parkingEnabled?:boolean;onParkingEnabled?:(visible:boolean)=>void;
   zoom:number;rasters:ReactNode;datasets:ReactNode;
 }
 export function MapLegend({controls,credits,scanCoverage=false,scanCellSize,...rest}:{controls?:MapLegendControls;credits?:ReactNode;scanCoverage?:boolean;scanCellSize?:number;[key:string]:unknown}){
@@ -39,12 +40,12 @@ export function MapLegend({controls,credits,scanCoverage=false,scanCellSize,...r
   if(!controls)return <><Typography.Text strong>{t('Rock features')}</Typography.Text><p>{t('The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.')}</p><MapObjectKey kinds={mapVectorKinds} places={rest.places===true} candidates={rest.candidates===true}/>{Object.values(rest.candidates?candidateStatusPresentation:lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}<MapBehaviorKey/></>;
   return <MapLayers controls={{...controls,credits,extensions:<>
     <details className="legend-control-group" data-map-control-section="analysis"><summary>{t('Analysis')}</summary>
-      <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>
+      <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch size="small" aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>
       {scanCoverage?<><Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle={t('Scan coverage opacity')} onChange={v=>controls.onCoverageOpacity(v/100)}/>
         {(['NOT_SCANNED','READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}
         <p>{scanCellSize&&scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</p></>:null}
       {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button type="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
     </details>
-    {controls.onShowBustedSearchAreas?<div className="map-tool-toggle"><Typography.Text>{t('Show busted search areas')}</Typography.Text><Switch aria-label={t('Show busted search areas')} checked={controls.showBustedSearchAreas===true} onChange={controls.onShowBustedSearchAreas}/></div>:null}
+    {controls.onShowBustedSearchAreas?<div className="map-tool-toggle"><Typography.Text>{t('Show busted search areas')}</Typography.Text><Switch size="small" aria-label={t('Show busted search areas')} checked={controls.showBustedSearchAreas===true} onChange={controls.onShowBustedSearchAreas}/></div>:null}
   </>}}/>;
 }
