@@ -3,6 +3,7 @@ import {proxyArchiveCatalog} from './rockdev/shared-geography.js';
 import {activateGeographyProfile,loadGeographyProfile} from './rockdev/geography-profile.js';
 import {CatalogSourceImporter,startCatalogSourceImports,startSourceAreaPlaces} from './rockdev/catalog-source-importer.js';
 import {SourceTopoFeed,SourceTopoImporter,sourceImportAccess,startSourceTopoImports} from './rockdev/source-topo-importer.js';
+import {RockdevPhotoReplacementService} from './rockdev/photo-replacement-service.js';
 import {RockdevPhotoService} from './rockdev/photo-service.js';
 import {RockdevTopoWorkflowService} from './rockdev/topo-workflow-service.js';
 import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalog-projection.js';
@@ -158,7 +159,8 @@ const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>placeExtents
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
 const sourceTopoPhotos=mediaGateway?new RockdevPhotoService(pool,sourceImportAccess(access) as unknown as AccessService,mediaGateway):undefined;
 const stopSourceTopoImports=sourceTopoPhotos&&config.mediaGateway?startSourceTopoImports(new SourceTopoImporter(pool,sourceTopoPhotos,
-  new RockdevTopoWorkflowService(pool,sourceTopoPhotos,mediaGateway),{controlOrigin:config.mediaGateway.controlOrigin,rockdevOrigin:process.env.ROCKDEV_PUBLIC_ORIGIN??'https://rockdev.topomare.de'}),
+  new RockdevTopoWorkflowService(pool,sourceTopoPhotos,mediaGateway),{controlOrigin:config.mediaGateway.controlOrigin,rockdevOrigin:process.env.ROCKDEV_PUBLIC_ORIGIN??'https://rockdev.topomare.de'},
+  new RockdevPhotoReplacementService(pool,sourceImportAccess(access) as unknown as AccessService,sourceTopoPhotos)),
   config.projectionToken?new SourceTopoFeed(pool,config.rockdb.origin,config.projectionToken):undefined,
   error=>server.log.error({err:error},'Source topo import retained for the next pass')):async()=>{};
 const stopSourceAreaPlaces=config.projectionToken?startSourceAreaPlaces(pool,config.rockdb.origin,config.projectionToken,error=>server.log.warn({err:error},'Source area places retained for the next pass')):async()=>{};

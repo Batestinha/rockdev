@@ -5,7 +5,7 @@ const ARGB={RED:0xffe53935,BLUE:0xff1565c0,GREEN:0xff2e7d32,YELLOW:0xfffdd835} a
 /** Produce the pinned Drawpile dp:4.25.1 brush recording. Structural commands
  * never come from a device; the native attributed replay owns its destination
  * layer and user context. One absolute dab per message avoids delta overflow. */
-export function offlineMarkupRecording(input:RockdevOfflineMarkupV1):Buffer{
+export function offlineMarkupRecording(input:RockdevOfflineMarkupV1,style?:{dashed:true}):Buffer{
   const markup=RockdevOfflineMarkupV1Schema.parse(input);
   const messages:Buffer[]=[];
   let dabCount=0;
@@ -23,14 +23,20 @@ export function offlineMarkupRecording(input:RockdevOfflineMarkupV1):Buffer{
     const diameter=Math.max(3,Math.min(256,Math.round(stroke.widthFraction*Math.min(markup.image.width,markup.image.height))));
     const points=stroke.points.map(point=>({x:Math.round(point.x*(markup.image.width-1)),
       y:Math.round(point.y*(markup.image.height-1))}));
-    let previous=points[0]!;
+    let previous=points[0]!,travelled=0;
+    // The same rhythm as the editor's preset: three widths painted, then a gap.
+    const paint=diameter*3,period=paint+diameter*2.4;
+    const painted=()=>!style?.dashed||travelled%period<paint;
     dab(previous.x,previous.y,diameter,ARGB[stroke.colour]);
     for(const point of points.slice(1)){
       const distance=Math.hypot(point.x-previous.x,point.y-previous.y);
       if(distance===0)continue;
       const steps=Math.ceil(distance/Math.max(1,diameter/3));
-      for(let step=1;step<=steps;step++)dab(Math.round(previous.x+(point.x-previous.x)*step/steps),
-        Math.round(previous.y+(point.y-previous.y)*step/steps),diameter,ARGB[stroke.colour]);
+      for(let step=1;step<=steps;step++){
+        travelled+=distance/steps;
+        if(painted())dab(Math.round(previous.x+(point.x-previous.x)*step/steps),
+          Math.round(previous.y+(point.y-previous.y)*step/steps),diameter,ARGB[stroke.colour]);
+      }
       previous=point;
     }
     const penUp=Buffer.alloc(7);

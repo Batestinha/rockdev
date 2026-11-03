@@ -38,3 +38,22 @@ describe("bounded offline Drawpile brush encoding",()=>{
     }finally{await rm(directory,{recursive:true,force:true});}
   },40_000);
 });
+
+describe('source import dashes',()=>{
+  const markup={schemaVersion:1,contract:'topomare.rockdev.offline-markup.v1',image:{sha256:'a'.repeat(64),width:1000,height:1000},
+    strokes:[{colour:'YELLOW',widthFraction:0.01,points:[{x:0.1,y:0.5},{x:0.9,y:0.5}]}]} as const;
+  const dabXs=(recording:Buffer)=>{
+    const found:number[]=[];let at=8+recording.readUInt16BE(6);
+    while(at<recording.length){const size=recording.readUInt16BE(at);if(recording[at+2]===149)found.push(recording.readInt32BE(at+8));at+=size+4;}
+    return found;
+  };
+  it('paints the editor rhythm with gaps along the whole line',()=>{
+    const solid=dabXs(offlineMarkupRecording(markup)),dashed=dabXs(offlineMarkupRecording(markup,{dashed:true}));
+    const gaps=dashed.slice(1).map((x,i)=>x-dashed[i]!).filter(step=>step>10);
+    expect(dashed.length).toBeLessThan(solid.length);
+    expect(gaps.length).toBeGreaterThan(5);
+    expect(Math.max(...gaps)).toBeLessThanOrEqual(10*3);
+    expect(dashed.at(0)).toBe(solid.at(0));
+    expect(dashed.at(-1)).toBeGreaterThan(880);
+  });
+});
