@@ -1,3 +1,4 @@
+import {SOURCE_IMPORT_ACTOR} from './source-topo-importer.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,ProjectionNodeV2Schema,ProjectionReceiptV1Schema,ProjectionReceiptV2Schema,
   ApproachRecordV3Schema,approachConnectorRanges,CharacteristicMutationValueSchema,approachDistanceCharacteristic,canonicalFactsJson,ROCKDEV_CATALOG_PROJECTION_V1,ROCKDEV_CATALOG_PROJECTION_V2,
@@ -155,6 +156,16 @@ export async function captureNodes(client:PoolClient,roots:RootSelection='STAGE'
     node.details.sourceBinding={schemaVersion:1,sourceSystem:'CLIMBING_INGEST',sourceId:binding.source_id,sourceSubjectId:binding.source_subject_id,
       sequence:Number(binding.sequence),withdrawn:binding.withdrawn_at!==null,inputs:binding.inputs};
     node.provenance={...node.provenance,scannerDerived:node.provenance.scannerDerived||binding.scanner_derived};
+  }
+  // An imported place a person later changed credits both its source and Rockdev.
+  const bound=bindings.map(binding=>binding.record_id);
+  if(bound.length){
+    const edited=(await client.query<{id:string}>(`
+      SELECT id FROM rockdev.boulders WHERE id=ANY($1::uuid[]) AND last_human_editor_id IS NOT NULL
+      UNION SELECT id FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[]) AND last_human_editor_id IS NOT NULL
+      UNION SELECT id FROM rockdev.undrawn_problems WHERE id=ANY($1::uuid[]) AND last_editor_id IS NOT NULL AND last_editor_id<>$2::uuid
+      UNION SELECT line_id FROM rockdev.topo_line_contributions WHERE line_id=ANY($1::uuid[]) AND NOT source_import`,[bound,SOURCE_IMPORT_ACTOR])).rows;
+    for(const {id} of edited){const node=nodes.get(id);if(node)node.provenance={...node.provenance,humanEdited:true};}
   }
   return [...nodes.values()].sort((a,b)=>a.id.localeCompare(b.id));
 }
