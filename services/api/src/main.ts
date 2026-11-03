@@ -10,7 +10,7 @@ import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalo
 import {HttpPlatformOsm} from './platform-osm.js';
 import {osmOrigin} from './rockdev/osm-client.js';
 import {startPublicScoutingContextCache} from './rockdev/catalog-scouting-cache.js';
-import {placeExtents,startImageryWarm} from './rockdev/imagery-warm.js';
+import {IMAGERY_WARM_CHECK_MS,claimImageryWarm,placeExtents,startImageryWarm} from './rockdev/imagery-warm.js';
 import {CatalogScoutingContextService} from './rockdev/catalog-scouting-context.js';
 import {HttpReviewedFactBoundary} from './rockdev/reviewed-fact-boundary.js';
 import {ReviewedFactsService,startReviewedFactsWorker} from './rockdev/reviewed-facts-service.js';
@@ -155,7 +155,7 @@ const server = createServer({
 
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>placeExtents(pool),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
-  onRequested:summary=>server.log.info(summary,'Requested shared imagery warming')}):async()=>{};
+  onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(pool)}):async()=>{};
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
 const sourceTopoPhotos=mediaGateway?new RockdevPhotoService(pool,sourceImportAccess(access) as unknown as AccessService,mediaGateway):undefined;
 const stopSourceTopoImports=sourceTopoPhotos&&config.mediaGateway?startSourceTopoImports(new SourceTopoImporter(pool,sourceTopoPhotos,
