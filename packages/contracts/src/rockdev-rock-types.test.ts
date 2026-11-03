@@ -54,3 +54,15 @@ describe('rock type filtering and raster pixels',()=>{
     const indexed=rockTypeIndexPixels(tile.indices);expect(indexed[0]!+indexed[1]!*256).toBe(tile.indices[0]);
   });
 });
+
+it('treats Portuguese rock terms as rock, and loose deposits as non-rock material',()=>{
+  const types=(name:string,lithology:string|null=null)=>classifyRockTypeUnit({name,lithology});
+  expect(types('Ortognaisses de Alagoa/Portalegre : Ortognaisses graníticos, biotíticos porfiróides')).toEqual(['gneiss']);
+  expect(types('Ortognaisses, granitos e dioritos deformados','orthogneiss')[0]).toBe('gneiss');
+  expect(types('Metavulcanitos básicos')).toEqual(['unspecified_metamorphic']);
+  expect(types('Pórfiro granítico de grão médio')[0]).toBe('unspecified_subvolcanic');
+  expect(types('Pelitos, psamitos avermelhados e quarzofilitos')).toContain('phyllite');
+  expect(types('Sequência negativa de turbiditos')).toEqual(['unspecified_sedimentary']);
+  expect(types('Liditos')).toEqual(['chert']);expect(types('Intercalações de Metatufos ácidos')).toEqual(['tuff']);
+  for(const loose of ['Areias eólicas','Cascalheiras, areias e siltes','Aluviões e sapais indiferenciados','Depósitos de vertente'])expect(types(loose)).toEqual(['unclassified']);
+});

@@ -1,4 +1,5 @@
 import {FROZEN_MAP_CHANGED,frozenMapLayers,inspectFrozenLayer} from "./offline-map-layers.js";
+import {ROCK_TYPE_LEAVES} from '@topomare/rockdev-contracts';
 import {workspaceRasterLayers,defaultRasterState} from './workspace-map-layers.js';
 import {readUnderlays,UNDERLAY_STORAGE_KEYS,NORMAL_UNDERLAY_IDS} from './map-presentation.js';
 import {startTransition,useEffect,useMemo,useRef,useState} from 'react';
@@ -28,7 +29,10 @@ export function useMapLayers(online:boolean,viewport:{west:number;south:number;e
   // when that revision arrives. The independent vector basemap stays immediate.
   const imageryCatalog=!online||catalog||error?mapCatalog:undefined;
   const layers=useMemo(()=>workspaceRasterLayers(catalog?.layers??[],imageryCatalog,sourceSha256)
-    .filter(layer=>layer.id!=='lneg-rock-types'),[catalog?.layers,imageryCatalog,sourceSha256,online,frozenRevision]);
+    .filter(layer=>layer.id!=='lneg-rock-types')
+    // Unset while every toggle is on: that is the complete geological map.
+    .map(layer=>layer.id==='lneg-geological-sheets'&&rockTypes.selection.length<ROCK_TYPE_LEAVES.length?{...layer,visibleRockTypes:rockTypes.selection}:layer),
+    [catalog?.layers,imageryCatalog,sourceSha256,online,frozenRevision,rockTypes.selection]);
   useEffect(()=>{startTransition(()=>setStates(current=>{
     const fresh=layers.filter(l=>!current.some(s=>s.id===l.id));
     return fresh.length?[...current,...fresh.map(layer=>({...defaultRasterState(layer),visible:layer.id==='discovery-imagery'}))]:current;

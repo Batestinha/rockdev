@@ -29,6 +29,7 @@ import {CesiumSurfaceAnchors} from './cesium-surface-anchors.js';
 import {CesiumIdleWork} from './cesium-idle-work.js';
 import {retainStaticCesiumSymbols} from './cesium-static-symbols.js';
 import {osmRoadStyle,OSM_ROAD_CASING} from './osm-roads.js';
+import {osmWaterStyle} from './osm-water.js';
 import {authorityRouteHit,collectMapHits,markerHit,placeMapHit,candidateMapHit,osmMapHit,scanMapHit,accessMapHits,type MapHit} from './map-hits.js';
 import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,CONTAINER_BOUNDARY_CASING} from './container-footprint-style.js';
 
@@ -336,7 +337,7 @@ export class CesiumSceneOverlays {
     // workspace update must not evict an unchanged OSM position in between.
     this.anchors.begin('osm');
     for(const feature of features){const g=feature.geometry;
-      if(feature.kind==='ROAD'||feature.kind==='TRAIL'||feature.kind==='BUILDING')continue;
+      if(feature.kind==='ROAD'||feature.kind==='TRAIL'||feature.kind==='BUILDING'||feature.kind==='WATER')continue;
       const point=g.type==='Point'?g.coordinates:g.type==='LineString'?g.coordinates[Math.floor(g.coordinates.length/2)]:undefined;
       if(point)this.anchors.at(point);
     }
@@ -358,7 +359,10 @@ export class CesiumSceneOverlays {
         if(previous?.signature===signature){if(performance.now()-sliceStarted>=4)await yieldBatch();continue;}
         for(const entityId of previous?.ids??[]){source.entities.removeById(entityId);this.osmActions.delete(entityId);}
         const start=source.entities.values.length;
-        if(feature.kind==='ROAD'&&g.type==='LineString'){
+        if(feature.kind==='WATER'){
+          // Below roads and trails, and not selectable.
+          if(g.type==='LineString'){const style=osmWaterStyle(p);this.line(source,id,g.coordinates,style.color,style.width,style.seasonal?[3,3]:false,false,-1);}
+        }else if(feature.kind==='ROAD'&&g.type==='LineString'){
           const style=p.highway?outdoorWayFacts(p):osmRoadStyle(p);
           // Ground primitives are batched by material, not insertion order.
           // An explicit stack keeps the wider casing below its fill, and both

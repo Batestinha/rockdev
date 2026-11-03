@@ -36,7 +36,7 @@ export const ROCK_TYPE_TREE:readonly RockTypeTaxon[]=[
   ]},
   {id:'metamorphic',name:'Metamorphic',portuguese:'Metamórficas',children:leaves('metamorphic',palette[4]!)},
   {id:'other',name:'Other rocks',portuguese:'Outras rochas',children:leaves('other',palette[5]!)},
-  {id:'unclassified',name:'Unclassified geology / deposits',portuguese:'Geologia não classificada / depósitos',color:'#969b99'},
+  {id:'unclassified',name:'Non-rock materials',portuguese:'Materiais não rochosos',color:'#969b99'},
 ];
 export function rockTypeLeaves(taxon:RockTypeTaxon):RockTypeTaxon[]{return taxon.children?taxon.children.flatMap(rockTypeLeaves):[taxon];}
 export const ROCK_TYPE_LEAVES=ROCK_TYPE_TREE.flatMap(rockTypeLeaves);
@@ -58,16 +58,24 @@ export function toggleRockType(selection:readonly string[],taxon:RockTypeTaxon,c
   const next=new Set(selection);for(const leaf of rockTypeLeaves(taxon))checked?next.add(leaf.id):next.delete(leaf.id);
   return ROCK_TYPE_LEAVES.filter(leaf=>next.has(leaf.id)).map(leaf=>leaf.id);
 }
+const SPECIFIC_ROCK_TERMS:readonly (readonly [RegExp,string])[]=[
+  [/\bort(?:h?o)gn[ea]iss/u,'gneiss'],[/\bmetaquartzovaques?\b/u,'metagreywacke'],[/\bquart?zofilitos?\b/u,'phyllite'],
+  [/\bliditos?\b/u,'chert'],[/\b(tufitos?|metatufos?|piroclastos?)\b/u,'tuff'],
+];
+
 export function classifyRockTypeUnit(unit:Pick<LnegUnit,'name'|'lithology'>):string[]{
   const text=`${unit.lithology??''};${unit.name}`.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase();
-  const known=classifyLithologyTerms(text).map(rock=>rock.id),result=[...known];
+  // Portuguese and specific terms the lithology reference misses. These are rocks, not
+  // superficial material. Listed first: they name the unit's main rock, which sets its colour.
+  const specific=SPECIFIC_ROCK_TERMS.filter(([pattern])=>pattern.test(text)).map(([,id])=>id);
+  const known=[...new Set([...specific,...classifyLithologyTerms(text).map(rock=>rock.id)])],result=[...known];
   const broad:Record<string,RegExp>={
     plutonic:/\b(plutonic|plutonicas?|intrusive|intrusivas?)\b/u,
     volcanic:/\b(volcanic|vulcanicas?|vulcanitos?)\b/u,
-    subvolcanic:/\b(subvolcanic|subvulcanicas?|filoes|filonianas?)\b/u,
+    subvolcanic:/\b(subvolcanic|subvulcanicas?|filoes|filonianas?|porfiros?|metaporfiros?)\b/u,
     igneous:/\b(igneous|igneas?|magmatic|magmaticas?|magmatismo)\b/u,
-    metamorphic:/\b(metamorphic|metamorficas?)\b/u,
-    sedimentary:/\b(sedimentary|sedimentares?|evaporites?|evaporitos?)\b/u,
+    metamorphic:/\b(metamorphic|metamorficas?|metavulcanitos?)\b/u,
+    sedimentary:/\b(sedimentary|sedimentares?|evaporites?|evaporitos?|psamitos?|pelitos?|turbiditos?)\b/u,
   };
   for(const [group,pattern] of Object.entries(broad))if(pattern.test(text)&&
     !(group==='igneous'?[...members.plutonic!,...members.volcanic!,...members.subvolcanic!]:members[group]!).some(id=>known.includes(id)))result.push(`unspecified_${group}`);

@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Button,Modal,Select,Space,Typography,Alert} from 'antd';
 import {AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
 import {approachGradeSummary,approachExposureStars,approachSteepnessStars,approachDistanceCharacteristic,canonicalJson,type ApproachRecordV3,type ApproachPathRecordV3,
@@ -11,7 +11,7 @@ import './approach-metrics.css';
 // Visible cards share one bounded reader; queued, cancelled work never starts.
 export type ApproachRatingOverrides={distance:1|2|3|null;exposure:'LOW'|'MODERATE'|'HIGH'|null;steepness:1|2|3|null;geometryRevision:number;revision:number};
 let pending=Promise.resolve();
-export function ApproachMetrics({approach,path,catalog,online,onRatings}:{approach:ApproachRecordV3;path:ApproachPathRecordV3;
+export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSummary,details}:{afterSummary?:ReactNode;details?:ReactNode;approach:ApproachRecordV3;path:ApproachPathRecordV3;
   catalog:RockdevMapCatalog|undefined;online:boolean;onRatings?:(values:ApproachRatingOverrides)=>Promise<void>}){
   const {t,dateLocale}=useLanguage(),element=useRef<HTMLDivElement>(null),[visible,setVisible]=useState(false),[retry,setRetry]=useState(0);
   const sections=useMemo(()=>path.segmentIds.flatMap(id=>approach.segments.find(s=>s.segmentId===id)?.sections??[]),[approach,path]);
@@ -45,10 +45,17 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings}:{approa
   const choices=[{value:0,label:t('Automatic')},{value:3,label:'★★★'},{value:2,label:'★★'},{value:1,label:'★'}];
   const show=()=>{setError(undefined);setForm({distance:distance?.stars??null,exposure:exposure&&reviewed?exposure.rating:null,steepness:steepness?.value.stars??null,geometryRevision:path.geometryRevision,revision:path.characteristicsRevision});setOpen(true);};
   return <div ref={element} className="approach-metrics">
-    <AccessRatingTags values={values}/>
-    <div className="approach-metrics__compact"><Typography.Text type="secondary">{Math.round(path.distanceMetres)} m
-      {grades.highestKnownGrade?` · ${grades.highestKnownGrade}`:''}{elevation?.steepestGradePercent!==undefined?` · ${Math.round(elevation.steepestGradePercent)}%`:''}</Typography.Text>
-      <Button type="link" size="small" onClick={show}>{t('Ratings')}</Button></div>
+    <Typography.Text className="approach-metrics__summary">{[`${Math.round(path.distanceMetres)} m`,
+      elevation?.status==='COMPLETE'&&elevation.ascentMetres!==null?`↑ ${Math.round(elevation.ascentMetres)} m ↓ ${Math.round(elevation.descentMetres??0)} m`:'',
+      elevation?.steepestGradePercent!==undefined?t('max {value}%',{value:Math.round(elevation.steepestGradePercent)}):'',
+      grades.highestKnownGrade??'',
+      t(values[1]!.stars===3?'low exposure':values[1]!.stars===2?'moderate exposure':values[1]!.stars===1?'high exposure':'exposure unknown')].filter(Boolean).join(' · ')}</Typography.Text>
+    {afterSummary}
+    <details className="approach-metrics__details"><summary>{t('Details')}</summary>
+      <AccessRatingTags values={values}/>
+      <Button type="link" size="small" onClick={show}>{t('Ratings')}</Button>
+      {details}
+    </details>
     <Modal open={open} title={t('Approach ratings')} onCancel={()=>setOpen(false)} confirmLoading={saving} okText={onRatings?t('Save'):t('Close')} onOk={()=>{
       if(!onRatings||!form){setOpen(false);return;}setSaving(true);setError(undefined);void onRatings(form).then(()=>setOpen(false)).catch(cause=>setError(String(cause))).finally(()=>setSaving(false));
     }}>

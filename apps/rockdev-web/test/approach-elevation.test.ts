@@ -52,6 +52,7 @@ describe('automatic approach elevation from immutable terrain tiles',()=>{
     expect(approachElevationSource({...catalog,sources:[dsm]} as RockdevMapCatalog,[at])).toBeUndefined();
     expect(approachElevationSource({...catalog,sources:[{...dem,rights:{...dem.rights,analysisAllowed:false}}]} as RockdevMapCatalog,[coordinate(70)])).toBeUndefined();
     expect(approachElevationSource({...catalog,sources:[dem]} as RockdevMapCatalog,[at,[0,0]])).toBeUndefined();
+    expect(approachElevationSource({...catalog,sources:[{...dem,sourceId:'dgt-mainland-topographic-terrain',rights:{...dem.rights,analysisAllowed:false}}]} as RockdevMapCatalog,[coordinate(70)])?.sourceId).toBe('dgt-mainland-topographic-terrain');
     expect(approachElevationSource({...catalog,sources:[dem]} as RockdevMapCatalog,[coordinate(70)])?.sourceId).toBe(dem.sourceId);
     expect(approachElevationSource({...catalog,schemaVersion:6,contract:'topomare.rockdev.map-catalog.v6',navigationEnabled:false,navigationDatasets:[],sources:[dem]} as RockdevMapCatalog,[coordinate(70)])?.sourceId).toBe(dem.sourceId);
   });

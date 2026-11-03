@@ -187,6 +187,10 @@ export function GooglePlaceMap(props: Props) {
       selected:false} satisfies GoogleClusterPointProperties,
   })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[opportunities]);
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}),props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset]);
+  // A reloaded feed brings sectors the last camera report could not fit.
+  useEffect(()=>{if(!props.active||!osmViewport)return;
+    props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}));
+  },[props.active,props.hierarchyPlaces,props.mapBottomInset]);
   const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
     [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
     [props.hierarchyPlaces,props.selectedPlaceId,props.selectedNodePlaceIds]);
@@ -390,7 +394,7 @@ export function GooglePlaceMap(props: Props) {
     void loadOsmSceneFeatures(props.mapCatalog,osmViewport,osmIds?osmIds.split(','):[],{
       roads:!!props.roadsEnabled,
       ...(props.trailsEnabled===undefined?{}:{trails:props.trailsEnabled}),...(props.viaFerratasEnabled===undefined?{}:{viaFerratas:props.viaFerratasEnabled}),
-      pois:props.poisEnabled!==false,names:props.labelsEnabled,buildings:!!props.buildingsEnabled,
+      water:true,pois:props.poisEnabled!==false,names:props.labelsEnabled,buildings:!!props.buildingsEnabled,
       ...(props.poiCategories?{poiCategories:props.poiCategories}:{}),
     },c.signal).then(async result=>{
       if(c.signal.aborted)return;
@@ -403,7 +407,7 @@ export function GooglePlaceMap(props: Props) {
         if((feature.kind==='LABEL'||feature.kind==='POI')&&++markerCount>250){setOsmMessage('Zoom in to see more OSM detail.');continue;}
         const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled]);keep.add(key);
         if(osmElements.current.get(key)?.signature===signature)continue;
-        const hit=osmMapHit(feature.kind==='LABEL'?(feature.properties.label_group==='roads'?'ROAD':feature.properties.label_group==='trails'?'TRAIL':'POI'):feature.kind,feature.key,feature.geometry,feature.properties);
+        const hit=feature.kind==='WATER'?undefined:osmMapHit(feature.kind==='LABEL'?(feature.properties.label_group==='roads'?'ROAD':feature.properties.label_group==='trails'?'TRAIL':'POI'):feature.kind,feature.key,feature.geometry,feature.properties);
         const element=createGoogleOsmElement(sdk,feature,{names:props.labelsEnabled,
           ...(hit?{onHit:(event:Event)=>dispatchGoogleHits(event,[hit],geometryCoordinates(hit.geometry)[0])}:{}),
           onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)});

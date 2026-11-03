@@ -4,3 +4,10 @@
 .approach-rating-fields label { display:grid; grid-template-columns:1fr 1fr; align-items:center; gap:8px; }
 .approach-rating-table { border-collapse:collapse; width:100%; margin-block:16px; font-size:.85rem; }
 .approach-rating-table td,.approach-rating-table th { padding:6px; text-align:start; border-bottom:1px solid var(--rd-border); }
+.approach-metrics__summary { display:block; font-size:.9rem; overflow-wrap:anywhere; }
+.approach-metrics__details > summary { cursor:pointer; padding-block:4px; }
+.paths-toolbar { display:flex; justify-content:flex-end; gap:8px; }
+.approach-route-group { display:grid; gap:8px; }
+.approach-route-group__title { font-size:.8rem; letter-spacing:.04em; text-transform:uppercase; opacity:.75; }
+.approach-route-parking { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-block:6px; min-width:0; }
+.approach-route-parking > span { flex:1 1 120px; min-width:0; overflow-wrap:anywhere; }

@@ -42,6 +42,7 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
     const raster=mapLibreRasterSource(source);let tiles=String(raster.url??(raster.tiles as string[])[0]);
     const saved=tiles.startsWith('pmtiles://');
     if(!saved&&local&&tiles.includes('/rockdev/map-tiles/ortofotos/'))tiles+=(tiles.includes('?')?'&':'?')+'localPublicationRevision='+encodeURIComponent(local.revision);
+    if(!saved&&tiles.includes('/rockdev/map-tiles/ortofotos/'))tiles=imageryTileRefresh(tiles,0);
     layers.push({id:'ortofotos',title:'Orthophotos',kind:'IMAGERY',modality:null,revision:source.sourceVersion,availability:'READY',
       minimumZoom:Number(raster.minzoom),maximumZoom:Math.min(19,Number(raster.maxzoom)),tiles,
       legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:saved,delivery:saved?'IMMUTABLE':'LIVE',
@@ -55,6 +56,10 @@ export function workspaceRasterLayers(published:readonly MapLayerDescriptor[],ca
 export const defaultRasterState=(layer:MapLayerDescriptor,threeD=false)=>({id:layer.id,
   visible:!threeD&&layer.id==='ortofotos',opacity:layer.kind==='GEOLOGY'?0.65:1});
 
+const RASTER_ORDER=['lneg-geological-sheets','lneg-rock-types','discovery-imagery','ortofotos'];
+const rasterRank=(id:string)=>{const rank=RASTER_ORDER.indexOf(id);return rank<0?RASTER_ORDER.length:rank;};
+/** Layers have one fixed order, top first: geology over imagery. Older saved orders no longer apply. */
+export const fixedRasterOrder=<T extends {id:string}>(states:readonly T[]):T[]=>[...states].sort((a,b)=>rasterRank(a.id)-rasterRank(b.id));
 /** Keep the two geology choices together when importing the previous UI order. */
 export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerState[] {
   const rock=states.find(state=>state.id==='lneg-rock-types');
@@ -62,4 +67,11 @@ export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerS
   const next=states.filter(state=>state.id!==rock.id);
   next.splice(next.findIndex(state=>state.id==='lneg-geological-sheets')+1,0,rock);
   return next;
+}
+// Browsers keep imagery tiles for a day. Raise this when delivered pixels change without a new source revision.
+const IMAGERY_DELIVERY_VERSION=20261103;
+/** The tile route reads one `recovery` value: an outage refresh replaces it rather than adding another. */
+export function imageryTileRefresh(tiles:string,refresh:number){
+  const value='recovery='+(IMAGERY_DELIVERY_VERSION+refresh);
+  return /[?&]recovery=\d+/u.test(tiles)?tiles.replace(/recovery=\d+/u,value):tiles+(tiles.includes('?')?'&':'?')+value;
 }

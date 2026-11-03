@@ -1,4 +1,3 @@
-import {ArrowDown,ArrowUp} from 'lucide-react';
 import {memo,startTransition,useEffect,useState,type ReactNode} from 'react';
 import {Alert,Button,Collapse,Slider,Space,Switch,Typography} from 'antd';
 import type {MapLayerDescriptor,MapLayerState,MapLayerInspection,LnegLegendsResponse,LnegMapSummary} from '@topomare/rockdev-contracts';
@@ -33,22 +32,20 @@ export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onCh
   const update=(id:string,patch:Partial<MapLayerState>)=>onChange(states.map(s=>s.id===id?{...s,...patch}:s));
   const shownStates=states.filter(s=>layers.some(l=>l.id===s.id&&l.availability==='READY'&&!!l.tiles&&(online||l.offlineAllowed)));
   const groups=[{title:'Raster layers',states:shownStates}];
-  const move=(group:MapLayerState[],index:number,offset:number)=>{const other=group[index+offset];if(!other)return;
-    const next=[...states],from=next.findIndex(s=>s.id===group[index]!.id),to=next.findIndex(s=>s.id===other.id);
-    next[to]=next[from]!;next[from]=other;onChange(next);};
   return <section aria-label={t("Map layers")} className={`raster-layer-panel${compact?' raster-layer-panel--compact':''}`}>
     {!compact?<Typography.Title level={5}>{t("Layers")}</Typography.Title>:null}
     {children}
-    <Typography.Paragraph type="secondary">{t('Top raster layer first. Arrows reorder raster layers only.')}</Typography.Paragraph>
     {error?<Alert type="warning" message={tm(error)}/>:null}
     {threeD?<Typography.Paragraph type="secondary">{t("Google photorealistic textures are the 3D basemap. Optional overlays replace surface colours; orthophotos can stretch across walls. 2D layer settings are kept separately. Measurements use retained source data.")}</Typography.Paragraph>:null}
     {groups.filter(group=>group.states.length>0).map(group=><section key={group.title} className="raster-layer-group" aria-label={t(group.title)}>
       {!compact?<Typography.Text className="legend-heading">{t(group.title)}</Typography.Text>:null}
-      {group.states.map((state,index)=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
+      {group.states.map(state=>{const layer=layers.find(l=>l.id===state.id);if(!layer)return null;
       const unavailable=layer.availability!=='READY'||(!online&&!layer.offlineAllowed);
       return <div key={state.id} className="raster-layer-row">
         <div className="map-tool-toggle"><Typography.Text strong>{t(layer.title)}</Typography.Text>
           <Switch size="small" aria-label={t("Show {layer}",{layer:t(layer.title)})} checked={state.visible} onChange={(visible:boolean)=>update(state.id,{visible})}/></div>
+        {layer.id==='lneg-geological-sheets'&&rockTypes&&state.visible?<details className="geology-rock-toggles"><summary>{t('Rock types')} · {t('{count} rock types selected',{count:rockTypes.selection.length})}</summary>
+          <RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection} note={'Turning off a type removes its units from the map. Units with mixed rocks stay while any of their types is on.'}/></details>:null}
         {layer.id==='lneg-rock-types'&&rockTypes?<Typography.Paragraph role="status" type="secondary" className="rock-type-layer-status">
           {rockTypes.selection.length===ROCK_TYPE_LEAVES.length?t('All rock types selected'):t('{count} rock types selected',{count:rockTypes.selection.length})}
           {' · '}{t(!state.visible?'Layer off':unavailable?'Shading unavailable':error?.includes('Rock types')?'Tile loading failed':rockTypes.selection.length===0?'No shading':state.opacity===0?'Opacity is zero':viewport&&viewport.zoom<layer.minimumZoom?'Zoom in to see shading':'Layer on')}
@@ -56,9 +53,7 @@ export const RasterLayerPanel=memo(function RasterLayerPanel({layers,states,onCh
         {unavailable?<Typography.Text role="status" type="secondary">{t(!online&&!layer.offlineAllowed?'Online service':layer.availability==='PUBLISHING'?'Publishing retained source data…':layer.availability==='FAILED'?'Publication needs attention':'No published data in this view')}</Typography.Text>:null}
         {state.visible?<><Slider min={0} max={100} value={Math.round(state.opacity*100)} ariaLabelForHandle={t("{layer} opacity",{layer:t(layer.title)})}
           onChange={(opacity:number)=>update(state.id,{opacity:opacity/100})}/>
-          <Space wrap><Button size="small" disabled={index===0} aria-label={t("Move {layer} up",{layer:t(layer.title)})} icon={<ArrowUp size={14} aria-hidden="true"/>} onClick={()=>move(group.states,index,-1)}/>
-            <Button size="small" disabled={index===group.states.length-1} aria-label={t("Move {layer} down",{layer:t(layer.title)})} icon={<ArrowDown size={14} aria-hidden="true"/>} onClick={()=>move(group.states,index,1)}/>
-            {(layer.kind!=='GEOLOGY'||layer.id==='lneg-rock-types')&&layer.id!=='openstreetmap'&&layer.id!=='ortofotos'?<Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
+          <Space wrap>{(layer.kind!=='GEOLOGY'||layer.id==='lneg-rock-types')&&layer.id!=='openstreetmap'&&layer.id!=='ortofotos'?<Button size="small" type={inspectLayer===state.id?'primary':'default'} disabled={unavailable}
               onClick={()=>onInspect(state.id)}>{t("Inspect layer")}</Button>:null}</Space></>:null}
         {layer.id==='lneg-rock-types'&&state.visible&&rockTypes?<RockTypeTree selection={rockTypes.selection} onChange={rockTypes.setSelection}/>:null}
         <Collapse size="small" ghost items={[{key:'legend',label:t('Legend & source'),children:<>

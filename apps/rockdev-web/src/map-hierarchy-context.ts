@@ -13,19 +13,17 @@ export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:str
 /** Apply exactly the same filters to loaded context and the ordinary feed.
  * Remote characteristic subjects must have an authoritative matching feed row. */
 export function filterHierarchyPlaces(places:readonly RockdevPlaceV4[],options:{
-  kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];query:string;
+  kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
   kind?:string;stage?:string;characteristics:CharacteristicFilterQueryV2;remoteMatchedIds:ReadonlySet<string>;
   expansion?:MapHierarchyExpansion;bustedSearchAreas?:boolean;
 }):RockdevPlaceV4[]{
   const byId=new Map(places.map(place=>[place.placeId,place])),open=options.expansion&&new Set(options.expansion.openContainerIds);
-  const query=options.query.trim().normalize('NFKC').toLowerCase();
   return filterMapPlaces(places,options.kinds,options.stages,{bustedSearchAreas:options.bustedSearchAreas===true}).filter(place=>{
     // Do not expose descendants of a closed sibling just because its parent
     // marker was filtered out or a previous viewport feed still contains it.
     if(open&&place.parentPlaceId&&!open.has(place.parentPlaceId))return false;
     if(options.kind&&options.kind!==place.kind&&!(place.kind==='BOULDER'&&options.kind===place.featureKind))return false;
     if(options.stage&&options.stage!==place.lifecycle)return false;
-    if(query&&!place.name.normalize('NFKC').toLowerCase().includes(query))return false;
     if(!options.characteristics.length)return true;
     if(characteristicFiltersRequireRemoteSubjects(options.characteristics))return options.remoteMatchedIds.has(place.placeId);
     const path:RockdevPlaceV4[]=[],seen=new Set<string>();let item:RockdevPlaceV4|undefined=place;

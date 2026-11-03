@@ -314,8 +314,14 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     return attachCesiumLocation(v,props.locationSource,point=>tiles.current?.getHeight(point,v.scene));
   },[revision,props.active,props.locationSource]);
   useEffect(()=>{overlays.current?.setInteractionProps(props);});
+  useEffect(()=>{const v=viewer.current;if(!renderReady.current||!props.active||!view||!v||v.isDestroyed())return;
+    props.onViewportChange?.(sectorOpeningViewport(view,props.hierarchyPlaces,{width:v.canvas.clientWidth,height:v.canvas.clientHeight,bottomInset:props.mapBottomInset}));
+  },[props.active,props.hierarchyPlaces,props.mapBottomInset]);
   useEffect(()=>{
-    if(!renderReady.current||!props.active||!overlays.current||!view)return;overlays.current.sync(props,view,profile);
+    if(!renderReady.current||!props.active||!overlays.current||!view||!viewer.current)return;
+    // A reloaded feed brings sectors the last camera report could not fit.
+    const fitted=sectorOpeningViewport(view,props.hierarchyPlaces,{width:viewer.current.canvas.clientWidth,height:viewer.current.canvas.clientHeight,bottomInset:props.mapBottomInset});
+    overlays.current.sync(props,fitted,profile);
   },[revision,props.active,view,profile,props.hierarchyPlaces,props.hierarchyExpansion,props.containerFootprints,props.containerColors,props.selectedPlaceId,props.selectedNodeKey,props.selectedNodePlaceIds,
     props.fanNode,props.detectorCandidates,props.showDetectorCandidates,props.selectedDetectorCandidateId,props.geographicSelection,
     props.scanningOrigin,props.draftMarker,props.selectedFootprint,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,
@@ -369,7 +375,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     overlays.current?.setRoadsVisible(!!props.roadsEnabled);
     if(!renderReady.current||!overlays.current||!props.active||!props.mapCatalog||!view)return;
     const abort=new AbortController();setOsmMessage(undefined);
-    void loadOsmSceneFeatures(props.mapCatalog,view,props.overlaySourceIds,{pois:props.poisEnabled!==false,
+    void loadOsmSceneFeatures(props.mapCatalog,view,props.overlaySourceIds,{water:true,pois:props.poisEnabled!==false,
       roads:!!props.roadsEnabled,
       ...(props.trailsEnabled===undefined?{}:{trails:props.trailsEnabled}),...(props.viaFerratasEnabled===undefined?{}:{viaFerratas:props.viaFerratasEnabled}),
       names:props.namesEnabled!==false,buildings:props.buildingsEnabled===true,...(props.poiCategories?{poiCategories:props.poiCategories}:{})},abort.signal,

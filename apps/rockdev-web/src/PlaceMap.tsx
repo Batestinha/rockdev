@@ -3,6 +3,8 @@ import {updateHitHighlight} from '@topomare/rockexplorer/map/hit-highlight';
 import {attachAccessPresentation} from '@topomare/rockexplorer/map/access-presentation';
 import {updateContainerFootprints} from '@topomare/rockexplorer/map/container-footprints';
 import {exploreMapNode,mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera';
+import {mapFailure} from '@topomare/rockexplorer/map/map-health';
+import {imageryTileRefresh} from './workspace-map-layers.js';
 import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
@@ -350,6 +352,7 @@ export function PlaceMap({
 }: WorkspaceMapProps) {
   const {t}=useLanguage();
   const nativeThematic=useRef<NativeThematicLayers|undefined>(undefined);
+  const geologyShown=rasterStates.some(state=>state.id==='lneg-geological-sheets'&&state.visible);
   const contextMenuRef=useRef(onMapContextMenu);contextMenuRef.current=onMapContextMenu;
   const mapHitsRef=useRef(onMapHits);
   const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay}),
@@ -735,8 +738,8 @@ export function PlaceMap({
     nativeThematic.current??=new NativeThematicLayers(m);
   },[mapRevision]);
   useEffect(()=>{
-    nativeThematic.current?.update(active?nativeThematicLayers:[],nativeThematicRevision,onNativeThematicReport??(()=>{}));
-  },[nativeThematicLayers,nativeThematicRevision,onNativeThematicReport,active,mapRevision]);
+    nativeThematic.current?.update(active?nativeThematicLayers:[],nativeThematicRevision,onNativeThematicReport??(()=>{}),geologyShown);
+  },[nativeThematicLayers,nativeThematicRevision,onNativeThematicReport,active,mapRevision,geologyShown]);
 
   useEffect(()=>{
     const m=map.current;if(!m||!loaded.current)return;
@@ -788,14 +791,15 @@ export function PlaceMap({
     if(!map.current||!loaded.current)return;
     maplibregl.addProtocol('rocktypes',rockTypeProtocol);
     const displayLayers=rasterLayers.map(layer=>layer.id==='ortofotos'&&imageryRefresh&&!layer.tiles.startsWith('pmtiles://')?
-      {...layer,tiles:`${layer.tiles}${layer.tiles.includes('?')?'&':'?'}recovery=${imageryRefresh}`}:layer);
+      {...layer,tiles:imageryTileRefresh(layer.tiles,imageryRefresh)}:layer);
     updateRasterLayers(map.current,displayLayers,rasterStates,online);
   },[rasterLayers,rasterStates,online,mapRevision,imageryRefresh]);
   useEffect(()=>{const instance=map.current;if(!instance||!loaded.current)return;
     onRasterError?.(undefined);
     const failed=new Set<string>();
-    const error=(event:{sourceId?:string})=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);
-      if(layer&&rasterStates.some(s=>s.id===layer.id&&s.visible)){
+    const error=(event:Parameters<typeof mapFailure>[0])=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);
+      // No data, such as open water, is a coverage boundary and not a failed load.
+      if(layer&&mapFailure(event)&&rasterStates.some(s=>s.id===layer.id&&s.visible)){
         failed.add(layer.title);
         onRasterError?.(`${[...failed].join(', ')} could not load some map tiles. Check the connection or toggle the layer to retry.`);
       }};

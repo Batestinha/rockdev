@@ -69,7 +69,7 @@ export async function loadThematicFeatures(layers:readonly OverlayLayer[],states
       // the remaining layer allowance; the decoded total below still enforces
       // the same global bound. Otherwise one dense tile can force a complete
       // viewport onto the national overview while most capacity is unused.
-      if(vector)url+='?'+new URLSearchParams({detail:String(detail),budget:String(Math.max(128,maxCoordinates-coordinates))});
+      if(vector)url+=(url.includes('?')?'&':'?')+new URLSearchParams({detail:String(detail),budget:String(Math.max(128,maxCoordinates-coordinates))});
       const response=await apiRequest(url,{signal});if(!response.ok)throw Error('Map layer tiles could not load');
       const returnedDetail=response.headers.get('x-rockdev-map-detail');
       if(vector&&returnedDetail!==null&&/^\d+$/.test(returnedDetail)&&Number(returnedDetail)<detail){

@@ -24,7 +24,7 @@ describe('native thematic tiles',()=>{
     expect([...sources.values()][0]).toMatchObject({type:'vector',tiles:['https://fixture.test/api'+item.layer.tiles+'?budget=500000']});
     expect(report).toHaveBeenLastCalledWith({statuses:{[item.layer.id]:'READY'},categories:{[item.layer.id]:['2']},filteredEmpty:{[item.layer.id]:false}});
     renderer.update([{...item,state:{...item.state,opacity:.8},categories:[]}],0,report);vi.runOnlyPendingTimers();
-    expect(map.addSource).toHaveBeenCalledOnce();expect(map.setPaintProperty).toHaveBeenCalledWith(expect.stringContaining('-fill'),'fill-opacity',.8);
+    expect(map.addSource).toHaveBeenCalledOnce();expect(map.setPaintProperty).toHaveBeenCalledWith(expect.stringContaining('-fill'),'fill-opacity',.8,{validate:false});
     expect(report.mock.lastCall![0].filteredEmpty[item.layer.id]).toBe(true);
     renderer.update([{...item,layer:{...item.layer,displayReleaseId:'next'}}],0,report);
     expect(map.removeSource).toHaveBeenCalledOnce();expect(map.addSource).toHaveBeenCalledTimes(2);
