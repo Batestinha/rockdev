@@ -1,7 +1,7 @@
 import {GeographyClient} from '@topomare/geography-client';
 import {proxyArchiveCatalog} from './rockdev/shared-geography.js';
 import {activateGeographyProfile,loadGeographyProfile} from './rockdev/geography-profile.js';
-import {CatalogSourceImporter,startCatalogSourceImports} from './rockdev/catalog-source-importer.js';
+import {CatalogSourceImporter,startCatalogSourceImports,startSourceAreaPlaces} from './rockdev/catalog-source-importer.js';
 import {SourceTopoFeed,SourceTopoImporter,sourceImportAccess,startSourceTopoImports} from './rockdev/source-topo-importer.js';
 import {RockdevPhotoService} from './rockdev/photo-service.js';
 import {RockdevTopoWorkflowService} from './rockdev/topo-workflow-service.js';
@@ -161,6 +161,7 @@ const stopSourceTopoImports=sourceTopoPhotos&&config.mediaGateway?startSourceTop
   new RockdevTopoWorkflowService(pool,sourceTopoPhotos,mediaGateway),{controlOrigin:config.mediaGateway.controlOrigin,rockdevOrigin:process.env.ROCKDEV_PUBLIC_ORIGIN??'https://rockdev.topomare.de'}),
   config.projectionToken?new SourceTopoFeed(pool,config.rockdb.origin,config.projectionToken):undefined,
   error=>server.log.error({err:error},'Source topo import retained for the next pass')):async()=>{};
+const stopSourceAreaPlaces=config.projectionToken?startSourceAreaPlaces(pool,config.rockdb.origin,config.projectionToken,error=>server.log.warn({err:error},'Source area places retained for the next pass')):async()=>{};
 const stopCatalogSourceImports=catalogSourceImports?startCatalogSourceImports(catalogSourceImports,error=>server.log.error({err:error},'Catalog source import retained for retry')):async()=>undefined;
 const stopCatalogProjection=config.projectionToken?startCatalogProjection(new CatalogProjectionProducer(pool,config.rockdb.origin,config.projectionToken),error=>server.log.error({err:error},'Automatic RockDB projection retained for retry')):async()=>undefined;
 const stopReviewedFactsWorker=startReviewedFactsWorker(new ReviewedFactsService(pool,reviewedFactBoundary),error=>server.log.error({err:error},'Reviewed fact delivery retained for retry'));
@@ -184,6 +185,7 @@ const shutdown = async (): Promise<void> => {
   await stopImageryWarm();
   await stopCatalogProjection();
   await stopCatalogSourceImports();
+  await stopSourceAreaPlaces();
   await stopReviewedFactsWorker();
   await stopScanningMaintenance();
   await stopScanningSourceMaintenance();

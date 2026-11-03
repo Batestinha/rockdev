@@ -16,6 +16,7 @@ import {nameImportedGroups,reconcilePlaceGroups} from './place-grouping.js';
 type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string};
 type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
 export class CatalogImportConflictError extends Error {}
+const SAME_AREA_METRES=5000;
 export class CatalogSourceImporter {
   readonly origin:string;
   constructor(private readonly pool:DatabasePool,origin:string,private readonly token:string){this.origin=RockdbApiBaseUrlSchema.parse(origin).replace(/\/$/u,'');}
@@ -109,7 +110,8 @@ export class CatalogSourceImporter {
           continue;
         }
       }
-      if(!binding&&!subject.withdrawn&&subject.kind){
+      if(!binding&&!subject.withdrawn&&subject.kind==='AREA'&&await this.joinExistingArea(c,entry.source_id,entry.source_subject_id,subject.values))created=true;
+      else if(!binding&&!subject.withdrawn&&subject.kind){
         await this.create(c,subject.id,subject.kind,subject.values);created=true;
         await c.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,baseline,scanner_derived,visibility,sequence,source_parent_subject_id)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[entry.source_id,entry.source_subject_id,subject.id,subject.kind,JSON.stringify(subject.values),subject.scannerDerived,subject.visibility,entry.sequence,subject.sourceParentId]);
@@ -157,7 +159,7 @@ export class CatalogSourceImporter {
             // A source parent is where automatic grouping starts: it keeps the source's
             // name on the group while distance decides what belongs together afterwards.
             if((binding.record_kind==='BOULDER'||binding.record_kind==='SECTOR')&&subject.sourceParentId){
-              const parent=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,subject.sourceParentId])).rows[0];
+              const parent=await this.sourceParent(c,entry.source_id,subject.sourceParentId);
               // The source parent can arrive after grouping chose an automatic one. It
               // replaces that, never a person's edit or another imported parent.
               const replaceable=(column:string)=>`(${column} IS NULL OR EXISTS(SELECT 1 FROM rockdev.development_place_containers current
@@ -198,6 +200,24 @@ export class CatalogSourceImporter {
     await nameImportedGroups(c);
     return pending.length;
   });}
+  /** Another file of the same guide already stated this area: share its place. */
+  private async joinExistingArea(c:PoolClient,sourceId:string,subjectId:string,v:CatalogValues){
+    const existing=(await c.query<{record_id:string}>(`SELECT binding.record_id FROM rockdev.catalog_source_bindings binding
+      JOIN rockdev.development_place_containers place ON place.id=binding.record_id
+      WHERE binding.record_kind='AREA' AND binding.source_id<>$1 AND binding.withdrawn_at IS NULL AND place.tombstoned_at IS NULL AND lower(place.name)=lower($2)
+        AND ($3::jsonb IS NULL OR place.label_point IS NULL OR ST_DWithin(place.label_point::geography,ST_SetSRID(ST_GeomFromGeoJSON($3),4326)::geography,$4))
+      ORDER BY binding.updated_at,binding.record_id LIMIT 1`,[sourceId,v.name,v.location?JSON.stringify(v.location):null,SAME_AREA_METRES])).rows[0];
+    if(!existing)return false;
+    await c.query(`INSERT INTO rockdev.catalog_area_aliases(source_id,source_subject_id,record_id) VALUES($1,$2,$3)
+      ON CONFLICT(source_id,source_subject_id) DO UPDATE SET record_id=excluded.record_id`,[sourceId,subjectId,existing.record_id]);
+    return true;
+  }
+  private async sourceParent(c:PoolClient,sourceId:string,subjectId:string):Promise<Binding|undefined>{
+    const bound=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[sourceId,subjectId])).rows[0];
+    if(bound)return bound;
+    const alias=(await c.query<{record_id:string}>('SELECT record_id FROM rockdev.catalog_area_aliases WHERE source_id=$1 AND source_subject_id=$2',[sourceId,subjectId])).rows[0];
+    return alias?{source_id:sourceId,source_subject_id:subjectId,record_id:alias.record_id,record_kind:'AREA',baseline:{} as CatalogValues,sequence:'0'}:undefined;
+  }
   private async create(c:PoolClient,id:string,kind:CatalogRecordKind,v:CatalogValues){
     if(kind==='BOULDER')await c.query(`INSERT INTO rockdev.boulders(id,site_id,name,notes,created_by,source_kind,place_epoch,location,position_source,
       aggregate_revision,geometry_revision,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
@@ -331,6 +351,42 @@ export class CatalogSourceImporter {
       throw error;
     }
   }
+}
+/** Tells RockDB which region each imported area is in, and which areas are one place. */
+export async function sourceAreaPlaces(pool:DatabasePool){
+  const rows=(await pool.query<{source_id:string;source_subject_id:string;region_id:string|null;region_name:string|null;geometry:unknown;extent:unknown;
+    same_source:string|null;same_subject:string|null}>(`
+    WITH areas AS (
+      SELECT source_id,source_subject_id,record_id,NULL::uuid same_source,NULL::text same_subject FROM rockdev.catalog_source_bindings WHERE record_kind='AREA' AND withdrawn_at IS NULL
+      UNION ALL SELECT alias.source_id,alias.source_subject_id,alias.record_id,primary_area.source_id,primary_area.source_subject_id
+        FROM rockdev.catalog_area_aliases alias JOIN rockdev.catalog_source_bindings primary_area ON primary_area.record_id=alias.record_id)
+    SELECT area.source_id,area.source_subject_id,region.id region_id,region.name region_name,ST_AsGeoJSON(region.label_point)::jsonb geometry,ST_AsGeoJSON(region.footprint)::jsonb extent,
+      area.same_source,area.same_subject
+    FROM areas area JOIN rockdev.development_place_containers place ON place.id=area.record_id AND place.tombstoned_at IS NULL
+    LEFT JOIN rockdev.development_place_containers region ON region.id=place.parent_id AND region.kind='REGION' AND region.tombstoned_at IS NULL
+    ORDER BY area.source_id,area.source_subject_id`)).rows;
+  return rows.map(row=>({sourceId:row.source_id,sourceSubjectId:row.source_subject_id,
+    region:row.region_id?{id:row.region_id,name:row.region_name!,geometry:row.geometry??null,extent:row.extent??null}:null,
+    sameAs:row.same_source?{sourceId:row.same_source,sourceSubjectId:row.same_subject!}:null}));
+}
+export async function publishSourceAreaPlaces(pool:DatabasePool,origin:string,token:string,rockdevSourceId:string,previous:{digest?:string}){
+  const items=await sourceAreaPlaces(pool),digest=createHash('sha256').update(JSON.stringify(items)).digest('hex');
+  if(digest===previous.digest)return false;
+  const response=await fetch(`${origin.replace(/\/$/u,'')}/v1/rockdev-projections/source-area-places`,{method:'PUT',redirect:'error',signal:AbortSignal.timeout(30000),
+    headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},
+    body:JSON.stringify({schemaVersion:1,contract:'rockdev.source-area-places.v1',rockdevSourceId,items})});
+  if(!response.ok)throw new Error(`Source area places refused: ${response.status}`);
+  previous.digest=digest;
+  return true;
+}
+export function startSourceAreaPlaces(pool:DatabasePool,origin:string,token:string,onError:(error:unknown)=>void){
+  const previous:{digest?:string}={};let pending:Promise<unknown>|undefined,stopped=false;
+  const run=()=>{if(!pending&&!stopped)pending=(async()=>{
+    const identity=(await pool.query<{source_id:string}>('SELECT source_id FROM rockdev.fact_producer_identity WHERE singleton')).rows[0];
+    if(identity)await publishSourceAreaPlaces(pool,origin,token,identity.source_id,previous);
+  })().catch(onError).finally(()=>{pending=undefined;});};
+  const timer=setInterval(run,60000);timer.unref();run();
+  return async()=>{stopped=true;clearInterval(timer);await pending;};
 }
 export function startCatalogSourceImports(importer:CatalogSourceImporter,onError:(error:unknown)=>void){
   let pending:Promise<unknown>|undefined,stopped=false;

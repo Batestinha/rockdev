@@ -2,7 +2,7 @@ import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
-import {CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
+import {sourceAreaPlaces,CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
 import {reconcilePlaceGroups} from '../src/rockdev/place-grouping.js';
 import {catalogRecordId} from '../src/rockdev/catalog-import-model.js';
 import {RockdevPhotoService} from '../src/rockdev/photo-service.js';
@@ -31,10 +31,10 @@ function fact(subject:string,kind:string,field:string,value:unknown,previous?:an
  derivation:{origin:'SOURCE',recipe:'reviewed-source-v1',scannerDerived:false,inputs:[]},factSha256:hash,
  citation:{sourceDocumentId:randomUUID(),pageId:randomUUID(),pageNumber:1,sourceText:'Reviewed source fixture',imageUrl:null,locator:{},evidenceSha256:hash},
  approval:{id:randomUUID(),actorUserId:actor,documentId:randomUUID(),factSha256:hash,evidenceSha256:hash,kind:'fact_decision'}});}
-async function deliver(facts:any[]){
+async function deliver(facts:any[],from=source){
  page={schemaVersion:1,contract:'catalog.spatial-facts.v1',through:sequence+facts.length,nextAfter:sequence+facts.length,hasMore:false,
- items:facts.map(f=>({sequence:++sequence,sourceSystem:'CLIMBING_INGEST',sourceId:source,receivedAt:new Date().toISOString(),observationId:f.observationId,revisionId:f.revisionId,unavailable:false,fact:f}))};
- await importer.receivePage();await importer.materialize();await importer.materialize();
+ items:facts.map(f=>({sequence:++sequence,sourceSystem:'CLIMBING_INGEST',sourceId:from,receivedAt:new Date().toISOString(),observationId:f.observationId,revisionId:f.revisionId,unavailable:false,fact:f}))};
+ await importer.receivePage();await importer.materialize();await importer.materialize();await importer.materialize();
 }
 async function withdraw(observations:any[]){
  page={schemaVersion:1,contract:'catalog.spatial-facts.v1',through:sequence+observations.length,nextAfter:sequence+observations.length,hasMore:false,
@@ -209,5 +209,16 @@ test('independent imported positives use measured point-cloud features and fixed
   const derivedId=catalogRecordId(source,'scanner-derived');
   assert.equal((await pool.query('SELECT scanner_derived FROM rockdev.catalog_source_bindings WHERE record_id=$1',[derivedId])).rows[0].scanner_derived,true);
   assert.equal((await pool.query("SELECT 1 FROM rockdev.discovery_observations WHERE observation->>'placeId'=$1 AND method='CATALOG_SOURCE'",[derivedId])).rowCount,0);
+ // A guide split into files states one area in each; they share it, and sectors from each sit under it.
+ const secondFile=randomUUID(),relationFor=(child:string,kind:string,target:string)=>fact(child,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target});
+ await deliver([fact('guide-area','area','name','Malveira'),fact('guide-s1','sector','name','Obelix'),relationFor('guide-s1','sector','guide-area')]);
+ await deliver([fact('guide-area-2','area','name','malveira'),fact('guide-s2','sector','name','Vivendas'),relationFor('guide-s2','sector','guide-area-2')],secondFile);
+ const areas=(await pool.query("SELECT id FROM rockdev.development_place_containers WHERE kind='AREA' AND lower(name)='malveira' AND tombstoned_at IS NULL")).rows;
+ assert.equal(areas.length,1,'one area for the guide');
+ const parents=(await pool.query("SELECT name,parent_id FROM rockdev.development_place_containers WHERE kind='SECTOR' AND name IN ('Obelix','Vivendas') ORDER BY name")).rows;
+ assert.deepEqual(parents.map(row=>row.parent_id),[areas[0].id,areas[0].id],'sectors from both files sit under it');
+ const places=await sourceAreaPlaces(pool),joined=places.find(item=>item.sourceSubjectId==='guide-area-2');
+ assert.deepEqual(joined?.sameAs,{sourceId:source,sourceSubjectId:'guide-area'},'RockDB is told the second file names the same place');
+ assert.equal(places.find(item=>item.sourceSubjectId==='guide-area')?.sameAs,null);
  }finally{await fixture.end();}
 });
