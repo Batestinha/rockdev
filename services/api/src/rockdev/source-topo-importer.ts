@@ -6,6 +6,7 @@ import type {DatabasePool} from "../database.js";
 import {offlineMarkupRecording} from "./offline-markup-recording.js";
 import {RockdevPhotoPolicyError,type RockdevPhotoService} from "./photo-service.js";
 import type {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
+import type {RockdevPhotoReplacementService} from "./photo-replacement-service.js";
 
 /** Every photo, problem and line written here carries this actor, so a source
  * import can never be mistaken for something a person drew. */
@@ -21,6 +22,8 @@ export const sourceImportAccess=(delegate:{check(input:{userId:string;applicatio
 
 interface ImportRow{id:string;boulder_id:string;image_sha256:string;image_mime_type:string;image_width:number;image_height:number;
   image_bytes:Buffer;upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
+interface RestyleRow{import_id:string;source_photo_id:string;image_sha256:string;image_width:number;image_height:number;image_bytes:Buffer;upload_mutation_id:string;
+  replacement_mutation_id:string;replacement_id:string|null;upload_id:string|null;created_at:Date}
 interface LineRow{operation_id:string;batch_id:string;source_problem_id:string;markup:unknown;line_id:string|null;contribution_id:string|null;contribution_state:string|null;rejection_code:string|null}
 
 const sha256=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
@@ -34,7 +37,7 @@ function derivedUuid(seed:string){
  * is normal; a failed import stays on record and never holds up the others. */
 export class SourceTopoImporter{
   constructor(private readonly pool:DatabasePool,private readonly photos:RockdevPhotoService,private readonly topos:RockdevTopoWorkflowService,
-    private readonly upload:{controlOrigin:string;rockdevOrigin:string}){}
+    private readonly upload:{controlOrigin:string;rockdevOrigin:string},private readonly replacements?:RockdevPhotoReplacementService){}
 
   async tick(){
     const pending=(await this.pool.query<ImportRow>(`SELECT id,boulder_id,image_sha256,image_mime_type,image_width,image_height,image_bytes,
@@ -47,6 +50,92 @@ export class SourceTopoImporter{
         await this.pool.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code=$2,completed_at=clock_timestamp() WHERE id=$1`,[row.id,error.code]);
       }
     }
+    if(this.replacements)await this.restyle(this.replacements);
+  }
+
+  /** Swaps an earlier import for the current look through the normal photo replacement.
+   * Replacement conflicts mean "not ready yet", so the row simply waits for the next pass. */
+  private async restyle(replacements:RockdevPhotoReplacementService){
+    const rows=(await this.pool.query<RestyleRow>(`SELECT restyle.*,import.photo_id source_photo_id FROM rockdev.source_topo_restyles restyle
+      JOIN rockdev.source_topo_imports import ON import.id=restyle.import_id
+      WHERE restyle.state='PENDING' AND import.state='APPLIED' ORDER BY restyle.created_at LIMIT 5`)).rows;
+    let failure:unknown;
+    for(const row of rows){
+      // One row's trouble never holds up the others.
+      try{await this.advanceRestyle(replacements,row);}
+      catch(error){if(!(error instanceof RockdevPhotoPolicyError))failure??=error;}
+    }
+    if(failure)throw failure;
+  }
+
+  private async advanceRestyle(replacements:RockdevPhotoReplacementService,row:RestyleRow){
+    const replacementId=row.replacement_id??(await replacements.begin(SOURCE_IMPORT_ACTOR,row.source_photo_id,{mutationId:row.replacement_mutation_id})).replacementId;
+    if(!row.replacement_id)await this.pool.query('UPDATE rockdev.source_topo_restyles SET replacement_id=$2 WHERE import_id=$1',[row.import_id,replacementId]);
+    let draft=await replacements.read(SOURCE_IMPORT_ACTOR,replacementId);
+    if(draft.state==="CANCELLED"){await this.failRestyle(row.import_id,"replacement_cancelled");return;}
+    if(draft.state==="AWAITING_UPLOAD"){
+      const request={mutationId:row.upload_mutation_id,fileName:`source-topo-${row.import_id}.jpg`,byteSize:row.image_bytes.length,mimeType:"image/jpeg" as const,
+        sha256:row.image_sha256,width:row.image_width,height:row.image_height,capturedAt:row.created_at.toISOString()};
+      let uploadId=row.upload_id;
+      if(!uploadId){
+        const intent=await replacements.uploadIntent(SOURCE_IMPORT_ACTOR,replacementId,request);
+        await this.send(intent,row.image_bytes);
+        uploadId=intent.uploadId;
+        await this.pool.query('UPDATE rockdev.source_topo_restyles SET upload_id=$2 WHERE import_id=$1',[row.import_id,uploadId]);
+      }
+      await this.photos.completeUpload(SOURCE_IMPORT_ACTOR,uploadId,{});
+      return;
+    }
+    if(draft.state==="REDRAWING"){
+      if(!draft.candidateDrawingId)draft=await replacements.prepare(SOURCE_IMPORT_ACTOR,replacementId);
+      // A recording must bind the operation that created its line, so it takes the new line's mutation id.
+      for(const problem of draft.problems)if(problem.candidateProblemId)await this.pool.query(`UPDATE rockdev.source_topo_restyle_lines restyle SET candidate_line_id=line.id,operation_id=line.mutation_id
+        FROM rockdev.topo_lines line WHERE line.id=$3 AND restyle.import_id=$1 AND restyle.source_line_id=$2 AND restyle.contribution_id IS NULL`,[row.import_id,problem.sourceProblemId,problem.candidateProblemId]);
+      const lines=(await this.pool.query<LineRow>(`SELECT line.operation_id,line.batch_id,line.source_line_id source_problem_id,line.markup,line.candidate_line_id line_id,line.contribution_id,
+        contribution.state::text contribution_state,contribution.rejection_code FROM rockdev.source_topo_restyle_lines line
+        LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=line.contribution_id WHERE line.import_id=$1`,[row.import_id])).rows;
+      if(lines.some(line=>!line.line_id))return;
+      if(lines.some(line=>!line.contribution_id)){await this.drawLines({id:row.import_id},draft.candidatePhotoId!,lines,"source_topo_restyle_lines");return;}
+      if(lines.some(line=>line.contribution_state==="RECEIVED"||line.contribution_state==="LAYER_PENDING"))return;
+      const rejected=lines.find(line=>line.contribution_state==="REJECTED");
+      if(rejected){await replacements.cancel(SOURCE_IMPORT_ACTOR,replacementId);await this.failRestyle(row.import_id,rejected.rejection_code??"native_replay_rejected");return;}
+      const key=`drawing-revision:source-import-restyled:${row.import_id}`;
+      await this.pool.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
+        SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,'requestedBy',$2::uuid,'reason','OFFLINE_MARKUP_APPLIED','idempotencyKey',$3::text)
+        WHERE NOT EXISTS(SELECT 1 FROM rockdev.outbox WHERE topic='drawing.revision.reconcile' AND payload->>'idempotencyKey'=$3::text)`,[draft.candidateDrawingId,SOURCE_IMPORT_ACTOR,key]);
+    }
+    if(draft.state==="REDRAWING"||draft.state==="PUBLISHING"||draft.state==="CATALOG_PUBLISHED")draft=await replacements.confirm(SOURCE_IMPORT_ACTOR,replacementId,undefined as never);
+    if(draft.state==="COMPLETED"){
+      // A replacement gives each problem a new line, so its source record follows it.
+      const client=await this.pool.connect();
+      try{
+        await client.query("BEGIN");
+        for(const problem of draft.problems){
+          if(!problem.candidateProblemId)continue;
+          // Later source updates read the problem record under the id the binding names.
+          await client.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by,local_edit_at,last_editor_id,drawing_document_id)
+            SELECT $2::uuid,boulder_id,name,description,grade,created_by,local_edit_at,last_editor_id,$3::uuid FROM rockdev.undrawn_problems WHERE id=$1
+            ON CONFLICT(id) DO NOTHING`,[problem.sourceProblemId,problem.candidateProblemId,draft.candidateDrawingId]);
+          await client.query(`UPDATE rockdev.undrawn_problems SET archived_at=coalesce(archived_at,clock_timestamp()),updated_at=clock_timestamp() WHERE id=$1`,[problem.sourceProblemId]);
+          await client.query(`UPDATE rockdev.catalog_source_bindings SET record_id=$2,updated_at=clock_timestamp()
+            WHERE record_id=$1 AND record_kind='PROBLEM'`,[problem.sourceProblemId,problem.candidateProblemId]);
+        }
+        await client.query(`UPDATE rockdev.source_topo_restyles SET state='APPLIED',completed_at=clock_timestamp() WHERE import_id=$1`,[row.import_id]);
+        await client.query("COMMIT");
+      }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+      finally{client.release();}
+    }
+  }
+
+  private async failRestyle(importId:string,code:string){
+    await this.pool.query(`UPDATE rockdev.source_topo_restyles SET state='FAILED',failure_code=$2,completed_at=clock_timestamp() WHERE import_id=$1`,[importId,code]);
+  }
+
+  private async send(intent:{uploadUrl:string;requiredHeaders:Record<string,string>},bytes:Buffer){
+    const target=new URL(intent.uploadUrl);
+    const response=await fetch(`${this.upload.controlOrigin}${target.pathname}${target.search}`,{method:"PUT",redirect:"error",
+      headers:{...intent.requiredHeaders,origin:this.upload.rockdevOrigin},body:bytes,signal:AbortSignal.timeout(60_000)});
+    if(!response.ok)throw new Error(`Source topo upload was refused: ${response.status}`);
   }
 
   private async advance(row:ImportRow){
@@ -87,10 +176,7 @@ export class SourceTopoImporter{
     let uploadId=row.upload_id;
     if(!uploadId){
       const intent=await this.photos.createUploadIntent(SOURCE_IMPORT_ACTOR,row.boulder_id,request);
-      const target=new URL(intent.uploadUrl);
-      const response=await fetch(`${this.upload.controlOrigin}${target.pathname}${target.search}`,{method:"PUT",redirect:"error",
-        headers:{...intent.requiredHeaders,origin:this.upload.rockdevOrigin},body:row.image_bytes,signal:AbortSignal.timeout(60_000)});
-      if(!response.ok)throw new Error(`Source topo upload was refused: ${response.status}`);
+      await this.send(intent,row.image_bytes);
       uploadId=intent.uploadId;
       await this.pool.query('UPDATE rockdev.source_topo_imports SET upload_id=$2 WHERE id=$1',[row.id,uploadId]);
     }
@@ -101,7 +187,7 @@ export class SourceTopoImporter{
 
   /** The drawing session opens asynchronously after the first problem is attached.
    * Recordings are written once every route layer and a verified base exist. */
-  private async drawLines(row:ImportRow,photoId:string,lines:LineRow[]){
+  private async drawLines(row:{id:string},photoId:string,lines:LineRow[],table:"source_topo_import_lines"|"source_topo_restyle_lines"="source_topo_import_lines"){
     const client:PoolClient=await this.pool.connect();
     try{
       await client.query("BEGIN");
@@ -133,7 +219,7 @@ export class SourceTopoImporter{
         await client.query(`INSERT INTO rockdev.offline_sync_batches_v9(batch_id,actor_user_id,device_id,request_sha256,payload,created_at,schema_version)
           VALUES($1,$2,$3,$4,$5::jsonb,clock_timestamp(),12) ON CONFLICT(batch_id) DO NOTHING`,
         [line.batch_id,SOURCE_IMPORT_ACTOR,SOURCE_IMPORT_DEVICE,sha256(canonicalJson(payload)),JSON.stringify(payload)]);
-        const bytes=offlineMarkupRecording(operation.markup),recording=sha256(bytes);
+        const bytes=offlineMarkupRecording(operation.markup,{dashed:true}),recording=sha256(bytes);
         const contribution=derivedUuid(`rockdev:source-topo:${line.operation_id}`);
         await client.query(`INSERT INTO rockdev.offline_markup_operations_v9(actor_user_id,operation_id,batch_id,request_sha256) VALUES($1,$2,$3,$4)`,
           [SOURCE_IMPORT_ACTOR,line.operation_id,line.batch_id,digest]);
@@ -149,7 +235,7 @@ export class SourceTopoImporter{
         await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
           VALUES('drawpile.topo_contribution.replay',$1,jsonb_build_object('drawingDocumentId',$2::uuid,'lineId',$3::uuid,
             'contributionId',$1::uuid,'idempotencyKey','drawpile-contribution:'||$1::text))`,[contribution,first.document_id,line.line_id]);
-        await client.query('UPDATE rockdev.source_topo_import_lines SET contribution_id=$2 WHERE operation_id=$1',[line.operation_id,contribution]);
+        await client.query(`UPDATE rockdev.${table} SET contribution_id=$2 WHERE operation_id=$1`,[line.operation_id,contribution]);
       }
       await client.query("COMMIT");
     }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
