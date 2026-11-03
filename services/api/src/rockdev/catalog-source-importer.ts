@@ -222,7 +222,7 @@ export class CatalogSourceImporter {
     if(kind==='BOULDER')await c.query(`INSERT INTO rockdev.boulders(id,site_id,name,notes,created_by,source_kind,place_epoch,location,position_source,
       aggregate_revision,geometry_revision,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
       VALUES($1,NULL,$2,$3,NULL,'DIRECT',2,CASE WHEN $4::jsonb IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($4),4326) END,
-       CASE WHEN $4::jsonb IS NULL THEN NULL ELSE 'CATALOG' END,1,1,'CATALOG','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[id,v.name,v.description,v.location?JSON.stringify(v.location):null]);
+       CASE WHEN $4::jsonb IS NULL THEN NULL ELSE 'CATALOG' END,1,1,'CATALOG','DEVELOPMENT_ADVANCED','BOULDER','AUTOMATIC')`,[id,v.name,v.description,v.location?JSON.stringify(v.location):null]);
     else if(kind==='PROBLEM')await c.query('INSERT INTO rockdev.undrawn_problems(id,name,description,grade) VALUES($1,$2,$3,$4)',[id,v.name,v.description,v.grade]);
     else await c.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,notes,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
       VALUES($1,$2,NULL,0,$3,$4,'POTENTIAL_UNVISITED',ST_SetSRID(ST_GeomFromGeoJSON($5),4326),
