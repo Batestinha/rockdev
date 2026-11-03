@@ -142,6 +142,13 @@ export class CatalogSourceImporter {
             if(discoveryDigest(current.values)!==discoveryDigest(merged.values)||current.archived){await this.write(c,binding,merged.values);regroup ||= binding.record_kind==='BOULDER';}
             await c.query(`UPDATE rockdev.catalog_source_bindings SET baseline=$3,scanner_derived=catalog_source_bindings.scanner_derived OR $4,visibility=$5,sequence=$6,source_parent_subject_id=$7,withdrawn_at=NULL,updated_at=clock_timestamp()
               WHERE source_id=$1 AND source_subject_id=$2`,[entry.source_id,entry.source_subject_id,JSON.stringify(merged.baseline),subject.scannerDerived,subject.visibility,entry.sequence,subject.sourceParentId]);
+            // A place with only a point still needs a shape to reach the map and be grouped.
+            if(binding.record_kind==='SECTOR'||binding.record_kind==='AREA'||binding.record_kind==='REGION'){
+              const shaped=await c.query(`UPDATE rockdev.development_place_containers SET footprint=ST_Buffer(label_point::geography,25)::geometry,
+                footprint_mode='PROVISIONAL',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
+                WHERE id=$1 AND footprint IS NULL AND label_point IS NOT NULL`,[binding.record_id]);
+              regroup ||= Boolean(shaped.rowCount);
+            }
             // A source parent is where automatic grouping starts: it keeps the source's
             // name on the group while distance decides what belongs together afterwards.
             if((binding.record_kind==='BOULDER'||binding.record_kind==='SECTOR')&&subject.sourceParentId){
