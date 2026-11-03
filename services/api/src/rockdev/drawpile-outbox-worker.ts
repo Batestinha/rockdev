@@ -139,6 +139,8 @@ const RenameContextSchema = RouteLayerContextSchema.extend({
 
 const ContributionContextSchema = z.object({
   contribution_id: UuidSchema,
+  source_import: z.boolean(),
+  route_layer_id: z.string().nullable(),
   contribution_state: z.enum(["RECEIVED", "LAYER_PENDING", "APPLIED", "REJECTED"]),
   actor_user_id: UuidSchema,
   base_session_ulid: z.string().regex(/^[0-7][0-9a-hjkmnp-tv-z]{25}$/u),
@@ -662,6 +664,8 @@ export class DrawpileOutboxWorker {
              line.state::text AS line_state,
              line.semantic_layer_id,
              line.stable_code,
+             contribution.source_import,
+             line.drawpile_layer_id::text AS route_layer_id,
              submission.archived_at IS NOT NULL AS submission_archived,
              NOT rockdev.lock_current_media_boulder(boulder.id) AS boulder_unavailable,
              photo.deleted_at IS NOT NULL AS photo_deleted,
@@ -692,6 +696,7 @@ export class DrawpileOutboxWorker {
       context.drawpile_session_ulid === null ||
       context.line_state !== "ACTIVE" ||
       !context.recording_available ||
+      (context.source_import && context.route_layer_id === null) ||
       context.submission_archived || context.boulder_unavailable ||
       context.photo_deleted || context.blob_purged
     ) {
@@ -741,7 +746,9 @@ export class DrawpileOutboxWorker {
       recordingSha256: context.recording_sha256,
       recordingByteSize,
       layerName,
-      replayPolicy: "ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1",
+      ...(context.source_import
+        ? { replayPolicy: "SOURCE_IMPORT_ROUTE_LAYER_V1", targetRouteLayerId: Number(context.route_layer_id) }
+        : { replayPolicy: "ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1" }),
       recordingReadAuthorization: authorization,
     });
     const response = await this.agent.replayTopoContribution(request);

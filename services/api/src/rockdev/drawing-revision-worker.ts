@@ -302,7 +302,7 @@ export class DrawingRevisionWorker {
         SELECT contribution.id,contribution.line_id,contribution.actor_user_id,
           contribution.recording_sha256,contribution.drawpile_layer_id::text,line.stable_code
         FROM rockdev.topo_line_contributions contribution JOIN rockdev.topo_lines line ON line.id=contribution.line_id
-        WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND contribution.state='APPLIED'
+        WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND contribution.state='APPLIED' AND NOT contribution.source_import
         ORDER BY contribution.drawpile_layer_id LIMIT 4097`,[drawing.id])).rows;
       const attributedContributions=contributions.map(contribution=>({contributionId:contribution.id,
         lineId:contribution.line_id,actorUserId:contribution.actor_user_id,

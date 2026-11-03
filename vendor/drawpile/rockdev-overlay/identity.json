@@ -88,6 +88,10 @@
     {
       "path": "boulder-route-numbers.patch",
       "sha256": "52f1e3e79789087fc2cdab3c89264d3c0ea612d9d0cee2c104dbe99240b9031b"
+    },
+    {
+      "path": "source-import-route-ink.patch",
+      "sha256": "5fb252fd62732a13ea39f4efc7cb6e286d617f0b5b81fe250a3017bfcc5c2275"
     }
   ],
   "ownership": "ROCKDEV",
@@ -116,6 +120,7 @@
     "stable-route-numbers",
     "scoped-eraser-sizes-footprint-and-clear",
     "spatial-route-numbers",
-    "boulder-wide-route-numbers"
+    "boulder-wide-route-numbers",
+    "source-import-route-ink"
   ]
 }
