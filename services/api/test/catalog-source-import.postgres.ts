@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 import {CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
+import {reconcilePlaceGroups} from '../src/rockdev/place-grouping.js';
 import {catalogRecordId} from '../src/rockdev/catalog-import-model.js';
 import {RockdevPhotoService} from '../src/rockdev/photo-service.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
@@ -105,6 +106,43 @@ test('source imports retain identity, ordinary edits, offline conflicts and with
  await withdraw([changed,description]);
  assert.equal((await pool.query('SELECT archived_at FROM rockdev.boulders WHERE id=$1',[id])).rows[0].archived_at,null);
  assert.equal((await pool.query('SELECT after_sequence::int n FROM rockdev.catalog_import_state')).rows[0].n,sequence);
+});
+test('imported sectors keep their borders, take in new nearby boulders and follow the source',async()=>{
+ const relation=(subject:string,kind:string,target:string,previous?:any)=>fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target},previous);
+ const placed=(subject:string,lon:number)=>{const value=spatial(subject);value.normalized!.geometry={type:'Point',coordinates:[lon,38.5]};return fact(subject,'boulder','spatial_observation',value);};
+ const sectorId=(name:string)=>catalogRecordId(source,name);
+ const parentOf=async(id:string)=>(await pool.query('SELECT parent_place_id FROM rockdev.boulders WHERE id=$1',[id])).rows[0].parent_place_id;
+ const names=[fact('border-area','area','name','Border area'),fact('border-s1','sector','name','First sector'),fact('border-s2','sector','name','Second sector')];
+ const sectorLinks=[relation('border-s1','sector','border-area'),relation('border-s2','sector','border-area')];
+ await deliver([...names,...sectorLinks]);
+ // Every boulder is within 100 m of the next, which would make one sector anywhere else.
+ const moved=relation('border-b2','boulder','border-s1');
+ await deliver([fact('border-b1','boulder','name','B1'),placed('border-b1',-8.9),relation('border-b1','boulder','border-s1'),
+  fact('border-b2','boulder','name','B2'),placed('border-b2',-8.9002),moved,
+  fact('border-b3','boulder','name','B3'),placed('border-b3',-8.9004),relation('border-b3','boulder','border-s2'),
+  fact('border-b4','boulder','name','B4'),placed('border-b4',-8.9006),relation('border-b4','boulder','border-s2')]);
+ for(const [boulder,sector] of [['b1','s1'],['b2','s1'],['b3','s2'],['b4','s2']])
+  assert.equal(await parentOf(catalogRecordId(source,`border-${boulder}`)),sectorId(`border-${sector}`),`${boulder} stays in ${sector}`);
+ const sectors=async()=>(await pool.query(`SELECT a.name a,b.name b,ST_Intersects(a.footprint,b.footprint) overlap FROM rockdev.development_place_containers a,rockdev.development_place_containers b WHERE a.id=$1 AND b.id=$2`,[sectorId('border-s1'),sectorId('border-s2')])).rows[0];
+ assert.deepEqual(await sectors(),{a:'First sector',b:'Second sector',overlap:false});
+ // A boulder someone adds nearby joins the closest imported sector; one far away gets its own.
+ const insert=async(lon:number)=>{const id=randomUUID();await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
+  VALUES($1,NULL,'Added','DIRECT',$2,2,ST_SetSRID(ST_Point($3,38.5),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[id,actor,lon]);return id;};
+ const near=await insert(-8.9007),far=await insert(-8.8);
+ const regroup=async()=>{const c=await pool.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('rockdev.actor_service','rockdev.catalog-import',true)");await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
+ await regroup();
+ assert.equal(await parentOf(near),sectorId('border-s2'));
+ assert.notEqual(await parentOf(far),sectorId('border-s2'));assert.notEqual(await parentOf(far),sectorId('border-s1'));
+ assert.equal((await sectors()).b,'Second sector');
+ await regroup();
+ assert.equal(await parentOf(near),sectorId('border-s2'),'stable on the next pass');
+ // The source moves a boulder between its sectors, and a sector it withdraws retires once empty.
+ await deliver([relation('border-b2','boulder','border-s2',moved)]);
+ assert.equal(await parentOf(catalogRecordId(source,'border-b2')),sectorId('border-s2'));
+ await deliver([relation('border-b1','boulder','border-s2',fact('border-b1','boulder','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'border-s1'}))]);
+ await withdraw([names[1],sectorLinks[0]]);
+ const retired=(await pool.query('SELECT tombstoned_at FROM rockdev.development_place_containers WHERE id=$1',[sectorId('border-s1')])).rows[0];
+ assert.ok(retired.tombstoned_at,'an empty withdrawn sector retires');
 });
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
