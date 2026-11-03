@@ -429,6 +429,10 @@ export class RockdevTopoWorkflowService {
         WHERE line.id=$1 AND line.state='ACTIVE' FOR UPDATE OF line,document
       `, [problemId])).rows[0];
       if (!target) throw new RockdevPhotoPolicyError("line_not_found", "Problem was not found");
+      const importing = await client.query(`SELECT 1 FROM rockdev.source_topo_import_lines line
+        LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=line.contribution_id
+        WHERE line.line_id=$1 AND (line.contribution_id IS NULL OR contribution.state IN ('RECEIVED','LAYER_PENDING'))`, [problemId]);
+      if (importing.rowCount) throw new RockdevPhotoPolicyError("drawing_unavailable", "This line is still being imported from its source");
       if (target.archived_at || target.document_state !== "ACTIVE" || !target.drawpile_session_ulid || !target.drawpile_layer_id) {
         throw new RockdevPhotoPolicyError("drawing_unavailable", "Problem layer is not ready for editing");
       }

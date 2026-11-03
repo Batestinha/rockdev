@@ -1,0 +1,233 @@
+diff --git a/src/topomare-command-agent-native/provision.cpp b/src/topomare-command-agent-native/provision.cpp
+index ba1eb9b..7c3509b 100644
+--- a/src/topomare-command-agent-native/provision.cpp
++++ b/src/topomare-command-agent-native/provision.cpp
+@@ -2613,6 +2613,142 @@ bool runRouteLayer(
+ 	return true;
+ }
+ 
++// A source import draws on the problem's ordinary route layer, so people can edit
++// the result as they would any other line. Rockdev keeps the editor closed until
++// the import completes, so a retry may replace what an interrupted attempt left.
++bool isImportableRouteLayer(Document &document, int layerId)
++{
++	for(const canvas::LayerListItem &layer :
++		document.canvas()->layerlist()->layerItems()) {
++		if(layer.id == layerId) {
++			return isExactLayerPresentation(layer) &&
++				isExactRouteAcl(
++					document.canvas()->aclState()->layerAcl(layer.id));
++		}
++	}
++	return false;
++}
++
++bool waitForUploads(Document &document, LoginState &state, QString &error)
++{
++	if(!waitUntil(
++		   [&document, &state] {
++			   return !state.failure.isEmpty() ||
++				  document.client()->uploadQueueBytes() == 0;
++		   },
++		   COMMAND_TIMEOUT_MSEC, error,
++		   QStringLiteral("route ink upload timed out")) ||
++	   !state.failure.isEmpty()) {
++		if(error.isEmpty()) {
++			error = state.failure;
++		}
++		return false;
++	}
++	return true;
++}
++
++bool runRouteInkReplay(
++	const ContributionRequest &request, const QString &operatorPassword,
++	const QByteArray &accountPassword, const net::MessageList &sourceMessages,
++	ContributionResult &result, QString &error)
++{
++	libclient::settings::Settings settings;
++	const int layerId = request.targetRouteLayerId;
++	{
++		Document document{
++			int(libclient::settings::CanvasImplementation::Software), settings};
++		LoginState state;
++		if(!joinAuthorizedContributionSession(
++			   document, request, accountPassword, operatorPassword, state,
++			   error) ||
++		   !verifySessionContract(
++			   document, request.sessionAlias, request.photoLayerId,
++			   request.backgroundPixelSha256,
++			   request.adminDescriptionSha256, false, nullptr, error, nullptr,
++			   true, true, nullptr, nullptr, false, &request)) {
++			return false;
++		}
++		const HistoryIndex base = document.client()->historyIndex();
++		if(!base.isValid() || base.sessionId() != request.drawpileSessionUlid ||
++		   base.historyPos() < request.baseHistoryPosition) {
++			error = QStringLiteral("session_contract_mismatch");
++			return false;
++		}
++		if(base.startId() != request.baseResetStartId) {
++			error = QStringLiteral("session_reset_conflict");
++			return false;
++		}
++		if(!isImportableRouteLayer(document, layerId)) {
++			error = QStringLiteral("contribution_identity_conflict");
++			return false;
++		}
++		const uint8_t contextId = document.client()->myId();
++		if(!isByteExactEmptyLayer(document, layerId)) {
++			const QSize canvasSize = document.canvas()->size();
++			const net::Message clear = net::makeFillRectMessage(
++				contextId, uint32_t(layerId), uint8_t(DP_BLEND_MODE_ERASE), 0, 0,
++				uint32_t(canvasSize.width()), uint32_t(canvasSize.height()),
++				Qt::black);
++			document.client()->sendCommands(1, &clear);
++			if(!waitForUploads(document, state, error) ||
++			   !waitForPaint(document.canvas()->paintEngine(), error)) {
++				return false;
++			}
++		}
++		constexpr int batchSize = 256;
++		for(int offset = 0; offset < sourceMessages.size(); offset += batchSize) {
++			net::MessageList batch;
++			const int count = qMin(batchSize, sourceMessages.size() - offset);
++			batch.reserve(count);
++			for(int index = 0; index < count; ++index) {
++				net::Message message = remapBrushMessage(
++					sourceMessages.at(offset + index), contextId,
++					uint32_t(layerId));
++				if(message.isNull()) {
++					error = QStringLiteral("recording_contract_mismatch");
++					return false;
++				}
++				batch.append(std::move(message));
++			}
++			document.client()->sendCommands(batch.size(), batch.constData());
++			if(!waitForUploads(document, state, error)) {
++				return false;
++			}
++		}
++		if(!waitForPaint(document.canvas()->paintEngine(), error) ||
++		   !syncSessionDurably(document, state, error) ||
++		   !disconnect(document, state, error)) {
++			return false;
++		}
++	}
++	{
++		Document verifier{
++			int(libclient::settings::CanvasImplementation::Software), settings};
++		LoginState state;
++		if(!joinAuthorizedContributionSession(
++			   verifier, request, accountPassword, operatorPassword, state,
++			   error) ||
++		   !verifySessionContract(
++			   verifier, request.sessionAlias, request.photoLayerId,
++			   request.backgroundPixelSha256,
++			   request.adminDescriptionSha256, false, nullptr, error, nullptr,
++			   true, true, nullptr, nullptr, false, &request)) {
++			return false;
++		}
++		if(!isImportableRouteLayer(verifier, layerId) ||
++		   isByteExactEmptyLayer(verifier, layerId)) {
++			error = QStringLiteral("contribution_identity_conflict");
++			return false;
++		}
++		if(!disconnect(verifier, state, error)) {
++			return false;
++		}
++	}
++	result.drawpileLayerId = layerId;
++	result.replayedMessageCount = sourceMessages.size();
++	return true;
++}
++
+ bool runContributionReplay(
+ 	const ContributionRequest &request, const QByteArray &accountPassword,
+ 	const QByteArray &operatorPasswordRoot, const QByteArray &recording,
+@@ -2636,6 +2772,11 @@ bool runContributionReplay(
+ 	if(operatorPassword.isEmpty()) {
+ 		return false;
+ 	}
++	if(request.targetRouteLayerId != 0) {
++		return runRouteInkReplay(
++			request, operatorPassword, accountPassword, sourceMessages, result,
++			error);
++	}
+ 
+ 	libclient::settings::Settings settings;
+ 	int createdLayerId = 0;
+diff --git a/src/topomare-command-agent-native/request.cpp b/src/topomare-command-agent-native/request.cpp
+index 4a36938..62c951a 100644
+--- a/src/topomare-command-agent-native/request.cpp
++++ b/src/topomare-command-agent-native/request.cpp
+@@ -631,22 +631,46 @@ bool parseContributionRequest(
+ 	}
+ 
+ 	const QJsonObject request = root.value(QStringLiteral("request")).toObject();
+-	if(!hasExactKeys(
+-		   request,
+-		   {"schemaVersion", "commandTopic", "idempotencyKey",
+-			"payloadSha256", "contributionId", "drawingDocumentId",
+-			"drawpileSessionUlid", "lineId", "semanticLayerId", "stableCode",
+-			"actorUserId", "baseResetStartId", "baseHistoryPosition",
+-			"backgroundPixelSha256", "recordingSha256", "recordingByteSize",
+-			"layerName", "replayPolicy"}) ||
++	const bool sourceImport =
++		request.value(QStringLiteral("replayPolicy")).toString() ==
++		QStringLiteral("SOURCE_IMPORT_ROUTE_LAYER_V1");
++	if((sourceImport
++			? !hasExactKeys(
++				  request,
++				  {"schemaVersion", "commandTopic", "idempotencyKey",
++				   "payloadSha256", "contributionId", "drawingDocumentId",
++				   "drawpileSessionUlid", "lineId", "semanticLayerId",
++				   "stableCode", "actorUserId", "baseResetStartId",
++				   "baseHistoryPosition", "backgroundPixelSha256",
++				   "recordingSha256", "recordingByteSize", "layerName",
++				   "replayPolicy", "targetRouteLayerId"})
++			: !hasExactKeys(
++				  request,
++				  {"schemaVersion", "commandTopic", "idempotencyKey",
++				   "payloadSha256", "contributionId", "drawingDocumentId",
++				   "drawpileSessionUlid", "lineId", "semanticLayerId",
++				   "stableCode", "actorUserId", "baseResetStartId",
++				   "baseHistoryPosition", "backgroundPixelSha256",
++				   "recordingSha256", "recordingByteSize", "layerName",
++				   "replayPolicy"})) ||
+ 	   request.value(QStringLiteral("schemaVersion")).toInt(-1) != 1 ||
+ 	   request.value(QStringLiteral("commandTopic")).toString() !=
+ 		   QStringLiteral("drawpile.topo_contribution.replay") ||
+-	   request.value(QStringLiteral("replayPolicy")).toString() !=
+-		   QStringLiteral("ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1")) {
++	   (!sourceImport &&
++		request.value(QStringLiteral("replayPolicy")).toString() !=
++			QStringLiteral("ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1"))) {
+ 		error = QStringLiteral("contribution request is invalid");
+ 		return false;
+ 	}
++	if(sourceImport) {
++		const double target =
++			request.value(QStringLiteral("targetRouteLayerId")).toDouble(-1.0);
++		if(!isLayerId(target) || target == PHOTO_LAYER_ID) {
++			error = QStringLiteral("contribution request is invalid");
++			return false;
++		}
++		out.targetRouteLayerId = int(target);
++	}
+ 	out.idempotencyKey = request.value(QStringLiteral("idempotencyKey")).toString();
+ 	out.payloadSha256 = request.value(QStringLiteral("payloadSha256")).toString();
+ 	out.contributionId = request.value(QStringLiteral("contributionId")).toString();
+diff --git a/src/topomare-command-agent-native/request.h b/src/topomare-command-agent-native/request.h
+index a290cbd..ff269ae 100644
+--- a/src/topomare-command-agent-native/request.h
++++ b/src/topomare-command-agent-native/request.h
+@@ -83,6 +83,8 @@ struct ContributionRequest final {
+ 	int photoLayerId;
+ 	QString adminDescriptionSha256;
+ 	QString bootstrapContractSha256;
++	// Non-zero only for SOURCE_IMPORT_ROUTE_LAYER_V1: ink goes on this route layer.
++	int targetRouteLayerId = 0;
+ };
+ 
+ struct ExportLineMapping final {
