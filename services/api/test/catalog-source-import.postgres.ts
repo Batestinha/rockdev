@@ -2,7 +2,7 @@ import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
-import {CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
+import {sourceAreaPlaces,CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
 import {reconcilePlaceGroups} from '../src/rockdev/place-grouping.js';
 import {catalogRecordId} from '../src/rockdev/catalog-import-model.js';
 import {RockdevPhotoService} from '../src/rockdev/photo-service.js';
@@ -217,5 +217,8 @@ test('independent imported positives use measured point-cloud features and fixed
  assert.equal(areas.length,1,'one area for the guide');
  const parents=(await pool.query("SELECT name,parent_id FROM rockdev.development_place_containers WHERE kind='SECTOR' AND name IN ('Obelix','Vivendas') ORDER BY name")).rows;
  assert.deepEqual(parents.map(row=>row.parent_id),[areas[0].id,areas[0].id],'sectors from both files sit under it');
+ const places=await sourceAreaPlaces(pool),joined=places.find(item=>item.sourceSubjectId==='guide-area-2');
+ assert.deepEqual(joined?.sameAs,{sourceId:source,sourceSubjectId:'guide-area'},'RockDB is told the second file names the same place');
+ assert.equal(places.find(item=>item.sourceSubjectId==='guide-area')?.sameAs,null);
  }finally{await fixture.end();}
 });

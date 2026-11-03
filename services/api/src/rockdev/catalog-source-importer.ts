@@ -352,6 +352,42 @@ export class CatalogSourceImporter {
     }
   }
 }
+/** Tells RockDB which region each imported area is in, and which areas are one place. */
+export async function sourceAreaPlaces(pool:DatabasePool){
+  const rows=(await pool.query<{source_id:string;source_subject_id:string;region_id:string|null;region_name:string|null;geometry:unknown;extent:unknown;
+    same_source:string|null;same_subject:string|null}>(`
+    WITH areas AS (
+      SELECT source_id,source_subject_id,record_id,NULL::uuid same_source,NULL::text same_subject FROM rockdev.catalog_source_bindings WHERE record_kind='AREA' AND withdrawn_at IS NULL
+      UNION ALL SELECT alias.source_id,alias.source_subject_id,alias.record_id,primary_area.source_id,primary_area.source_subject_id
+        FROM rockdev.catalog_area_aliases alias JOIN rockdev.catalog_source_bindings primary_area ON primary_area.record_id=alias.record_id)
+    SELECT area.source_id,area.source_subject_id,region.id region_id,region.name region_name,ST_AsGeoJSON(region.label_point)::jsonb geometry,ST_AsGeoJSON(region.footprint)::jsonb extent,
+      area.same_source,area.same_subject
+    FROM areas area JOIN rockdev.development_place_containers place ON place.id=area.record_id AND place.tombstoned_at IS NULL
+    LEFT JOIN rockdev.development_place_containers region ON region.id=place.parent_id AND region.kind='REGION' AND region.tombstoned_at IS NULL
+    ORDER BY area.source_id,area.source_subject_id`)).rows;
+  return rows.map(row=>({sourceId:row.source_id,sourceSubjectId:row.source_subject_id,
+    region:row.region_id?{id:row.region_id,name:row.region_name!,geometry:row.geometry??null,extent:row.extent??null}:null,
+    sameAs:row.same_source?{sourceId:row.same_source,sourceSubjectId:row.same_subject!}:null}));
+}
+export async function publishSourceAreaPlaces(pool:DatabasePool,origin:string,token:string,rockdevSourceId:string,previous:{digest?:string}){
+  const items=await sourceAreaPlaces(pool),digest=createHash('sha256').update(JSON.stringify(items)).digest('hex');
+  if(digest===previous.digest)return false;
+  const response=await fetch(`${origin.replace(/\/$/u,'')}/v1/rockdev-projections/source-area-places`,{method:'PUT',redirect:'error',signal:AbortSignal.timeout(30000),
+    headers:{authorization:`Bearer ${token}`,'content-type':'application/json'},
+    body:JSON.stringify({schemaVersion:1,contract:'rockdev.source-area-places.v1',rockdevSourceId,items})});
+  if(!response.ok)throw new Error(`Source area places refused: ${response.status}`);
+  previous.digest=digest;
+  return true;
+}
+export function startSourceAreaPlaces(pool:DatabasePool,origin:string,token:string,onError:(error:unknown)=>void){
+  const previous:{digest?:string}={};let pending:Promise<unknown>|undefined,stopped=false;
+  const run=()=>{if(!pending&&!stopped)pending=(async()=>{
+    const identity=(await pool.query<{source_id:string}>('SELECT source_id FROM rockdev.fact_producer_identity WHERE singleton')).rows[0];
+    if(identity)await publishSourceAreaPlaces(pool,origin,token,identity.source_id,previous);
+  })().catch(onError).finally(()=>{pending=undefined;});};
+  const timer=setInterval(run,60000);timer.unref();run();
+  return async()=>{stopped=true;clearInterval(timer);await pending;};
+}
 export function startCatalogSourceImports(importer:CatalogSourceImporter,onError:(error:unknown)=>void){
   let pending:Promise<unknown>|undefined,stopped=false;
   const run=()=>{if(!pending&&!stopped)pending=importer.tick().catch(onError).finally(()=>{pending=undefined;});};
