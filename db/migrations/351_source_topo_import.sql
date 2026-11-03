@@ -19,7 +19,6 @@ CREATE TABLE rockdev.source_topo_imports (
   image_width integer NOT NULL CHECK (image_width>=1),
   image_height integer NOT NULL CHECK (image_height>=1),
   image_bytes bytea NOT NULL,
-  batch_id uuid NOT NULL UNIQUE,
   upload_mutation_id uuid NOT NULL UNIQUE,
   upload_id uuid,
   photo_id uuid REFERENCES rockdev.protected_photos(id) ON DELETE RESTRICT,
@@ -27,13 +26,14 @@ CREATE TABLE rockdev.source_topo_imports (
   failure_code text,
   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   completed_at timestamptz,
-  UNIQUE (source_id,source_page,image_sha256),
+  UNIQUE (source_id,image_sha256,boulder_id),
   CHECK (encode(public.digest(image_bytes,'sha256'),'hex')=image_sha256)
 );
 
 CREATE TABLE rockdev.source_topo_import_lines (
   import_id uuid NOT NULL REFERENCES rockdev.source_topo_imports(id) ON DELETE RESTRICT,
   operation_id uuid NOT NULL,
+  batch_id uuid NOT NULL UNIQUE,
   source_problem_id uuid NOT NULL REFERENCES rockdev.undrawn_problems(id) ON DELETE RESTRICT,
   source_label text NOT NULL CHECK (char_length(source_label) BETWEEN 1 AND 100),
   markup jsonb NOT NULL,
@@ -42,6 +42,33 @@ CREATE TABLE rockdev.source_topo_import_lines (
   PRIMARY KEY (import_id,operation_id),
   UNIQUE (operation_id),
   UNIQUE (source_problem_id)
+);
+-- Everything RockDB has passed on, waiting until its problems exist here. A problem
+-- held for review only delays its own line.
+CREATE TABLE rockdev.source_topo_inbox (
+  sequence bigint PRIMARY KEY,
+  source_id uuid NOT NULL,
+  source_document_id uuid NOT NULL,
+  image_sha256 text NOT NULL CHECK (image_sha256 ~ '^[a-f0-9]{64}$'),
+  width integer NOT NULL,
+  height integer NOT NULL,
+  page integer NOT NULL,
+  citation text NOT NULL,
+  lines jsonb NOT NULL,
+  image_bytes bytea NOT NULL,
+  received_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE TABLE rockdev.source_topo_feed_state (
+  singleton boolean PRIMARY KEY DEFAULT true CHECK (singleton),
+  after_sequence bigint NOT NULL DEFAULT 0
+);
+INSERT INTO rockdev.source_topo_feed_state DEFAULT VALUES;
+CREATE TABLE rockdev.source_topo_inbox_lines (
+  sequence bigint NOT NULL REFERENCES rockdev.source_topo_inbox(sequence) ON DELETE RESTRICT,
+  source_subject_id text NOT NULL,
+  outcome text NOT NULL CHECK (outcome IN ('IMPORTED','ALREADY_DRAWN')),
+  decided_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  PRIMARY KEY (sequence,source_subject_id)
 );
 CREATE INDEX source_topo_import_pending ON rockdev.source_topo_imports (created_at) WHERE state='PENDING';
 CREATE INDEX source_topo_import_line ON rockdev.source_topo_import_lines (line_id);
@@ -410,11 +437,11 @@ BEGIN
 END;
 $function$;
 
-REVOKE ALL ON rockdev.source_topo_imports,rockdev.source_topo_import_lines FROM PUBLIC;
+REVOKE ALL ON rockdev.source_topo_imports,rockdev.source_topo_import_lines,rockdev.source_topo_inbox,rockdev.source_topo_feed_state,rockdev.source_topo_inbox_lines FROM PUBLIC;
 DO $grant$
 BEGIN
   IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname='rockdev_api') THEN
-    GRANT SELECT,INSERT,UPDATE ON rockdev.source_topo_imports,rockdev.source_topo_import_lines TO rockdev_api;
+    GRANT SELECT,INSERT,UPDATE ON rockdev.source_topo_imports,rockdev.source_topo_import_lines,rockdev.source_topo_inbox,rockdev.source_topo_feed_state,rockdev.source_topo_inbox_lines TO rockdev_api;
     GRANT INSERT ON rockdev.offline_sync_batches_v9 TO rockdev_api;
   END IF;
 END;

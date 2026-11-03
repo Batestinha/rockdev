@@ -7,7 +7,7 @@ import {RockdevPhotoService,type RockdevMediaGateway} from "../src/rockdev/photo
 import {RockdevTopoWorkflowService} from "../src/rockdev/topo-workflow-service.js";
 import {DrawpileOutboxWorker} from "../src/rockdev/drawpile-outbox-worker.js";
 import {DrawingRevisionWorker} from "../src/rockdev/drawing-revision-worker.js";
-import {SOURCE_IMPORT_ACTOR,SourceTopoImporter,sourceImportAccess} from "../src/rockdev/source-topo-importer.js";
+import {SOURCE_IMPORT_ACTOR,SourceTopoFeed,SourceTopoImporter,sourceImportAccess} from "../src/rockdev/source-topo-importer.js";
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("source topo import",()=>{
@@ -31,16 +31,26 @@ describe.skipIf(!file)("source topo import",()=>{
         uploadStatus:async({uploadId})=>({schemaVersion:1,contract:"topomare.rockdev.protected-upload.v1",uploadId,chunkByteSize:1048576,totalByteSize:image.length,staged:true,received:[]}),
         resumeUpload:async()=>{throw new Error("Unexpected fixture upload renewal");},
       };
-      const put=vi.spyOn(globalThis,"fetch").mockResolvedValue(new Response(null,{status:204}));
+      const sourceId=randomUUID(),subjects=["subject-x","subject-y","subject-held"];
+      const line=(index:number)=>({sourceSubjectId:subjects[index],label:String(19+index),points:[{x:0.2+index/4,y:0.9},{x:0.3+index/4,y:0.1}]});
+      const put=vi.spyOn(globalThis,"fetch").mockImplementation(async(url)=>String(url).includes("source-topos")
+        ?new Response(JSON.stringify({items:String(url).includes("after=0")?[{sequence:1,sourceId,sourceDocumentId:randomUUID(),imageSha256:sha,mimeType:"image/jpeg",
+          width:747,height:528,page:7,citation:"Guia Penoita, p. 7",lines:[line(0),line(1),line(2)],imageBase64:image.toString("base64")}]:[]}))
+        :new Response(null,{status:204}));
+      for(const [index,id] of problems.entries())await owner.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,visibility,sequence)
+        VALUES($1,$2,$3,'PROBLEM','MEMBERS',1)`,[sourceId,subjects[index],id]);
       const photos=new RockdevPhotoService(pool,access,gateway);
       const topos=new RockdevTopoWorkflowService(pool,photos,gateway);
       const importer=new SourceTopoImporter(pool,photos,topos,{controlOrigin:"http://media-gateway:59090",rockdevOrigin:"https://rockdev.example"});
-      const importId=randomUUID(),operations=[randomUUID(),randomUUID()];
-      await owner.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,batch_id,upload_mutation_id)
-        VALUES($1,$2,'penoita',7,'Guia Penoita, p. 7',$3,'image/jpeg',747,528,$4,$5,$6)`,[importId,boulder,sha,image,randomUUID(),randomUUID()]);
-      for(const [index,operation] of operations.entries())await owner.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,source_problem_id,source_label,markup)
-        VALUES($1,$2,$3,$4,$5::jsonb)`,[importId,operation,problems[index],String(19+index),JSON.stringify({schemaVersion:1,contract:"topomare.rockdev.offline-markup.v1",
-        image:{sha256:sha,width:747,height:528},strokes:[{colour:"YELLOW",widthFraction:0.019,points:[{x:0.2+index/4,y:0.9},{x:0.3+index/4,y:0.1}]}]})]);
+      const feed=new SourceTopoFeed(pool,"https://rockdb.example/api/","token");
+      expect(await feed.receive()).toBe(1);
+      expect(await feed.receive()).toBe(0);
+      await feed.admit();
+      // The third problem has not reached Rockdev yet; it only delays its own line.
+      const importId=(await owner.query("SELECT id FROM rockdev.source_topo_imports")).rows[0].id;
+      expect((await owner.query("SELECT count(*)::int n FROM rockdev.source_topo_import_lines WHERE import_id=$1",[importId])).rows[0].n).toBe(2);
+      await feed.admit();
+      expect((await owner.query("SELECT count(*)::int n FROM rockdev.source_topo_import_lines WHERE import_id=$1",[importId])).rows[0].n).toBe(2);
 
       const session="01j5a7b8c9d0e1f2g3h4jkmnpq",layers=[257,513];let layer=0;
       const agent={
@@ -81,7 +91,7 @@ describe.skipIf(!file)("source topo import",()=>{
 
       await importer.tick();
       expect(JSON.stringify((await owner.query("SELECT state,failure_code FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows[0])).toBe(JSON.stringify({state:"PENDING",failure_code:null}));
-      expect(put.mock.calls[0]?.[0]).toBe("http://media-gateway:59090/v1/uploads/x/content?cap=abc");
+      expect(put.mock.calls.map(call=>String(call[0]))).toContain("http://media-gateway:59090/v1/uploads/x/content?cap=abc");
       const photo=(await owner.query("SELECT uploader_user_id FROM rockdev.protected_photos photo JOIN rockdev.source_topo_imports i ON i.photo_id=photo.id WHERE i.id=$1",[importId])).rows[0];
       expect(photo.uploader_user_id).toBe(SOURCE_IMPORT_ACTOR);
       const lines=(await owner.query("SELECT line.id,line.created_by,line.problem_name FROM rockdev.source_topo_import_lines l JOIN rockdev.topo_lines line ON line.id=l.line_id WHERE l.import_id=$1 ORDER BY l.source_label",[importId])).rows;
@@ -115,6 +125,15 @@ describe.skipIf(!file)("source topo import",()=>{
       expect(producer.reconcile.mock.calls.at(-1)?.[0].attributedContributions).toBeUndefined();
       await importer.tick();
       expect((await owner.query("SELECT state,failure_code FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows[0]).toEqual({state:"APPLIED",failure_code:null});
+
+      // A problem someone already drew keeps their line.
+      const held=randomUUID();
+      await owner.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by,drawing_document_id)
+        SELECT $1,$2,'Held','',NULL,$3,drawing_document_id FROM rockdev.topo_lines WHERE id=$4`,[held,boulder,person,lines[0].id]);
+      await owner.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,visibility,sequence)
+        VALUES($1,$2,$3,'PROBLEM','MEMBERS',1)`,[sourceId,subjects[2],held]);
+      await feed.admit();
+      expect((await owner.query("SELECT outcome FROM rockdev.source_topo_inbox_lines WHERE source_subject_id=$1",[subjects[2]])).rows[0].outcome).toBe("ALREADY_DRAWN");
 
       // Only the system actor skips Platform.
       await expect(photos.createUploadIntent(person,boulder,{mutationId:randomUUID(),fileName:"x.jpg",byteSize:1,mimeType:"image/jpeg",sha256:sha,width:1,height:1,capturedAt:new Date().toISOString()}))

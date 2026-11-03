@@ -1,4 +1,5 @@
 import {createHash} from "node:crypto";
+import {z} from "zod";
 import {canonicalJson,RockdevOfflineMarkupV1Schema} from "@topomare/rockdev-contracts";
 import type {PoolClient} from "pg";
 import type {DatabasePool} from "../database.js";
@@ -19,8 +20,8 @@ export const sourceImportAccess=(delegate:{check(input:{userId:string;applicatio
 });
 
 interface ImportRow{id:string;boulder_id:string;image_sha256:string;image_mime_type:string;image_width:number;image_height:number;
-  image_bytes:Buffer;batch_id:string;upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
-interface LineRow{operation_id:string;source_problem_id:string;markup:unknown;line_id:string|null;contribution_id:string|null;contribution_state:string|null;rejection_code:string|null}
+  image_bytes:Buffer;upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
+interface LineRow{operation_id:string;batch_id:string;source_problem_id:string;markup:unknown;line_id:string|null;contribution_id:string|null;contribution_state:string|null;rejection_code:string|null}
 
 const sha256=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
 function derivedUuid(seed:string){
@@ -37,7 +38,7 @@ export class SourceTopoImporter{
 
   async tick(){
     const pending=(await this.pool.query<ImportRow>(`SELECT id,boulder_id,image_sha256,image_mime_type,image_width,image_height,image_bytes,
-      batch_id,upload_mutation_id,upload_id,photo_id,created_at FROM rockdev.source_topo_imports
+      upload_mutation_id,upload_id,photo_id,created_at FROM rockdev.source_topo_imports
       WHERE state='PENDING' ORDER BY created_at LIMIT 5`)).rows;
     for(const row of pending){
       try{await this.advance(row);}
@@ -69,11 +70,11 @@ export class SourceTopoImporter{
       await this.pool.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code=$2,completed_at=clock_timestamp() WHERE id=$1`,[row.id,rejected.rejection_code??"native_replay_rejected"]);
       return;
     }
-    await this.finish(row.id,lines[0]!.line_id!);
+    await this.finish(row.id,lines[0]!.line_id!,lines.length);
   }
 
   private async lines(importId:string){
-    return (await this.pool.query<LineRow>(`SELECT line.operation_id,line.source_problem_id,line.markup,line.line_id,line.contribution_id,
+    return (await this.pool.query<LineRow>(`SELECT line.operation_id,line.batch_id,line.source_problem_id,line.markup,line.line_id,line.contribution_id,
       contribution.state::text contribution_state,contribution.rejection_code
       FROM rockdev.source_topo_import_lines line
       LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=line.contribution_id
@@ -125,22 +126,21 @@ export class SourceTopoImporter{
         [first.document_id,SOURCE_IMPORT_ACTOR,key]);
         await client.query("COMMIT");return;
       }
-      const operations=lines.map(line=>({kind:"TOPO_MARKUP",operationId:line.operation_id,
-        photo:{referenceKind:"PHOTO",photoId},markup:RockdevOfflineMarkupV1Schema.parse(line.markup)}));
-      const payload={schemaVersion:12,contract:"topomare.rockdev.offline-sync.v12",source:"SOURCE_TOPO_IMPORT",operations};
-      await client.query(`INSERT INTO rockdev.offline_sync_batches_v9(batch_id,actor_user_id,device_id,request_sha256,payload,created_at,schema_version)
-        VALUES($1,$2,$3,$4,$5::jsonb,clock_timestamp(),12) ON CONFLICT(batch_id) DO NOTHING`,
-      [row.batch_id,SOURCE_IMPORT_ACTOR,SOURCE_IMPORT_DEVICE,sha256(canonicalJson(payload)),JSON.stringify(payload)]);
       for(const line of lines.filter(item=>!item.contribution_id)){
-        const operation=operations.find(item=>item.operationId===line.operation_id)!,digest=sha256(canonicalJson(operation));
+        const operation={kind:"TOPO_MARKUP",operationId:line.operation_id,photo:{referenceKind:"PHOTO",photoId},markup:RockdevOfflineMarkupV1Schema.parse(line.markup)};
+        const digest=sha256(canonicalJson(operation));
+        const payload={schemaVersion:12,contract:"topomare.rockdev.offline-sync.v12",source:"SOURCE_TOPO_IMPORT",operations:[operation]};
+        await client.query(`INSERT INTO rockdev.offline_sync_batches_v9(batch_id,actor_user_id,device_id,request_sha256,payload,created_at,schema_version)
+          VALUES($1,$2,$3,$4,$5::jsonb,clock_timestamp(),12) ON CONFLICT(batch_id) DO NOTHING`,
+        [line.batch_id,SOURCE_IMPORT_ACTOR,SOURCE_IMPORT_DEVICE,sha256(canonicalJson(payload)),JSON.stringify(payload)]);
         const bytes=offlineMarkupRecording(operation.markup),recording=sha256(bytes);
         const contribution=derivedUuid(`rockdev:source-topo:${line.operation_id}`);
         await client.query(`INSERT INTO rockdev.offline_markup_operations_v9(actor_user_id,operation_id,batch_id,request_sha256) VALUES($1,$2,$3,$4)`,
-          [SOURCE_IMPORT_ACTOR,line.operation_id,row.batch_id,digest]);
+          [SOURCE_IMPORT_ACTOR,line.operation_id,line.batch_id,digest]);
         await client.query(`INSERT INTO rockdev.offline_markup_recordings_v9
           (actor_user_id,operation_id,batch_id,request_sha256,photo_id,line_id,contribution_id,base_revision_id,sha256,byte_size,mime_type,bytes)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,'application/x-drawpile-recording',$11)`,
-        [SOURCE_IMPORT_ACTOR,line.operation_id,row.batch_id,digest,photoId,line.line_id,contribution,first.revision_id,recording,bytes.length,bytes]);
+        [SOURCE_IMPORT_ACTOR,line.operation_id,line.batch_id,digest,photoId,line.line_id,contribution,first.revision_id,recording,bytes.length,bytes]);
         await client.query(`INSERT INTO rockdev.topo_line_contributions
           (id,line_id,actor_user_id,device_id,journal_operation_id,base_session_ulid,base_reset_start_id,base_history_position,
             background_pixel_sha256,recording_sha256,state,source_import)
@@ -157,9 +157,9 @@ export class SourceTopoImporter{
   }
 
   /** The import is finished when a verified revision has captured the ink. */
-  private async finish(importId:string,lineId:string){
+  private async finish(importId:string,lineId:string,count:number){
     const document=(await this.pool.query<{id:string}>('SELECT drawing_document_id id FROM rockdev.topo_lines WHERE id=$1',[lineId])).rows[0]!;
-    const key=`drawing-revision:source-import-applied:${importId}`;
+    const key=`drawing-revision:source-import-applied:${importId}:${count}`;
     await this.pool.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
       SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,'requestedBy',$2::uuid,
         'reason','OFFLINE_MARKUP_APPLIED','idempotencyKey',$3::text)
@@ -170,9 +170,78 @@ export class SourceTopoImporter{
   }
 }
 
-export function startSourceTopoImports(importer:SourceTopoImporter,onError:(error:unknown)=>void){
+const FeedSchema=z.object({items:z.array(z.object({sequence:z.number().int().positive(),sourceId:z.string().uuid(),sourceDocumentId:z.string().uuid(),
+  imageSha256:z.string().regex(/^[a-f0-9]{64}$/u),mimeType:z.literal("image/jpeg"),width:z.number().int().min(1),height:z.number().int().min(1),
+  page:z.number().int().min(1),citation:z.string().min(1).max(2000),
+  lines:z.array(z.object({sourceSubjectId:z.string().min(1),label:z.string().min(1).max(100),
+    points:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(2).max(1024)})).min(1),
+  imageBase64:z.string().min(1)})).max(5)});
+type InboxLine=z.infer<typeof FeedSchema>["items"][number]["lines"][number];
+
+/** A line the width of what a person draws by default on this size of photo. */
+export function sourceMarkup(sha:string,width:number,height:number,points:InboxLine["points"]){
+  const short=Math.min(width,height),pixels=Math.round(1.25*Math.max(8,Math.min(20,Math.round(short*0.005))));
+  return RockdevOfflineMarkupV1Schema.parse({schemaVersion:1,contract:"topomare.rockdev.offline-markup.v1",image:{sha256:sha,width,height},
+    strokes:[{colour:"YELLOW",widthFraction:Math.min(0.05,Math.max(0.001,pixels/short)),points}]});
+}
+
+/** Takes what RockDB passes on and turns each line into an import once its problem exists. */
+export class SourceTopoFeed{
+  constructor(private readonly pool:DatabasePool,private readonly origin:string,private readonly token:string){}
+  async receive(){
+    const state=(await this.pool.query<{after_sequence:string}>("SELECT after_sequence FROM rockdev.source_topo_feed_state")).rows[0]!;
+    const response=await fetch(`${this.origin.replace(/\/$/u,"")}/v1/rockdev-projections/source-topos?after=${state.after_sequence}&limit=1`,
+      {headers:{authorization:`Bearer ${this.token}`},redirect:"error",signal:AbortSignal.timeout(60_000)});
+    if(!response.ok)throw new Error(`Source topo feed refused: ${response.status}`);
+    const {items}=FeedSchema.parse(await response.json());
+    for(const item of items){
+      await this.pool.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10) ON CONFLICT(sequence) DO NOTHING`,
+      [item.sequence,item.sourceId,item.sourceDocumentId,item.imageSha256,item.width,item.height,item.page,item.citation,JSON.stringify(item.lines),Buffer.from(item.imageBase64,"base64")]);
+      await this.pool.query("UPDATE rockdev.source_topo_feed_state SET after_sequence=greatest(after_sequence,$1)",[item.sequence]);
+    }
+    return items.length;
+  }
+  async admit(){
+    const rows=(await this.pool.query<{sequence:string;source_id:string;image_sha256:string;width:number;height:number;page:number;citation:string;lines:InboxLine[]}>(`
+      SELECT sequence::text,source_id,image_sha256,width,height,page,citation,lines FROM rockdev.source_topo_inbox inbox
+      WHERE (SELECT count(*) FROM rockdev.source_topo_inbox_lines done WHERE done.sequence=inbox.sequence)<jsonb_array_length(inbox.lines)
+      ORDER BY sequence LIMIT 50`)).rows;
+    for(const row of rows)for(const line of row.lines){
+      const client=await this.pool.connect();
+      try{
+        await client.query("BEGIN");
+        if((await client.query("SELECT 1 FROM rockdev.source_topo_inbox_lines WHERE sequence=$1 AND source_subject_id=$2",[row.sequence,line.sourceSubjectId])).rowCount){await client.query("ROLLBACK");continue;}
+        const problem=(await client.query<{id:string;boulder_id:string|null;drawing_document_id:string|null;archived_at:Date|null}>(`
+          SELECT problem.id,problem.boulder_id,problem.drawing_document_id,problem.archived_at
+          FROM rockdev.catalog_source_bindings binding JOIN rockdev.undrawn_problems problem ON problem.id=binding.record_id
+          WHERE binding.source_id=$1 AND binding.source_subject_id=$2 AND binding.record_kind='PROBLEM' AND binding.withdrawn_at IS NULL FOR UPDATE OF problem`,
+        [row.source_id,line.sourceSubjectId])).rows[0];
+        if(!problem||!problem.boulder_id){await client.query("ROLLBACK");continue;} // Not delivered or not placed on a boulder yet.
+        if(problem.drawing_document_id||problem.archived_at){
+          // Someone drew or removed this problem. Their work always stands.
+          await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'ALREADY_DRAWN')",[row.sequence,line.sourceSubjectId]);
+          await client.query("COMMIT");continue;
+        }
+        const importId=derivedUuid(`rockdev:source-topo-import:${row.source_id}:${row.image_sha256}:${problem.boulder_id}`);
+        await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id)
+          SELECT $1::uuid,$2::uuid,$3::text,$4::integer,$5::text,$6::text,'image/jpeg',$7::integer,$8::integer,inbox.image_bytes,$9::uuid FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$10::bigint
+          ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL`,
+        [importId,problem.boulder_id,row.source_id,row.page,row.citation,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-upload:${importId}`),row.sequence]);
+        const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
+        await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)`,
+          [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points))]);
+        await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
+        await client.query("COMMIT");
+      }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+      finally{client.release();}
+    }
+  }
+}
+
+export function startSourceTopoImports(importer:SourceTopoImporter,feed:SourceTopoFeed|undefined,onError:(error:unknown)=>void){
   let pending:Promise<unknown>|undefined,stopped=false;
-  const run=()=>{if(!pending&&!stopped)pending=importer.tick().catch(onError).finally(()=>{pending=undefined;});};
+  const run=()=>{if(!pending&&!stopped)pending=(async()=>{if(feed){await feed.receive();await feed.admit();}await importer.tick();})().catch(onError).finally(()=>{pending=undefined;});};
   const timer=setInterval(run,15_000);timer.unref();run();
   return async()=>{stopped=true;clearInterval(timer);await pending;};
 }
