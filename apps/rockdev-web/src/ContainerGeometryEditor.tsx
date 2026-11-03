@@ -46,24 +46,27 @@ function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
   </Space>;
 }
 
-export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,onDone}: {
+export type GeometryDraft={name:string;basis:"PROVISIONAL"|"KNOWN_BOULDERS";vertices:BoundaryCoordinate[];reason:string;label:{longitude:number|null;latitude:number|null}};
+export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,onDone,initialDraft,onDraft}: {
+  initialDraft?:GeometryDraft|undefined;onDraft?:((draft:GeometryDraft)=>void)|undefined;
   intent:ContainerGeometryIntent;open:boolean;online:boolean;onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
   onClose:()=>void;
   onDone:(result?:{notice:string;place?:RockdevPlaceV4})=>void;
 }) {
   const {t,tm}=useLanguage();
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
-  const [name,setName]=useState(intent.mode==="EDIT"?intent.place.name:"");
-  const [basis,setBasis]=useState<"PROVISIONAL"|"KNOWN_BOULDERS">("KNOWN_BOULDERS");
-  const [vertices,setVertices]=useState<BoundaryCoordinate[]>(intent.mode==="EDIT"?(intent.place.footprint?.coordinates[0]?.slice(0,-1)??[]):[]);
+  const [name,setName]=useState(initialDraft?.name??(intent.mode==="EDIT"?intent.place.name:""));
+  const [basis,setBasis]=useState<"PROVISIONAL"|"KNOWN_BOULDERS">(initialDraft?.basis??"KNOWN_BOULDERS");
+  const [vertices,setVertices]=useState<BoundaryCoordinate[]>(initialDraft?.vertices??(intent.mode==="EDIT"?(intent.place.footprint?.coordinates[0]?.slice(0,-1)??[]):[]));
   const initialPoint=intent.mode==="REGION"?intent.initialPoint:context?.labelPoint?.coordinates;
-  const [labelFields,setLabelFields]=useState<{longitude:number|null;latitude:number|null}>({longitude:initialPoint?.[0]??null,latitude:initialPoint?.[1]??null});
+  const [labelFields,setLabelFields]=useState<{longitude:number|null;latitude:number|null}>(initialDraft?.label??{longitude:initialPoint?.[0]??null,latitude:initialPoint?.[1]??null});
   const labelPoint=useMemo<BoundaryCoordinate|undefined>(()=>labelFields.longitude!==null&&labelFields.latitude!==null?[labelFields.longitude,labelFields.latitude]:undefined,[labelFields]);
   const setLabelPoint=(point:BoundaryCoordinate)=>setLabelFields({longitude:point[0],latitude:point[1]});
   const [tool,setTool]=useState<"ADD"|"MOVE"|"LABEL"|"PAN">("ADD");
   const [selectedVertex,setSelectedVertex]=useState<number>();
   const [seeds,setSeeds]=useState<RockdevPlaceBrowseEntry[]>([]),[query,setQuery]=useState("");
-  const [reason,setReason]=useState("");
+  const [reason,setReason]=useState(initialDraft?.reason??"");
+  useEffect(()=>{onDraft?.({name,basis,vertices,reason,label:labelFields});},[name,basis,vertices,reason,labelFields,onDraft]);
   const [editBase,setEditBase]=useState(intent.mode==="EDIT"?intent.place:undefined),[latestPlace,setLatestPlace]=useState<Container>();
   const [prepared,setPrepared]=useState<Prepared>(),[preview,setPreview]=useState<RockdevGeometryPreviewV2>();
   const [busy,setBusy]=useState(false),[attempted,setAttempted]=useState(false),[canRevise,setCanRevise]=useState(true);

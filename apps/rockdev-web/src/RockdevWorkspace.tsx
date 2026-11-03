@@ -62,6 +62,7 @@ import {PanelBackContext,PlaceDetailContent,WorkspacePanel} from './WorkspacePan
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
+import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft,type DraftTaskKind} from './workspace-draft-registry.js';
 import {approachPreferenceKey,useAutomaticApproachPreference} from './approach-preference.js';
 import {sectorPresentedPath} from './approach-sector-clip.js';
 import {useMapLocation} from './use-map-location.js';
@@ -177,8 +178,8 @@ import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
 import {CollaborativePlaceName} from "./CollaborativePlaceName.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
 import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
-import { BoulderPositionEditor } from "./BoulderPositionEditor.js";
-import { ContainerGeometryEditor, type ContainerGeometryIntent } from "./ContainerGeometryEditor.js";
+import { BoulderPositionEditor, type PositionDraft } from "./BoulderPositionEditor.js";
+import { ContainerGeometryEditor, type ContainerGeometryIntent, type GeometryDraft } from "./ContainerGeometryEditor.js";
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
 import {clipSegmentAtArrival,sectorArrival} from './approach-sector-clip.js';
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
@@ -1949,13 +1950,42 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const resumeTrailDraft=()=>{setPathWorkspaceView('trails');showTrails();authoredTrails.begin();};
   // Live editor drafts resume through their owning editor; device-registered drafts are merged in My work.
   const liveDrafts:LiveDraft[]=[
-    ...(createMutationId&&!createdInline&&!queuedInline&&!createOpen?[{id:'place-create',kind:'PLACE_CREATE' as const,title:'Unfinished new place',onResume:resumePlaceDraft}]:[]),
-    ...(positionTarget&&!positionOpen?[{id:`position:${positionTarget.placeId}`,kind:'POSITION' as const,title:positionTarget.name,detail:'Position not saved yet',onResume:showPositionDraft}]:[]),
-    ...(geometryIntent&&!geometryOpen?[{id:'boundary',kind:'BOUNDARY' as const,title:'Unsaved boundary',onResume:showGeometryDraft}]:[]),
+    ...(createMutationId&&!createdInline&&!queuedInline&&!createOpen?[{id:'place-create',kind:'PLACE_CREATE' as const,title:'Unfinished new place',onResume:resumePlaceDraft,onDiscard:()=>{createForm.resetFields();setCreateMutationId(undefined);}}]:[]),
+    ...(positionTarget&&!positionOpen?[{id:'position',kind:'POSITION' as const,title:positionTarget.name,detail:'Position not saved yet',onResume:showPositionDraft,onDiscard:()=>{setPositionTarget(undefined);setRestoredPosition(undefined);}}]:[]),
+    ...(geometryIntent&&!geometryOpen?[{id:'boundary',kind:'BOUNDARY' as const,title:'Unsaved boundary',onResume:showGeometryDraft,onDiscard:()=>{setGeometryIntent(undefined);setRestoredGeometry(undefined);}}]:[]),
     ...(authoredTrails.draft&&!(authoredTrails.open&&authoredTrails.editing)?[{id:'trail',kind:'TRAIL' as const,title:authoredTrails.draft.name||'Unnamed trail',
       detail:authoredTrails.draftSaved?'Saved on this device':'Open in this tab',onResume:resumeTrailDraft,onDiscard:()=>void authoredTrails.discard()}]:[]),
   ];
   const registeredDrafts=useRegisteredDrafts(offline.actorId);
+  // Unfinished work lives in the device draft store, so a reload brings it back whatever the offline state.
+  const [positionDraft,setPositionDraft]=useState<PositionDraft>(),[geometryDraft,setGeometryDraft]=useState<GeometryDraft>();
+  const [restoredPosition,setRestoredPosition]=useState<PositionDraft>(),[restoredGeometry,setRestoredGeometry]=useState<GeometryDraft>();
+  const [draftsRestored,setDraftsRestored]=useState(false);
+  const createFields=Form.useWatch([],createForm) as Partial<CreateFields>|undefined;
+  useEffect(()=>{const actor=offline.actorId;if(!actor)return;let active=true;setDraftsRestored(false);
+    void (async()=>{
+      const place=await readWorkspaceDraft<{mutationId:string;fields:Partial<CreateFields>}>(actor,'place-create').catch(()=>undefined);
+      const position=await readWorkspaceDraft<{place:unknown;draft:PositionDraft}>(actor,'position').catch(()=>undefined);
+      const boundary=await readWorkspaceDraft<{intent:ContainerGeometryIntent;draft:GeometryDraft}>(actor,'boundary').catch(()=>undefined);
+      if(!active)return;
+      if(place?.payload&&!createMutationId){createForm.setFieldsValue(place.payload.fields);setCreateMutationId(place.payload.mutationId);}
+      if(position?.payload&&!positionTarget){const parsed=RockdevPlaceV5Schema.safeParse(position.payload.place);
+        if(parsed.success&&parsed.data.kind==='BOULDER'){setRestoredPosition(position.payload.draft);setPositionTarget(parsed.data);}}
+      if(boundary?.payload&&!geometryIntent){setRestoredGeometry(boundary.payload.draft);setGeometryIntent(boundary.payload.intent);}
+      setDraftsRestored(true);
+    })();
+    return()=>{active=false;};
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- runs once per account.
+  },[offline.actorId]);
+  const keepDraft=useCallback((id:string,kind:DraftTaskKind,title:string,payload:unknown|undefined)=>{const actor=offline.actorId;if(!actor||!draftsRestored)return;
+    if(payload===undefined){void discardWorkspaceDraft(actor,id).catch(()=>undefined);return;}
+    return window.setTimeout(()=>void saveWorkspaceDraft({id,actorId:actor,kind,title,updatedAt:new Date().toISOString(),resume:{panel:'work'},payload}).catch(()=>undefined),500);
+  },[offline.actorId,draftsRestored]);
+  const placeDraftOpen=Boolean(createMutationId&&!createdInline&&!queuedInline);
+  useEffect(()=>{const timer=keepDraft('place-create','PLACE_CREATE',String(createFields?.name||'Unfinished new place'),placeDraftOpen?{mutationId:createMutationId,fields:createForm.getFieldsValue(true)}:undefined);return()=>window.clearTimeout(timer);},[keepDraft,placeDraftOpen,createMutationId,createFields]);
+  useEffect(()=>{const timer=keepDraft('position','POSITION',positionTarget?.name??'',positionTarget&&positionDraft?{place:positionTarget,draft:positionDraft}:undefined);return()=>window.clearTimeout(timer);},[keepDraft,positionTarget,positionDraft]);
+  useEffect(()=>{const timer=keepDraft('boundary','BOUNDARY','Unsaved boundary',geometryIntent&&geometryDraft?{intent:geometryIntent,draft:geometryDraft}:undefined);return()=>window.clearTimeout(timer);},[keepDraft,geometryIntent,geometryDraft]);
+
   const draftCount=liveDrafts.length+registeredDrafts.drafts.filter(draft=>!liveDrafts.some(live=>live.id===draft.id)).length;
   const queueAttention=offline.queue.filter(offlineEntryNeedsAttention).length;
   const openRequest=useRef<(request:WorkspaceOpenRequest)=>void>(()=>undefined);
@@ -2692,12 +2722,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ) : null}
       </WorkspacePanel>
 
-      {positionTarget?<BoulderPositionEditor key={positionTarget.placeId} place={positionTarget} open={positionOpen&&!offlinePanelOpen} mapMarker={draftMarker} onMapChange={setPositionMap}
+      {positionTarget?<BoulderPositionEditor key={positionTarget.placeId} initialDraft={restoredPosition} onDraft={setPositionDraft} place={positionTarget} open={positionOpen&&!offlinePanelOpen} mapMarker={draftMarker} onMapChange={setPositionMap}
         onClose={closePanel} onDone={notice=>{
           setPositionTarget(undefined);finishEditor();
           if(notice){setActionStatus(notice);refreshPlaces();}
         }}/>:null}
-      {geometryIntent?<ContainerGeometryEditor intent={geometryIntent} open={geometryOpen&&!offlinePanelOpen} online={offline.online}
+      {geometryIntent?<ContainerGeometryEditor initialDraft={restoredGeometry} onDraft={setGeometryDraft} intent={geometryIntent} open={geometryOpen&&!offlinePanelOpen} online={offline.online}
         onMapChange={setGeometryMap}
         onClose={closePanel} onDone={result=>{
           setGeometryIntent(undefined);if(!result?.place)finishEditor();else setGeometryOpen(false);

@@ -1,7 +1,8 @@
 import {AccessCard} from '@topomare/rockexplorer';
 import {requestWorkspaceOpen} from './workspace-open.js';
 import {WorkflowSection} from './WorkflowSurface.js';
-import type {ApproachEditorDraft} from './approach-editor-draft.js';
+import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
+import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft} from './workspace-draft-registry.js';
 import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
@@ -56,6 +57,23 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
   useEffect(()=>{if(!offline.unlocked||retainedReady!==place.placeId)return;const value=currentDraft.current;
     draftWrites.current=draftWrites.current.then(()=>offline.saveApproachDraft(place.placeId,value)).catch(e=>setError(String(e)));
   },[newPath,editing,retainedReady,offline.unlocked,place.placeId,offline.saveApproachDraft]);
+  // My work lists unfinished drawings from the device draft store, which needs no unlocking.
+  const [draftListReady,setDraftListReady]=useState<string>();
+  const draftId=`approach:${place.placeId}`;
+  useEffect(()=>{const actor=offline.actorId;if(!actor)return;let cancelled=false;setDraftListReady(undefined);
+    void readWorkspaceDraft<ApproachEditorDraft>(actor,draftId).then(stored=>{if(cancelled)return;
+      const parsed=stored?ApproachEditorDraftSchema.safeParse(stored.payload):undefined;
+      if(parsed?.success&&!currentDraft.current){if(parsed.data.kind==='NEW')setNewPath(parsed.data.value);else setEditing(parsed.data.value);setNotice('An unfinished approach drawing is saved on this device.');}
+      setDraftListReady(place.placeId);}).catch(()=>{if(!cancelled)setDraftListReady(place.placeId);});
+    return()=>{cancelled=true;};
+  },[offline.actorId,draftId,place.placeId]);
+  useEffect(()=>{const actor=offline.actorId;if(!actor||draftListReady!==place.placeId)return;const value=currentDraft.current;
+    const drawn=value&&(value.kind==='EDIT'||(value.value.history?.present.anchors.length??0)>0||(value.value.history?.present.sections.length??0)>0);
+    if(!drawn){void discardWorkspaceDraft(actor,draftId).catch(()=>undefined);return;}
+    const timer=window.setTimeout(()=>void saveWorkspaceDraft({id:draftId,actorId:actor,kind:'APPROACH',title:value.kind==='NEW'&&value.value.name?value.value.name:`${t('Approach')} · ${place.name}`,updatedAt:new Date().toISOString(),
+      resume:{panel:'paths',place:place.placeId,pathView:'approaches'},payload:value}).catch(()=>undefined),500);
+    return()=>window.clearTimeout(timer);
+  },[newPath,editing,draftListReady,offline.actorId,draftId,place.placeId,place.name,t]);
   const [openDrawing,setOpenDrawing]=useState(false),[openPoint,setOpenPoint]=useState(false),[rankOpen,setRankOpen]=useState(false),
     [tiers,setTiers]=useState<Record<string,number|null>>({});
   const [details,setDetails]=useState<{approachId:string;pathId:string;name:string;notes:string;steepness?:CharacteristicStars;safety?:CharacteristicStars;
@@ -212,6 +230,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         ...(editable&&place.kind==='SECTOR'?[{key:'order',label:t('Order preferences'),disabled:!alternatives.length,onClick:()=>{setTiers(Object.fromEntries(alternatives.map(item=>[associationKey(item.owner),item.owner.preferenceTier])));setRankOpen(true);}}]:[]),
       ]}}><Button aria-label={t('More path actions')} loading={loading} icon={<MoreHorizontal size={16}/>}/></Dropdown>
     </div>
+    {(newPath||editing)&&!openDrawing?<Alert type="info" showIcon message={t('Unfinished approach drawing')} action={<Space><Button size="small" type="primary" onClick={()=>setOpenDrawing(true)}>{t('Resume')}</Button><Button size="small" danger onClick={()=>{setEditing(undefined);setNewPath(undefined);}}>{t('Discard')}</Button></Space>}/>:null}
     {!online&&!saved?<Alert type="info" message={t('Unlock a current saved workspace with these Sector approaches before editing offline.')}/>:null}
     <WorkflowSection title={t('Routes')}>
       {ranked.length>1&&preferredRoutes.length?<div className="approach-route-group"><Typography.Text strong className="approach-route-group__title">{t('Recommended')}</Typography.Text>{preferredRoutes.map(renderApproach)}</div>:null}
