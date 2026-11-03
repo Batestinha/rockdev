@@ -34,8 +34,10 @@ export function attachCesiumMotionQuality(viewer:Viewer,tiles:Cesium3DTileset,mo
     // query in the very state where the device needs its previous low cost.
     if(motion&&now>=constrainedUntil)lastZoom=zoom();
     const {scale,error}=motion?cesiumMovingQuality(lastZoom,mobile,now<constrainedUntil):{scale:1,error:restingError};
-    if(viewer.resolutionScale===scale&&tiles.maximumScreenSpaceError===error)return;
+    if(viewer.resolutionScale===scale&&tiles.maximumScreenSpaceError===error&&tiles.dynamicScreenSpaceError===motion)return;
     viewer.resolutionScale=scale;tiles.maximumScreenSpaceError=error;adjustments++;
+    // Both trade distant and off-centre detail for speed, which only helps while moving.
+    tiles.dynamicScreenSpaceError=motion;tiles.foveatedScreenSpaceError=motion;
     viewer.scene.requestRender();
   };
   const removeMotion=observeCesiumCameraMotion(viewer,value=>{

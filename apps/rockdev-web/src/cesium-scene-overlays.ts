@@ -38,6 +38,8 @@ type Action={priority:number;run:()=>void;hits?:()=>MapHit[]};
 const position=(coordinate:Point)=>Cartesian3.fromDegrees(coordinate[0]!,coordinate[1]!);
 const color=(value:string,alpha=1)=>Color.fromCssColorString(value).withAlpha(alpha);
 
+/** Labels draw over busy photography, where thin 13 px text with a thick outline turns grey. */
+const CESIUM_LABEL_FONT='600 16px "Noto Sans"';
 /** Entity collections batch markers into GPU billboards, not thousands of DOM
  * nodes. RockDev/OSM data only: never sample/export Google's mesh as evidence. */
 export class CesiumSceneOverlays {
@@ -118,11 +120,11 @@ export class CesiumSceneOverlays {
       return ctx.getImageData(0,0,80,80);
     });
   }
-  private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement|string,size=36,label=false){
+  private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement|string,size=36,label=false,labelText=title){
     return source.entities.add({id,name:title,...this.anchors.at(coordinate,source===this.osm?'osm':source===this.thematic?'thematic':undefined),
       billboard:{image,width:size,height:size,verticalOrigin:VerticalOrigin.CENTER,
         heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY},
-      ...(label?{label:{text:title,font:'13px sans-serif',style:LabelStyle.FILL_AND_OUTLINE,
+      ...(label?{label:{text:labelText,font:CESIUM_LABEL_FONT,style:LabelStyle.FILL_AND_OUTLINE,
         fillColor:Color.fromCssColorString('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
         heightReference:HeightReference.NONE,pixelOffset:new Cartesian2(0,size/2+7),
         verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
@@ -163,7 +165,7 @@ export class CesiumSceneOverlays {
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
         const kind=placeMarkerKey(place),key='place:'+place.placeId,active=selected.has(place.placeId);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true);
+          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true,place.name);
         this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[markerHit(placeMapHit(place)!)],run:()=>{
           const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
           const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
@@ -201,7 +203,7 @@ export class CesiumSceneOverlays {
           if(opportunity.kind==='PLACE'){
             const place=opportunity.place,kind=placeMarkerKey(place),active=item.selected;
             this.marker(source,opportunity.key,item.coordinate,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true);
+              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true,place.name);
             this.actions.set(opportunity.key,{priority:active?100:1,hits:()=>[opportunityHit(opportunity)],run:()=>props.onSelect(place.placeId)});
             continue;
           }
@@ -331,7 +333,7 @@ export class CesiumSceneOverlays {
     this.osmUpdate?.abort();const update=this.osmUpdate=new AbortController();this.osmProps=props;
     const signal=requestSignal?AbortSignal.any([requestSignal,update.signal]):update.signal;
     const source=this.osm,retained=new Set(features.map(feature=>'osm:'+feature.key));
-    await Promise.all([document.fonts.load('13px "Noto Sans"'),document.fonts.load('italic 13px "Noto Sans"')]);
+    await Promise.all([document.fonts.load(CESIUM_LABEL_FONT),document.fonts.load('italic '+CESIUM_LABEL_FONT)]);
     await this.idle.yield(signal);
     // Register the complete ownership set before any batch can yield. Another
     // workspace update must not evict an unchanged OSM position in between.
@@ -384,7 +386,7 @@ export class CesiumSceneOverlays {
           if(!point)continue;
           if(name&&props.namesEnabled!==false){
             const style=osmLabelStyle(p);
-            source.entities.add({id,...this.anchors.at(point,'osm'),label:{text:name,font:`${style.italic?'italic ':''}13px "Noto Sans"`,style:LabelStyle.FILL_AND_OUTLINE,
+            source.entities.add({id,...this.anchors.at(point,'osm'),label:{text:name,font:`${style.italic?'italic ':''}${CESIUM_LABEL_FONT}`,style:LabelStyle.FILL_AND_OUTLINE,
               fillColor:color(style.color),outlineColor:color('#fffdf4'),outlineWidth:3,
               horizontalOrigin:HorizontalOrigin.CENTER,verticalOrigin:VerticalOrigin.CENTER,
               heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY}});

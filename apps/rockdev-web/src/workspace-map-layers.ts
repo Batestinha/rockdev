@@ -69,7 +69,7 @@ export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerS
   return next;
 }
 // Browsers keep imagery tiles for a day. Raise this when delivered pixels change without a new source revision.
-const IMAGERY_DELIVERY_VERSION=20261111;
+const IMAGERY_DELIVERY_VERSION=20261112;
 /** The tile route reads one `recovery` value: an outage refresh replaces it rather than adding another. */
 export function imageryTileRefresh(tiles:string,refresh:number){
   const value='recovery='+(IMAGERY_DELIVERY_VERSION+refresh);

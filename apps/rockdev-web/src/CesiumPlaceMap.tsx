@@ -220,7 +220,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
         disposeListeners.push(()=>resource.request.cancelFunction?.());props.runtime.enter('root');
         const tileset=await Cesium3DTileset.fromUrl(resource,
           {showCreditsOnScreen:true,enableCollision:true,skipLevelOfDetail:true,cacheBytes:(mobile?256:512)*1024**2,
-            maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,asynchronouslyLoadImagery:true});
+            maximumCacheOverflowBytes:128*1024**2,maximumScreenSpaceError:mobile?24:16,dynamicScreenSpaceError:false,foveatedScreenSpaceError:false,asynchronouslyLoadImagery:true});
         if(disposed||props.runtime.abort.signal.aborted){tileset.destroy();return;}
         const releaseRefinementPicking=retainCesiumRefinementPicking(tileset);
         const releaseCollisionReads=retainCesiumCollisionReads(tileset,(mobile?32:64)*1024**2);
