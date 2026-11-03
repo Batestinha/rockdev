@@ -1245,7 +1245,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[openPanelFull,compactLayout]);
   openSectorPaths.current=(sector,cardId)=>{
     setSelectedPlaceId(sector.placeId);setPathWorkspaceView('approaches');showTrails();
-    if(cardId)window.setTimeout(()=>{const card=document.getElementById(cardId);card?.scrollIntoView({behavior:'smooth',block:'nearest'});
+    if(cardId)window.setTimeout(()=>{const card=document.getElementById(cardId);for(let open=card?.closest('details');open;open=open.parentElement?.closest('details')??null)open.open=true;card?.scrollIntoView({behavior:'smooth',block:'nearest'});
       card?.querySelector<HTMLElement>('button,[tabindex]')?.focus({preventScroll:true});},0);
   };
   const selectMapHit=useCallback((hit:MapHit)=>{

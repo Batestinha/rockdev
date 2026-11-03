@@ -47,7 +47,7 @@ try{
       assert([0,3].includes(dimensions.filters.length));assert(dimensions.filters.every(f=>f.labelAbove&&f.width>100));
       assert(dimensions.scroll<=dimensions.width+2,'Approach panel must fit its host');
       await panel.locator('[id^="access-parking-"]').first().scrollIntoViewIfNeeded();await page.screenshot({path:path.join(output,name+'-parking.png')});
-      await panel.getByRole('button',{name:/^(Draw approach|Desenhar aproximação)$/}).click();
+      await panel.getByRole('button',{name:/^(Add|Adicionar)$/}).click();await page.getByRole('menuitem',{name:/^(Draw approach|Desenhar aproximação)$/}).click();
       const editor=page.locator('.workspace-approach-editor:visible');await editor.waitFor();await editor.scrollIntoViewIfNeeded();
       const overflow=await editor.evaluate(e=>[...e.querySelectorAll('.ant-card-head-title,.ant-btn,.ant-segmented-item-label,.ant-space-item')].filter(n=>n.clientWidth&&n.scrollWidth>n.clientWidth+2).map(n=>({text:n.textContent,width:n.clientWidth,scroll:n.scrollWidth})));
       assert.deepEqual(overflow,[],'The real Portuguese drawing controls must fit the side panel');
