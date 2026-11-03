@@ -90,10 +90,10 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
       bytes=tile.bytes;type='application/x-protobuf';reply.header('x-rockdev-map-detail',String(tile.detail));
     }else if(p.id==='lneg-geological-sheets'){
       // vector- is drawn here for saved areas; mvt- leaves colours and rock filters to the map.
-      const match=/^(vector|mvt)-([0-9]{1,18})$/u.exec(p.revision);
+      const match=/^(vector|mvt2?)-([0-9]{1,18})$/u.exec(p.revision);
       if(!match)return reply.code(404).send({error:'map_revision_unavailable'});
       const unitTile=await input.layers.geology.vectorTile({z:p.z,x:p.x,y:p.y},match[2]!);
-      if(match[1]==='mvt'){bytes=unitTile;type='application/x-protobuf';}else bytes=await geologyVectorPng(unitTile);
+      if(match[1]!=='vector'){bytes=unitTile;type='application/x-protobuf';}else bytes=await geologyVectorPng(unitTile);
     }
     else{const source=allowed().find(s=>s.sourceId===p.id&&('archiveSha256' in s?s.archiveSha256:s.sourceVersion)===p.revision);
       if(!source)return reply.code(404).send({error:'map_revision_unavailable'});
