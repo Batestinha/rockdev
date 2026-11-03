@@ -3,14 +3,15 @@ import {approachExposureStars,approachGradeSummary,canonicalJson,type ApproachPa
 import {loadApproachElevation} from './approach-elevation.js';
 import {loadApproachGradeEdges} from './approach-network-client.js';
 
-export type ApproachEvaluation={distanceMetres:number;ascentMetres?:number|undefined;steep:boolean;exposure:'LOW'|'MODERATE'|'HIGH'};
+export type ApproachEvaluation={distanceMetres:number;climbMetres?:number|undefined;steep:boolean;exposure:'LOW'|'MODERATE'|'HIGH'};
 const EXPOSURE_FACTOR={LOW:1,MODERATE:1.25,HIGH:2} as const;
-/** Lowest cost wins. 100 m of climb counts as 1 km of walking; exposure and steep ground are safety penalties.
+/** Lowest cost wins. 100 m of height change counts as 1 km of walking, both ways because a descent is climbed on the way back;
+ * exposure and steep ground are safety penalties.
  * Climb only counts when every alternative has it, so a missing measurement never looks like a flat route. */
 export function automaticApproachChoice(alternatives:readonly {key:string;evaluation:ApproachEvaluation}[]):string|undefined{
   if(alternatives.length<2)return undefined;
-  const climb=alternatives.every(item=>item.evaluation.ascentMetres!==undefined);
-  const cost=({distanceMetres,ascentMetres,steep,exposure}:ApproachEvaluation)=>(distanceMetres+(climb?10*ascentMetres!:0))*EXPOSURE_FACTOR[exposure]*(steep?1.15:1);
+  const climb=alternatives.every(item=>item.evaluation.climbMetres!==undefined);
+  const cost=({distanceMetres,climbMetres,steep,exposure}:ApproachEvaluation)=>(distanceMetres+(climb?10*climbMetres!:0))*EXPOSURE_FACTOR[exposure]*(steep?1.15:1);
   return [...alternatives].sort((a,b)=>cost(a.evaluation)-cost(b.evaluation)||a.key.localeCompare(b.key))[0]!.key;
 }
 export const approachPreferenceKey=(sectorId:string,approachId:string,pathId:string)=>`${sectorId}:${approachId}:${pathId}`;
@@ -29,7 +30,7 @@ function evaluate({approach,path}:ApproachPreferenceInput,catalog:RockdevMapCata
     const reviewed=path.exposure?.geometryRevision===path.geometryRevision?path.exposure.rating:undefined;
     const measured=elevation.status==='fulfilled'&&elevation.value.status==='COMPLETE'?elevation.value:undefined;
     const manualSteepness=path.characteristics.find(value=>value.key==='APPROACH_STEEPNESS'&&value.status==='ACTIVE'&&value.geometryRevision===path.geometryRevision)?.value.stars;
-    return {distanceMetres:path.distanceMetres,ascentMetres:measured?.ascentMetres??undefined,
+    return {distanceMetres:path.distanceMetres,climbMetres:measured&&measured.ascentMetres!==null?measured.ascentMetres+(measured.descentMetres??0):undefined,
       steep:manualSteepness!==undefined?manualSteepness===1:(measured?.steepestGradePercent??0)>15,
       // Ungraded ground cannot imply low exposure.
       exposure:reviewed??(stars===1?'HIGH':stars===3&&grades.ungradedMetres===0?'LOW':'MODERATE')} satisfies ApproachEvaluation;

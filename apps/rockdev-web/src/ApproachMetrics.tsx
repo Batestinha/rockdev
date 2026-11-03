@@ -46,7 +46,7 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
   const show=()=>{setError(undefined);setForm({distance:distance?.stars??null,exposure:exposure&&reviewed?exposure.rating:null,steepness:steepness?.value.stars??null,geometryRevision:path.geometryRevision,revision:path.characteristicsRevision});setOpen(true);};
   return <div ref={element} className="approach-metrics">
     <Typography.Text className="approach-metrics__summary">{[`${Math.round(path.distanceMetres)} m`,
-      elevation?.status==='COMPLETE'&&elevation.ascentMetres!==null?`↑ ${Math.round(elevation.ascentMetres)} m`:'',
+      elevation?.status==='COMPLETE'&&elevation.ascentMetres!==null?`↑ ${Math.round(elevation.ascentMetres)} m ↓ ${Math.round(elevation.descentMetres??0)} m`:'',
       elevation?.steepestGradePercent!==undefined?t('max {value}%',{value:Math.round(elevation.steepestGradePercent)}):'',
       grades.highestKnownGrade??'',
       t(values[1]!.stars===3?'low exposure':values[1]!.stars===2?'moderate exposure':values[1]!.stars===1?'high exposure':'exposure unknown')].filter(Boolean).join(' · ')}</Typography.Text>
