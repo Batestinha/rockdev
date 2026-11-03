@@ -7,7 +7,7 @@ import {captureAccessRegroupSnapshot,transferRegroupedAccess} from './regrouping
 type Kind = "SECTOR" | "AREA" | "REGION";
 type Child = { id:string; parent_id:string|null; created_at:Date };
 type Group = Child & { grouping_mode:string;kind:Kind;name:string;name_components:string[] };
-type Edge = { a:string; b:string };
+type Edge = { a:string; b:string; metres?:number };
 type ParentContributions=Map<string,Set<string>>;
 
 async function recordGroupGeometry(client:PoolClient,id:string,actor:string|null,basis:object){
@@ -29,6 +29,28 @@ function components(children:Child[],edges:Edge[]):string[][] {
     result.push(members.sort());
   }
   return result;
+}
+
+/**
+ * Imported sectors keep the borders their source gave them, however close they are.
+ * Their imported boulders never merge. Any other boulders group by distance as usual,
+ * and a group within reach of an imported boulder joins that boulder's sector.
+ */
+export function groupWithImportedSectors(children:Child[],edges:Edge[],pinned:Map<string,string>){
+  const free=children.filter(child=>!pinned.has(child.id)),isFree=(id:string)=>!pinned.has(id);
+  const loose=components(free,edges.filter(edge=>isFree(edge.a)&&isFree(edge.b)));
+  const members=new Map<string,string[]>();
+  for(const [id,sector] of pinned)members.set(sector,[...(members.get(sector)??[]),id]);
+  const unattached:string[][]=[];
+  for(const group of loose){
+    const inside=new Set(group);
+    const nearest=edges.filter(edge=>inside.has(edge.a)!==inside.has(edge.b)&&(pinned.has(edge.a)||pinned.has(edge.b)))
+      .sort((x,y)=>(x.metres??0)-(y.metres??0)||x.a.localeCompare(y.a)||x.b.localeCompare(y.b))[0];
+    const sector=nearest&&(pinned.get(nearest.a)??pinned.get(nearest.b));
+    if(sector)members.set(sector,[...members.get(sector)!,...group]);else unattached.push(group);
+  }
+  const sectors=[...members.keys()].sort();
+  return {parts:[...sectors.map(sector=>members.get(sector)!.sort()),...unattached],sectors};
 }
 
 export async function readGroupingPolicy(client:Pick<PoolClient,'query'>){
@@ -58,20 +80,28 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY created_at,id LIMIT 10001`,[kind])).rows;
   if(groups.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const edges=(await client.query<Edge>(childKind==="BOULDER"?`
-    SELECT a.id a,b.id b FROM rockdev.boulders a JOIN rockdev.boulders b ON a.id<b.id
+    SELECT a.id a,b.id b,ST_Distance(a.location::geography,b.location::geography) metres FROM rockdev.boulders a JOIN rockdev.boulders b ON a.id<b.id
     WHERE a.id=ANY($1::uuid[]) AND b.id=ANY($1::uuid[])
-      AND ST_DWithin(a.location::geography,b.location::geography,$2::double precision+0.000001) LIMIT 100001`:`
+      AND ST_DWithin(a.location::geography,b.location::geography,$2::double precision+0.000001)
+    ORDER BY ST_Distance(a.location::geography,b.location::geography),a.id,b.id LIMIT 100001`:`
     SELECT a.id a,b.id b FROM rockdev.development_place_containers a
     JOIN rockdev.development_place_containers b ON a.id<b.id
     WHERE a.id=ANY($1::uuid[]) AND b.id=ANY($1::uuid[])
       AND ST_DWithin(a.footprint::geography,b.footprint::geography,$2::double precision+0.000001) LIMIT 100001`,[children.map(c=>c.id),metres])).rows;
   if(edges.length>100000)throw new Error(`${kind} proximity graph exceeds the transaction bound`);
-  const parts=components(children,edges),byId=new Map(children.map(c=>[c.id,c]));
+  // Bootstrap migrations regroup before catalog imports exist.
+  const catalog=(await client.query<{present:boolean}>("SELECT to_regclass('rockdev.catalog_source_bindings') IS NOT NULL present")).rows[0]!.present;
+  const pinned=new Map(kind==="SECTOR"&&catalog?(await client.query<{id:string;sector:string}>(`SELECT boulder.id,boulder.parent_place_id sector
+    FROM rockdev.boulders boulder JOIN rockdev.development_place_containers sector ON sector.id=boulder.parent_place_id
+    WHERE boulder.id=ANY($1::uuid[]) AND boulder.creation_origin='CATALOG' AND sector.kind='SECTOR' AND sector.source_kind='CATALOG'
+      AND sector.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows.map(row=>[row.id,row.sector] as const):[]);
+  const imported=pinned.size?groupWithImportedSectors(children,edges.map(edge=>({...edge,metres:Number(edge.metres??0)})),pinned):{parts:components(children,edges),sectors:[] as string[]};
+  const parts=imported.parts,byId=new Map(children.map(c=>[c.id,c]));
   const offers=parts.flatMap((members,index)=>groups.map(group=>({index,group,
     overlap:members.filter(id=>byId.get(id)?.parent_id===group.id).length})).filter(o=>o.overlap>0))
     .sort((a,b)=>b.overlap-a.overlap||a.group.created_at.getTime()-b.group.created_at.getTime()
       ||a.group.id.localeCompare(b.group.id)||a.index-b.index);
-  const retained=new Map<number,string>(),used=new Set<string>();
+  const retained=new Map<number,string>(imported.sectors.map((sector,index)=>[index,sector])),used=new Set<string>(imported.sectors);
   for(const offer of offers)if(!retained.has(offer.index)&&!used.has(offer.group.id)){
     retained.set(offer.index,offer.group.id);used.add(offer.group.id);
   }
@@ -107,7 +137,8 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     // that parent's name must still reach the next level. Carry pre-move ancestry
     // forward instead of relying only on the surviving child's parent pointer.
     nextParents.set(groupId,new Set(contributors.map(group=>group.parent_id).filter((id):id is string=>id!==null)));
-    if(retainNames&&names.length){
+    // An imported sector keeps its source name; what joins it adds to it silently.
+    if(retainNames&&names.length&&!imported.sectors.includes(groupId)){
       const changed=await client.query(`UPDATE rockdev.development_place_containers
         SET name=$2,name_components=$3,aggregate_revision=aggregate_revision+1
         WHERE id=$1 AND name_components IS DISTINCT FROM $3::text[]`,[groupId,names[0],names]);
@@ -134,7 +165,9 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     SET tombstoned_at=clock_timestamp(),tombstoned_by=$2,${actor===null?"tombstoned_service='rockdev.catalog-import',":''}
       tombstone_reason=CASE WHEN grouping_mode='MANUAL' THEN 'manual_group_rebuilt'
         ELSE 'automatic_'||lower($1::text)||'_retired' END,aggregate_revision=aggregate_revision+1
-    WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND p.source_kind<>'CATALOG' AND NOT (p.id=ANY($3::uuid[]))
+    WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND NOT (p.id=ANY($3::uuid[]))
+      AND (p.source_kind<>'CATALOG'${catalog?` OR (p.kind='SECTOR' AND p.last_human_editor_id IS NULL AND EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings retired
+        WHERE retired.record_id=p.id AND retired.withdrawn_at IS NOT NULL))`:''})
       AND NOT EXISTS(SELECT 1 FROM rockdev.boulders b WHERE b.parent_place_id=p.id AND b.tombstoned_at IS NULL AND b.archived_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(NULL,b.id))
       AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers c WHERE c.parent_id=p.id AND c.tombstoned_at IS NULL
@@ -222,11 +255,13 @@ export async function nameImportedGroups(client:PoolClient):Promise<void>{
   }
 }
 
+// Neighbouring imported sectors can be metres apart: a wide margin would overlap them.
+const IMPORTED_SECTOR_MARGIN_METRES=2;
 export async function refreshGroupFootprints(client:PoolClient,actor:string|null,mutationId:string,only?:Kind):Promise<void>{
   const kinds:Kind[]=only?[only]:["SECTOR","AREA","REGION"];
   for(const kind of kinds){
     const changed=(await client.query<{id:string}>(kind==="SECTOR"?`WITH hulls AS (
-      SELECT p.id,ST_Buffer(ST_ConvexHull(ST_Collect(b.location))::geography,25)::geometry(Polygon,4326) footprint
+      SELECT p.id,ST_Buffer(ST_ConvexHull(ST_Collect(b.location))::geography,CASE WHEN p.source_kind='CATALOG' THEN ${IMPORTED_SECTOR_MARGIN_METRES} ELSE 25 END)::geometry(Polygon,4326) footprint
       FROM rockdev.development_place_containers p JOIN rockdev.boulders b ON b.parent_place_id=p.id
       WHERE p.kind='SECTOR' AND p.tombstoned_at IS NULL AND b.location IS NOT NULL
         AND b.tombstoned_at IS NULL AND b.archived_at IS NULL

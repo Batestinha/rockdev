@@ -131,6 +131,8 @@ export class CatalogSourceImporter {
           if(subject.withdrawn){
             // Local edits, media and child records survive source withdrawal.
             if(!current.human){await this.archive(c,binding);regroup ||= binding.record_kind==='BOULDER';}
+            // A withdrawn sector retires at the next grouping, once its boulders have moved.
+            regroup ||= binding.record_kind==='SECTOR';
             await c.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=coalesce(withdrawn_at,clock_timestamp()),sequence=$3,updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,entry.source_subject_id,entry.sequence]);
           }else{
             const merged=mergeCatalogFields(binding.baseline,current.values,subject.values);
@@ -161,8 +163,12 @@ export class CatalogSourceImporter {
               const replaceable=(column:string)=>`(${column} IS NULL OR EXISTS(SELECT 1 FROM rockdev.development_place_containers current
                 WHERE current.id=${column} AND current.source_kind<>'CATALOG' AND current.grouping_mode='AUTOMATIC'))`;
               if(binding.record_kind==='BOULDER'&&parent?.record_kind==='SECTOR'){
+                // Imported sectors never merge, so a boulder in another one is there because
+                // an earlier source statement said so, and this later one replaces it.
                 const moved=await c.query(`UPDATE rockdev.boulders boulder SET parent_place_id=$2,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1
-                  WHERE boulder.id=$1 AND boulder.parent_place_id IS DISTINCT FROM $2::uuid AND boulder.last_human_editor_id IS NULL AND ${replaceable('boulder.parent_place_id')}`,[binding.record_id,parent.record_id]);
+                  WHERE boulder.id=$1 AND boulder.parent_place_id IS DISTINCT FROM $2::uuid AND boulder.last_human_editor_id IS NULL
+                    AND (${replaceable('boulder.parent_place_id')} OR EXISTS(SELECT 1 FROM rockdev.development_place_containers current
+                      WHERE current.id=boulder.parent_place_id AND current.source_kind='CATALOG'))`,[binding.record_id,parent.record_id]);
                 regroup ||= Boolean(moved.rowCount);
               }
               if(binding.record_kind==='SECTOR'&&parent?.record_kind==='AREA'){
