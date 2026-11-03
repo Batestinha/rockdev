@@ -54,6 +54,8 @@ import {
   RockdevEncryptedOfflineStore,
   isTerminalOfflineReceipt,
   type RockdevOfflineQueueEntry,
+  rockdevOfflineKeyMode,
+  type RockdevOfflineKeyMode,
   hasRockdevOfflineWorkspace,
   probeRockdevOfflineStorage,
   requestRockdevOfflinePersistence,
@@ -78,7 +80,10 @@ interface RockdevOfflineController {
   discardBatch(batchId: string): Promise<void>;
   syncing: boolean;
   status?: string;
-  setup(pin: string): Promise<void>;
+  keyMode: RockdevOfflineKeyMode;
+  setup(pin?: string): Promise<void>;
+  requirePin(pin: string): Promise<void>;
+  removePin(pin: string): Promise<void>;
   unlock(pin: string): Promise<void>;
   lock(): void;
   cacheWorkspace(): Promise<void>;
@@ -141,6 +146,7 @@ export function RockdevOfflineProvider({
   const storeRef = useRef<RockdevEncryptedOfflineStore | undefined>(initialStore);
   const [snapshot, setSnapshot] = useState(initialSnapshot);
   const [configured, setConfigured] = useState(initialStore !== undefined);
+  const [keyMode, setKeyMode] = useState<RockdevOfflineKeyMode>("NONE");
   const [unlocked, setUnlocked] = useState(initialStore !== undefined);
   const [online, setOnline] = useState(navigator.onLine);
   const [queue, setQueue] = useState<RockdevOfflineQueueEntry[]>([]);
@@ -230,7 +236,7 @@ export function RockdevOfflineProvider({
     if (storeRef.current === store) setSnapshot(next);
   }, [session.user]);
 
-  const setup = useCallback(async (pin: string) => {
+  const setup = useCallback(async (pin?: string) => {
     if (!supported) throw new Error("Encrypted offline storage is unavailable in this browser");
     const storagePersistence = await requestRockdevOfflinePersistence();
     setPersistence(storagePersistence);
@@ -246,6 +252,7 @@ export function RockdevOfflineProvider({
     storeRef.current = store;
     setSnapshot(initial);
     setConfigured(true);
+    setKeyMode(pin===undefined?"DEVICE":"PIN");
     setUnlocked(true);
     setStatus(storagePersistence === "PERSISTENT"
       ? "Offline workspace saved in persistent browser storage"
@@ -262,6 +269,7 @@ export function RockdevOfflineProvider({
       storeRef.current = store;
       setSnapshot(cached);
       setConfigured(true);
+      setKeyMode(await rockdevOfflineKeyMode());
       setUnlocked(true);
       if (cached.workspace.mapCatalog === null) setStatus("Saved places and queued work are available. Connect to refresh the map.");
     } catch (error) {
@@ -269,6 +277,28 @@ export function RockdevOfflineProvider({
       throw error;
     }
   }, [session.user.id]);
+
+  const requirePin = useCallback(async (pin: string) => { await storeRef.current?.requirePin(pin); setKeyMode(await rockdevOfflineKeyMode()); }, []);
+  const removePin = useCallback(async (pin: string) => { await storeRef.current?.removePin(pin); setKeyMode(await rockdevOfflineKeyMode()); }, []);
+  // Nothing to unlock: a device-protected workspace opens by itself, and a signed-in device gets one.
+  useEffect(() => {
+    if (checkingSupport || !supported || storeRef.current) { if (initialStore) void rockdevOfflineKeyMode().then(setKeyMode).catch(() => undefined); return; }
+    let active = true; let timer: ReturnType<typeof setTimeout> | undefined;
+    void (async () => {
+      const mode = await rockdevOfflineKeyMode(); if (!active) return;
+      setKeyMode(mode);
+      if (mode === "DEVICE") {
+        const store = await RockdevEncryptedOfflineStore.openOnDevice(); if (!store) return;
+        const cached = await store.loadSnapshot();
+        if (!active || !cached || cached.identity.id !== session.user.id) { store.close(); if (active) setStatus("This offline workspace belongs to another Topomare account"); return; }
+        storeRef.current = store; setSnapshot(cached); setConfigured(true); setUnlocked(true);
+      } else if (mode === "NONE" && navigator.onLine) {
+        // Wait out the first map load: this downloads the workspace.
+        timer = setTimeout(() => { if (active) void setup().catch(() => setStatus("Offline storage could not be prepared. Retry in Offline & Sync.")); }, 5000);
+      }
+    })().catch(error => { if (active) setStatus(error instanceof Error ? error.message : "Offline storage is unavailable"); });
+    return () => { active = false; clearTimeout(timer); };
+  }, [checkingSupport, supported, session.user.id, setup, initialStore]);
 
   const lock = useCallback(() => {
     syncAbort.current?.abort();
@@ -912,6 +942,9 @@ export function RockdevOfflineProvider({
     discardBatch,
     syncing,
     ...(status ? { status } : {}),
+    keyMode,
+    requirePin,
+    removePin,
     setup,
     unlock,
     lock,
@@ -930,7 +963,7 @@ export function RockdevOfflineProvider({
     setMobileDataAllowed,mobileDataAllowed,
   }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueOperations,queueAccessOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
-    setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,mobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
+    keyMode, requirePin, removePin, setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,mobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 
   return <OfflineContext.Provider value={value}><DrawpileWorkflowProvider key={session.user.id}>{children}</DrawpileWorkflowProvider></OfflineContext.Provider>;
 }

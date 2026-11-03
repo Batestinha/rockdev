@@ -16,10 +16,8 @@ export function PreferencesPanel({mapDefaults,onOpenOffline}:{mapDefaults:ReactN
     <Group title={t('Language and theme')} scope={t('All Topomare apps in this browser')}><WorkspacePreferences/></Group>
     <Group title={t('Map defaults')} scope={t('This device')}>{mapDefaults}</Group>
     <Group title={t('Device protection')} scope={t('This device and account')}>
-      <Typography.Paragraph>{t(!offline.configured?'Offline storage is not set up on this device. Set a PIN to keep drafts and downloaded areas available without a connection.':
-        offline.unlocked?'Offline storage is unlocked.':'Offline storage is locked.')}</Typography.Paragraph>
-      <Space wrap><Button onClick={onOpenOffline}>{t(offline.configured?'Manage offline storage':'Set up offline storage')}</Button>
-        {offline.unlocked?<Button onClick={offline.lock}>{t('Lock now')}</Button>:null}</Space>
+      <Typography.Paragraph>{t(!offline.configured?'Offline storage is being prepared on this device.':offline.keyMode==='DEVICE'?'Saved work opens by itself on this device. Add a PIN if others use this browser profile.':offline.unlocked?'A PIN protects saved work on this device.':'Enter your PIN to open saved work.')}</Typography.Paragraph>
+      <Space wrap><Button onClick={onOpenOffline}>{t('Manage offline storage')}</Button></Space>
     </Group>
     <Group title={t('Mobile data')} scope={t('This device and account')}>
       {offline.unlocked?<Space><Switch aria-label={t('Allow large media sync on mobile data')} checked={offline.mobileDataAllowed===true}

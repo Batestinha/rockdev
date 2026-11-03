@@ -1,16 +1,21 @@
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { Alert, Button, Card, Form, Input, Space, Typography } from "antd";
 import { LockKeyhole } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./language.js";
 import { LanguageSelector } from "./LanguageSelector.js";
 import { verifyRockdevOfflinePermit } from "./offline-permit.js";
 import {
   RockdevEncryptedOfflineStore,
   probeRockdevOfflineStorage,
+  rockdevOfflineKeyMode,
   type RockdevOfflineSnapshot,
 } from "./offline-storage.js";
 
+const SIGNED_OUT_KEY='rockdev-offline-signed-out';
+/** Signing out closes offline access too: only a fresh sign-in opens it again. */
+export function rockdevOfflineSignedOut(){try{return localStorage.getItem(SIGNED_OUT_KEY)==='true';}catch{return false;}}
+export function setRockdevOfflineSignedOut(value:boolean){try{if(value)localStorage.setItem(SIGNED_OUT_KEY,'true');else localStorage.removeItem(SIGNED_OUT_KEY);}catch{/* Storage may be disabled. */}}
 export interface OfflineBootstrap {
   store: RockdevEncryptedOfflineStore;
   snapshot: RockdevOfflineSnapshot;
@@ -26,6 +31,8 @@ export function RockdevOfflineUnlock({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
   const [supported, setSupported] = useState<boolean>();
+  const [deviceMode,setDeviceMode]=useState(false);
+  const unlockRef=useRef<(values:{pin?:string})=>Promise<void>>(async()=>{});
   useEffect(() => {
     let active = true;
     void probeRockdevOfflineStorage().then((available) => {
@@ -33,17 +40,22 @@ export function RockdevOfflineUnlock({
     });
     return () => { active = false; };
   }, []);
+  const signedOut=rockdevOfflineSignedOut();
+  useEffect(()=>{if(!supported||signedOut)return;let active=true;
+    void rockdevOfflineKeyMode().then(mode=>{if(active)setDeviceMode(mode==='DEVICE');if(active&&mode==='DEVICE')void unlockRef.current({});}).catch(()=>undefined);
+    return()=>{active=false;};},[supported,signedOut]);
   if (supported === undefined) {
     return <Alert type="info" showIcon message={t("Checking protected offline storage…")} />;
   }
   if (!supported) {
     return <Alert type="error" showIcon message={t("RockDev offline storage is unavailable on this device.")} />;
   }
-  const unlock = async ({ pin }: { pin: string }) => {
+  const unlock = async ({ pin }: { pin?: string }) => {
     setBusy(true);
     setError(undefined);
     try {
-      const store = await RockdevEncryptedOfflineStore.unlock(pin);
+      const store = pin===undefined?await RockdevEncryptedOfflineStore.openOnDevice():await RockdevEncryptedOfflineStore.unlock(pin);
+      if(!store)throw new Error(t("No saved RockDev field workspace was found"));
       let snapshot;
       try {
         snapshot = await store.loadSnapshot();
@@ -65,6 +77,7 @@ export function RockdevOfflineUnlock({
       setBusy(false);
     }
   };
+  unlockRef.current=unlock;
   return (
     <main className="offline-unlock-page">
       <Card className="offline-unlock-card">
@@ -73,10 +86,10 @@ export function RockdevOfflineUnlock({
           <LanguageSelector/>
           <Typography.Title level={2}>{t("RockDev offline")}</Typography.Title>
           <Typography.Paragraph type="secondary">
-            {t("Platform is unreachable. Unlock the encrypted field workspace saved on this device.")}
+            {t(signedOut?"You signed out. Connect to sign in again.":deviceMode?"Platform is unreachable. Opening the field workspace saved on this device…":"Platform is unreachable. Enter your PIN to open the field workspace saved on this device.")}
           </Typography.Paragraph>
           {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
-          <Form onFinish={(values) => void unlock(values as { pin: string })} layout="vertical">
+          {signedOut||deviceMode?null:<Form onFinish={(values) => void unlock(values as { pin: string })} layout="vertical">
             <Form.Item name="pin" label={t("Offline PIN")} rules={[{
               required: true,
               pattern: /^[0-9]{6,12}$/u,
@@ -85,7 +98,7 @@ export function RockdevOfflineUnlock({
               <Input.Password inputMode="numeric" autoComplete="current-password" autoFocus />
             </Form.Item>
             <Button type="primary" htmlType="submit" loading={busy} block>{t("Unlock RockDev")}</Button>
-          </Form>
+          </Form>}
         </Space>
       </Card>
     </main>

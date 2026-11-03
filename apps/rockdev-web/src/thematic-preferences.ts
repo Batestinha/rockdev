@@ -29,7 +29,7 @@ export function filterThematicFeatures(features:readonly ThematicFeature[],layer
   return features.filter(f=>f.layerId===ROCK_TYPES_OVERLAY_ID?f.rockTypeIds?.some(id=>selected.has(id)):
     !f.layerId||!land.has(f.layerId)||land.get(f.layerId)!.has(f.category??'UNKNOWN'));
 }
-export function thematicStack(key:string){return key==='geology.rock-types'?0:key==='land.classification'?1:key==='land.ownership'?2:3;}
+export function thematicStack(key:string){return key==='geology.rock-types'?0:key==='land.classification'?1:key==='land.ownership'?2:key==='land.cadastre'?2.5:3;}
 export const ICNF_DATASETS_KEY='rockdev.icnf-datasets.v1';
 export function readIcnfDatasets(storage:Pick<Storage,'getItem'>|undefined):string[]|undefined{
   try{const raw=storage?.getItem(ICNF_DATASETS_KEY);return raw?z.array(z.string().max(60)).max(32).parse(JSON.parse(raw)):undefined;}catch{return undefined;}

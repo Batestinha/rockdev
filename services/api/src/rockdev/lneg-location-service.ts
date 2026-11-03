@@ -119,7 +119,7 @@ export class LnegLocationService {
       JOIN rockdev.geology_data_releases r ON r.id=a.release_id ORDER BY a.sequence DESC LIMIT 1`)).rows[0];
     return MapLayerDescriptorSchema.parse({id:LNEG_LAYER_ID,title:'LNEG · Cartas geológicas',kind:'GEOLOGY',modality:null,
       revision:current?.revision??'0',availability:current?'READY':'UNAVAILABLE',minimumZoom:8,maximumZoom:15,
-      tiles:`/api/v1/rockdev/geology/rock-types/tiles/{z}/{x}/{y}?revision=${current?.revision??'0'}&format=vector&display=2`,vectorSourceLayer:'units',legend:[],sources:[],cells:[],
+      tiles:`/api/v1/rockdev/geology/rock-types/tiles/{z}/{x}/{y}?revision=${current?.revision??'0'}&format=vector&display=3`,vectorSourceLayer:'units',legend:[],sources:[],cells:[],
       sourcesTruncated:false,footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',
       provider:{title:'LNEG — Carta Geológica de Portugal',attribution:'LNEG — Laboratório Nacional de Energia e Geologia, I.P.',
         url:'https://ogcapi.lneg.pt/collections?f=html',note:'Polygons come from the same retained LNEG vector dataset as coordinate inspection. Zoom in for finer source mapping. Colours distinguish geological units; inspect a location for lithology and age.'}});

@@ -21,7 +21,7 @@ export function registerMapLayerRoutes(input:{server:FastifyInstance;pool:Databa
   input.server.get('/v1/rockdev/geology/rock-types/tiles/:z/:x/:y',async(request,reply)=>safe(request,reply,async()=>{
     const {revision,format}=dataQuery.extend({format:z.enum(['vector']).optional(),
       // Tiles are cached as immutable: this changes whenever the same revision is drawn differently.
-      display:z.literal('2').optional()}).parse(request.query);
+      display:z.enum(['2','3']).optional()}).parse(request.query);
     const packet=format==='vector'?await service.geology.vectorTile(request.params,revision):await service.geology.tile(request.params,revision);
     if(format==='vector')reply.type('application/vnd.mapbox-vector-tile');
     return reply.header('cache-control',revision?'private, max-age=31536000, immutable':'private, max-age=60').send(packet);

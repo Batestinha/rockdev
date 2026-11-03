@@ -3,14 +3,14 @@ import { DrawpileAuthPage } from "./DrawpileAuthPage.js";
 import {configuredCatalogReviewUrl} from "./config.js";
 import { RockdevWorkspace } from "./RockdevWorkspace.js";
 import { RockdevOfflineProvider } from "./RockdevOfflineContext.js";
-import { RockdevOfflineUnlock, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
+import { RockdevOfflineUnlock, setRockdevOfflineSignedOut, type OfflineBootstrap } from "./RockdevOfflineUnlock.js";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
 import {ActivityCenter} from './ActivityCenter.js';
 import { useLanguage } from "./language.js";
 import { LanguageSelector } from "./LanguageSelector.js";
 import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
-import {useCallback} from 'react';
+import {useCallback,useEffect} from 'react';
 import {Button,Result} from 'antd';
 import { ApplicationUpdateAction } from "./ApplicationUpdateAction.js";
 
@@ -42,6 +42,10 @@ function RockdevHome({
       ? error.message
       : t("Invalid RockDB review URL template.");
   }
+  // A fresh sign-in reopens offline access; signing out closes it until the next one.
+  useEffect(()=>{if(!offlineBootstrap)setRockdevOfflineSignedOut(false);
+    const signingOut=(event:MouseEvent)=>{if((event.target as Element|null)?.closest?.('.app-shell-signout'))setRockdevOfflineSignedOut(true);};
+    document.addEventListener('click',signingOut,true);return()=>document.removeEventListener('click',signingOut,true);},[offlineBootstrap]);
   return (
     <RockdevOfflineProvider session={session}
       {...(offlineBootstrap ? {initialStore: offlineBootstrap.store, initialSnapshot: offlineBootstrap.snapshot} : {})}

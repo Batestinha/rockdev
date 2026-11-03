@@ -508,6 +508,10 @@ describe("encrypted current offline workspace", () => {
     expect(upgradeRockdevOfflineSnapshot(migrated).migrated).toBe(false);
   });
 
+  it("treats the current workspace format as readable",()=>{
+    expect(()=>upgradeRockdevOfflineSnapshot({workspace:{schemaVersion:16}})).not.toThrow(/retired/);
+  });
+
   it.each([1, 2, 3, 4])("rejects workspace v%s without modifying saved bytes", async (version) => {
     const store = await createStore(); const old = workspaceV5(); old.workspace.schemaVersion = version;
     await seed(store, "snapshot", old); const original = await record("snapshot");

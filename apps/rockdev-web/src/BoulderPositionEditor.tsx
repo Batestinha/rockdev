@@ -16,17 +16,20 @@ type PositionRequest = z.infer<typeof RockdevBoulderPositionRequestSchema>;
 type Observation = Pick<PositionRequest, "location" | "positionSource" | "accuracyMetres" | "observedAt">;
 type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" | "DEVICE" };
 
-export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onClose, onDone }: {
+export type PositionDraft={longitude:number|null;latitude:number|null;reason:string};
+export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onClose, onDone, initialDraft, onDraft }: {
+  initialDraft?:PositionDraft|undefined;onDraft?:((draft:PositionDraft)=>void)|undefined;
   place: Boulder; open: boolean; mapMarker: [number, number] | undefined;
   onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
   onClose: () => void; onDone: (notice?: string) => void;
 }) {
   const {t,dateLocale,tm}=useLanguage();
   const offline = useRockdevOffline();
-  const [longitude, setLongitude] = useState<number | null>(place.location?.coordinates[0] ?? null);
-  const [latitude, setLatitude] = useState<number | null>(place.location?.coordinates[1] ?? null);
+  const [longitude, setLongitude] = useState<number | null>(initialDraft?initialDraft.longitude:place.location?.coordinates[0] ?? null);
+  const [latitude, setLatitude] = useState<number | null>(initialDraft?initialDraft.latitude:place.location?.coordinates[1] ?? null);
   const [gps, setGps] = useState<{ accuracyMetres: number; observedAt: string }>();
-  const [reason, setReason] = useState("");
+  const [reason, setReason] = useState(initialDraft?.reason??"");
+  useEffect(()=>{onDraft?.({longitude,latitude,reason});},[longitude,latitude,reason,onDraft]);
   const [reviewed, setReviewed] = useState<Reviewed>();
   const [attempted, setAttempted] = useState(false);
   const [canRevise, setCanRevise] = useState(false);

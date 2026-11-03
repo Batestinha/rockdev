@@ -799,7 +799,8 @@ export function PlaceMap({
     const failed=new Set<string>();
     const error=(event:Parameters<typeof mapFailure>[0])=>{const layer=rasterLayers.find(l=>'rockdev-raster-'+l.id===event.sourceId);
       // No data, such as open water, is a coverage boundary and not a failed load.
-      if(layer&&mapFailure(event)&&rasterStates.some(s=>s.id===layer.id&&s.visible)){
+      // Orthophotos come from a provider that can be slow; the map's own notice retries them and says so.
+      if(layer&&layer.id!=='ortofotos'&&mapFailure(event)&&rasterStates.some(s=>s.id===layer.id&&s.visible)){
         failed.add(layer.title);
         onRasterError?.(`${[...failed].join(', ')} could not load some map tiles. Check the connection or toggle the layer to retry.`);
       }};

@@ -89,9 +89,11 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
       const tile=await readOverlay(db=>overlayDisplayTile(db,{sourceId:p.id,releaseId:p.revision,z:p.z,x:p.x,y:p.y},{budget:500000},true,overlayCache));
       bytes=tile.bytes;type='application/x-protobuf';reply.header('x-rockdev-map-detail',String(tile.detail));
     }else if(p.id==='lneg-geological-sheets'){
-      const revision=/^vector-([0-9]{1,18})$/u.exec(p.revision)?.[1];
-      if(!revision)return reply.code(404).send({error:'map_revision_unavailable'});
-      bytes=await geologyVectorPng(await input.layers.geology.vectorTile({z:p.z,x:p.x,y:p.y},revision));
+      // vector- is drawn here for saved areas; mvt- leaves colours and rock filters to the map.
+      const match=/^(vector|mvt2?)-([0-9]{1,18})$/u.exec(p.revision);
+      if(!match)return reply.code(404).send({error:'map_revision_unavailable'});
+      const unitTile=await input.layers.geology.vectorTile({z:p.z,x:p.x,y:p.y},match[2]!);
+      if(match[1]!=='vector'){bytes=unitTile;type='application/x-protobuf';}else bytes=await geologyVectorPng(unitTile);
     }
     else{const source=allowed().find(s=>s.sourceId===p.id&&('archiveSha256' in s?s.archiveSha256:s.sourceVersion)===p.revision);
       if(!source)return reply.code(404).send({error:'map_revision_unavailable'});
