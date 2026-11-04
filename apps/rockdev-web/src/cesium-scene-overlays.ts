@@ -38,7 +38,7 @@ import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,
 type Point=readonly number[];
 type Action={priority:number;run:()=>void;hits?:()=>MapHit[]};
 const position=(coordinate:Point)=>Cartesian3.fromDegrees(coordinate[0]!,coordinate[1]!);
-const BOUNDARY_LIFT_METRES=1,BOUNDARY_MOVE_METRES=.5,BOUNDARY_REFRESH_MS=1000;
+const BOUNDARY_LIFT_METRES=1,BOUNDARY_MOVE_METRES=2,BOUNDARY_FIRST_DRAW_MS=500,BOUNDARY_QUIET_MS=3000,BOUNDARY_MAXIMUM_WAIT_MS=20000;
 /** The whole ring from the first known height on. It shows through the surface,
  * so a point still waiting for its own height only looks slightly offset. */
 const boundaryPositions=(points:readonly Point[],anchors:readonly ConstantPositionProperty[])=>{
@@ -63,6 +63,7 @@ export class CesiumSceneOverlays {
   private readonly boundaryRecords=new Map<string,{signature:string;entity:Entity;points:readonly Point[];anchors:readonly ConstantPositionProperty[]}>();
   private boundaryKeep=new Set<string>();
   private boundaryRefresh:ReturnType<typeof setTimeout>|undefined;
+  private boundaryPendingSince:number|undefined;
   private readonly thematicRecords=new Map<string,{signature:string;ids:string[]}>();
   private thematicFeatures:readonly ThematicFeature[]|undefined;
   private props:WorkspaceMapProps|undefined;
@@ -175,10 +176,16 @@ export class CesiumSceneOverlays {
     const entity=this.boundaries.entities.add({id,polyline:{width:width+(casing?2:0),arcType:ArcType.NONE,material,depthFailMaterial:material,positions:boundaryPositions(points,anchors)}});
     this.boundaryRecords.set(id,{signature,entity,points,anchors});
   }
-  /** Height sampling is slow and restarts as tiles refine, so never wait for it to finish. */
+  /** A static line takes seconds to build and is not drawn until it finishes, so replacing
+   * it too often leaves nothing on screen. Show a line as soon as it has any height, then
+   * wait for sampling to go quiet. Sampling restarts as tiles refine, so also bound the wait. */
   private scheduleBoundaryRefresh(){
-    if(this.boundaryRefresh!==undefined||!this.boundaryRecords.size)return;
-    this.boundaryRefresh=setTimeout(()=>{this.boundaryRefresh=undefined;if(!this.destroyed)this.refreshBoundaries();},BOUNDARY_REFRESH_MS);
+    if(!this.boundaryRecords.size)return;
+    const now=Date.now();this.boundaryPendingSince??=now;
+    const undrawn=[...this.boundaryRecords.values()].some(({entity})=>!(entity.polyline?.positions?.getValue(JulianDate.now()) as Cartesian3[]|undefined)?.length);
+    const wait=undrawn?BOUNDARY_FIRST_DRAW_MS:Math.min(BOUNDARY_QUIET_MS,Math.max(0,this.boundaryPendingSince+BOUNDARY_MAXIMUM_WAIT_MS-now));
+    clearTimeout(this.boundaryRefresh);
+    this.boundaryRefresh=setTimeout(()=>{this.boundaryRefresh=undefined;this.boundaryPendingSince=undefined;if(!this.destroyed)this.refreshBoundaries();},wait);
   }
   /** Moves boundaries onto the heights known so far, and only if they really moved. */
   private refreshBoundaries(){

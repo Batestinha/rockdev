@@ -75,6 +75,18 @@ describe('incremental OSM entities',()=>{
     expect(overlays.highlightData.entities.getById('highlight:0:0')?.polygon?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF').withAlpha(.12));
     expect(viewer.dataSources.add).toHaveBeenCalledTimes(sources);overlays.destroy();
   });
+  it('draws a boundary once heights arrive and leaves it alone while they stay put',async()=>{
+    vi.useFakeTimers();
+    try{
+      const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
+      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
+      const line=overlays.boundaries.entities.getById('footprint:S:0:edge:0')!.polyline!,time=JulianDate.now();
+      await vi.advanceTimersByTimeAsync(30000);
+      const drawn=line.positions;expect((drawn!.getValue(time) as unknown[]).length).toBeGreaterThan(3);
+      overlays.refineHeights();await vi.advanceTimersByTimeAsync(30000);
+      expect(line.positions).toBe(drawn);
+    }finally{vi.useRealTimers();}
+  });
   it('keeps an unchanged place boundary between syncs and removes it when it leaves',()=>{
     const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
     const view={west:-10,east:-8,south:38,north:40,zoom:15};
