@@ -42,6 +42,7 @@ import {
 import { IncrementalSha256 } from "./sha256-incremental.js";
 import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
 import {prepareOfflineApproachRecoveryV3} from './offline-approach-recovery-v3.js';
+import {OFFLINE_PIN_PATTERN,derivePinKey as deriveSharedPinKey,deviceWrappingKey as sharedDeviceWrappingKey,unwrapOfflineKey,wrapOfflineKey,type DeviceKeyStore,type WrappedOfflineKey} from '@topomare/rockexplorer/map/offline-key';
 
 const DATABASE_NAME = "topomare-rockdev-offline-v1";
 const DATABASE_VERSION = 1;
@@ -52,14 +53,9 @@ const DEVICE_KEY_ID = "device";
 export type RockdevOfflineKeyMode = "NONE" | "DEVICE" | "PIN";
 /** DEVICE: wrapped by a non-extractable browser key, so opening needs no PIN. PIN: wrapped by a key derived from a PIN.
  * Records without a mode predate this choice: their next unlock moves them to DEVICE, unless someone chose the PIN. */
-interface WrappedWorkspaceKey {
+// The protection policy (device key, chosen PIN, legacy conversion) is Rockexplorer's; this record adds the row identity.
+interface WrappedWorkspaceKey extends WrappedOfflineKey {
   id: typeof KEY_ID;
-  mode?: "DEVICE" | "PIN";
-  pinChosen?: boolean;
-  salt?: ArrayBuffer;
-  iv: ArrayBuffer;
-  wrappedKey: ArrayBuffer;
-  iterations?: typeof PBKDF2_ITERATIONS;
   createdAt: string;
 }
 
@@ -301,23 +297,8 @@ async function openDatabase(): Promise<IDBDatabase> {
 }
 
 async function derivePinKey(pin: string, salt: ArrayBuffer, iterations: number): Promise<CryptoKey> {
-  if (!/^[0-9]{6,12}$/u.test(pin)) {
-    throw new Error("RockDev offline PIN must contain 6 to 12 digits");
-  }
-  const material = await crypto.subtle.importKey(
-    "raw",
-    new TextEncoder().encode(pin),
-    "PBKDF2",
-    false,
-    ["deriveKey"],
-  );
-  return crypto.subtle.deriveKey(
-    { name: "PBKDF2", hash: "SHA-256", salt, iterations },
-    material,
-    { name: "AES-GCM", length: 256 },
-    false,
-    ["wrapKey", "unwrapKey"],
-  );
+  if (!OFFLINE_PIN_PATTERN.test(pin)) throw new Error("RockDev offline PIN must contain 6 to 12 digits");
+  return deriveSharedPinKey(pin, salt, iterations);
 }
 
 async function readWrappedKey(database: IDBDatabase): Promise<WrappedWorkspaceKey | undefined> {
@@ -328,7 +309,7 @@ async function readWrappedKey(database: IDBDatabase): Promise<WrappedWorkspaceKe
   return value as WrappedWorkspaceKey | undefined;
 }
 
-async function deviceWrappingKey(database: IDBDatabase): Promise<CryptoKey> {
+function deviceKeyStore(database: IDBDatabase): DeviceKeyStore {
   const read = async () => {
     const transaction = database.transaction("keys", "readonly");
     const done = transactionPromise(transaction);
@@ -336,33 +317,29 @@ async function deviceWrappingKey(database: IDBDatabase): Promise<CryptoKey> {
     await done;
     return value?.key;
   };
-  const existing = await read();
-  if (existing) return existing;
-  const generated = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["wrapKey", "unwrapKey"]);
-  const transaction = database.transaction("keys", "readwrite");
-  const done = transactionPromise(transaction);
-  transaction.objectStore("keys").add({ id: DEVICE_KEY_ID, key: generated });
-  // Another tab may have added it first; whichever record exists is the key.
-  await done.catch(() => undefined);
-  return (await read()) ?? generated;
+  return { get: read, add: async key => {
+    const transaction = database.transaction("keys", "readwrite");
+    const done = transactionPromise(transaction);
+    transaction.objectStore("keys").add({ id: DEVICE_KEY_ID, key });
+    await done;
+  } };
 }
-const workspaceKeyAlgorithm = { name: "AES-GCM", length: 256 } as const;
-async function rewrapForDevice(database: IDBDatabase, workspaceKey: CryptoKey, createdAt: string) {
-  const device = await deviceWrappingKey(database), iv = crypto.getRandomValues(new Uint8Array(12));
-  const wrappedKey = await crypto.subtle.wrapKey("raw", workspaceKey, device, { name: "AES-GCM", iv });
+const deviceWrappingKey = (database: IDBDatabase) => sharedDeviceWrappingKey(deviceKeyStore(database));
+async function putWrappedKey(database: IDBDatabase, wrapped: WrappedOfflineKey, createdAt: string) {
   const transaction = database.transaction("keys", "readwrite");
   const done = transactionPromise(transaction);
-  transaction.objectStore("keys").put({ id: KEY_ID, mode: "DEVICE", iv: iv.buffer, wrappedKey, createdAt } satisfies WrappedWorkspaceKey);
+  transaction.objectStore("keys").put({ id: KEY_ID, ...wrapped, createdAt } satisfies WrappedWorkspaceKey);
   await done;
 }
+async function rewrapForDevice(database: IDBDatabase, workspaceKey: CryptoKey, createdAt: string) {
+  await putWrappedKey(database, await wrapOfflineKey(workspaceKey, { device: await deviceWrappingKey(database) }), createdAt);
+}
 async function unwrapWithDevice(database: IDBDatabase, wrapped: WrappedWorkspaceKey, extractable: boolean) {
-  return crypto.subtle.unwrapKey("raw", wrapped.wrappedKey, await deviceWrappingKey(database), { name: "AES-GCM", iv: wrapped.iv },
-    workspaceKeyAlgorithm, extractable, ["encrypt", "decrypt"]);
+  return unwrapOfflineKey(wrapped, { device: await deviceWrappingKey(database) }, extractable);
 }
 async function unwrapWithPin(wrapped: WrappedWorkspaceKey, pin: string, extractable: boolean) {
-  if (!wrapped.salt || !wrapped.iterations) throw new Error("RockDev offline workspace has no PIN");
-  const pinKey = await derivePinKey(pin, wrapped.salt, wrapped.iterations);
-  return crypto.subtle.unwrapKey("raw", wrapped.wrappedKey, pinKey, { name: "AES-GCM", iv: wrapped.iv }, workspaceKeyAlgorithm, extractable, ["encrypt", "decrypt"]);
+  if (!OFFLINE_PIN_PATTERN.test(pin)) throw new Error("RockDev offline PIN must contain 6 to 12 digits");
+  return unwrapOfflineKey(wrapped, { pin }, extractable);
 }
 export async function rockdevOfflineKeyMode(): Promise<RockdevOfflineKeyMode> {
   if (!supportsRockdevOfflineStorage()) return "NONE";
@@ -433,17 +410,9 @@ export class RockdevEncryptedOfflineStore {
       const workspaceKey = await crypto.subtle.generateKey(
         { name: "AES-GCM", length: 256 }, true, ["encrypt", "decrypt"],
       );
-      const iv = crypto.getRandomValues(new Uint8Array(12));
-      let record: WrappedWorkspaceKey;
-      if (pin === undefined) {
-        const wrappedKey = await crypto.subtle.wrapKey("raw", workspaceKey, await deviceWrappingKey(database), { name: "AES-GCM", iv });
-        record = { id: KEY_ID, mode: "DEVICE", iv: iv.buffer, wrappedKey, createdAt: new Date().toISOString() };
-      } else {
-        const salt = crypto.getRandomValues(new Uint8Array(32));
-        const pinKey = await derivePinKey(pin, salt.buffer, PBKDF2_ITERATIONS);
-        const wrappedKey = await crypto.subtle.wrapKey("raw", workspaceKey, pinKey, { name: "AES-GCM", iv });
-        record = { id: KEY_ID, mode: "PIN", pinChosen: true, salt: salt.buffer, iv: iv.buffer, wrappedKey, iterations: PBKDF2_ITERATIONS, createdAt: new Date().toISOString() };
-      }
+      if (pin !== undefined && !OFFLINE_PIN_PATTERN.test(pin)) throw new Error("RockDev offline PIN must contain 6 to 12 digits");
+      const record: WrappedWorkspaceKey = { id: KEY_ID, createdAt: new Date().toISOString(),
+        ...await wrapOfflineKey(workspaceKey, pin === undefined ? { device: await deviceWrappingKey(database) } : { pin }) };
       const store = new RockdevEncryptedOfflineStore(database, workspaceKey);
       const initialRecord = initialSnapshot
         ? await store.encryptRecord("snapshot", SnapshotSchema.parse(initialSnapshot)) : undefined;
@@ -499,13 +468,9 @@ export class RockdevEncryptedOfflineStore {
   async requirePin(pin: string) {
     const wrapped = await readWrappedKey(this.database);
     if (wrapped?.mode !== "DEVICE") throw new Error("This workspace already has a PIN");
+    if (!OFFLINE_PIN_PATTERN.test(pin)) throw new Error("RockDev offline PIN must contain 6 to 12 digits");
     const workspaceKey = await unwrapWithDevice(this.database, wrapped, true);
-    const salt = crypto.getRandomValues(new Uint8Array(32)), iv = crypto.getRandomValues(new Uint8Array(12));
-    const wrappedKey = await crypto.subtle.wrapKey("raw", workspaceKey, await derivePinKey(pin, salt.buffer, PBKDF2_ITERATIONS), { name: "AES-GCM", iv });
-    const transaction = this.database.transaction("keys", "readwrite");
-    const done = transactionPromise(transaction);
-    transaction.objectStore("keys").put({ id: KEY_ID, mode: "PIN", pinChosen: true, salt: salt.buffer, iv: iv.buffer, wrappedKey, iterations: PBKDF2_ITERATIONS, createdAt: wrapped.createdAt } satisfies WrappedWorkspaceKey);
-    await done;
+    await putWrappedKey(this.database, await wrapOfflineKey(workspaceKey, { pin }), wrapped.createdAt);
   }
 
   async removePin(pin: string) {
