@@ -231,11 +231,11 @@ export class CatalogSourceImporter {
     return true;
   }
   private async sourceParent(c:PoolClient,sourceId:string,subjectId:string):Promise<Binding|undefined>{
-    const bound=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[sourceId,subjectId])).rows[0];
-    if(bound)return bound;
+    // A shared place comes first: an area that joined another keeps its old, withdrawn binding.
     const alias=(await c.query<{record_id:string;kind:'AREA'|'REGION'}>(`SELECT alias.record_id,place.kind FROM rockdev.catalog_area_aliases alias
       JOIN rockdev.development_place_containers place ON place.id=alias.record_id WHERE alias.source_id=$1 AND alias.source_subject_id=$2`,[sourceId,subjectId])).rows[0];
-    return alias?{source_id:sourceId,source_subject_id:subjectId,record_id:alias.record_id,record_kind:alias.kind,baseline:{} as CatalogValues,sequence:'0'}:undefined;
+    if(alias)return {source_id:sourceId,source_subject_id:subjectId,record_id:alias.record_id,record_kind:alias.kind,baseline:{} as CatalogValues,sequence:'0'};
+    return (await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[sourceId,subjectId])).rows[0];
   }
   private async create(c:PoolClient,id:string,kind:CatalogRecordKind,v:CatalogValues){
     if(kind==='BOULDER')await c.query(`INSERT INTO rockdev.boulders(id,site_id,name,notes,created_by,source_kind,place_epoch,location,position_source,

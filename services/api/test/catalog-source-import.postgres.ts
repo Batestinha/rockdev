@@ -198,6 +198,25 @@ test('a sector stays in the area its source states, however close another area i
  assert.deepEqual(await parents(),{'Sector A Fixture':'Area A Fixture','Inner A Fixture':'Area A Fixture','Sector B Fixture':'Area B Fixture'});
 });
 
+test('two sources that stated one area end up sharing it',async()=>{
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;
+  return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const place=(subject:string,kind:string,name:string,x:number,y:number,parent?:string)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind)),
+  ...(parent?[fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent})]:[])];
+ // The second was too far away to share when it arrived.
+ await deliver([...place('shared-1','area','Shared Fixture',-8.0,38.5),...place('in-1','sector','In One Fixture',-8.0,38.5,'shared-1')],randomUUID());
+ await deliver([...place('shared-2','area','Shared Fixture',-7.5,38.5),...place('in-2','sector','In Two Fixture',-7.5,38.5,'shared-2')],randomUUID());
+ const live=async()=>(await pool.query(`SELECT count(*)::int n FROM rockdev.development_place_containers WHERE name='Shared Fixture' AND tombstoned_at IS NULL`)).rows[0].n;
+ assert.equal(await live(),2);
+ await pool.query(`UPDATE rockdev.development_place_containers SET label_point=ST_SetSRID(ST_Point(-8.001,38.5),4326),footprint=ST_Buffer(ST_SetSRID(ST_Point(-8.001,38.5),4326)::geography,25)::geometry,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1
+   WHERE name='Shared Fixture' AND tombstoned_at IS NULL AND ST_X(label_point)>-7.9`);
+ await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
+ assert.equal(await live(),1,'one area');
+ const parents=(await pool.query(`SELECT sector.name,area.name area FROM rockdev.development_place_containers sector JOIN rockdev.development_place_containers area ON area.id=sector.parent_id WHERE sector.name IN('In One Fixture','In Two Fixture')`)).rows;
+ assert.deepEqual(parents.map(row=>row.area),['Shared Fixture','Shared Fixture']);
+ assert.equal(new Set((await pool.query(`SELECT parent_id FROM rockdev.development_place_containers WHERE name IN('In One Fixture','In Two Fixture')`)).rows.map(row=>row.parent_id)).size,1);
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
