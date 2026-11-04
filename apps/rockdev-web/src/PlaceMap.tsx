@@ -81,7 +81,7 @@ import {
 } from "./site-map-policy.js";
 import { AREA_SELECTION_MAX_ZOOM, candidatesFromMapHits, detectorAreaFootprintsGeoJson, detectorSelectionFrameKey, polygonBounds } from "./detector-map-policy.js";
 import { discoveryMarkerImage, discoveryMarkerImageId } from "./discovery-marker.js";
-import { MARKER_IMAGE_CSS_PIXELS, MARKER_SIZE, ROCKDEV_MARKER_SCALE, loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
+import { MARKER_IMAGE_CSS_PIXELS, MARKER_SIZE, loadPlaceArtwork, placeArtworkKeys, placeArtworkLoaded } from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
 import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
@@ -197,7 +197,7 @@ function markerScale(selected: number, other = selected): ExpressionSpecificatio
   const at = (size: number) => ["case", ["get", "selected"], size * selectedScale * selected, size * other];
   return ["interpolate", ["linear"], ["zoom"], regionZoom, at(region), detailZoom, at(detail)] as unknown as ExpressionSpecification;
 }
-const markerIconSize = markerScale(ROCKDEV_MARKER_SCALE / MARKER_IMAGE_CSS_PIXELS);
+const markerIconSize = markerScale(1 / MARKER_IMAGE_CSS_PIXELS);
 
 function installMarkerImages(instance: MapLibreMap, replace = false) {
   const factories=new Map<string,()=>ImageData>();
@@ -272,7 +272,7 @@ function addInteractiveLayers(
       'text-anchor':'top','text-offset':[0,1.25],'text-max-width':10,'text-padding':2,'text-optional':true},
     paint:{'text-color':'#102a43','text-halo-color':'#ffffff','text-halo-width':1.5}});
   updateContainerFootprints(instance,[]);
-  installPlaceLayers(instance,mapPointsGeoJson(hierarchyPlaces,selectedPlaceId,instance.getZoom()),ROCKDEV_MARKER_SCALE);
+  installPlaceLayers(instance,mapPointsGeoJson(hierarchyPlaces,selectedPlaceId,instance.getZoom()));
   instance.addSource('rockdev-overlap-fan',{type:'geojson',data:emptyProfile()});
   instance.addLayer({id:'rockdev-overlap-leaders',type:'line',source:'rockdev-overlap-fan',
     filter:['==',['get','kind'],'line'],paint:{'line-color':'#102a43','line-width':2,'line-dasharray':[2,1]}});

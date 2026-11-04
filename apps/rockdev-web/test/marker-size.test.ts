@@ -4,12 +4,12 @@ import {legendArtworkBadge,machineCandidateBadge,humanPotentialBadge} from '../s
 import {candidateStatusPresentation,lifecyclePresentation} from '../src/presentation-registry.js';
 
 describe('marker sizes',()=>{
-  it('draws Rockdev markers 20% larger, shrinking to the detail size, with selected markers larger again',()=>{
-    expect([8,11,13,15,16,18,20].map(zoom=>markerDisplaySize(zoom))).toEqual([53,53,47,42,40,34,34]);
+  it('shrinks from the region size to the detail size and keeps selected markers 20% larger',()=>{
+    expect([8,11,13,15,16,18,20].map(zoom=>markerDisplaySize(zoom))).toEqual([53,53,48,42,39,34,34]);
     expect([11,18].map(zoom=>markerDisplaySize(zoom,true))).toEqual([64,41]);
   });
   it('draws marker images large enough that no displayed size upscales them much',()=>{
-    expect(markerDisplaySize(22,true)/MARKER_IMAGE_CSS_PIXELS).toBeLessThan(1.26);
+    expect(markerDisplaySize(22,true)/MARKER_IMAGE_CSS_PIXELS).toBeLessThan(1.05);
     expect(LEGEND_SYMBOL_SIZE).toBe(48);
   });
 });
