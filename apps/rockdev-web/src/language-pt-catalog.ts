@@ -17,5 +17,5 @@ export const portugueseCatalog:Record<string,string>={
  'Refresh this problem before editing it offline':'Atualize este problema antes de o editar sem ligação',
  'Problem details saved on this device':'Detalhes do problema guardados neste dispositivo',
  'Download this problem before editing offline':'Transfira este problema antes de o editar sem ligação',
- 'Problem unavailable':'Problema indisponível',
+ 'Problem unavailable':'Problema indisponível'
 };

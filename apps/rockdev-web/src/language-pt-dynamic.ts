@@ -173,5 +173,5 @@ export const portugueseDynamicMessages: Record<string,string> = {
   "Validation is queued. Refresh shortly.": "A validação está em fila. Atualize dentro de momentos.",
   "DGT validation: {value1}": "Validação DGT: {value1}",
   "Google browser test: {value1}": "Teste Google no navegador: {value1}",
-  "Google 3D configuration is unavailable. Continue in 2D.": "A configuração Google 3D está indisponível. Continue em 2D.",
+  "Google 3D configuration is unavailable. Continue in 2D.": "A configuração Google 3D está indisponível. Continue em 2D."
 };

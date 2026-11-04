@@ -13,7 +13,7 @@ export const portugueseDiscoverySources:Record<string,string>={
   'Find places worth exploring through terrain analysis, imported records and areas marked by people. Check each opportunity’s source and evidence, then record what you find.':
     'Encontre locais para explorar através da análise do terreno, de registos importados e de áreas marcadas por pessoas. Consulte a origem e as evidências de cada oportunidade e registe o que encontrar.',
   'Opportunities in this view':'Oportunidades nesta vista','Opportunity sources':'Origens das oportunidades','All sources':'Todas as origens',
-  'Marked by people':'Marcadas por pessoas','Imported dataset':'Conjunto de dados importado','Imported search area':'Área de prospeção importada',
+  'Marked by people':'Marcadas por pessoas','Imported dataset':'Conjunto de dados importado',
   '{count} opportunities loaded in this view':'{count} oportunidades carregadas nesta vista',
   'Nearest to the map centre. Object and review-stage filters also apply.':'Ordenadas pela proximidade ao centro do mapa. Os filtros de objeto e fase de revisão também se aplicam.',
   'Showing downloaded search areas. Connect to refresh machine opportunities.':'A mostrar áreas de prospeção descarregadas. Ligue-se para atualizar as oportunidades de origem automática.',
@@ -48,5 +48,5 @@ export const portugueseDiscoverySources:Record<string,string>={
   'Updating places after activation':'A atualizar os locais após a ativação','Updating source visibility':'A atualizar a visibilidade da origem',
   'Source visibility updated':'Visibilidade da origem atualizada','Extracting OpenStreetMap opportunities':'A extrair oportunidades do OpenStreetMap',
   'GeoJSON files must be at most 32 MiB.':'Os ficheiros GeoJSON não podem ultrapassar 32 MiB.',
-  'Choose a valid GeoJSON file.':'Escolha um ficheiro GeoJSON válido.',
+  'Choose a valid GeoJSON file.':'Escolha um ficheiro GeoJSON válido.'
 };

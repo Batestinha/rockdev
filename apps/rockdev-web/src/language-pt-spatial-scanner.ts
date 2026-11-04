@@ -39,5 +39,5 @@ export const portugueseSpatialScanner:Record<string,string>={
   'Geometry evidence score':'Pontuação da evidência geométrica','Climbing suitability needs field review':'A adequação para escalar precisa de revisão no terreno',
   'The source cliff and the receiving area are separate geometries.':'A escarpa de origem e a zona de acumulação têm geometrias distintas.',
   'Individual boulders and their heights remain unverified in this scouting area.':'Os blocos individuais e as suas alturas continuam por verificar nesta área de prospeção.',
-  'Visible geometry generates this candidate; unresolved faces or landings remain unknown.':'A geometria visível origina este candidato; as faces ou receções não resolvidas continuam desconhecidas.',
+  'Visible geometry generates this candidate; unresolved faces or landings remain unknown.':'A geometria visível origina este candidato; as faces ou receções não resolvidas continuam desconhecidas.'
 };

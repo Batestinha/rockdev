@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Button, Checkbox, Collapse, InputNumber, List, Modal, Progress, Select, Space, Steps, Tag, Typography } from "antd";
+import {OfflinePackList} from "@topomare/rockexplorer";
 import { Download, Upload } from "lucide-react";
 import { ORTHOPHOTO_SELECTION_POLICY,NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevNationalMapCatalog } from "@topomare/rockdev-contracts";
 import { createNationalMapPack, loadNationalMapPack } from "./national-map-pack-api.js";
@@ -190,16 +191,15 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
     {flow?.phase==='DONE'&&flow.photos?<Typography.Text type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:flow.photos.photos,size:(flow.photos.bytes/1024**2).toFixed(1)})}</Typography.Text>:null}
     {flow?.phase==='FAILED'?<Alert type="error" showIcon message={t(flow.error??'Could not save this area')} action={<Button size="small" onClick={()=>setFlow(undefined)}>{t('Dismiss')}</Button>}/>:null}
     {error?<Alert type="warning" showIcon message={tm(error)} description={active?t('Progress is kept. Saving continues when you retry or reconnect.'):undefined}/>:null}
-    <Typography.Title level={5}>{t('Saved areas')}</Typography.Title>
     {mounted&&!available?<Tag color="green">{t("Available offline")}</Tag>:null}
     {mounted&&onSavePhotos&&!active?<Button loading={busy} disabled={!online} onClick={()=>void saveMountedPhotos()}>{t("Save or resume protected photos for this area")}</Button>:null}
     {mountedPhotos?<Typography.Text type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:mountedPhotos.photos,size:(mountedPhotos.bytes/1024**2).toFixed(1)})}</Typography.Text>:null}
-    {installed.length?installed.map(pack=><Space key={pack.packId} wrap><Tag color="green">{t("Available offline")}</Tag><Typography.Text>{t("{value1} MB · {value2}", {value1: megabytes(pack.byteSize), value2: new Date(pack.installedAt).toLocaleDateString(dateLocale)})}</Typography.Text>
-      <Button size="small" loading={busy} onClick={()=>void offline.readSavedWorkspace().then(workspace=>openInstalledMapPack(pack.packId,actorId,catalog,workspace))
+    <OfflinePackList busy={busy} canResume={false} onResume={()=>undefined}
+      packs={installed.map(pack=>({id:pack.packId,name:t('Saved area'),complete:true,savedAt:pack.installedAt,done:1,total:1,detail:t('{size} MB',{size:megabytes(pack.byteSize)})}))}
+      onOpen={summary=>void offline.readSavedWorkspace().then(workspace=>openInstalledMapPack(summary.id,actorId,catalog,workspace))
         .then(value=>{onMounted(value);setMounted(value);})
-        .catch(e=>setError(e instanceof Error?e.message:t("Could not open area")))}>{t("Open area")}</Button>
-      <Button size="small" onClick={()=>void removeInstalledMapPack(pack.packId,actorId).then(()=>installedMapPacks(actorId)).then(setInstalled).catch(e=>setError(e instanceof Error?e.message:t("Could not remove area")))}>{t("Remove area")}</Button></Space>)
-      :<Typography.Text type="secondary">{t('No areas saved on this device yet.')}</Typography.Text>}
+        .catch(e=>setError(e instanceof Error?e.message:t("Could not open area")))}
+      onDelete={summary=>void removeInstalledMapPack(summary.id,actorId).then(()=>installedMapPacks(actorId)).then(setInstalled).catch(e=>setError(e instanceof Error?e.message:t("Could not remove area")))}/>
     <Collapse items={[{key:'advanced',label:t('Advanced'),children:<Space direction="vertical" style={{width:'100%'}}>
       <Space wrap><Typography.Text>{t("Maximum zoom")}</Typography.Text><InputNumber aria-label={t("Maximum zoom")} min={8} max={19} value={maximumZoom} disabled={active} onChange={v=>{if(v!==null)setZoom(v);}}/></Space>
       {sharedApproachesEnabled?<Select mode="multiple" aria-label={t('Saved Sector approaches')} placeholder={t('Include saved Sector approaches')}

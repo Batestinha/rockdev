@@ -8,6 +8,7 @@ import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
 import {ActivityCenter} from './ActivityCenter.js';
 import { useLanguage } from "./language.js";
+import { ExplorerProvider } from "@topomare/rockexplorer";
 import { LanguageSelector } from "./LanguageSelector.js";
 import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
 import {useCallback,useEffect} from 'react';
@@ -24,7 +25,7 @@ function RockdevHome({
   onOfflineLocked?: () => void;
 }) {
   const [canAdmin,setCanAdmin]=useState(false);
-  const { t } = useLanguage();
+  const { t, dateLocale } = useLanguage();
   const onBootstrap=useCallback((value:RockdevBootstrapV5|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
   let catalogReviewUrlTemplate: string | undefined;
   let catalogReviewConfigurationError: string | undefined;
@@ -63,11 +64,12 @@ function RockdevHome({
           <ActivityCenter canAdmin={canAdmin}/>
         </>}
       >
-        <RockdevWorkspace
+        {/* Shared hooks the workspace calls at its top level (route tool, map renderer) read this provider. */}
+        <ExplorerProvider t={t} locale={dateLocale}><RockdevWorkspace
         onBootstrap={onBootstrap}
         {...(catalogReviewUrlTemplate ? { catalogReviewUrlTemplate } : {})}
         {...(catalogReviewConfigurationError ? { catalogReviewConfigurationError } : {})}
-        />
+        /></ExplorerProvider>
       </AppShell>
     </RockdevOfflineProvider>
   );

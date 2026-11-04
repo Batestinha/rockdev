@@ -8,335 +8,16 @@ import {
   type RockdevNationalMapCatalog,
 } from "@topomare/rockdev-contracts";
 import { clearPortableImagery, mountPortableImagery, replacePortableMapSources } from "./portable-map-registry.js";
-import { PMTiles, Protocol, EtagMismatch, type RangeResponse, type Source } from "pmtiles";
-import {MapResourceError,httpMapError,safeMapError,transientMapError,abortMapRequest,mapWithAbort} from './map-resource-error.js';
+import type { PMTiles } from "pmtiles";
 import { storeGeographicSearchRegion } from "./geographic-search-offline.js";
 import {verifyApproachShardBlob} from './approach-network-worker-core.js';
 import {mountPortableApproachNetworks} from './approach-network-offline.js';
-import {displayTerrainImage} from './display-terrain-png.js';
-import type {AddProtocolAction} from 'maplibre-gl';
-
-const RANGE_CACHE = "topomare-rockdev-pmtiles-ranges-v1";
-const MAXIMUM_RANGE_BYTES = 32 * 1024 * 1024;
-const SAVED_RANGE_LOOKUP_MS = 250;
-const USTAR_BLOCK_BYTES = 512;
-
-async function readExactRange(response: Response, expectedBytes: number,signal?:AbortSignal): Promise<ArrayBuffer> {
-  const declared = response.headers.get("content-length");
-  if (declared !== null && Number(declared) !== expectedBytes) {
-    throw new MapResourceError('INVALID_RANGE');
-  }
-  if (!response.body) throw new MapResourceError('INVALID_RANGE');
-  const reader = response.body.getReader();
-  const result = new Uint8Array(expectedBytes);
-  let offset = 0;
-  try {
-    while (true) {
-      const next = await (signal?mapWithAbort(reader.read(),signal):reader.read());
-      if (next.done) break;
-      if (offset + next.value.byteLength > expectedBytes) {
-        throw new MapResourceError('INVALID_RANGE');
-      }
-      result.set(next.value, offset);
-      offset += next.value.byteLength;
-    }
-  } catch (error) {
-    void reader.cancel().catch(() => undefined);
-    throw error;
-  }finally{reader.releaseLock();}
-  if (offset !== expectedBytes) throw new MapResourceError('INVALID_RANGE');
-  return result.buffer;
-}
-
-export class PersistentRangeSource implements Source {
-  constructor(
-    private readonly url: string,
-    private readonly sourceVersion: string,
-  ) {}
-
-  getKey(): string { return this.url; }
-
-  async getBytes(
-    offset: number,
-    length: number,
-    signal?: AbortSignal,
-    etag?: string,
-  ): Promise<RangeResponse> {
-    signal=signal?AbortSignal.any([signal,AbortSignal.timeout(20000)]):AbortSignal.timeout(20000);
-    if (!Number.isSafeInteger(offset) || offset < 0 ||
-        !Number.isSafeInteger(length) || length < 1 || length > MAXIMUM_RANGE_BYTES) {
-      throw new Error("PMTiles requested an invalid or oversized byte range");
-    }
-    abortMapRequest(signal);
-    // Persistence is optional while online. CacheStorage can be unavailable,
-    // full, or blocked; none of those may discard a valid network response.
-    const openedCache=mapWithAbort(Promise.resolve().then(()=>caches.open(RANGE_CACHE)),signal).catch(()=>undefined);
-    const cacheRequest = new Request(this.cacheKey(offset, length));
-    let networkError:MapResourceError|undefined;
-    if (navigator.onLine) {
-      // Bytes saved under the etag the archive just reported are the same bytes the network would
-      // return. The header read at offset 0 stays on the network: the PMTiles client rereads it after
-      // an etag mismatch, so that is how a replaced archive stops matching what was saved.
-      if(etag&&offset>0){
-        const saved=await this.readSavedForEtag(openedCache,cacheRequest,length,etag,signal);
-        if(saved)return saved;
-      }
-      try {
-        const headers = new Headers({ range: `bytes=${offset}-${offset + length - 1}` });
-        if (etag) headers.set("if-match", etag);
-        const response = await fetch(this.url, {
-          headers,
-          redirect: "error",
-          ...(signal ? { signal } : {}),
-        });
-        if(response.status===412||response.status===416){await response.body?.cancel();throw new EtagMismatch('Map archive changed');}
-        if(response.status!==206){await response.body?.cancel();throw httpMapError(response.status);}
-        const returnedEtag = response.headers.get("etag") ?? undefined;
-        if(etag&&returnedEtag!==etag){await response.body?.cancel();throw new EtagMismatch('Map archive changed');}
-        const range=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(response.headers.get('content-range')??'');
-        const start=Number(range?.[1]),end=Number(range?.[2]),total=Number(range?.[3]);
-        if(!range||![start,end,total].every(Number.isSafeInteger)||start!==offset||end<start||
-          total<=end||end!==Math.min(offset+length-1,total-1)){
-          await response.body?.cancel();throw new MapResourceError('INVALID_RANGE');
-        }
-        const bytes = await readExactRange(response,end-start+1,signal);
-        abortMapRequest(signal);
-        // Optional persistence must not delay valid online bytes, even if the
-        // browser's CacheStorage is blocked rather than explicitly rejecting.
-        void openedCache.then(cache=>cache?.put(cacheRequest, new Response(bytes, {
-          headers: {
-            "content-type": "application/octet-stream",
-            'content-range':response.headers.get('content-range')!,
-            ...(returnedEtag ? { etag: returnedEtag } : {}),
-          },
-        }))).catch(()=>undefined);
-        return { data: bytes, ...(returnedEtag ? { etag: returnedEtag } : {}) };
-      } catch (error) {
-        abortMapRequest(signal);
-        if(error instanceof EtagMismatch||!transientMapError(error))throw error;
-        networkError=safeMapError(error);
-      }
-    }
-    const cache=await mapWithAbort(openedCache,signal);
-    const cached=cache?await mapWithAbort(cache.match(cacheRequest),signal).catch(()=>undefined):undefined;
-    abortMapRequest(signal);
-    if (!cached) throw networkError??new MapResourceError('OFFLINE_MISS');
-    const cachedEtag=cached.headers.get('etag')??undefined;
-    if(etag&&cachedEtag!==etag){await cached.body?.cancel();throw new EtagMismatch('Saved map archive changed');}
-    const savedRange=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(cached.headers.get('content-range')??'');
-    const expected=savedRange?Number(savedRange[2])-Number(savedRange[1])+1:length;
-    if(savedRange&&(Number(savedRange[1])!==offset||expected<1||expected>length))throw new MapResourceError('INVALID_RANGE');
-    return {
-      data: await readExactRange(cached,expected,signal),
-      ...(cached.headers.get("etag") ? { etag: cached.headers.get("etag")! } : {}),
-    };
-  }
-
-  /** A saved copy may only ever save time: a slow, blocked or unusable cache falls through to the network. */
-  private async readSavedForEtag(openedCache:Promise<Cache|undefined>,cacheRequest:Request,length:number,etag:string,signal:AbortSignal):Promise<RangeResponse|undefined>{
-    const read=async():Promise<RangeResponse|undefined>=>{
-      try {
-        const cached=await (await openedCache)?.match(cacheRequest);
-        if(!cached)return undefined;
-        const range=/^bytes (\d+)-(\d+)\/(\d+)$/u.exec(cached.headers.get('content-range')??''),expected=range?Number(range[2])-Number(range[1])+1:0;
-        if(cached.headers.get('etag')!==etag||expected<1||expected>length){void cached.body?.cancel().catch(()=>undefined);return undefined;}
-        return {data:await readExactRange(cached,expected,signal),etag};
-      } catch {return undefined;}
-    };
-    let timer:ReturnType<typeof setTimeout>|undefined;
-    const saved=await Promise.race([read(),new Promise<undefined>(resolve=>{timer=setTimeout(()=>resolve(undefined),SAVED_RANGE_LOOKUP_MS);})]);
-    clearTimeout(timer);abortMapRequest(signal);
-    return saved;
-  }
-
-  private cacheKey(offset: number, length: number): string {
-    const key = new URL(this.url);
-    key.searchParams.set("rockdev-offline-source", this.sourceVersion);
-    key.searchParams.set("rockdev-offline-range", `${offset}-${length}`);
-    return key.href;
-  }
-}
-
-class PortableBundleSource implements Source {
-  constructor(
-    private readonly key: string,
-    private readonly file: File,
-    private readonly start: number,
-    private readonly byteSize: number,
-  ) {}
-
-  getKey(): string { return this.key; }
-
-  async getBytes(offset: number, length: number): Promise<RangeResponse> {
-    if (!Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(length) ||
-        length < 1 || length > MAXIMUM_RANGE_BYTES || offset + length > this.byteSize) {
-      throw new Error("Portable bundle PMTiles requested an invalid byte range");
-    }
-    const data = await this.file.slice(
-      this.start + offset,
-      this.start + offset + length,
-    ).arrayBuffer();
-    if (data.byteLength !== length) throw new Error("Portable bundle PMTiles range was truncated");
-    return { data };
-  }
-}
-
-// Catalog descriptors already carry layer names, bounds and attribution.
-const protocol = new Protocol({ metadata: false });
-const displayTerrariumArchives=new Set<string>();
-const mapTile:AddProtocolAction=async(request,controller)=>{
-  const response=await protocol.tilev4(request,controller);
-  // PMTiles returns null for an absent raster tile. MapLibre 5's image queue
-  // never settles null images; its supported 404 path marks the tile absent
-  // and can overzoom a real ancestor. Never fabricate imagery or elevations.
-  if(response.data===null)throw new MapResourceError('HTTP',404);
-  const archive=/^pmtiles:\/\/(.+)\/\d+\/\d+\/\d+(?:\.[a-z]+)?$/u.exec(request.url)?.[1];
-  if(archive&&displayTerrariumArchives.has(archive)&&response.data instanceof Uint8Array){
-    const image=await displayTerrainImage(response.data,controller.signal);
-    if(controller.signal.aborted){image.close();abortMapRequest(controller.signal);}
-    return {data:image,...(response.cacheControl?{cacheControl:response.cacheControl}:{}),...(response.expires?{expires:response.expires}:{})};
-  }
-  return {data:response.data,...(response.cacheControl?{cacheControl:response.cacheControl}:{}),...(response.expires?{expires:response.expires}:{})};
-};
-let installed = false;
-const archives = new Map<string, PMTiles>();
-const nationalArchiveKeys = new Set<string>();
-
-function parsePortableOctal(bytes: Uint8Array): number {
-  const decoded = new TextDecoder("ascii", { fatal: true }).decode(bytes);
-  if (!/^[0-7 ]*[0-7]\0? ?$/u.test(decoded)) {
-    throw new Error("Portable bundle contains a malformed USTAR number");
-  }
-  const digits = decoded.replaceAll("\0", "").trim();
-  const value = digits.length === 0 ? 0 : Number.parseInt(digits, 8);
-  if (!Number.isSafeInteger(value) || value < 0) {
-    throw new Error("Portable bundle USTAR number exceeds browser integer safety");
-  }
-  return value;
-}
-
-export function parseNormalizedUstarHeader(bytes: Uint8Array): { name: string; byteSize: number } {
-  if (bytes.byteLength !== USTAR_BLOCK_BYTES) {
-    throw new Error("Portable bundle USTAR header is truncated");
-  }
-  const ascii = (start: number, end: number) =>
-    new TextDecoder("ascii", { fatal: true }).decode(bytes.subarray(start, end));
-  if (ascii(257, 263) !== "ustar\0" || ascii(263, 265) !== "00" || bytes[156] !== 0x30 ||
-      bytes.subarray(345, 500).some((byte) => byte !== 0)) {
-    throw new Error("Portable bundle is not a normalized USTAR file");
-  }
-  const declaredChecksum = parsePortableOctal(bytes.subarray(148, 156));
-  let checksum = 0;
-  for (let index = 0; index < bytes.byteLength; index += 1) {
-    checksum += index >= 148 && index < 156 ? 0x20 : bytes[index]!;
-  }
-  if (checksum !== declaredChecksum) {
-    throw new Error("Portable bundle USTAR header checksum is invalid");
-  }
-  if (parsePortableOctal(bytes.subarray(100, 108)) !== 0o644 ||
-      parsePortableOctal(bytes.subarray(108, 116)) !== 0 ||
-      parsePortableOctal(bytes.subarray(116, 124)) !== 0 ||
-      parsePortableOctal(bytes.subarray(136, 148)) !== 0) {
-    throw new Error("Portable bundle USTAR metadata is not deterministic");
-  }
-  const nameBytes = bytes.subarray(0, 100);
-  const zero = nameBytes.indexOf(0);
-  const name = ascii(0, zero < 0 ? 100 : zero);
-  if (!/^[A-Za-z0-9./_-]+$/u.test(name) ||
-      nameBytes.subarray(zero < 0 ? 100 : zero).some((byte) => byte !== 0)) {
-    throw new Error("Portable bundle USTAR entry name is invalid");
-  }
-  return { name, byteSize: parsePortableOctal(bytes.subarray(124, 136)) };
-}
-
-function paddedUstarSize(byteSize: number): number {
-  return Math.ceil(byteSize / USTAR_BLOCK_BYTES) * USTAR_BLOCK_BYTES;
-}
-
-function parsePortablePmtilesHeader(bytes: Uint8Array, fileSize: number) {
-  if (bytes.byteLength !== 127 || new TextDecoder("ascii").decode(bytes.subarray(0, 7)) !== "PMTiles" ||
-      bytes[7] !== 3) throw new Error("Portable source does not have an exact PMTiles v3 header");
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const integer = (offset: number) => {
-    const value = Number(view.getBigUint64(offset, true));
-    if (!Number.isSafeInteger(value) || value < 0) throw new Error("Portable PMTiles offset is invalid");
-    return value;
-  };
-  const header = {
-    specVersion: 3 as const,
-    rootOffset: integer(8), rootLength: integer(16),
-    tileDataOffset: integer(56), tileDataLength: integer(64),
-    minimumZoom: bytes[100]!, maximumZoom: bytes[101]!,
-  };
-  if (header.rootLength < 1 || header.minimumZoom > header.maximumZoom || header.maximumZoom > 19 ||
-      header.rootOffset + header.rootLength > fileSize ||
-      header.tileDataOffset + header.tileDataLength > fileSize) {
-    throw new Error("Portable PMTiles header offsets or zoom range are invalid");
-  }
-  return header;
-}
-
-export async function hashPortableBlob(
-  blob: Blob,
-  maximumBytes: number,
-  onProgress?: (completed: number, total: number) => void,
-): Promise<string> {
-  const worker = new Worker(new URL("./portable-pmtiles-worker.ts", import.meta.url), { type: "module" });
-  try {
-    return await new Promise<string>((resolvePromise, reject) => {
-      worker.onmessage = (event: MessageEvent<{
-        type: "PROGRESS" | "COMPLETE" | "ERROR";
-        completed?: number;
-        total?: number;
-        sha256?: string;
-        byteSize?: number;
-        message?: string;
-      }>) => {
-        if (event.data.type === "PROGRESS") {
-          onProgress?.(event.data.completed ?? 0, event.data.total ?? blob.size);
-        } else if (event.data.type === "COMPLETE" && event.data.byteSize === blob.size &&
-            /^[a-f0-9]{64}$/u.test(event.data.sha256 ?? "")) {
-          resolvePromise(event.data.sha256!);
-        } else if (event.data.type === "ERROR") {
-          reject(new Error(event.data.message ?? "Portable file verification failed"));
-        } else reject(new Error("Portable file verifier returned an invalid result"));
-      };
-      worker.onerror = () => reject(new Error("Portable file verifier failed"));
-      worker.postMessage({ blob, maximumBytes });
-    });
-  } finally { worker.terminate(); }
-}
-
-export function installPersistentPmtilesProtocol(
-  addProtocol: (scheme: string, handler: AddProtocolAction) => void,
-  url: string,
-  sourceVersion: string,
-  displayTerrarium=false,
-): PMTiles {
-  if(displayTerrarium)displayTerrariumArchives.add(url);
-  if (!installed) {
-    addProtocol("pmtiles", mapTile);
-    installed = true;
-  }
-  const key = `${sourceVersion}\u0000${url}`;
-  let archive = archives.get(key);
-  if (!archive) {
-    archive = new PMTiles(new PersistentRangeSource(url, sourceVersion));
-    protocol.add(archive);
-    archives.set(key, archive);
-  }
-  return archive;
-}
-
-export function openPersistentPmtiles(url: string, sourceVersion: string): PMTiles {
-  const key = `${sourceVersion}\u0000${url}`;
-  let archive = archives.get(key);
-  if (!archive) {
-    archive = new PMTiles(new PersistentRangeSource(url, sourceVersion));
-    archives.set(key, archive);
-  }
-  return archive;
-}
+import {assertBundlePadding,assertBundleTrailer,hashBlobSha256,parseBundlePmtilesHeader,readBundleEntry} from '@topomare/rockexplorer/map/offline-bundle';
+import {bundleArchiveFile,replaceBundleArchives} from '@topomare/rockexplorer/map/pmtiles-protocol';
+/** Rockexplorer owns the PMTiles protocol, the persisted ranges and the bundle container; Rockdev keeps its names. */
+export {PersistentRangeSource,installPersistentPmtilesProtocol,openPersistentPmtiles} from '@topomare/rockexplorer/map/pmtiles-protocol';
+export {parseNormalizedUstarHeader} from '@topomare/rockexplorer/map/offline-bundle';
+export const hashPortableBlob=hashBlobSha256;
 
 export interface MountedNationalMapPack {
   schemaVersion: 5|6|7|8|9|10|11|12|13; catalogVersion: string; outerSha256: string; byteSize: number;
@@ -356,7 +37,7 @@ export async function verifyAndMountNationalMapPack(
   const entries:{offset:number;size:number}[]=[];
   const networkFiles=new Map<string,Blob>();
   for(let index=-1;index<(manifest?.files.length??0);index++) {
-    const entry=parseNormalizedUstarHeader(new Uint8Array(await file.slice(offset,offset+512).arrayBuffer()));offset+=512;
+    const entry=await readBundleEntry(file,offset);offset=entry.offset;
     const expected=index===-1?"manifest.json":manifest!.files[index]!.path;
     if(entry.name!==expected||offset+entry.byteSize>file.size)throw new Error("Map bundle entries differ from their frozen manifest");
     if(index===-1) {
@@ -449,17 +130,15 @@ export async function verifyAndMountNationalMapPack(
           canonicalJson(geographic.bounds)!==canonicalJson(manifest!.plan.request.bounds))
           throw new Error("Offline place search differs from its frozen source or extent");
       } else {
-        const header=parsePortablePmtilesHeader(new Uint8Array(await file.slice(offset,offset+127).arrayBuffer()),entry.byteSize);
+        const header=parseBundlePmtilesHeader(new Uint8Array(await file.slice(offset,offset+127).arrayBuffer()),entry.byteSize);
         if(header.minimumZoom<binding.minimumZoom!||header.maximumZoom>binding.maximumZoom!)throw new Error("Offline tile zoom differs from its plan");
       }
       entries.push({offset,size:entry.byteSize});
     }
-    offset+=entry.byteSize;const padding=paddedUstarSize(entry.byteSize)-entry.byteSize;
-    if(new Uint8Array(await file.slice(offset,offset+padding).arrayBuffer()).some(b=>b!==0))throw new Error("Offline bundle padding is invalid");
-    offset+=padding;
+    await assertBundlePadding(file,entry);offset=entry.next;
   }
-  if(!manifest||offset+1024!==file.size||new Uint8Array(await file.slice(offset).arrayBuffer()).some(b=>b!==0))
-    throw new Error("Offline bundle has trailing or missing bytes");
+  if(!manifest)throw new Error("Offline bundle has trailing or missing bytes");
+  await assertBundleTrailer(file,offset);
   await beforeMount?.(manifest);
   const navigationIndex=manifest.files.findIndex(binding=>binding.kind==='NAVIGATION_BUNDLE');
   let navigation:MountedNationalMapPack['navigation'];
@@ -475,39 +154,31 @@ export async function verifyAndMountNationalMapPack(
     const url=binding.kind==="ORTHOPHOTO_MOSAIC"?`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`
       :"archiveUrl" in source?source.archiveUrl:undefined;
     if(!url)throw new Error("Offline source has no archive binding");
-    return [{binding,source,url,archive:new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))}];
+    return [{binding,source,url,archive:bundleArchiveFile(url,file,entry.offset,entry.size)}];
   });
   const rasterBindings=manifest.files.flatMap((binding,index)=>{
     if(binding.kind!=='DERIVED_RASTER'&&binding.kind!=='DERIVED_VALUES')return [];
     const entry=entries[index]!,url=`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`;
-    return [{binding,url,archive:new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))}];
+    return [{binding,url,archive:bundleArchiveFile(url,file,entry.offset,entry.size)}];
   });
   const usageBinding=manifest.files.flatMap((binding,index)=>{
     if(binding.kind!=='GEOLOGY_USAGE')return [];
     const entry=entries[index]!,url=`https://rockdev.invalid/portable/${outerSha256}/${index}.pmtiles`;
-    return [new PMTiles(new PortableBundleSource(url,file,entry.offset,entry.size))];
+    return [bundleArchiveFile(url,file,entry.offset,entry.size)];
   })[0];
   if(manifest.schemaVersion>=7&&!usageBinding)throw Error('Version 7 bundle lacks frozen map usage');
   if(manifest.schemaVersion>=6&&!geology)throw Error('Map bundle lacks frozen geology');
   if(!geographic)throw new Error("This map bundle lacks its frozen place search data");
   await storeGeographicSearchRegion(geographic);
   // All validation and fallible storage work is complete. Publish synchronously.
-  for(const key of nationalArchiveKeys) {
-    const url=key.slice(key.indexOf("\u0000")+1);
-    archives.delete(key);protocol.tiles.delete(url);
-  }
-  nationalArchiveKeys.clear();clearPortableImagery();
+  clearPortableImagery();
   replacePortableMapSources(mapBindings.map(({source})=>source));
-  for(const {binding,source,url,archive} of mapBindings) {
-    const key=`${source.sourceVersion}\u0000${url}`;
-    protocol.add(archive);archives.set(key,archive);nationalArchiveKeys.add(key);
-    if(binding.kind==="ORTHOPHOTO_MOSAIC")mountPortableImagery(source.sourceId,source.sourceVersion,
-      {url,minimumZoom:binding.minimumZoom!,maximumZoom:binding.maximumZoom!});
-  }
+  replaceBundleArchives([...mapBindings.map(({source,url,archive})=>({url,sourceVersion:source.sourceVersion,archive})),
+    ...rasterBindings.map(({binding,url,archive})=>({url,sourceVersion:binding.sourceVersion,archive}))]);
+  for(const {binding,source,url} of mapBindings)
+    if(binding.kind==="ORTHOPHOTO_MOSAIC")mountPortableImagery(source.sourceId,source.sourceVersion,{url,minimumZoom:binding.minimumZoom!,maximumZoom:binding.maximumZoom!});
   const valueArchives=new Map<string,PMTiles>();
-  for(const {binding,url,archive} of rasterBindings){protocol.add(archive);const key=`${binding.sourceVersion}\u0000${url}`;
-    archives.set(key,archive);nationalArchiveKeys.add(key);
-    if(binding.kind==='DERIVED_VALUES'||!valueArchives.has(binding.layerId!))valueArchives.set(binding.layerId!,archive);}
+  for(const {binding,archive} of rasterBindings)if(binding.kind==='DERIVED_VALUES'||!valueArchives.has(binding.layerId!))valueArchives.set(binding.layerId!,archive);
   const layers=manifest.plan.mapLayers.layers.flatMap(layer=>{
     const display=rasterBindings.find(b=>b.binding.layerId===layer.id&&b.binding.kind==='DERIVED_RASTER');if(!display)return [];
     const values=rasterBindings.find(b=>b.binding.layerId===layer.id&&b.binding.kind==='DERIVED_VALUES');

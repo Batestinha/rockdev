@@ -137,7 +137,7 @@ export class CompositeRasterProvider implements ImageryProvider {
         // layer generation is replaced, not until an unrelated tile succeeds.
         if(this.failedTiles.size>=64){const oldest=this.failedTiles.keys().next().value!;this.failedTiles.delete(oldest);this.tileDetails.delete(oldest);}
         this.failedTiles.set(key,`Map overlay ${key} could not render (${failure.kind}). ${transientMapError(failure)?'Retrying while visible.':'Check access or layer availability.'}`);
-        this.tileDetails.set(key,{layers:this.stack.map(({layer})=>`${layer.id}@${layer.revision}`),sources:failure.tileDiagnostics?.failures??[],reason:failure.kind,retryAfterMs:failure.retryAfterMs??60000});
+        this.tileDetails.set(key,{layers:this.stack.map(({layer})=>`${layer.id}@${layer.revision}`),sources:(failure.tileDiagnostics as {failures?:SafeImageryFailure[]}|undefined)?.failures??[],reason:failure.kind,retryAfterMs:failure.retryAfterMs??60000});
         if(transientMapError(failure))this.recovery?.mark({x,y,z},failure.retryAfterMs);
         else this.recovery?.clear(key);
         this.onError(this.failedTiles.values().next().value);throw failure;
