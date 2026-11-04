@@ -1,6 +1,7 @@
 import {test,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
+import {RockdevBrowseV2Service} from '../src/rockdev/browse-v2-service.js';
 import pg from 'pg';
 import {sourceAreaPlaces,CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
 import {reconcilePlaceGroups} from '../src/rockdev/place-grouping.js';
@@ -261,6 +262,24 @@ test('a place from a source sits at the centre of its boulders, not where a sour
  const rows=(await pool.query(`SELECT name,ST_X(label_point) x,ST_Y(label_point) y FROM rockdev.development_place_containers WHERE name IN('Centre Sector Fixture','Centre Area Fixture')`)).rows;
  for(const row of rows){assert.ok(Math.abs(row.x-(-9.7001))<1e-6,`${row.name} x ${row.x}`);assert.ok(Math.abs(row.y-38.3)<1e-5,`${row.name} y ${row.y}`);}
  assert.equal(rows.length,2);
+});
+
+test('a landmark a source names is listed under its place, and leaves when the source withdraws it',async()=>{
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;
+  return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const place=(subject:string,kind:string,name:string,x:number,y:number,parent?:string)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind)),
+  ...(parent?[fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent})]:[])];
+ const source=randomUUID();
+ await deliver([...place('landmark-area','area','Landmark Area Fixture',-9.8,38.2),...place('landmark-sector','sector','Landmark Sector Fixture',-9.8,38.2,'landmark-area'),
+  ...place('old-mill','place','Old Mill Fixture',-9.8001,38.2,'landmark-sector')],source);
+ const row=(await pool.query(`SELECT landmark.name,parent.name parent,ST_X(landmark.location) x,landmark.withdrawn_at FROM rockdev.catalog_source_landmarks landmark
+  JOIN rockdev.development_place_containers parent ON parent.id=landmark.parent_record_id WHERE landmark.source_id=$1`,[source])).rows[0];
+ assert.equal(row.name,'Old Mill Fixture');assert.equal(row.parent,'Landmark Sector Fixture');assert.ok(Math.abs(row.x+9.8001)<1e-9);assert.equal(row.withdrawn_at,null);
+ assert.equal((await pool.query(`SELECT count(*)::int n FROM rockdev.boulders WHERE name='Old Mill Fixture'`)).rows[0].n,0,'a landmark is not a climbing place');
+ const browse=new RockdevBrowseV2Service(pool as never);
+ const listed=await browse.page({mode:'FLAT',q:'Old Mill',records:'PLACES',landmarks:'INCLUDE',limit:10});
+ assert.deepEqual(listed.nodes.map((node:any)=>[node.kind,node.name,node.path.at(-2).name]),[['LANDMARK','Old Mill Fixture','Landmark Sector Fixture']]);
+ assert.equal((await browse.page({mode:'FLAT',q:'Old Mill',records:'PLACES',limit:10})).nodes.length,0,'a page that does not ask gets none');
 });
 
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{

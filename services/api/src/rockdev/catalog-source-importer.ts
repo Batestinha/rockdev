@@ -114,6 +114,13 @@ export class CatalogSourceImporter {
           continue;
         }
       }
+      if(subject.landmark||subject.withdrawn){
+        const done=await this.landmark(c,entry.source_id,entry.source_subject_id,subject);
+        if(done){
+          await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
+          continue;
+        }
+      }
       if(!binding&&!subject.withdrawn&&(subject.kind==='AREA'||subject.kind==='REGION')&&await this.joinExisting(c,subject.kind,entry.source_id,entry.source_subject_id,subject.values))created=true;
       else if(!binding&&!subject.withdrawn&&subject.kind){
         await this.create(c,subject.id,subject.kind,subject.values);created=true;
@@ -223,6 +230,18 @@ export class CatalogSourceImporter {
     await nameImportedGroups(c);
     return pending.length;
   });}
+  /** A landmark is listed under the place it belongs to, and never becomes a climbing place. */
+  private async landmark(c:PoolClient,sourceId:string,subjectId:string,subject:ReturnType<typeof catalogSubject>){
+    if(subject.withdrawn)return Boolean((await c.query(`UPDATE rockdev.catalog_source_landmarks SET withdrawn_at=coalesce(withdrawn_at,clock_timestamp()),updated_at=clock_timestamp()
+      WHERE source_id=$1 AND source_subject_id=$2 RETURNING id`,[sourceId,subjectId])).rowCount);
+    const parent=subject.sourceParentId?await this.sourceParent(c,sourceId,subject.sourceParentId):undefined;
+    await c.query(`INSERT INTO rockdev.catalog_source_landmarks(id,source_id,source_subject_id,name,description,location,parent_record_id,sequence)
+      VALUES($1,$2,$3,$4,$5,CASE WHEN $6::text IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($6::text),4326) END,$7,(SELECT coalesce(max(sequence),0) FROM rockdev.catalog_import_heads WHERE source_id=$2 AND source_subject_id=$3))
+      ON CONFLICT(source_id,source_subject_id) DO UPDATE SET name=excluded.name,description=excluded.description,location=excluded.location,
+        parent_record_id=excluded.parent_record_id,sequence=excluded.sequence,withdrawn_at=NULL,updated_at=clock_timestamp()`,
+      [subject.id,sourceId,subjectId,subject.values.name,subject.values.description,subject.values.location?JSON.stringify(subject.values.location):null,parent&&parent.record_kind!=='PROBLEM'?parent.record_id:null]);
+    return true;
+  }
   /** Another source already stated this area or region: share its place. */
   private async joinExisting(c:PoolClient,kind:'AREA'|'REGION',sourceId:string,subjectId:string,v:CatalogValues){
     const existing=(await c.query<{record_id:string}>(`SELECT binding.record_id FROM rockdev.catalog_source_bindings binding

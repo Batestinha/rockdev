@@ -286,7 +286,8 @@ export class RockdevBrowseV2Service{
           (EXISTS(SELECT 1 FROM rockdev.development_place_containers child WHERE child.parent_id=place.id AND child.tombstoned_at IS NULL
               AND ($10::boolean OR child.lifecycle<>'BUSTED') AND NOT rockdev.product_place_is_quarantined(child.id,NULL))
             OR EXISTS(SELECT 1 FROM rockdev.boulders child WHERE child.parent_place_id=place.id AND child.place_epoch=2 AND child.tombstoned_at IS NULL
-              AND ($10::boolean OR child.standalone_lifecycle<>'BUSTED') AND NOT rockdev.product_place_is_quarantined(NULL,child.id))) has_children
+              AND ($10::boolean OR child.standalone_lifecycle<>'BUSTED') AND NOT rockdev.product_place_is_quarantined(NULL,child.id))
+            OR ($13::boolean AND EXISTS(SELECT 1 FROM rockdev.catalog_source_landmarks landmark WHERE landmark.parent_record_id=place.id AND landmark.withdrawn_at IS NULL))) has_children
         FROM containers place
         UNION ALL
         SELECT 'place:'||boulder.id,CASE WHEN boulder.parent_place_id IS NULL THEN 'branch:ungrouped' ELSE 'place:'||boulder.parent_place_id END,
@@ -350,6 +351,20 @@ export class RockdevBrowseV2Service{
         WHERE problem.drawing_document_id IS NULL AND (problem.boulder_id IS NULL OR boulder.id IS NOT NULL)
           AND (problem.container_place_id IS NULL OR container.id IS NOT NULL)
           AND ($8::uuid[] IS NULL OR coalesce(boulder.id,container.id)=ANY($8::uuid[]))
+        UNION ALL
+        SELECT 'landmark:'||landmark.id,coalesce('place:'||boulder.id,'place:'||container.id,'branch:ungrouped'),'LANDMARK',landmark.name,
+          coalesce(boulder.path,container.path,jsonb_build_array(jsonb_build_object('nodeId','branch:ungrouped','name','Ungrouped','kind','BRANCH')))||
+            jsonb_build_array(jsonb_build_object('nodeId','landmark:'||landmark.id,'name',landmark.name,'kind','LANDMARK')),
+          coalesce(boulder.sort_path,container.sort_path,ARRAY['~ Ungrouped']::text[])||landmark.name,
+          coalesce(boulder.id,container.id),NULL::uuid,NULL::uuid,NULL::uuid,coalesce(boulder.id,container.id),
+          coalesce(boulder.stage,container.stage,'POTENTIAL_UNVISITED'),
+          CASE WHEN coalesce(boulder.archived_path,container.archived_path,false) THEN 'ARCHIVED' ELSE 'ACTIVE' END,
+          landmark.updated_at,NULL::text,nullif(landmark.description,''),NULL::text,NULL::text,
+          coalesce(boulder.container_ids,container.container_ids,ARRAY[]::uuid[]),boulder.id,coalesce(boulder.sector_id,container.sector_id),'[]'::jsonb,false
+        FROM rockdev.catalog_source_landmarks landmark LEFT JOIN boulders boulder ON boulder.id=landmark.parent_record_id
+        LEFT JOIN containers container ON container.id=landmark.parent_record_id
+        WHERE $13::boolean AND landmark.withdrawn_at IS NULL AND (landmark.parent_record_id IS NULL OR boulder.id IS NOT NULL OR container.id IS NOT NULL)
+          AND ($8::uuid[] IS NULL OR coalesce(boulder.id,container.id)=ANY($8::uuid[]))
         ${candidateNodes}
       ), cursor_node AS MATERIALIZED (
         SELECT node_id,sort_path,grade,last_edited_at FROM nodes WHERE node_id=$9::text
@@ -408,7 +423,7 @@ export class RockdevBrowseV2Service{
       FROM filtered n ORDER BY ${order} OFFSET $6 LIMIT $5
     `,[query.q,query.kind??null,query.stage??null,query.archive,query.limit+1,position.offset,
       JSON.stringify(descriptors(query.characteristicFilters)),mapPlaceIds??null,position.after,
-      shouldIncludeBusted(query.includeBusted,query.stage),query.records??"ALL",query.parentNodeId??null]);
+      shouldIncludeBusted(query.includeBusted,query.stage),query.records??"ALL",query.parentNodeId??null,query.landmarks==='INCLUDE']);
       await client.query('COMMIT');
     } catch(error) {
       await client.query('ROLLBACK').catch(()=>undefined);
