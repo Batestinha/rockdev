@@ -2,9 +2,11 @@ import {authoredTrailHit} from './trail-map.js';
 import {CesiumRockPatternFills,isRockPatternFeature} from './cesium-rock-patterns.js';
 import {rockPatternMeanColor} from './rock-type-pattern.js';
 import {osmMakiSvg} from './osm-label-rendering.js';
+import {placeNameOnMap} from './map-overlay-policy.js';
+import {drapedBoundaryPoints} from './cesium-draped-boundary.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
 import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
-import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
+import {ArcType,CallbackProperty,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   type Cartographic,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
@@ -36,6 +38,7 @@ import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,
 type Point=readonly number[];
 type Action={priority:number;run:()=>void;hits?:()=>MapHit[]};
 const position=(coordinate:Point)=>Cartesian3.fromDegrees(coordinate[0]!,coordinate[1]!);
+const liftedAboveSurface=(surface:Cartesian3)=>Cartesian3.add(surface,Cartesian3.multiplyByScalar(Cartesian3.normalize(surface,new Cartesian3()),1,new Cartesian3()),new Cartesian3());
 const color=(value:string,alpha=1)=>Color.fromCssColorString(value).withAlpha(alpha);
 
 /** Labels draw over busy photography, where thin 13 px text with a thick outline turns grey. */
@@ -100,7 +103,7 @@ export class CesiumSceneOverlays {
       else if(geometry.type==='LineString')this.line(source,id,geometry.coordinates,'#facc15',7);
       else if(geometry.type==='MultiLineString')geometry.coordinates.forEach((coordinates,i)=>this.line(source,id+':'+i,coordinates,'#facc15',7));
       else if(geometry.type==='Polygon'||geometry.type==='MultiPolygon')this.area(source,id,geometry,mapHitHighlightColor(hit,this.props?.containerColors),.12,5,
-        mapHitHighlightColor(hit,this.props?.containerColors),undefined,false,{zIndex:999,casing:CONTAINER_BOUNDARY_CASING});
+        mapHitHighlightColor(hit,this.props?.containerColors),undefined,false,{zIndex:999,casing:CONTAINER_BOUNDARY_CASING,draped:true});
       else geometry.geometries.forEach((part,i)=>draw(part,index+':'+i));
     };draw(hit.geometry);this.viewer.scene.requestRender();
   }
@@ -137,8 +140,20 @@ export class CesiumSceneOverlays {
       material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:16,...(typeof dashed==='boolean'?{}:{dashPattern:outdoorDashMask(dashed)})}):
         restricted||casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing??RESTRICTED_TRAIL_CASING),outlineWidth:casing?1:2}):color(stroke,alpha)}});
   }
+  /** A boundary that stays continuous, like on the 2D map: it rides just above the
+   * sampled surface and shows through whatever hides it. A line classified onto the
+   * mesh breaks wherever a cliff or ridge hides it from the camera. */
+  private drapedLine(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width:number,casing?:string,alpha=1){
+    if(coordinates.length<2)return;
+    const anchors=drapedBoundaryPoints(coordinates).map(point=>this.anchors.at(point).position);
+    const material=casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing),outlineWidth:1}):color(stroke,alpha);
+    this.anchors.sampleAdded();
+    source.entities.add({id,polyline:{width:width+(casing?2:0),arcType:ArcType.NONE,material,depthFailMaterial:material,
+      positions:new CallbackProperty(time=>anchors.flatMap(anchor=>{
+        const surface=anchor.getValue(time!);return surface?[liftedAboveSurface(surface)]:[];}),false)}});
+  }
   private area(source:CustomDataSource,id:string,geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon,
-    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string;lineOpacity?:number}){
+    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string;lineOpacity?:number;draped?:boolean}){
     const polygons=geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates;
     polygons.forEach((rings,index)=>{
       if(!rings[0]?.length)return;const key=id+':'+index;
@@ -147,7 +162,9 @@ export class CesiumSceneOverlays {
         material:color(fill,opacity),classificationType:ClassificationType.CESIUM_3D_TILE,...(boundary?{zIndex:boundary.zIndex}:{}),
       }});
       if(action)(source===this.osm?this.osmActions:this.actions).set(key,action);
-      rings.forEach((ring,i)=>{if(width)this.line(source,key+':edge:'+i,ring,stroke,width,dashed,false,boundary?.zIndex??2,boundary?.casing,boundary?.lineOpacity);
+      rings.forEach((ring,i)=>{
+        if(width&&boundary?.draped)this.drapedLine(source,key+':edge:'+i,ring,stroke,width,boundary.casing,boundary.lineOpacity);
+        else if(width)this.line(source,key+':edge:'+i,ring,stroke,width,dashed,false,boundary?.zIndex??2,boundary?.casing,boundary?.lineOpacity);
         if(action)(source===this.osm?this.osmActions:this.actions).set(key+':edge:'+i,action);});
     });
   }
@@ -165,7 +182,7 @@ export class CesiumSceneOverlays {
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
         const kind=placeMarkerKey(place),key='place:'+place.placeId,active=selected.has(place.placeId);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true,place.name);
+          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
         this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[markerHit(placeMapHit(place)!)],run:()=>{
           const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
           const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
@@ -203,7 +220,7 @@ export class CesiumSceneOverlays {
           if(opportunity.kind==='PLACE'){
             const place=opportunity.place,kind=placeMarkerKey(place),active=item.selected;
             this.marker(source,opportunity.key,item.coordinate,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true,place.name);
+              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
             this.actions.set(opportunity.key,{priority:active?100:1,hits:()=>[opportunityHit(opportunity)],run:()=>props.onSelect(place.placeId)});
             continue;
           }
@@ -235,7 +252,7 @@ export class CesiumSceneOverlays {
         const place=item.place;if(!place.footprint)continue;const style=containerFootprintStyle(place.kind,item.active,props.containerColors,item.faded);
         this.area(source,'footprint:'+place.placeId,place.footprint,style.color,style.opacity,style.width,
           style.color,item.interactive?{priority:1,hits:()=>[placeMapHit(place)!],run:()=>props.onSelect(place.placeId)}:undefined,
-          false,item.faded?{zIndex:style.order,lineOpacity:style.lineOpacity}:{zIndex:style.order,casing:style.casing});
+          false,item.faded?{zIndex:style.order,lineOpacity:style.lineOpacity,draped:true}:{zIndex:style.order,casing:style.casing,draped:true});
       }
       const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
         props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);

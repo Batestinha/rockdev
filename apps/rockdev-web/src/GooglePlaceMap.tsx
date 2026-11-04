@@ -13,6 +13,7 @@ import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
+import {placeNameOnMap} from './map-overlay-policy.js';
 import { GoogleMapSession } from "./google-map-session.js";
 import {createGoogleParkingMarker} from './google-parking-marker.js';
 import {createGoogleAccessLine,createGoogleAccessLabel} from './google-access-line.js';
@@ -64,7 +65,7 @@ const sameGoogleView=(a:GoogleViewState,b:GoogleViewState)=>
   Math.abs(((a.heading-b.heading+540)%360)-180)<.001&&Math.abs(a.tilt-b.tilt)<.001&&
   a.width===b.width&&a.height===b.height;
 type GoogleMarkerItem = {
-  id:string;coordinate:[number,number];selected:boolean;title:string;icon:string;image:()=>ImageData;size:number;
+  id:string;coordinate:[number,number];selected:boolean;title:string;label?:string;icon:string;image:()=>ImageData;size:number;
   collisionBehavior:"REQUIRED_AND_HIDES_OPTIONAL"|"OPTIONAL_AND_HIDES_LOWER_PRIORITY";
   sizePreserved:boolean;zIndex:number;activate:()=>void;hits?:()=>MapHit[];
 };
@@ -653,6 +654,7 @@ export function GooglePlaceMap(props: Props) {
       items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
         hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
+        ...(placeNameOnMap(place.kind,zoom,props.labelsEnabled)?{label:place.name}:{}),
         icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
         image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:mapPlacePriority(place,selected),
@@ -686,6 +688,7 @@ export function GooglePlaceMap(props: Props) {
         const place=opportunity.place,selected=place.placeId===props.selectedPlaceId;
         items.push({id:opportunity.key,coordinate:opportunity.coordinate,selected,hits:()=>[opportunityHit(opportunity)],
           title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
+          ...(placeNameOnMap(place.kind,zoom,props.labelsEnabled)?{label:place.name}:{}),
           icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
           image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:1,
@@ -736,7 +739,7 @@ export function GooglePlaceMap(props: Props) {
     const added:GoogleMarkerElement[]=[];
     for (const item of items) {
       let marker = markers.current.get(item.id);
-      const signature = JSON.stringify([item.coordinate,item.title,item.icon,item.selected,item.size,item.sizePreserved,item.collisionBehavior,item.zIndex]);
+      const signature = JSON.stringify([item.coordinate,item.title,item.label,item.icon,item.selected,item.size,item.sizePreserved,item.collisionBehavior,item.zIndex]);
       if(marker?.signature===signature){marker.activate=item.activate;marker.item=item;continue;}
       const iconKey=`${item.icon}:${item.size}`;
       let icon = icons.current.get(iconKey);
@@ -756,6 +759,7 @@ export function GooglePlaceMap(props: Props) {
           collisionBehavior:item.collisionBehavior,sizePreserved:true,drawsWhenOccluded:true });
         const record={element,signature,item,activate:item.activate};
         element.position={lng:item.coordinate[0],lat:item.coordinate[1]};element.title=item.title;
+        if(item.label)element.label=item.label;
         element.zIndex=item.zIndex;
         element.addEventListener("gmp-click",event=>{event.stopPropagation();
           if(latest.current.onMapHits&&record.item.hits)dispatchGoogleHits(event,record.item.hits(),record.item.coordinate);else record.activate();});
@@ -773,6 +777,7 @@ export function GooglePlaceMap(props: Props) {
       if(previous.coordinate[0]!==item.coordinate[0]||previous.coordinate[1]!==item.coordinate[1])
         marker.element.position={lng:item.coordinate[0],lat:item.coordinate[1]};
       if(previous.title!==item.title)marker.element.title=item.title;
+      if(previous.label!==item.label)marker.element.label=item.label??'';
       if(previous.zIndex!==item.zIndex)marker.element.zIndex=item.zIndex;
       if(previous.collisionBehavior!==item.collisionBehavior)marker.element.collisionBehavior=item.collisionBehavior;
       if(previous.icon!==item.icon||previous.size!==item.size)

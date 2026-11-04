@@ -31,6 +31,8 @@ export class CesiumSurfaceAnchors {
     for(const key of this.anchors.keys())if(!used.has(key))this.anchors.delete(key);
     this.schedule();
   }
+  /** Samples anchors added outside a begin/end pass. */
+  sampleAdded(){this.schedule();}
   refine(){for(const anchor of this.anchors.values())anchor.pending=true;this.schedule();}
   setActive(active:boolean){this.active=active;if(active)this.refine();else this.cancel();}
   private cancel(){clearTimeout(this.timer);this.timer=undefined;}
