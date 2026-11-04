@@ -3,11 +3,12 @@ import {CesiumRockPatternFills,isRockPatternFeature} from './cesium-rock-pattern
 import {rockPatternMeanColor} from './rock-type-pattern.js';
 import {osmMakiSvg} from './osm-label-rendering.js';
 import {placeNameOnMap} from './map-overlay-policy.js';
+import {drapedBoundaryPoints,fillMissingHeights} from './cesium-draped-boundary.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
 import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
-import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
+import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
-  type Cartographic,type Entity,type Viewer} from 'cesium';
+  Cartographic,ConstantProperty,type ConstantPositionProperty,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
@@ -37,6 +38,16 @@ import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,
 type Point=readonly number[];
 type Action={priority:number;run:()=>void;hits?:()=>MapHit[]};
 const position=(coordinate:Point)=>Cartesian3.fromDegrees(coordinate[0]!,coordinate[1]!);
+const BOUNDARY_LIFT_METRES=1,BOUNDARY_MOVE_METRES=.5,BOUNDARY_REFRESH_MS=1000;
+/** The whole ring from the first known height on. It shows through the surface,
+ * so a point still waiting for its own height only looks slightly offset. */
+const boundaryPositions=(points:readonly Point[],anchors:readonly ConstantPositionProperty[])=>{
+  const time=JulianDate.now(); // Constant properties ignore the time.
+  const known=anchors.map(anchor=>{const surface=anchor.getValue(time);return surface?Cartographic.fromCartesian(surface).height:undefined;});
+  const heights=fillMissingHeights(known);
+  if(!heights)return [];
+  return points.map((point,i)=>Cartesian3.fromDegrees(point[0]!,point[1]!,heights[i]!+BOUNDARY_LIFT_METRES));
+};
 const color=(value:string,alpha=1)=>Color.fromCssColorString(value).withAlpha(alpha);
 
 /** Labels draw over busy photography, where thin 13 px text with a thick outline turns grey. */
@@ -48,6 +59,10 @@ export class CesiumSceneOverlays {
   readonly osm=new CustomDataSource('OpenStreetMap');
   readonly highlightData=new CustomDataSource('Selection highlight');
   readonly thematic=new CustomDataSource('Dataset overlays');
+  readonly boundaries=new CustomDataSource('Place boundaries');
+  private readonly boundaryRecords=new Map<string,{signature:string;entity:Entity;points:readonly Point[];anchors:readonly ConstantPositionProperty[]}>();
+  private boundaryKeep=new Set<string>();
+  private boundaryRefresh:ReturnType<typeof setTimeout>|undefined;
   private readonly thematicRecords=new Map<string,{signature:string;ids:string[]}>();
   private thematicFeatures:readonly ThematicFeature[]|undefined;
   private props:WorkspaceMapProps|undefined;
@@ -59,6 +74,7 @@ export class CesiumSceneOverlays {
   private readonly clusters=new GoogleClusterIdentity();
   private readonly osmCredit=new Credit(OSM_CREDIT_HTML,true);
   private readonly anchors:CesiumSurfaceAnchors;
+  private readonly boundaryAnchors:CesiumSurfaceAnchors;
   private readonly idle:CesiumIdleWork;
   private osmUpdate:AbortController|undefined;
   private readonly osmRecords=new Map<string,{signature:string;ids:string[];kind:OsmSceneFeature['kind']}>();
@@ -69,12 +85,16 @@ export class CesiumSceneOverlays {
   private destroyed=false;
   constructor(private readonly viewer:Viewer,getHeight:(point:Cartographic)=>number|undefined){
     this.anchors=new CesiumSurfaceAnchors(viewer,getHeight);
+    // Its own queue, so outlines do not wait behind every label on the map.
+    this.boundaryAnchors=new CesiumSurfaceAnchors(viewer,getHeight);
+    this.boundaryAnchors.onSampled=()=>this.scheduleBoundaryRefresh();
     this.idle=new CesiumIdleWork(viewer);
     this.rockPatterns=CesiumRockPatternFills.supported(viewer)?new CesiumRockPatternFills(viewer):undefined;
     this.osm.clustering.enabled=false;
     void viewer.dataSources.add(this.data);
     void viewer.dataSources.add(this.highlightData);
     void viewer.dataSources.add(this.thematic);
+    void viewer.dataSources.add(this.boundaries);
     void viewer.dataSources.add(this.osm).then(()=>{if(!this.destroyed){
       this.removeStaticSymbols=retainStaticCesiumSymbols(viewer,this.osm);
       this.removeIdleClustering=retainOsmLabelCollisions(viewer,this.osm);
@@ -138,8 +158,40 @@ export class CesiumSceneOverlays {
       material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:16,...(typeof dashed==='boolean'?{}:{dashPattern:outdoorDashMask(dashed)})}):
         restricted||casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing??RESTRICTED_TRAIL_CASING),outlineWidth:casing?1:2}):color(stroke,alpha)}});
   }
+  /** A place boundary that stays continuous, like on the 2D map: it rides just above the
+   * sampled surface and shows through whatever hides it. A line classified onto the mesh
+   * breaks wherever a cliff or ridge hides it. Kept between syncs because a static line
+   * builds asynchronously: rebuilding it on every sync can leave it never drawn. */
+  private boundaryLine(id:string,coordinates:readonly Point[],stroke:string,width:number,casing?:string,alpha=1){
+    if(coordinates.length<2)return;
+    this.boundaryKeep.add(id);
+    const signature=JSON.stringify([coordinates,stroke,width,casing,alpha]);
+    const points=drapedBoundaryPoints(coordinates),anchors=points.map(point=>this.boundaryAnchors.at(point).position);
+    const record=this.boundaryRecords.get(id);
+    if(record?.signature===signature)return;
+    if(record)this.boundaries.entities.remove(record.entity);
+    const material=casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing),outlineWidth:1}):color(stroke,alpha);
+    // Constant positions on purpose: Cesium ignores depthFailMaterial on polylines with changing positions.
+    const entity=this.boundaries.entities.add({id,polyline:{width:width+(casing?2:0),arcType:ArcType.NONE,material,depthFailMaterial:material,positions:boundaryPositions(points,anchors)}});
+    this.boundaryRecords.set(id,{signature,entity,points,anchors});
+  }
+  /** Height sampling is slow and restarts as tiles refine, so never wait for it to finish. */
+  private scheduleBoundaryRefresh(){
+    if(this.boundaryRefresh!==undefined||!this.boundaryRecords.size)return;
+    this.boundaryRefresh=setTimeout(()=>{this.boundaryRefresh=undefined;if(!this.destroyed)this.refreshBoundaries();},BOUNDARY_REFRESH_MS);
+  }
+  /** Moves boundaries onto the heights known so far, and only if they really moved. */
+  private refreshBoundaries(){
+    const time=JulianDate.now();
+    for(const {entity,points,anchors} of this.boundaryRecords.values()){
+      const next=boundaryPositions(points,anchors),current=entity.polyline?.positions?.getValue(time) as Cartesian3[]|undefined;
+      if(current?.length===next.length&&next.every((point,i)=>Cartesian3.equalsEpsilon(point,current[i]!,0,BOUNDARY_MOVE_METRES)))continue;
+      entity.polyline!.positions=new ConstantProperty(next);
+    }
+    this.viewer.scene.requestRender();
+  }
   private area(source:CustomDataSource,id:string,geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon,
-    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string;lineOpacity?:number}){
+    stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string;lineOpacity?:number;draped?:boolean}){
     const polygons=geometry.type==='Polygon'?[geometry.coordinates]:geometry.coordinates;
     polygons.forEach((rings,index)=>{
       if(!rings[0]?.length)return;const key=id+':'+index;
@@ -148,14 +200,16 @@ export class CesiumSceneOverlays {
         material:color(fill,opacity),classificationType:ClassificationType.CESIUM_3D_TILE,...(boundary?{zIndex:boundary.zIndex}:{}),
       }});
       if(action)(source===this.osm?this.osmActions:this.actions).set(key,action);
-      rings.forEach((ring,i)=>{if(width)this.line(source,key+':edge:'+i,ring,stroke,width,dashed,false,boundary?.zIndex??2,boundary?.casing,boundary?.lineOpacity);
+      rings.forEach((ring,i)=>{
+        if(width&&boundary?.draped)this.boundaryLine(key+':edge:'+i,ring,stroke,width,boundary.casing,boundary.lineOpacity);
+        else if(width)this.line(source,key+':edge:'+i,ring,stroke,width,dashed,false,boundary?.zIndex??2,boundary?.casing,boundary?.lineOpacity);
         if(action)(source===this.osm?this.osmActions:this.actions).set(key+':edge:'+i,action);});
     });
   }
   sync(props:WorkspaceMapProps,view:MapViewport,profile:Point[]=[]){
     this.props=props;
     this.syncThematic(props.thematicFeatures);
-    this.anchors.begin('workspace');
+    this.anchors.begin('workspace');this.boundaryAnchors.begin('boundaries');this.boundaryKeep=new Set();
     const source=this.data;source.entities.suspendEvents();
     try{
       source.entities.removeAll();this.actions.clear();
@@ -236,7 +290,7 @@ export class CesiumSceneOverlays {
         const place=item.place;if(!place.footprint)continue;const style=containerFootprintStyle(place.kind,item.active,props.containerColors,item.faded);
         this.area(source,'footprint:'+place.placeId,place.footprint,style.color,style.opacity,style.width,
           style.color,item.interactive?{priority:1,hits:()=>[placeMapHit(place)!],run:()=>props.onSelect(place.placeId)}:undefined,
-          false,item.faded?{zIndex:style.order,lineOpacity:style.lineOpacity}:{zIndex:style.order,casing:style.casing});
+          false,item.faded?{zIndex:style.order,lineOpacity:style.lineOpacity,draped:true}:{zIndex:style.order,casing:style.casing,draped:true});
       }
       const coverage=discoveryCoverageGeoJson(props.scanCoverage,props.showScanCoverage===true,props.scanCoverageStale===true,
         props.selectedScanCellIds,props.coverageMode,props.coverageOpacity);
@@ -278,7 +332,11 @@ export class CesiumSceneOverlays {
           if(!props.approachDraft)this.actions.set(key,{priority:160,hits:()=>hits.filter(hit=>hit.key==='parking:'+parking.parkingId),run:()=>overlay.onParking(parking.parkingId)});
         }
       }
-    }finally{source.entities.resumeEvents();this.anchors.end();this.viewer.scene.requestRender();}
+    }finally{
+      source.entities.resumeEvents();
+      for(const [id,record] of this.boundaryRecords)if(!this.boundaryKeep.has(id)){this.boundaries.entities.remove(record.entity);this.boundaryRecords.delete(id);}
+      this.boundaryAnchors.end();this.anchors.end();this.viewer.scene.requestRender();
+    }
   }
   private syncThematic(features:readonly ThematicFeature[]|undefined){
     if(features===this.thematicFeatures)return;
@@ -407,9 +465,9 @@ export class CesiumSceneOverlays {
     signal.throwIfAborted();if(!features.length)this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
     this.viewer.scene.requestRender();
   }
-  refineHeights(){this.anchors.refine();}
-  setActive(active:boolean){this.anchors.setActive(active);this.idle.setActive(active);}
+  refineHeights(){this.anchors.refine();this.boundaryAnchors.refine();}
+  setActive(active:boolean){this.anchors.setActive(active);this.boundaryAnchors.setActive(active);this.idle.setActive(active);}
   destroy(){this.destroyed=true;this.osmUpdate?.abort();this.removeIdleClustering?.();this.removeStaticSymbols?.();this.idle.destroy();this.rockPatterns?.destroy();this.osmRecords.clear();if(!this.viewer.isDestroyed()){this.viewer.creditDisplay.removeStaticCredit(this.osmCredit);
-    this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);this.viewer.dataSources.remove(this.highlightData,true);this.viewer.dataSources.remove(this.thematic,true);}
-    this.anchors.destroy();this.actions.clear();this.osmActions.clear();this.thematicActions.clear();this.images.clear();this.thematicRecords.clear();this.thematicFeatures=undefined;}
+    clearTimeout(this.boundaryRefresh);this.viewer.dataSources.remove(this.boundaries,true);this.boundaryRecords.clear();this.viewer.dataSources.remove(this.data,true);this.viewer.dataSources.remove(this.osm,true);this.viewer.dataSources.remove(this.highlightData,true);this.viewer.dataSources.remove(this.thematic,true);}
+    this.boundaryAnchors.destroy();this.anchors.destroy();this.actions.clear();this.osmActions.clear();this.thematicActions.clear();this.images.clear();this.thematicRecords.clear();this.thematicFeatures=undefined;}
 }
