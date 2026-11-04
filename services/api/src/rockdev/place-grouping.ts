@@ -32,7 +32,7 @@ function components(children:Child[],edges:Edge[]):string[][] {
 }
 
 /**
- * Imported sectors keep the borders their source gave them, however close they are.
+ * Imported sectors, and regions a source states, keep the borders their source gave them, however close they are.
  * Their imported boulders never merge. Any other boulders group by distance as usual,
  * and a group within reach of an imported boulder joins that boulder's sector.
  */
@@ -95,6 +95,10 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     FROM rockdev.boulders boulder JOIN rockdev.development_place_containers sector ON sector.id=boulder.parent_place_id
     WHERE boulder.id=ANY($1::uuid[]) AND boulder.creation_origin='CATALOG' AND sector.kind='SECTOR' AND sector.source_kind='CATALOG'
       AND sector.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows.map(row=>[row.id,row.sector] as const):[]);
+  // A region a source states holds its areas however far apart they are, and never takes in another source's.
+  if(kind==="REGION"&&catalog)for(const row of (await client.query<{id:string;region:string}>(`SELECT area.id,region.id region
+    FROM rockdev.development_place_containers area JOIN rockdev.development_place_containers region ON region.id=area.parent_id
+    WHERE area.id=ANY($1::uuid[]) AND region.kind='REGION' AND region.source_kind='CATALOG' AND region.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.region);
   const imported=pinned.size?groupWithImportedSectors(children,edges.map(edge=>({...edge,metres:Number(edge.metres??0)})),pinned):{parts:components(children,edges),sectors:[] as string[]};
   const parts=imported.parts,byId=new Map(children.map(c=>[c.id,c]));
   const offers=parts.flatMap((members,index)=>groups.map(group=>({index,group,
