@@ -62,6 +62,8 @@ export type WorkspaceMapProps = {
   onLocationOff?:()=>void;
   navigation?:import('./navigation-controller.js').NavigationState;
   onNavigationPan?:()=>void;
+  /** The travel mode behind the follow camera's zoom while guiding. */
+  navigationMode?:'walking'|'cycling'|'car'|undefined;
   containerColors?:ContainerBoundaryColors;
   presentation?:MapPresentation;
   onMapHits?:(collection:MapHitCollection)=>void;

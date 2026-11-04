@@ -34,7 +34,7 @@ import {distanceFeatures,type MapCoordinate} from './map-distance.js';
 import './coordinate-context.css';
 import type {MapPickInput} from './workspace-map-types.js';
 import {NavigationPanel} from './NavigationPanel.js';
-import {useRouteTool} from '@topomare/rockexplorer';
+import {useRouteTool,NavigationView} from '@topomare/rockexplorer';
 import {useNavigation} from './use-navigation.js';
 import {useMapPreferences} from './use-map-preferences.js';
 import {offlinePlaceDrafts} from "./offline-field-journal.js";
@@ -2101,7 +2101,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`,choice.sectorId)}>{choice.name}{accessPathChoices.filter(other=>other.name===choice.name).length>1?` · ${t('Route {value1}',{value1:accessPathChoices.filter(other=>other.name===choice.name).indexOf(choice)+1})}`:''}
           {choice.preferred?` · ${t('Preferred')}`:''}</Button>)}</Space>
       </Modal>
-      <ExplorerWorkspace workspaceRef={mapWorkspace}
+      <ExplorerWorkspace workspaceRef={mapWorkspace} navigating={route.navigating}
         className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}
         view={mainView==='map'?'map':'list'} onView={value=>changeMainView(value==='map'?'map':'browse')}
         query={query} onQuery={value=>{setQuery(value);if(compactLayout)setLegendOpen(false);setCanvasTool('BROWSE');
@@ -2135,7 +2135,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   action={<Button size="small" onClick={()=>setMeasuring(false)}>{t('Cancel')}</Button>}/>:null}
                 {distancePoints.length>0?<DistanceMeasurePanel points={distancePoints} measuring={measuring} onUndo={()=>setDistancePoints(p=>p.slice(0,-1))}
                   onFinish={()=>setMeasuring(false)} onClear={()=>{setDistancePoints([]);setMeasuring(false);}}/>:null}
-                <WorkspaceMap navigation={navigation.state} onNavigationPan={()=>navigation.controller.follow(false)} poiCategories={poiPreferences.categories}
+                <WorkspaceMap navigation={navigation.state} navigationMode={navigation.mode} onNavigationPan={()=>navigation.controller.follow(false)} poiCategories={poiPreferences.categories}
                   containerColors={containerAppearance.colors}
                   presentation={presentation}
                   creditContainer={creditContainer} mapAttributions={mapAttributions}
@@ -2257,6 +2257,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     rasters:mapLegendRasters,datasets:<OverlayLayersPanel model={thematic} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}}/>}/>
                 {/* The route planner floats on its own, outside the narrow map-control column. */}
                 {navigationAvailable?<NavigationPanel {...route.panel} searchSelection={geographicSelection}/>:null}
+                {navigationAvailable?<NavigationView {...route.view}/>:null}
                 <div className="workspace-map-notices">
                   {!compactLayout&&mainView==='map'?globalNotices:null}
                   {mapInteractionNotices}

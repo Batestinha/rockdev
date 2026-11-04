@@ -17,7 +17,7 @@ import '@topomare/rockexplorer/styles.css';
 import {useMapPickInput} from './use-map-pick-input.js';
 import {updateThematicLayers} from './map-thematic-layers.js';
 import {attachMapLibreLocation} from './maplibre-location-overlay.js';
-import {applyNavigationMap,followNavigationMap} from './navigation-map.js';
+import {applyNavigationMap,followNavigationMap,overviewNavigationMap} from './navigation-map.js';
 import {outdoorSources,outdoorMapLayers,applyOutdoorMap,inspectOutdoorLabels,installOutdoorImages} from './outdoor-map-style.js';
 import {outsideOutdoorFilter} from './outdoor-sources.js';
 import {useLanguage} from './language.js';
@@ -331,7 +331,7 @@ export function applyTerrainSource(
 
 export function PlaceMap({
   hierarchyPlaces, hierarchyExpansion, containerFootprints, containerColors, onMapHits, highlightedHit, selectedPlaceId, selectedFootprint, footprintFocusRevision=0,thematicFeatures=EMPTY_MAP_ITEMS,
-  navigation,onNavigationPan,locationSource,mapCatalog, baseSourceId, overlaySourceIds,
+  navigation,navigationMode,onNavigationPan,locationSource,mapCatalog, baseSourceId, overlaySourceIds,
   terrainEnabled, terrainTool, coordinatePicking, imageryArchiveRevision, geologyArchiveRevision, portablePackRevision,
   onSelect, onCoordinatePick,
   onNodeSelect, selectedNodeKey, selectedNodePlaceIds=EMPTY_SELECTED_NODE_IDS, exploreNode, fanNode,
@@ -920,9 +920,11 @@ export function PlaceMap({
       terrainEnabled,
       hillshadeEnabled,
     );
-    instance.setMaxPitch(terrainEnabled ? 55 : 0);
-    if (!terrainEnabled && instance.getPitch() !== 0) instance.setPitch(0);
-  }, [mapCatalog, mapRevision, terrainEnabled, hillshadeEnabled]);
+    // Terrain and turn-by-turn guidance are the two reasons the 2D map may tilt.
+    const tilting=terrainEnabled||navigation?.phase==='NAVIGATING';
+    instance.setMaxPitch(tilting ? 55 : 0);
+    if (!tilting && instance.getPitch() !== 0) instance.setPitch(0);
+  }, [mapCatalog, mapRevision, terrainEnabled, hillshadeEnabled, navigation?.phase]);
 
   useEffect(() => {
     const instance = map.current;
@@ -946,7 +948,7 @@ export function PlaceMap({
     instance.jumpTo({ center: cameraRequest.center, zoom: cameraRequest.zoom, bearing: cameraRequest.bearing, pitch: 0 });
   }, [active, cameraRequest, mapRevision, mapRevealRevision]);
 
-  const lastNavigationRoute=useRef<import('@stadiamaps/ferrostar').Route|undefined>(undefined);
+  const lastNavigationRoute=useRef<import('@stadiamaps/ferrostar').Route|undefined>(undefined),lastNavigationOverview=useRef(0);
   useEffect(()=>{const instance=map.current;if(!instance||!loaded.current||!locationSource||!active)return;
     return attachMapLibreLocation(instance,locationSource);
   },[mapRevision,locationSource,active]);
@@ -957,7 +959,8 @@ export function PlaceMap({
       const bounds=navigation.route.bbox;instance.fitBounds([[bounds.sw.lng,bounds.sw.lat],[bounds.ne.lng,bounds.ne.lat]],{padding:70,maxZoom:17});
     }
     lastNavigationRoute.current=navigation.route;
-    followNavigationMap(instance,navigation);
+    if((navigation.overview??0)!==lastNavigationOverview.current){lastNavigationOverview.current=navigation.overview??0;if(navigation.overview)overviewNavigationMap(instance,navigation);}
+    followNavigationMap(instance,navigation,{mode:navigationMode,compassHeading:locationSource?.getSnapshot().heading});
   },[navigation,mapRevision]);
   useEffect(()=>{const instance=map.current;if(!instance||!onNavigationPan)return;
     instance.on('dragstart',onNavigationPan);return()=>{instance.off('dragstart',onNavigationPan);};
