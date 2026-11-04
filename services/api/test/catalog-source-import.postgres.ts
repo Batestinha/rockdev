@@ -144,6 +144,23 @@ test('imported sectors keep their borders, take in new nearby boulders and follo
  const retired=(await pool.query('SELECT tombstoned_at FROM rockdev.development_place_containers WHERE id=$1',[sectorId('border-s1')])).rows[0];
  assert.ok(retired.tombstoned_at,'an empty withdrawn sector retires');
 });
+test('a source moving a sector outside its automatic shape takes the shape along, and one bad subject holds nothing back',async()=>{
+ const at=(subject:string,lon:number,previous?:any)=>{const value=spatial(subject);value.subject.kind='sector';value.normalized!.geometry={type:'Point',coordinates:[lon,38.6]};return fact(subject,'sector','spatial_observation',value,previous);};
+ const first=at('moved-sector',-8.5);
+ await deliver([fact('moved-sector','sector','name','Moved sector'),first]);
+ const id=catalogRecordId(source,'moved-sector');
+ await deliver([at('moved-sector',-8.45,first)]);
+ const place=(await pool.query(`SELECT ST_X(label_point) x,ST_Covers(footprint,label_point) inside,footprint_mode FROM rockdev.development_place_containers WHERE id=$1`,[id])).rows[0];
+ assert.ok(Math.abs(place.x+8.45)<1e-6,'the point follows the source');
+ assert.equal(place.inside,true);
+ await owner.query(`ALTER TABLE rockdev.development_place_containers ADD CONSTRAINT import_test_refusal CHECK (name<>'Refused sector') NOT VALID`);
+ try{
+  await deliver([fact('refused-sector','sector','name','Refused sector'),at('refused-sector',-8.4),fact('accepted-sector','sector','name','Accepted sector'),at('accepted-sector',-8.3)]);
+  assert.equal((await pool.query('SELECT 1 FROM rockdev.development_place_containers WHERE id=$1',[catalogRecordId(source,'accepted-sector')])).rowCount,1,'the next subject still arrives');
+  assert.equal((await pool.query(`SELECT 1 FROM rockdev.catalog_import_conflicts WHERE source_subject_id='refused-sector' AND field='importFailure'`)).rowCount,1,'the failure is recorded');
+  assert.equal((await pool.query(`SELECT 1 FROM rockdev.catalog_import_queue WHERE source_subject_id='refused-sector'`)).rowCount,0);
+ }finally{await owner.query('ALTER TABLE rockdev.development_place_containers DROP CONSTRAINT import_test_refusal');}
+});
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
