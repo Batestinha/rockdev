@@ -11,7 +11,7 @@ import {catalogSubject,mergeCatalogFields,type CatalogValues,type CatalogRecordK
 import {associatePhysicalPlace} from './discovery-place-matching.js';
 import {DiscoveryLearningService} from './discovery-learning-service.js';
 import {refreshDiscoveryContexts} from './discovery-context-service.js';
-import {nameImportedGroups,reconcilePlaceGroups,sourceParentsOutOfStep} from './place-grouping.js';
+import {importedPlacesOffCentre,nameImportedGroups,reconcilePlaceGroups,sourceParentsOutOfStep} from './place-grouping.js';
 
 type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string};
 type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
@@ -217,9 +217,9 @@ export class CatalogSourceImporter {
     }
     // A source can state a new parent without moving any boulder. If grouping can't carry
     // that out, try again later rather than regrouping on every pass.
-    const stepping=!regroup&&Date.now()>=this.parentsRetryAt&&await sourceParentsOutOfStep(c);
+    const stepping=!regroup&&Date.now()>=this.parentsRetryAt&&(await sourceParentsOutOfStep(c)||await importedPlacesOffCentre(c));
     if(regroup||stepping)await reconcilePlaceGroups(c,null,randomUUID());
-    if(stepping&&await sourceParentsOutOfStep(c))this.parentsRetryAt=Date.now()+PARENTS_RETRY_MS;
+    if(stepping&&(await sourceParentsOutOfStep(c)||await importedPlacesOffCentre(c)))this.parentsRetryAt=Date.now()+PARENTS_RETRY_MS;
     await nameImportedGroups(c);
     return pending.length;
   });}

@@ -250,6 +250,19 @@ test('a problem under an area two sources share reaches that area',async()=>{
  assert.deepEqual(found.map(row=>[row.name,row.kind]),[['Shared Fixture','AREA']]);
 });
 
+test('a place from a source sits at the centre of its boulders, not where a source point says',async()=>{
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;
+  return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const place=(subject:string,kind:string,name:string,x:number,y:number,parent?:string)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind)),
+  ...(parent?[fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent})]:[])];
+ await deliver([...place('centre-area','area','Centre Area Fixture',-9.7,38.3),...place('centre-sector','sector','Centre Sector Fixture',-9.71,38.3,'centre-area'),
+  ...place('centre-a','boulder','Centre A Fixture',-9.7,38.3,'centre-sector'),...place('centre-b','boulder','Centre B Fixture',-9.7002,38.3,'centre-sector')],randomUUID());
+ await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
+ const rows=(await pool.query(`SELECT name,ST_X(label_point) x,ST_Y(label_point) y FROM rockdev.development_place_containers WHERE name IN('Centre Sector Fixture','Centre Area Fixture')`)).rows;
+ for(const row of rows){assert.ok(Math.abs(row.x-(-9.7001))<1e-6,`${row.name} x ${row.x}`);assert.ok(Math.abs(row.y-38.3)<1e-5,`${row.name} y ${row.y}`);}
+ assert.equal(rows.length,2);
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
