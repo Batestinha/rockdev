@@ -13,6 +13,8 @@ export class CesiumSurfaceAnchors {
   private active=true;
   private timer:ReturnType<typeof setTimeout>|undefined;
   private destroyed=false;
+  /** Called after a batch of height sampling moved something. */
+  onSampled:(()=>void)|undefined;
   private readonly remove:(()=>void)[];
   constructor(private readonly viewer:Viewer,private readonly getHeight:(point:Cartographic)=>number|undefined){
     this.remove=[observeCesiumCameraMotion(viewer,moving=>{this.moving=moving;if(moving)this.cancel();else this.refine();})];
@@ -54,7 +56,8 @@ export class CesiumSurfaceAnchors {
       anchor.position.setValue(Cartesian3.fromRadians(anchor.point.longitude,anchor.point.latitude,height));
       changed=true;
     }
-    if(changed)v.scene.requestRender();if(remaining)this.schedule();
+    if(changed){v.scene.requestRender();this.onSampled?.();}
+    if(remaining)this.schedule();
   }
   destroy(){this.destroyed=true;this.cancel();this.remove.forEach(remove=>remove());this.anchors.clear();this.owners.clear();}
 }
