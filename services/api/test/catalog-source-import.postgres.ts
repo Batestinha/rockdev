@@ -161,6 +161,25 @@ test('a source moving a sector outside its automatic shape takes the shape along
   assert.equal((await pool.query(`SELECT 1 FROM rockdev.catalog_import_queue WHERE source_subject_id='refused-sector'`)).rowCount,0);
  }finally{await owner.query('ALTER TABLE rockdev.development_place_containers DROP CONSTRAINT import_test_refusal');}
 });
+test('a region a source states holds its areas against distance, and sources naming it share it',async()=>{
+ const other=randomUUID(),third=randomUUID(),point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;
+  return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const place=(subject:string,kind:string,name:string,x:number,y:number,parent?:string)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind)),
+  ...(parent?[fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent})]:[])];
+ await deliver([...place('range','region','Serra Fixture',-9.0,38.60),...place('north','area','North Fixture',-9.0,38.60,'range'),...place('far','area','Far Fixture',-9.0,38.70,'range')],other);
+ await deliver([...place('range-too','region','serra fixture',-9.0,38.65),...place('middle','area','Middle Fixture',-9.0,38.65,'range-too')],third);
+ await deliver([...place('coast','region','Coast Fixture',-9.0,38.61),...place('beach','area','Beach Fixture',-9.0,38.61,'coast')],randomUUID());
+ const parents=async()=>Object.fromEntries((await pool.query(`SELECT area.name,region.name region FROM rockdev.development_place_containers area
+   JOIN rockdev.development_place_containers region ON region.id=area.parent_id WHERE area.kind='AREA' AND area.tombstoned_at IS NULL AND area.name LIKE '% Fixture'`)).rows.map(row=>[row.name,row.region]));
+ const expected={'North Fixture':'Serra Fixture','Far Fixture':'Serra Fixture','Middle Fixture':'Serra Fixture','Beach Fixture':'Coast Fixture'};
+ assert.deepEqual(await parents(),expected,'the coast stays out though it is beside the range');
+ await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
+ assert.deepEqual(await parents(),expected,'regrouping by distance leaves it alone');
+ const places=await sourceAreaPlaces(pool);
+ assert.equal(places.filter(item=>item.region?.name==='Serra Fixture').length,3);
+ assert.ok(!places.some(item=>item.sourceSubjectId==='range-too'),'a shared region is not reported as an area');
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
