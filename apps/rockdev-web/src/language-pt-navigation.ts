@@ -1,5 +1,8 @@
 export const portugueseNavigation:Record<string,string>={
   'Navigation':'Navegação','Close route':'Fechar itinerário','Start from my location':'Partir da minha localização',
+  // Shared Rockexplorer keys listed here so the pattern fallback cannot translate them word by word.
+  'Route planner':'Itinerário','Route calculation failed':'Não foi possível calcular o itinerário',
+  'Route exceeds its response bound':'O itinerário excede o tamanho máximo suportado','Zoom in to see parcels.':'Aproxime para ver os prédios.',
   'Route from here':'Itinerário a partir daqui','Route to here':'Itinerário até aqui',
   'Map preference synchronization failed':'A sincronização das preferências do mapa falhou',
   'Map preferences could not be saved':'Não foi possível guardar as preferências do mapa',
