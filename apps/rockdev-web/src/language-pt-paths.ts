@@ -246,5 +246,5 @@ export const portuguesePaths: Record<string,string> = {
   "Undo the later sections before changing the parking connection.": "Anule os troços seguintes antes de alterar a ligação do estacionamento.",
   "Parking connection · internal route not mapped": "Ligação do estacionamento · percurso interno não mapeado",
   "Orange: approach · dotted: parking connection": "Laranja: aproximação · pontilhado: ligação do estacionamento",
-  "{distance} of diagrammatic connections · internal route not mapped": "{distance} de ligações esquemáticas · percurso interno não mapeado",
+  "{distance} of diagrammatic connections · internal route not mapped": "{distance} de ligações esquemáticas · percurso interno não mapeado"
 };

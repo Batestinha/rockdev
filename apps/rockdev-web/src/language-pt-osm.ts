@@ -1,6 +1,5 @@
 /** OpenStreetMap destination, trail OSM status and edits of existing OSM objects. */
-export const portugueseOsm:Record<string,string>={
-  'OpenStreetMap':'OpenStreetMap','OSM':'OSM','OpenStreetMap view':'Vista OpenStreetMap',
+export const portugueseOsm:Record<string,string>={'OSM':'OSM','OpenStreetMap view':'Vista OpenStreetMap',
   'Contribute surveyed paths and points to OpenStreetMap, and correct existing OSM data. Every change is reviewed before it is published.':
     'Contribua com percursos e pontos levantados para o OpenStreetMap e corrija dados OSM existentes. Cada alteração é revista antes de ser publicada.',
   'My contributions':'As minhas contribuições','Review':'Rever','New':'Nova','Published':'Publicadas','All contributions':'Todas as contribuições',
@@ -9,8 +8,8 @@ export const portugueseOsm:Record<string,string>={
   'Reconnect to contribute to OpenStreetMap. Your RockDev work is kept on this device.':'Volte a ligar-se para contribuir para o OpenStreetMap. O seu trabalho no RockDev fica guardado neste dispositivo.',
   'Reconnect to see OpenStreetMap contributions.':'Volte a ligar-se para ver as contribuições para o OpenStreetMap.',
   'View on OpenStreetMap':'Ver no OpenStreetMap','This contribution was not found.':'Esta contribuição não foi encontrada.',
-  'Paths':'Percursos','Point':'Ponto','Edit of an OSM object':'Edição de um objeto OSM',
-  'NEEDS_EVIDENCE':'Faltam dados','CHANGES_REQUESTED':'Alterações pedidas','APPROVED':'Aprovada','PUBLISHING':'A publicar','UNCERTAIN':'Resultado incerto','PUBLISHED':'Publicada',
+  'Paths':'Percursos','Edit of an OSM object':'Edição de um objeto OSM',
+  'NEEDS_EVIDENCE':'Faltam dados','CHANGES_REQUESTED':'Alterações pedidas','APPROVED':'Aprovada','PUBLISHING':'A publicar','PUBLISHED':'Publicada',
   'Confirmed by the map refresh':'Confirmada pela atualização do mapa','Awaiting map refresh':'A aguardar atualização do mapa',
   'Not found in the map refresh':'Não encontrada na atualização do mapa','Changed in OSM since publication':'Alterada no OSM desde a publicação',
   'Paths from RockDev trails':'Percursos a partir de trilhos RockDev',
@@ -36,7 +35,7 @@ export const portugueseOsm:Record<string,string>={
   'Published to OpenStreetMap. RockDev confirms it after the next map refresh.':'Publicado no OpenStreetMap. O RockDev confirma após a próxima atualização do mapa.',
   'OpenStreetMap details are optional. Complete them when you want to contribute this trail.':'Os dados para o OpenStreetMap são opcionais. Complete-os quando quiser contribuir com este trilho.',
   'Open the OSM contribution':'Abrir a contribuição OSM','Section {number}':'Troço {number}','{count} details missing':'Faltam {count} dados','Ready':'Pronto',
-  'Complete details':'Completar dados','Edit details':'Editar dados','Close':'Fechar','Save section details':'Guardar dados do troço',
+  'Complete details':'Completar dados','Edit details':'Editar dados','Save section details':'Guardar dados do troço',
   'Ready to contribute to OpenStreetMap':'Pronto para contribuir para o OpenStreetMap','Contribute to OpenStreetMap':'Contribuir para o OpenStreetMap',
   'OSM details missing':'Faltam dados OSM',
   'Nothing to do: no places need photos or topo work, and your trails have their OpenStreetMap details.':'Nada por fazer: nenhum local precisa de fotografias ou de topo e os seus trilhos têm os dados para o OpenStreetMap.',
@@ -65,5 +64,5 @@ export const portugueseOsm:Record<string,string>={
   'A designated OSM curator must review and publish contributions.':'Um curador OSM designado tem de rever e publicar as contribuições.',
   'Add to OpenStreetMap':'Adicionar ao OpenStreetMap',
   'Edit in OpenStreetMap':'Editar no OpenStreetMap',
-  'Mine':'Minhas',
+  'Mine':'Minhas'
 };

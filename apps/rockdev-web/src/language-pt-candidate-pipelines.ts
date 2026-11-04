@@ -1,12 +1,6 @@
 /** Candidate pipelines, search-area types and the marker artwork legend. */
-export const portugueseCandidatePipelines:Record<string,string>={
-  'Rock cluster':'Conjunto de rochas','Rock clusters':'Conjuntos de rochas',
-  'Rockfall receiving area':'Área de acumulação de queda de blocos','Rockfall receiving areas':'Áreas de acumulação de queda de blocos',
-  'Exposed bedrock':'Rocha-mãe exposta',
-  'Search area':'Área de prospeção','Search areas':'Áreas de prospeção',
-  'Search area · created by hand':'Área de prospeção · criada manualmente',
+export const portugueseCandidatePipelines:Record<string,string>={'Rock clusters':'Conjuntos de rochas','Rockfall receiving areas':'Áreas de acumulação de queda de blocos','Search areas':'Áreas de prospeção',
   'Search areas · created by hand':'Áreas de prospeção · criadas manualmente',
-  'Boulder candidates':'Candidatos a bloco','Search-area candidates':'Candidatos a área de prospeção',
   'A possible boulder or climbing feature, proposed by the scanner or by an imported cave or map record. Height, faces and landings still need review.':
     'Um possível bloco ou forma escalável, proposto pela análise ou por um registo importado de gruta ou de mapa. A altura, as faces e as receções ainda precisam de verificação.',
   'Terrain where boulders are likely: rock clusters, rockfall receiving slopes or exposed bedrock. Individual boulders still need field review.':
@@ -32,9 +26,9 @@ export const portugueseCandidatePipelines:Record<string,string>={
   'Permission':'Autorização','Artificial cave':'Cavidade artificial','Access':'Acesso','Description':'Descrição','History':'História',
   'Rigging':'Equipagem','Notes':'Notas','Other names':'Outros nomes','Prospect':'Prospeção','Potential':'Potencial',
   'Field visit':'Visita de campo','Natural':'Natural','Name':'Nome','Other name':'Outro nome','Height':'Altura',
-  'Climbing':'Escalada','Sport':'Desporto','Rock':'Rocha','Geology':'Geologia',
+  'Climbing':'Escalada','Sport':'Desporto','Rock':'Rocha',
   'Reading the source record…':'A ler o registo de origem…',
-  'espeleoPT':'espeleoPT','OpenStreetMap':'OpenStreetMap',
+  'espeleoPT':'espeleoPT',
   'Locate this imported record':'Localizar este registo importado',
   'Imported from the espeleoPT cave database':'Importado da base de dados de grutas espeleoPT',
   'Imported from OpenStreetMap':'Importado do OpenStreetMap',
@@ -52,5 +46,5 @@ export const portugueseCandidatePipelines:Record<string,string>={
   'This search area changed before the radius was saved.': 'Esta área de prospeção mudou antes de o raio ser guardado.',
   'Could not update the search area radius.': 'Não foi possível atualizar o raio da área de prospeção.',
   'Wait for active field editors to finish before changing this place':
-    'Aguarde que os editores no terreno terminem antes de alterar este local.',
+    'Aguarde que os editores no terreno terminem antes de alterar este local.'
 };

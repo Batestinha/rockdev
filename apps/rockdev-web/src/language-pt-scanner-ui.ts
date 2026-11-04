@@ -85,5 +85,5 @@ export const portugueseScannerUi:Record<string,string>={
   "Waiting for retry":"A aguardar nova tentativa",
   "RockDB received {count} fact revisions at {time}.":"O RockDB recebeu {count} revisões de factos em {time}.",
   'Manage queued areas in Discovery → Scans. Use Activity to inspect source acquisition and retries.':'Gira as áreas em fila em Prospeção → Análises. Use Atividade para consultar a aquisição de dados e as novas tentativas.',
-  'Scanner: DGT LiDAR point clouds':'Análise: nuvens de pontos LiDAR da DGT',
+  'Scanner: DGT LiDAR point clouds':'Análise: nuvens de pontos LiDAR da DGT'
 };

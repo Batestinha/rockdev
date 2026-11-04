@@ -1496,5 +1496,5 @@ export const portugueseInterface: Record<string,string> = {
   "Unfinished approach drawing": "Desenho de aproximação por terminar",
   "Offline storage could not be prepared. Retry in Offline & Sync.": "Não foi possível preparar o armazenamento offline. Tente novamente em Offline e sincronização.",
   "Offline storage is unavailable": "O armazenamento offline não está disponível",
-  "The offline workspace on this device is damaged": "O espaço de trabalho offline neste dispositivo está danificado",
+  "The offline workspace on this device is damaged": "O espaço de trabalho offline neste dispositivo está danificado"
 };
