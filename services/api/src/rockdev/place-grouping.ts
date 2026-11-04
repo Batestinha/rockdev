@@ -95,7 +95,6 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     FROM rockdev.boulders boulder JOIN rockdev.development_place_containers sector ON sector.id=boulder.parent_place_id
     WHERE boulder.id=ANY($1::uuid[]) AND boulder.creation_origin='CATALOG' AND sector.kind='SECTOR' AND sector.source_kind='CATALOG'
       AND sector.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows.map(row=>[row.id,row.sector] as const):[]);
-  // A region a source states holds its areas however far apart they are, and never takes in another source's.
   // A sector stays in the area its source states, however near another area's sectors are.
   if(kind==="AREA"&&catalog)for(const row of (await client.query<{id:string;area:string}>(`WITH RECURSIVE climb AS (
       SELECT binding.record_id sector,binding.source_id,binding.source_parent_subject_id parent,0 hops
@@ -110,9 +109,14 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=climb.source_id AND alias.source_subject_id=climb.parent
     JOIN rockdev.development_place_containers place ON place.id=coalesce(alias.record_id,stated.record_id) AND place.kind='AREA' AND place.tombstoned_at IS NULL
     ORDER BY climb.sector,climb.hops`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.area);
-  if(kind==="REGION"&&catalog)for(const row of (await client.query<{id:string;region:string}>(`SELECT area.id,region.id region
-    FROM rockdev.development_place_containers area JOIN rockdev.development_place_containers region ON region.id=area.parent_id
-    WHERE area.id=ANY($1::uuid[]) AND region.kind='REGION' AND region.source_kind='CATALOG' AND region.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.region);
+  // A region a source states holds its areas however far apart they are, and never takes in another source's.
+  if(kind==="REGION"&&catalog)for(const row of (await client.query<{id:string;region:string}>(`SELECT DISTINCT ON(area.id) area.id,region.id region
+    FROM rockdev.development_place_containers area
+    JOIN rockdev.catalog_source_bindings binding ON binding.record_id=area.id AND binding.record_kind='AREA' AND binding.withdrawn_at IS NULL
+    LEFT JOIN rockdev.catalog_source_bindings stated ON stated.source_id=binding.source_id AND stated.source_subject_id=binding.source_parent_subject_id AND stated.record_kind='REGION' AND stated.withdrawn_at IS NULL
+    LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=binding.source_id AND alias.source_subject_id=binding.source_parent_subject_id
+    JOIN rockdev.development_place_containers region ON region.id=coalesce(alias.record_id,stated.record_id) AND region.kind='REGION' AND region.tombstoned_at IS NULL
+    WHERE area.id=ANY($1::uuid[]) AND area.last_human_editor_id IS NULL ORDER BY area.id,binding.updated_at`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.region);
   const imported=pinned.size?groupWithImportedSectors(children,edges.map(edge=>({...edge,metres:Number(edge.metres??0)})),pinned):{parts:components(children,edges),sectors:[] as string[]};
   const parts=imported.parts,byId=new Map(children.map(c=>[c.id,c]));
   const offers=parts.flatMap((members,index)=>groups.map(group=>({index,group,
