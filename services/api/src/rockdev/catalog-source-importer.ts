@@ -72,6 +72,9 @@ export class CatalogSourceImporter {
     const pending=(await c.query<{source_id:string;source_subject_id:string;sequence:string}>(`SELECT * FROM rockdev.catalog_import_queue ORDER BY sequence,source_id,source_subject_id LIMIT $1 FOR UPDATE SKIP LOCKED`,[limit])).rows;
     let regroup=false;
     for(const entry of pending){
+      // One subject that cannot be written must not hold back every other subject behind it.
+      await c.query('SAVEPOINT import_entry');
+      try{
       const rows=(await c.query<{sequence:string;fact:ReviewedFactRevisionV1}>(`SELECT sequence,fact FROM rockdev.catalog_import_heads WHERE source_id=$1 AND source_subject_id=$2 AND active ORDER BY sequence`,[entry.source_id,entry.source_subject_id])).rows;
       const subject=catalogSubject(entry.source_id,entry.source_subject_id,rows.map(row=>({...row,sequence:Number(row.sequence)})));
       let created=false;
@@ -195,6 +198,13 @@ export class CatalogSourceImporter {
         }
       }
       await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
+      await c.query('RELEASE SAVEPOINT import_entry');
+      }catch(error){
+        await c.query('ROLLBACK TO SAVEPOINT import_entry');
+        await c.query(`INSERT INTO rockdev.catalog_import_conflicts(id,source_id,source_subject_id,field,sequence,incoming_value)
+          VALUES($1,$2,$3,'importFailure',$4,$5) ON CONFLICT DO NOTHING`,[randomUUID(),entry.source_id,entry.source_subject_id,entry.sequence,JSON.stringify({message:error instanceof Error?error.message:'import_failed'})]);
+        await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
+      }
     }
     if(regroup)await reconcilePlaceGroups(c,null,randomUUID());
     await nameImportedGroups(c);
@@ -260,8 +270,15 @@ export class CatalogSourceImporter {
       geometry_revision=geometry_revision+CASE WHEN ST_AsGeoJSON(location)::jsonb IS DISTINCT FROM $4::jsonb THEN 1 ELSE 0 END,aggregate_revision=aggregate_revision+1,
       archived_at=CASE WHEN archived_service='rockdev.catalog-import' THEN NULL ELSE archived_at END,
       archive_reason=CASE WHEN archived_service='rockdev.catalog-import' THEN NULL ELSE archive_reason END,archived_service=NULL WHERE id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null]);
-    else await c.query(`UPDATE rockdev.development_place_containers SET name=$2,notes=$3,label_point=ST_SetSRID(ST_GeomFromGeoJSON($4),4326),footprint=ST_SetSRID(ST_GeomFromGeoJSON($5),4326),
-      geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1,lifecycle=CASE WHEN catalog_archived_at IS NOT NULL THEN 'POTENTIAL_UNVISITED'::rockdev.place_lifecycle ELSE lifecycle END,catalog_archived_at=NULL WHERE id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
+    // A source can move a place outside the shape grouping gave it. Its point must stay inside its shape,
+    // so an automatic shape follows the point, while a shape a person drew keeps the point it already has.
+    else await c.query(`WITH incoming AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($4),4326) point,ST_SetSRID(ST_GeomFromGeoJSON($5),4326) shape)
+      UPDATE rockdev.development_place_containers place SET name=$2,notes=$3,
+      label_point=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NULL THEN incoming.point ELSE place.label_point END,
+      footprint=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN incoming.shape
+        ELSE ST_Buffer(incoming.point::geography,25)::geometry END,
+      footprint_mode=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN place.footprint_mode ELSE 'PROVISIONAL' END,
+      geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1,lifecycle=CASE WHEN catalog_archived_at IS NOT NULL THEN 'POTENTIAL_UNVISITED'::rockdev.place_lifecycle ELSE lifecycle END,catalog_archived_at=NULL FROM incoming WHERE place.id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
   }
   private async archive(c:PoolClient,b:Binding){
     if(b.record_kind==='PROBLEM')await c.query('UPDATE rockdev.undrawn_problems SET archived_at=coalesce(archived_at,clock_timestamp()),revision=revision+1 WHERE id=$1',[b.record_id]);
