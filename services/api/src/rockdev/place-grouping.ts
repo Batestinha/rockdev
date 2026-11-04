@@ -287,6 +287,7 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,m
       AND area.parent_id IS NOT NULL AND sector.depth<>2 RETURNING sector.id`)).rows;
   for(const row of revised)await recordGroupGeometry(client,row.id,actor,{kind:"AUTOMATIC_GROUP_DEPTH",mutationId});
   await refreshGroupFootprints(client,actor,mutationId,"REGION");
+  await centreImportedPlaces(client,actor,mutationId);
   await nameImportedGroups(client);
   await transferRegroupedAccess(client,actor,mutationId,accessSnapshot);
   await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[previous]);
@@ -325,6 +326,31 @@ export async function nameImportedGroups(client:PoolClient):Promise<void>{
 
 // Neighbouring imported sectors can be metres apart: a wide margin would overlap them.
 const IMPORTED_SECTOR_MARGIN_METRES=2;
+/** A place from a source sits at the centre of the source's boulders inside it, as it does in RockDB.
+ * A person's edit stands, and a point outside the shape would break the place, so it stays until the shape follows. */
+const OFF_CENTRE=`WITH RECURSIVE inside(place,location,hops) AS (
+      SELECT boulder.parent_place_id,boulder.location,0 FROM rockdev.boulders boulder
+      WHERE boulder.parent_place_id IS NOT NULL AND boulder.location IS NOT NULL AND boulder.creation_origin='CATALOG'
+        AND boulder.tombstoned_at IS NULL AND boulder.archived_at IS NULL AND boulder.standalone_lifecycle<>'BUSTED'
+      UNION ALL SELECT parent.parent_id,inside.location,inside.hops+1 FROM inside
+      JOIN rockdev.development_place_containers parent ON parent.id=inside.place
+      WHERE parent.parent_id IS NOT NULL AND inside.hops<8),
+    centres AS (SELECT place,ST_Centroid(ST_Collect(location)) centre FROM inside GROUP BY place),
+    off AS (SELECT place.id,centres.centre FROM centres JOIN rockdev.development_place_containers place ON place.id=centres.place
+      WHERE place.source_kind='CATALOG' AND place.tombstoned_at IS NULL AND place.last_human_editor_id IS NULL
+        AND place.footprint IS NOT NULL AND ST_Covers(place.footprint,centres.centre)
+        AND (place.label_point IS NULL OR ST_Distance(place.label_point::geography,centres.centre::geography)>1))`;
+export async function importedPlacesOffCentre(client:Pick<PoolClient,'query'>){
+  return (await client.query<{out:boolean}>(`${OFF_CENTRE} SELECT EXISTS(SELECT 1 FROM off) "out"`)).rows[0]!.out;
+}
+async function centreImportedPlaces(client:PoolClient,actor:string|null,mutationId:string):Promise<void>{
+  const changed=(await client.query<{id:string;kind:string}>(`${OFF_CENTRE}
+    UPDATE rockdev.development_place_containers place SET label_point=off.centre,
+      geometry_revision=place.geometry_revision+1,aggregate_revision=place.aggregate_revision+1
+    FROM off WHERE place.id=off.id RETURNING place.id,place.kind::text kind`)).rows;
+  for(const row of changed)await recordGroupGeometry(client,row.id,actor,{kind:`IMPORTED_${row.kind}_CENTRE`,mutationId});
+}
+
 export async function refreshGroupFootprints(client:PoolClient,actor:string|null,mutationId:string,only?:Kind):Promise<void>{
   const kinds:Kind[]=only?[only]:["SECTOR","AREA","REGION"];
   for(const kind of kinds){
