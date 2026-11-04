@@ -175,6 +175,10 @@ test('a region a source states holds its areas against distance, and sources nam
  assert.deepEqual(await parents(),expected,'the coast stays out though it is beside the range');
  await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
  assert.deepEqual(await parents(),expected,'regrouping by distance leaves it alone');
+ // An area already beside another source's region goes to the one its own source states.
+ await pool.query(`UPDATE rockdev.development_place_containers beach SET parent_id=range.id,aggregate_revision=beach.aggregate_revision+1,geometry_revision=beach.geometry_revision+1 FROM rockdev.development_place_containers range WHERE beach.name='Beach Fixture' AND range.name='Serra Fixture'`);
+ await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
+ assert.deepEqual(await parents(),expected,'an area returns to the region its source states');
  const places=await sourceAreaPlaces(pool);
  assert.equal(places.filter(item=>item.region?.name==='Serra Fixture').length,3);
  assert.ok(!places.some(item=>item.sourceSubjectId==='range-too'),'a shared region is not reported as an area');
