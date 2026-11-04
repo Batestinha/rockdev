@@ -24,6 +24,7 @@ interface ImportRow{id:string;boulder_id:string;image_sha256:string;image_mime_t
   image_bytes:Buffer;upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
 interface RestyleRow{import_id:string;source_photo_id:string;image_sha256:string;image_width:number;image_height:number;image_bytes:Buffer;upload_mutation_id:string;
   replacement_mutation_id:string;replacement_id:string|null;upload_id:string|null;created_at:Date}
+interface RestyledPhoto{photo_id:string;drawing_id:string;image_sha256:string;image_width:number;image_height:number}
 interface LineRow{operation_id:string;batch_id:string;source_problem_id:string;markup:unknown;line_id:string|null;contribution_id:string|null;contribution_state:string|null;rejection_code:string|null}
 
 const sha256=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
@@ -139,9 +140,13 @@ export class SourceTopoImporter{
   }
 
   private async advance(row:ImportRow){
-    const photoId=row.photo_id??await this.uploadPhoto(row);
+    const restyled=(await this.pool.query<RestyledPhoto>(`SELECT replacement.candidate_photo_id photo_id,replacement.candidate_drawing_id drawing_id,
+      restyle.image_sha256,restyle.image_width,restyle.image_height FROM rockdev.source_topo_restyles restyle
+      JOIN rockdev.photo_replacements replacement ON replacement.id=restyle.replacement_id
+      WHERE restyle.import_id=$1 AND restyle.state='APPLIED' AND replacement.state='COMPLETED'`,[row.id])).rows[0];
+    const photoId=restyled?.photo_id??row.photo_id??await this.uploadPhoto(row);
     if(!photoId)return;
-    const lines=await this.lines(row.id);
+    const lines=restyled?await this.lateLines(row.id,restyled):await this.lines(row.id);
     for(const line of lines.filter(item=>!item.line_id)){
       const problem=(await this.pool.query<{revision:string}>('SELECT revision FROM rockdev.undrawn_problems WHERE id=$1',[line.source_problem_id])).rows[0];
       if(!problem)throw new RockdevPhotoPolicyError("line_not_found","The imported problem is not available");
@@ -159,7 +164,20 @@ export class SourceTopoImporter{
       await this.pool.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code=$2,completed_at=clock_timestamp() WHERE id=$1`,[row.id,rejected.rejection_code??"native_replay_rejected"]);
       return;
     }
-    await this.finish(row.id,lines[0]!.line_id!,lines.length);
+    await this.finish(row.id,lines[0]!.line_id!,restyled?`late:${lines.length}`:lines.length);
+  }
+
+  /** A line can reach an import after its photo was swapped for the current look.
+   * It belongs on the photo that replaced it, drawn the way that photo's lines are. */
+  private async lateLines(importId:string,restyled:RestyledPhoto){
+    const current=new Set((await this.pool.query<{id:string}>('SELECT id FROM rockdev.topo_lines WHERE drawing_document_id=$1',[restyled.drawing_id])).rows.map(line=>line.id));
+    const lines=(await this.lines(importId)).filter(line=>!line.line_id||current.has(line.line_id));
+    for(const line of lines.filter(item=>!item.contribution_id)){
+      const points=RockdevOfflineMarkupV1Schema.parse(line.markup).strokes[0]!.points;
+      line.markup=sourceMarkup(restyled.image_sha256,restyled.image_width,restyled.image_height,points);
+      await this.pool.query('UPDATE rockdev.source_topo_import_lines SET markup=$2::jsonb WHERE operation_id=$1',[line.operation_id,JSON.stringify(line.markup)]);
+    }
+    return lines;
   }
 
   private async lines(importId:string){
@@ -243,7 +261,7 @@ export class SourceTopoImporter{
   }
 
   /** The import is finished when a verified revision has captured the ink. */
-  private async finish(importId:string,lineId:string,count:number){
+  private async finish(importId:string,lineId:string,count:number|string){
     const document=(await this.pool.query<{id:string}>('SELECT drawing_document_id id FROM rockdev.topo_lines WHERE id=$1',[lineId])).rows[0]!;
     const key=`drawing-revision:source-import-applied:${importId}:${count}`;
     await this.pool.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)

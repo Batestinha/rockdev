@@ -23,9 +23,10 @@ describe.skipIf(!file)("source topo import",()=>{
       const problems=[randomUUID(),randomUUID()];
       for(const [index,id] of problems.entries())await owner.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by)
         VALUES($1,$2,$3,'',NULL,$4)`,[id,boulder,`Bloco ${"XY"[index]}`,person]);
+      let uploaded={sha,bytes:image.length,width:747,height:528};
       const gateway:RockdevMediaGateway={
         authorizeUpload:async()=>({uploadUrl:"https://media.example/v1/uploads/x/content?cap=abc",uploadMethod:"PUT",requiredHeaders:{"x-test":"1"}}),
-        finalizeUpload:async()=>({objectKey:`sha256/${sha.slice(0,2)}/${sha}`,sha256:sha,byteSize:image.length,mimeType:"image/jpeg",width:747,height:528,
+        finalizeUpload:async()=>({objectKey:`sha256/${uploaded.sha.slice(0,2)}/${uploaded.sha}`,sha256:uploaded.sha,byteSize:uploaded.bytes,mimeType:"image/jpeg",width:uploaded.width,height:uploaded.height,
           canonicalPixelSha256:pixel,pixelDecoderSha256:"c".repeat(64),verifiedAt:new Date().toISOString()}),
         authorizeRead:async()=>({url:"https://media.example/photo",expiresAt:new Date(Date.now()+120000).toISOString()}),
         uploadStatus:async({uploadId})=>({schemaVersion:1,contract:"topomare.rockdev.protected-upload.v1",uploadId,chunkByteSize:1048576,totalByteSize:image.length,staged:true,received:[]}),
@@ -52,11 +53,11 @@ describe.skipIf(!file)("source topo import",()=>{
       await feed.admit();
       expect((await owner.query("SELECT count(*)::int n FROM rockdev.source_topo_import_lines WHERE import_id=$1",[importId])).rows[0].n).toBe(2);
 
-      const session="01j5a7b8c9d0e1f2g3h4jkmnpq",layers=[257,513];let layer=0;
+      const sessions=["01j5a7b8c9d0e1f2g3h4jkmnpq","01j5a7b8c9d0e1f2g3h4jkmnpr"],layers=[257,513];let layer=0,provisions=0;
       const agent={
         provisionDocument:async(r:any)=>({schemaVersion:1,status:"succeeded",commandTopic:r.commandTopic,idempotencyKey:r.idempotencyKey,
           payloadSha256:r.payloadSha256,drawingDocumentId:r.drawingDocumentId,sessionAlias:r.bootstrapContract.sessionAlias,
-          drawpileSessionUlid:session,photoLayerId:1,bootstrapContractSha256:r.bootstrapContractSha256,
+          drawpileSessionUlid:sessions[provisions++],photoLayerId:1,bootstrapContractSha256:r.bootstrapContractSha256,
           backgroundBlobSha256:r.bootstrapContract.backgroundBlobSha256,backgroundPixelSha256:r.bootstrapContract.backgroundPixelSha256,
           adminDescriptionSha256:r.bootstrapContract.adminDescriptionSha256,resetThreshold:0,verification:{serverRelease:"2.3.0",protocolVersion:"25.1",
             sessionHosted:true,photoLayerName:"PHOTO",photoLayerBottom:true,photoLayerLocked:true,photoLayerWritePolicy:"OPERATOR_ONLY",
@@ -134,6 +135,42 @@ describe.skipIf(!file)("source topo import",()=>{
         VALUES($1,$2,$3,'PROBLEM','MEMBERS',1)`,[sourceId,subjects[2],held]);
       await feed.admit();
       expect((await owner.query("SELECT outcome FROM rockdev.source_topo_inbox_lines WHERE source_subject_id=$1",[subjects[2]])).rows[0].outcome).toBe("ALREADY_DRAWN");
+
+      // A line arriving after the photo was swapped for the current look goes on the new photo.
+      const late=randomUUID(),restyledImage=Buffer.from("fixture restyled topo"),restyledSha=createHash("sha256").update(restyledImage).digest("hex");
+      await owner.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by) VALUES($1,$2,'Bloco Late','',NULL,$3)`,[late,boulder,person]);
+      const sourcePhoto=(await owner.query("SELECT photo_id FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows[0].photo_id;
+      uploaded={sha:restyledSha,bytes:restyledImage.length,width:1494,height:1056};
+      const intent=await photos.createUploadIntent(SOURCE_IMPORT_ACTOR,boulder,{mutationId:randomUUID(),fileName:"restyled.jpg",byteSize:restyledImage.length,mimeType:"image/jpeg",
+        sha256:restyledSha,width:1494,height:1056,capturedAt:new Date().toISOString()});
+      const candidatePhoto=(await photos.completeUpload(SOURCE_IMPORT_ACTOR,intent.uploadId,{})).photoId;
+      const candidateDrawing=(await topos.startTopo(SOURCE_IMPORT_ACTOR,candidatePhoto)).drawingDocumentId;
+      expect(await step()).toMatchObject({commandTopic:"drawpile.document.provision"});
+      const replacement=(await owner.query(`INSERT INTO rockdev.photo_replacements(source_photo_id,actor_user_id,mutation_id,state,source_snapshot,source_snapshot_sha256,candidate_photo_id,candidate_drawing_id,completed_at)
+        VALUES($1,$2,$3,'COMPLETED','{}'::jsonb,$4,$5,$6,clock_timestamp()) RETURNING id`,[sourcePhoto,SOURCE_IMPORT_ACTOR,randomUUID(),"e".repeat(64),candidatePhoto,candidateDrawing])).rows[0].id;
+      await owner.query(`INSERT INTO rockdev.source_topo_restyles(import_id,image_sha256,image_width,image_height,image_bytes,upload_mutation_id,replacement_mutation_id,replacement_id,state,completed_at)
+        VALUES($1,$2,1494,1056,$3,$4,$5,$6,'APPLIED',clock_timestamp())`,[importId,restyledSha,restyledImage,randomUUID(),randomUUID(),replacement]);
+      await owner.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,visibility,sequence) VALUES($1,'subject-late',$2,'PROBLEM','MEMBERS',1)`,[sourceId,late]);
+      await owner.query(`UPDATE rockdev.source_topo_inbox SET lines=lines||$1::jsonb`,[JSON.stringify([{sourceSubjectId:"subject-late",label:"22",points:[{x:0.7,y:0.9},{x:0.8,y:0.1}]}])]);
+      await feed.admit();
+      expect((await owner.query("SELECT state FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows[0].state).toBe("PENDING");
+      await importer.tick();
+      const lateLine=(await owner.query(`SELECT l.line_id,l.markup,line.drawing_document_id FROM rockdev.source_topo_import_lines l JOIN rockdev.topo_lines line ON line.id=l.line_id WHERE l.source_problem_id=$1`,[late])).rows[0];
+      expect(lateLine.drawing_document_id).toBe(candidateDrawing);
+      expect(lateLine.markup.image).toEqual({sha256:restyledSha,width:1494,height:1056});
+      expect(lateLine.markup.strokes[0].widthFraction).toBeCloseTo(10/1056,6);
+      expect(lateLine.markup.strokes[0].points[0]).toEqual({x:0.7,y:0.9});
+      layers.push(769);
+      expect(await step()).toMatchObject({commandTopic:"drawpile.route_layer.create"});
+      await importer.tick();
+      while((await revisions.processNext()).status!=="IDLE");
+      await importer.tick();
+      expect(await step()).toMatchObject({commandTopic:"drawpile.topo_contribution.replay"});
+      expect(agent.replayTopoContribution.mock.calls.at(-1)?.[0]).toMatchObject({targetRouteLayerId:769,drawingDocumentId:candidateDrawing});
+      await importer.tick();
+      while((await revisions.processNext()).status!=="IDLE");
+      await importer.tick();
+      expect((await owner.query("SELECT state,failure_code FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows[0]).toEqual({state:"APPLIED",failure_code:null});
 
       // Only the system actor skips Platform.
       await expect(photos.createUploadIntent(person,boulder,{mutationId:randomUUID(),fileName:"x.jpg",byteSize:1,mimeType:"image/jpeg",sha256:sha,width:1,height:1,capturedAt:new Date().toISOString()}))
