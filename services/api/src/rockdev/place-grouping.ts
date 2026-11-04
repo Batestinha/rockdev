@@ -116,7 +116,10 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     LEFT JOIN rockdev.catalog_source_bindings stated ON stated.source_id=binding.source_id AND stated.source_subject_id=binding.source_parent_subject_id AND stated.record_kind='REGION' AND stated.withdrawn_at IS NULL
     LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=binding.source_id AND alias.source_subject_id=binding.source_parent_subject_id
     JOIN rockdev.development_place_containers region ON region.id=coalesce(alias.record_id,stated.record_id) AND region.kind='REGION' AND region.tombstoned_at IS NULL
-    WHERE area.id=ANY($1::uuid[]) AND area.last_human_editor_id IS NULL ORDER BY area.id,binding.updated_at`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.region);
+    WHERE area.id=ANY($1::uuid[]) AND area.last_human_editor_id IS NULL
+      -- What a person arranged or corrected stays, whatever a later reading says.
+      AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=area.parent_id AND current.id<>region.id AND current.last_human_editor_id IS NOT NULL)
+    ORDER BY area.id,binding.updated_at`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.region);
   const imported=pinned.size?groupWithImportedSectors(children,edges.map(edge=>({...edge,metres:Number(edge.metres??0)})),pinned):{parts:components(children,edges),sectors:[] as string[]};
   const parts=imported.parts,byId=new Map(children.map(c=>[c.id,c]));
   const offers=parts.flatMap((members,index)=>groups.map(group=>({index,group,
@@ -188,7 +191,7 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
       tombstone_reason=CASE WHEN grouping_mode='MANUAL' THEN 'manual_group_rebuilt'
         ELSE 'automatic_'||lower($1::text)||'_retired' END,aggregate_revision=aggregate_revision+1
     WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND NOT (p.id=ANY($3::uuid[]))
-      AND (p.source_kind<>'CATALOG'${catalog?` OR (p.kind='SECTOR' AND p.last_human_editor_id IS NULL AND EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings retired
+      AND (p.source_kind<>'CATALOG'${catalog?` OR (p.kind IN ('SECTOR','REGION') AND p.last_human_editor_id IS NULL AND EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings retired
         WHERE retired.record_id=p.id AND retired.withdrawn_at IS NOT NULL))`:''})
       AND NOT EXISTS(SELECT 1 FROM rockdev.boulders b WHERE b.parent_place_id=p.id AND b.tombstoned_at IS NULL AND b.archived_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(NULL,b.id))
@@ -201,6 +204,30 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
 }
 
 /** Rebuild all three transitive proximity graphs inside the physical edit transaction. */
+/** Files of one guide can state one area before either has a good position, and end up as two.
+ * Once they sit together under one name they are one: the later file shares the first's place. */
+const SAME_AREA_METRES=5000;
+async function uniteStatedAreas(client:PoolClient){
+  const pairs=(await client.query<{source_id:string;source_subject_id:string;duplicate:string;kept:string}>(`SELECT DISTINCT ON(later.id) binding.source_id,binding.source_subject_id,later.id duplicate,earlier.id kept
+    FROM rockdev.development_place_containers later
+    JOIN rockdev.catalog_source_bindings binding ON binding.record_id=later.id AND binding.record_kind='AREA' AND binding.withdrawn_at IS NULL
+    JOIN rockdev.development_place_containers earlier ON earlier.kind='AREA' AND earlier.source_kind='CATALOG' AND earlier.tombstoned_at IS NULL AND earlier.id<>later.id
+      AND lower(earlier.name)=lower(later.name) AND (earlier.created_at,earlier.id)<(later.created_at,later.id)
+      AND ST_DWithin(earlier.label_point::geography,later.label_point::geography,$1)
+    WHERE later.kind='AREA' AND later.source_kind='CATALOG' AND later.tombstoned_at IS NULL AND later.last_human_editor_id IS NULL
+      AND NOT EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings own WHERE own.record_id=earlier.id AND own.source_id=binding.source_id)
+    ORDER BY later.id,earlier.created_at,earlier.id`,[SAME_AREA_METRES])).rows;
+  for(const pair of pairs){
+    await client.query(`INSERT INTO rockdev.catalog_area_aliases(source_id,source_subject_id,record_id) VALUES($1,$2,$3)
+      ON CONFLICT(source_id,source_subject_id) DO UPDATE SET record_id=excluded.record_id`,[pair.source_id,pair.source_subject_id,pair.kept]);
+    await client.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=clock_timestamp(),updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[pair.source_id,pair.source_subject_id]);
+    await client.query(`UPDATE rockdev.development_place_containers SET parent_id=$2,depth=(SELECT depth+1 FROM rockdev.development_place_containers WHERE id=$2),
+      aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE parent_id=$1`,[pair.duplicate,pair.kept]);
+    await client.query(`UPDATE rockdev.development_place_containers SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',
+      tombstone_reason='automatic_area_retired',aggregate_revision=aggregate_revision+1 WHERE id=$1`,[pair.duplicate]);
+  }
+}
+
 export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,mutationId:string,previewDistances?:RockdevGroupingDistancesV1):Promise<void>{
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
   const accessSnapshot=await captureAccessRegroupSnapshot(client);
@@ -229,6 +256,7 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,m
     WHERE place_epoch=2 AND parent_place_id IS NOT NULL AND tombstoned_at IS NULL AND archived_at IS NULL
       AND (location IS NULL OR standalone_lifecycle='BUSTED')`);
   const flattenedParents=new Map(nested.map(row=>[row.id,row.parent_id]));
+  if((await client.query<{present:boolean}>("SELECT to_regclass('rockdev.catalog_area_aliases') IS NOT NULL present")).rows[0]!.present)await uniteStatedAreas(client);
   const areaParents=await reconcileLevel(client,"SECTOR",actor,mutationId,distances,retainNames,new Map(),flattenedParents);
   await refreshGroupFootprints(client,actor,mutationId,"SECTOR");
   const regionParents=await reconcileLevel(client,"AREA",actor,mutationId,distances,retainNames,areaParents,flattenedParents);
