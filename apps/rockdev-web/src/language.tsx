@@ -16,6 +16,7 @@ import {portugueseNavigation} from './language-pt-navigation.js';
 import {portugueseWorkflows} from './language-pt-workflows.js';
 import {portugueseOsm} from './language-pt-osm.js';
 import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { explorerPortuguese } from "@topomare/rockexplorer";
 
 export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
@@ -911,8 +912,10 @@ export function translate(language: RockdevLanguage, english: string,
   let template = english;
   let replacements = values;
   if (language === "pt") {
-    template = portuguese[english] ?? english;
-    if (template === english && !Object.hasOwn(portuguese, english)) {
+    // Rockdev's own words first, then Rockexplorer's shared table; the placeholder-pattern
+    // fallback below must never get a chance to translate a shared string word by word.
+    template = portuguese[english] ?? explorerPortuguese[english] ?? english;
+    if (template === english && !Object.hasOwn(portuguese, english) && !Object.hasOwn(explorerPortuguese, english)) {
       const matched = portuguesePatterns.find(({pattern}) => pattern.test(english));
       if (matched) {
         const captures=matched.pattern.exec(english)?.slice(1)??[];
@@ -927,7 +930,7 @@ export function translate(language: RockdevLanguage, english: string,
 }
 
 export function hasPortugueseTranslation(english:string):boolean {
-  return Object.hasOwn(portuguese,english);
+  return Object.hasOwn(portuguese,english)||Object.hasOwn(explorerPortuguese,english);
 }
 
 export function translateMessage(language:RockdevLanguage,english:string):string {
