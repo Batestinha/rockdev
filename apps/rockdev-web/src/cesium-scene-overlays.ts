@@ -6,9 +6,9 @@ import {placeNameOnMap} from './map-overlay-policy.js';
 import {drapedBoundaryPoints} from './cesium-draped-boundary.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
 import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
-import {ArcType,CallbackProperty,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
+import {ArcType,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
-  type Cartographic,type Entity,type Viewer} from 'cesium';
+  ConstantProperty,type ConstantPositionProperty,type Cartographic,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
@@ -61,6 +61,7 @@ export class CesiumSceneOverlays {
   private readonly clusters=new GoogleClusterIdentity();
   private readonly osmCredit=new Credit(OSM_CREDIT_HTML,true);
   private readonly anchors:CesiumSurfaceAnchors;
+  private drapedLines:{source:CustomDataSource;entity:Entity;anchors:readonly ConstantPositionProperty[]}[]=[];
   private readonly idle:CesiumIdleWork;
   private osmUpdate:AbortController|undefined;
   private readonly osmRecords=new Map<string,{signature:string;ids:string[];kind:OsmSceneFeature['kind']}>();
@@ -71,6 +72,7 @@ export class CesiumSceneOverlays {
   private destroyed=false;
   constructor(private readonly viewer:Viewer,getHeight:(point:Cartographic)=>number|undefined){
     this.anchors=new CesiumSurfaceAnchors(viewer,getHeight);
+    this.anchors.onSettled=()=>this.refreshDrapedLines();
     this.idle=new CesiumIdleWork(viewer);
     this.rockPatterns=CesiumRockPatternFills.supported(viewer)?new CesiumRockPatternFills(viewer):undefined;
     this.osm.clustering.enabled=false;
@@ -148,9 +150,24 @@ export class CesiumSceneOverlays {
     const anchors=drapedBoundaryPoints(coordinates).map(point=>this.anchors.at(point).position);
     const material=casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing),outlineWidth:1}):color(stroke,alpha);
     this.anchors.sampleAdded();
-    source.entities.add({id,polyline:{width:width+(casing?2:0),arcType:ArcType.NONE,material,depthFailMaterial:material,
-      positions:new CallbackProperty(time=>anchors.flatMap(anchor=>{
-        const surface=anchor.getValue(time!);return surface?[liftedAboveSurface(surface)]:[];}),false)}});
+    // Constant positions on purpose: Cesium ignores depthFailMaterial on polylines with changing positions.
+    const entity=source.entities.add({id,polyline:{width:width+(casing?2:0),arcType:ArcType.NONE,material,depthFailMaterial:material,positions:this.drapedPositions(anchors)}});
+    this.drapedLines.push({source,entity,anchors});
+  }
+  private drapedPositions(anchors:readonly ConstantPositionProperty[]){
+    const time=this.viewer.clock.currentTime;
+    return anchors.flatMap(anchor=>{const surface=anchor.getValue(time);return surface?[liftedAboveSurface(surface)]:[];});
+  }
+  /** Moves boundaries onto refined heights once sampling settles, and only if they really moved. */
+  private refreshDrapedLines(){
+    const time=this.viewer.clock.currentTime;
+    this.drapedLines=this.drapedLines.filter(line=>line.source.entities.contains(line.entity));
+    for(const {entity,anchors} of this.drapedLines){
+      const next=this.drapedPositions(anchors),current=entity.polyline?.positions?.getValue(time) as Cartesian3[]|undefined;
+      if(current?.length===next.length&&next.every((point,i)=>Cartesian3.equalsEpsilon(point,current[i]!,0,.25)))continue;
+      entity.polyline!.positions=new ConstantProperty(next);
+    }
+    this.viewer.scene.requestRender();
   }
   private area(source:CustomDataSource,id:string,geometry:GeoJSON.Polygon|GeoJSON.MultiPolygon,
     stroke:string,opacity:number,width=2,fill=stroke,action?:Action,dashed=false,boundary?:{zIndex:number;casing?:string;lineOpacity?:number;draped?:boolean}){

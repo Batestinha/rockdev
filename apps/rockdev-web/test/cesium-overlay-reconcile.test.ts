@@ -83,7 +83,7 @@ describe('incremental OSM entities',()=>{
     for(const [kind,hex,order,active] of [['REGION','#A855F7',0,false],['AREA','#22D3EE',10,false],['SECTOR','#F4511E',22,true]] as const){
       const fill=overlays.data.entities.getById('footprint:'+kind+':0')?.polygon!,edge=overlays.data.entities.getById('footprint:'+kind+':0:edge:0')?.polyline!;
       expect(fill.material?.getValue(time).color).toEqual(Color.fromCssColorString(hex).withAlpha(active?.12:.035));
-      expect(fill.zIndex?.getValue()).toBe(order);expect(edge.zIndex?.getValue()).toBe(order);
+      expect(fill.zIndex?.getValue()).toBe(order);expect(edge.clampToGround).toBeUndefined();expect(edge.depthFailMaterial).toBeDefined();
       expect(edge.width?.getValue()).toBe((active?3:1.5)+2);
       expect(edge.material?.getValue(time)).toMatchObject({color:Color.fromCssColorString(hex),outlineColor:Color.fromCssColorString('#172B36'),outlineWidth:1});
     }

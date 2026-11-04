@@ -13,6 +13,7 @@ export interface GoogleMapElement extends HTMLElement {
   flyCameraTo(options: Record<string, unknown>): void;
 }
 export interface GoogleMarkerElement extends HTMLElement {
+  label?:string;
   position: { lat: number; lng: number };
   zIndex?: number;
   collisionBehavior: string;
