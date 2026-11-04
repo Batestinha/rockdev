@@ -2,6 +2,7 @@ import {authoredTrailHit} from './trail-map.js';
 import {CesiumRockPatternFills,isRockPatternFeature} from './cesium-rock-patterns.js';
 import {rockPatternMeanColor} from './rock-type-pattern.js';
 import {osmMakiSvg} from './osm-label-rendering.js';
+import {placeNameOnMap} from './map-overlay-policy.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
 import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
 import {Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
@@ -165,7 +166,7 @@ export class CesiumSceneOverlays {
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
         const kind=placeMarkerKey(place),key='place:'+place.placeId,active=selected.has(place.placeId);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true,place.name);
+          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
         this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[markerHit(placeMapHit(place)!)],run:()=>{
           const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
           const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
@@ -203,7 +204,7 @@ export class CesiumSceneOverlays {
           if(opportunity.kind==='PLACE'){
             const place=opportunity.place,kind=placeMarkerKey(place),active=item.selected;
             this.marker(source,opportunity.key,item.coordinate,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),props.namesEnabled??true,place.name);
+              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
             this.actions.set(opportunity.key,{priority:active?100:1,hits:()=>[opportunityHit(opportunity)],run:()=>props.onSelect(place.placeId)});
             continue;
           }
