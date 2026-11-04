@@ -6,7 +6,7 @@ import {placeNameOnMap} from './map-overlay-policy.js';
 import {drapedBoundaryPoints} from './cesium-draped-boundary.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
 import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
-import {ArcType,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
+import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   ConstantProperty,type ConstantPositionProperty,type Cartographic,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
@@ -155,12 +155,12 @@ export class CesiumSceneOverlays {
     this.drapedLines.push({source,entity,anchors});
   }
   private drapedPositions(anchors:readonly ConstantPositionProperty[]){
-    const time=this.viewer.clock.currentTime;
+    const time=JulianDate.now(); // Constant properties ignore the time.
     return anchors.flatMap(anchor=>{const surface=anchor.getValue(time);return surface?[liftedAboveSurface(surface)]:[];});
   }
   /** Moves boundaries onto refined heights once sampling settles, and only if they really moved. */
   private refreshDrapedLines(){
-    const time=this.viewer.clock.currentTime;
+    const time=JulianDate.now();
     this.drapedLines=this.drapedLines.filter(line=>line.source.entities.contains(line.entity));
     for(const {entity,anchors} of this.drapedLines){
       const next=this.drapedPositions(anchors),current=entity.polyline?.positions?.getValue(time) as Cartesian3[]|undefined;
