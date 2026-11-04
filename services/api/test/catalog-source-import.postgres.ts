@@ -217,6 +217,24 @@ test('two sources that stated one area end up sharing it',async()=>{
  assert.equal(new Set((await pool.query(`SELECT parent_id FROM rockdev.development_place_containers WHERE name IN('In One Fixture','In Two Fixture')`)).rows.map(row=>row.parent_id)).size,1);
 });
 
+test('a new parent from a source moves the place with no boulder involved, and a person\'s region keeps it',async()=>{
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;
+  return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const relation=(subject:string,kind:string,parent:string)=>fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent});
+ const place=(subject:string,kind:string,name:string,x:number,y:number,parent?:string)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind)),...(parent?[relation(subject,kind,parent)]:[])];
+ const from=randomUUID();
+ await deliver([...place('first-range','region','First Reading Fixture',-6.0,38.5),...place('moving-area','area','Moving Fixture',-6.0,38.5,'first-range')],from);
+ const region=async()=>(await pool.query(`SELECT region.name FROM rockdev.development_place_containers area JOIN rockdev.development_place_containers region ON region.id=area.parent_id WHERE area.name='Moving Fixture' AND area.tombstoned_at IS NULL`)).rows[0]?.name;
+ assert.equal(await region(),'First Reading Fixture');
+ await deliver([...place('later-range','region','Later Reading Fixture',-6.0,38.5),relation('moving-area','area','later-range')],from);
+ await importer.materialize();
+ assert.equal(await region(),'Later Reading Fixture');
+ await pool.query(`UPDATE rockdev.development_place_containers SET last_human_editor_id=$1,last_human_edit_at=clock_timestamp(),aggregate_revision=aggregate_revision+1 WHERE name='Later Reading Fixture'`,[randomUUID()]);
+ await deliver([...place('third-range','region','Third Reading Fixture',-6.0,38.5),relation('moving-area','area','third-range')],from);
+ await importer.materialize();
+ assert.equal(await region(),'Later Reading Fixture','what a person arranged stays');
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
