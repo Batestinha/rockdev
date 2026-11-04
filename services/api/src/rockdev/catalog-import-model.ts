@@ -35,7 +35,7 @@ export function catalogSubject(sourceId:string,subjectId:string,rows:SourceFact[
   const evidence=kind==='BOULDER'&&position&&position.spatial.role==='subject_position'&&!position.fact.uncertain&&!scannerDerived&&
     (position.spatial.positionalUncertainty===null||position.spatial.positionalUncertainty.horizontalMetres<=10)&&
     ['SOURCE','FIELD'].includes(position.fact.derivation.origin)&&position.fact.derivation.inputs.length===0?position:null;
-  return {id:catalogRecordId(sourceId,subjectId),kind,withdrawn:active.length===0,sourceParentId:relation,scannerDerived,
+  return {id:catalogRecordId(sourceId,subjectId),kind,landmark:subjectKind==='place',withdrawn:active.length===0,sourceParentId:relation,scannerDerived,
     visibility:active.some(row=>row.fact.visibility==='MEMBERS')?'MEMBERS' as const:'PUBLIC' as const,
     values:{name:place.name.slice(0,240),description:text('description',10000)??text('notes',10000)??'',
       location,footprint:place.footprint,

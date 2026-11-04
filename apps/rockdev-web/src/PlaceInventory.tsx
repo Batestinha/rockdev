@@ -103,7 +103,7 @@ export function PlaceInventory(props:Props){
   const loadCandidates=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("CANDIDATES",cursor,signal),[loadRecords]);
   const records=useMemo(()=>new Map<string,RockdevBrowseNodeV2>(),[kind,stage,includeBusted,archive,characteristicFilters,query,mode,sort]);
   const dataSource=useMemo<ExplorerDataSource>(()=>({browse:async({query:q,mode,sort,parentId,cursor,signal})=>{
-    const page=await loadUnifiedBrowse({records:'PLACES',mode:mode.toUpperCase(),q,kind,stage,includeBusted,archive,
+    const page=await loadUnifiedBrowse({records:'PLACES',landmarks:'INCLUDE',mode:mode.toUpperCase(),q,kind,stage,includeBusted,archive,
       sort:sort==='last-edit'?'LAST_EDIT_DESC':sort==='grade'?'GRADE_ASC':'PATH_ASC',characteristicFilters,limit:100,
       ...(parentId?{parentNodeId:parentId}:{}),...(cursor?{cursor}:{})},signal);
     if(!signal.aborted)for(const node of page.nodes)records.set(node.nodeId,node);

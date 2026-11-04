@@ -282,6 +282,7 @@ const portuguese: Record<string, string> = {
   "area": "área",
   "sector": "setor",
   "boulder": "bloco",
+  "landmark": "ponto de referência",
   "photo": "fotografia",
   "problem": "problema",
   "candidate": "candidato",

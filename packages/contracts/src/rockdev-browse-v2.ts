@@ -10,7 +10,9 @@ export const ROCKDEV_BROWSE_PAGE_V2_CONTRACT="topomare.rockdev.browse-page.v2" a
 export const RockdevBrowseQueryV2Schema=z.object({
   mode:z.enum(["TREE","FLAT"]).default("TREE"),
   records:z.enum(["ALL","PLACES","CANDIDATES"]).optional(),
-  parentNodeId:z.string().regex(/^(?:place|photo|problem|candidate):[0-9a-f-]{36}$|^branch:(?:ungrouped|candidates)$/u).optional(),
+  // Asked for, so a page already open on a device that doesn't know landmarks keeps working.
+  landmarks:z.enum(["INCLUDE"]).optional(),
+  parentNodeId:z.string().regex(/^(?:place|photo|problem|candidate|landmark):[0-9a-f-]{36}$|^branch:(?:ungrouped|candidates)$/u).optional(),
   q:z.string().trim().max(240).default(""),
   kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA","LOW_CLIFF","CLIFF_TO_APRON","PHOTO","PROBLEM","CANDIDATE"]).optional(),
   stage:z.string().trim().min(1).max(80).optional(),
@@ -33,8 +35,8 @@ export const RockdevMapNodeViewportQuerySchema=RockdevMapViewportQuerySchema.inn
 export const RockdevPlaceViewportQueryV7Schema=RockdevMapNodeViewportQuerySchema.superRefine((query,context)=>{
   if(query.east-query.west>30||query.north-query.south>20)context.addIssue({code:"custom",message:"place viewport exceeds its bound"});
 });
-export const RockdevBrowseNodeKindV2Schema=z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA","PHOTO","PROBLEM","CANDIDATE","BRANCH"]);
-const NodeId=z.string().regex(/^(?:place|photo|problem|candidate):[0-9a-f-]{36}$|^branch:(?:ungrouped|candidates)$/u);
+export const RockdevBrowseNodeKindV2Schema=z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA","PHOTO","PROBLEM","CANDIDATE","LANDMARK","BRANCH"]);
+const NodeId=z.string().regex(/^(?:place|photo|problem|candidate|landmark):[0-9a-f-]{36}$|^branch:(?:ungrouped|candidates)$/u);
 export const RockdevBrowsePathPartV2Schema=z.object({nodeId:NodeId,name:RockdevPlaceDisplayNameSchema,kind:RockdevBrowseNodeKindV2Schema}).strict();
 export const RockdevBrowseNodeV2Schema=z.object({
   nodeId:NodeId,parentNodeId:NodeId.nullable(),kind:RockdevBrowseNodeKindV2Schema,
