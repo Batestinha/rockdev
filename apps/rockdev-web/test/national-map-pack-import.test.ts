@@ -112,7 +112,7 @@ describe("verified national map bundle import",()=>{
       expect(portableImagery(source.sourceId,source.sourceVersion)).toBeUndefined();
       const vector=catalog.sources.find(s=>s.sourceId==="portugal-vector")!;
       if(!("archiveUrl" in vector))throw new Error("fixture vector archive absent");
-      expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe("PortableBundleSource");
+      expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe("FileRangeSource");
       if(!catalog.trailRoutingGraph||catalog.trailRoutingGraph.contract!=='topomare.rockdev.trail-routing-graph.v1')
         throw new Error('fixture routing graph absent');
       const oldCatalog={...catalog,trailRoutingGraph:{...catalog.trailRoutingGraph,
@@ -137,7 +137,7 @@ describe("verified national map bundle import",()=>{
         sources:graphFree.sources.filter(source=>source.role!=='LIDAR_DEM'),
         coverage:graphFree.coverage.filter(coverage=>coverage.product!=='DTM'&&coverage.product!=='DSM')};
       expect((await verifyAndMountNationalMapPack(completedV7,terrainRetired)).schemaVersion).toBe(7);
-      expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe('PortableBundleSource');
+      expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe('FileRangeSource');
       const legacyWrites=writes;
       for(const incompatible of [
         {...terrainRetired,sources:terrainRetired.sources.filter(source=>source.sourceId!=='portugal-vector')},
@@ -148,7 +148,7 @@ describe("verified national map bundle import",()=>{
       ]) {
         await expect(verifyAndMountNationalMapPack(completedV7,incompatible)).rejects.toThrow(/saved map sources differ/);
         expect(writes).toBe(legacyWrites);
-        expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe('PortableBundleSource');
+        expect(openPersistentPmtiles(vector.archiveUrl,vector.sourceVersion).source.constructor.name).toBe('FileRangeSource');
       }
       expect([...stores.keys()].some(name=>name.includes('routing'))).toBe(false);
       expect([...stores.values()].flatMap(store=>[...store.keys()]).some(url=>url.includes('/routing/'))).toBe(false);
