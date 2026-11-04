@@ -208,6 +208,9 @@ test('two sources that stated one area end up sharing it',async()=>{
  await deliver([...place('shared-2','area','Shared Fixture',-7.5,38.5),...place('in-2','sector','In Two Fixture',-7.5,38.5,'shared-2')],randomUUID());
  const live=async()=>(await pool.query(`SELECT count(*)::int n FROM rockdev.development_place_containers WHERE name='Shared Fixture' AND tombstoned_at IS NULL`)).rows[0].n;
  assert.equal(await live(),2);
+ // A sector already retired from it must not stop the two sharing.
+ await deliver([...place('gone','sector','Gone Fixture',-7.5,38.5,'shared-2')],(await pool.query(`SELECT source_id FROM rockdev.catalog_source_bindings WHERE source_subject_id='shared-2'`)).rows[0].source_id);
+ await pool.query(`UPDATE rockdev.development_place_containers SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',tombstone_reason='automatic_sector_retired',aggregate_revision=aggregate_revision+1 WHERE name='Gone Fixture'`);
  await pool.query(`UPDATE rockdev.development_place_containers SET label_point=ST_SetSRID(ST_Point(-8.001,38.5),4326),footprint=ST_Buffer(ST_SetSRID(ST_Point(-8.001,38.5),4326)::geography,25)::geometry,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1
    WHERE name='Shared Fixture' AND tombstoned_at IS NULL AND ST_X(label_point)>-7.9`);
  await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});

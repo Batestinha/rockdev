@@ -223,7 +223,7 @@ async function uniteStatedAreas(client:PoolClient){
       ON CONFLICT(source_id,source_subject_id) DO UPDATE SET record_id=excluded.record_id`,[pair.source_id,pair.source_subject_id,pair.kept]);
     await client.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=clock_timestamp(),updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[pair.source_id,pair.source_subject_id]);
     await client.query(`UPDATE rockdev.development_place_containers SET parent_id=$2,depth=(SELECT depth+1 FROM rockdev.development_place_containers WHERE id=$2),
-      aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE parent_id=$1`,[pair.duplicate,pair.kept]);
+      aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE parent_id=$1 AND tombstoned_at IS NULL`,[pair.duplicate,pair.kept]);
     await client.query(`UPDATE rockdev.development_place_containers SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',
       tombstone_reason='automatic_area_retired',aggregate_revision=aggregate_revision+1 WHERE id=$1`,[pair.duplicate]);
   }
