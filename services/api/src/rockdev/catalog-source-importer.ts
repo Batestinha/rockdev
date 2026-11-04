@@ -11,14 +11,15 @@ import {catalogSubject,mergeCatalogFields,type CatalogValues,type CatalogRecordK
 import {associatePhysicalPlace} from './discovery-place-matching.js';
 import {DiscoveryLearningService} from './discovery-learning-service.js';
 import {refreshDiscoveryContexts} from './discovery-context-service.js';
-import {nameImportedGroups,reconcilePlaceGroups} from './place-grouping.js';
+import {nameImportedGroups,reconcilePlaceGroups,sourceParentsOutOfStep} from './place-grouping.js';
 
 type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string};
 type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
 export class CatalogImportConflictError extends Error {}
-const SAME_AREA_METRES=5000,SAME_REGION_METRES=100000;
+const SAME_AREA_METRES=5000,SAME_REGION_METRES=100000,PARENTS_RETRY_MS=600000;
 export class CatalogSourceImporter {
   readonly origin:string;
+  private parentsRetryAt=0;
   constructor(private readonly pool:DatabasePool,origin:string,private readonly token:string){this.origin=RockdbApiBaseUrlSchema.parse(origin).replace(/\/$/u,'');}
   /** Commit the cursor with its receipts. Resume the same watermark after interruption. */
   async receivePage(){
@@ -214,7 +215,11 @@ export class CatalogSourceImporter {
         await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
       }
     }
-    if(regroup)await reconcilePlaceGroups(c,null,randomUUID());
+    // A source can state a new parent without moving any boulder. If grouping can't carry
+    // that out, try again later rather than regrouping on every pass.
+    const stepping=!regroup&&Date.now()>=this.parentsRetryAt&&await sourceParentsOutOfStep(c);
+    if(regroup||stepping)await reconcilePlaceGroups(c,null,randomUUID());
+    if(stepping&&await sourceParentsOutOfStep(c))this.parentsRetryAt=Date.now()+PARENTS_RETRY_MS;
     await nameImportedGroups(c);
     return pending.length;
   });}

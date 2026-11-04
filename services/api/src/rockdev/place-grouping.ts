@@ -100,6 +100,7 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
       SELECT binding.record_id sector,binding.source_id,binding.source_parent_subject_id parent,0 hops
       FROM rockdev.catalog_source_bindings binding JOIN rockdev.development_place_containers place ON place.id=binding.record_id
       WHERE binding.record_kind='SECTOR' AND binding.withdrawn_at IS NULL AND binding.record_id=ANY($1::uuid[]) AND place.last_human_editor_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=place.parent_id AND current.last_human_editor_id IS NOT NULL)
         AND binding.source_parent_subject_id IS NOT NULL
       UNION ALL SELECT climb.sector,climb.source_id,up.source_parent_subject_id,climb.hops+1 FROM climb
       JOIN rockdev.catalog_source_bindings up ON up.source_id=climb.source_id AND up.source_subject_id=climb.parent AND up.record_kind='SECTOR'
@@ -226,6 +227,23 @@ async function uniteStatedAreas(client:PoolClient){
     await client.query(`UPDATE rockdev.development_place_containers SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',
       tombstone_reason='automatic_area_retired',aggregate_revision=aggregate_revision+1 WHERE id=$1`,[pair.duplicate]);
   }
+}
+
+/** Whether a source states a parent the tree does not show yet. A new parent moves no boulder, so nothing else would regroup. */
+export async function sourceParentsOutOfStep(client:Pick<PoolClient,'query'>){
+  return (await client.query<{out:boolean}>(`WITH stated AS (
+      SELECT child.id,child.parent_id,place.id stated_id FROM rockdev.catalog_source_bindings binding
+      JOIN rockdev.development_place_containers child ON child.id=binding.record_id AND child.tombstoned_at IS NULL AND child.footprint IS NOT NULL AND child.last_human_editor_id IS NULL
+      LEFT JOIN rockdev.catalog_source_bindings direct ON direct.source_id=binding.source_id AND direct.source_subject_id=binding.source_parent_subject_id AND direct.withdrawn_at IS NULL
+      LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=binding.source_id AND alias.source_subject_id=binding.source_parent_subject_id
+      JOIN rockdev.development_place_containers place ON place.id=coalesce(alias.record_id,direct.record_id) AND place.tombstoned_at IS NULL
+        AND place.kind=CASE child.kind WHEN 'AREA' THEN 'REGION'::rockdev.place_kind ELSE 'AREA'::rockdev.place_kind END
+      WHERE binding.record_kind IN ('AREA','SECTOR') AND binding.withdrawn_at IS NULL
+        AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=child.parent_id AND current.last_human_editor_id IS NOT NULL))
+    SELECT EXISTS(SELECT 1 FROM stated WHERE parent_id IS DISTINCT FROM stated_id)
+      OR EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings binding JOIN rockdev.development_place_containers region ON region.id=binding.record_id
+        WHERE binding.record_kind='REGION' AND binding.withdrawn_at IS NOT NULL AND region.tombstoned_at IS NULL AND region.last_human_editor_id IS NULL
+          AND NOT EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings other WHERE other.record_id=region.id AND other.withdrawn_at IS NULL)) out`)).rows[0]!.out;
 }
 
 export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,mutationId:string,previewDistances?:RockdevGroupingDistancesV1):Promise<void>{
