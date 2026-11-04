@@ -1,4 +1,5 @@
-import {SourceSpatialObservationV1Schema,SourceSubjectRelationV1Schema,type ReviewedFactRevisionV1} from '@topomare/rockdev-contracts';
+import {SourceSpatialObservationV1Schema,type ReviewedFactRevisionV1} from '@topomare/rockdev-contracts';
+import {sourceSubjectPlace} from '@topomare/rockexplorer/source-subject';
 import {discoveryDigest,discoveryUuid} from './discovery-support.js';
 export type CatalogRecordKind='REGION'|'AREA'|'SECTOR'|'BOULDER'|'PROBLEM';
 export type CatalogValues={name:string;description:string;location:{type:'Point';coordinates:[number,number]}|null;footprint:unknown|null;grade:string|null};
@@ -24,19 +25,20 @@ export function catalogSubject(sourceId:string,subjectId:string,rows:SourceFact[
   const claims=(field:string)=>active.filter(row=>row.fact.field===field);
   const text=(field:string,max:number)=>{const value=claims(field)[0]?.fact.value;return typeof value==='string'?value.trim().slice(0,max):null;};
   const spatial=claims('spatial_observation').flatMap(row=>{const parsed=SourceSpatialObservationV1Schema.safeParse(row.fact.value);return parsed.success?[{...row,spatial:parsed.data}]:[];});
-  // A parking/area reference is never the position of the subject itself.
-  const position=spatial.find(row=>(row.spatial.role==='subject_position'||['REGION','AREA','SECTOR'].includes(kind??'')&&row.spatial.role==='area_reference')&&row.spatial.normalized?.geometry.type==='Point');
-  const area=spatial.find(row=>['boundary','subject_position'].includes(row.spatial.role)&&row.spatial.normalized?.geometry.type==='Polygon');
-  const relation=claims('subject_relation').flatMap(row=>{const parsed=SourceSubjectRelationV1Schema.safeParse(row.fact.value);return parsed.success&&parsed.data.relation==='parent'?[parsed.data.targetSourceSubjectId]:[];})[0]??spatial.find(row=>row.spatial.subject.parentSourceSubjectId)?.spatial.subject.parentSourceSubjectId??null;
-  const location=position?.spatial.normalized?.geometry;
+  // Name, place and parent come from the rule RockDB also follows. An unreadable observation is not a position.
+  const place=sourceSubjectPlace(active.filter(row=>row.fact.field!=='spatial_observation'||spatial.some(item=>item.sequence===row.sequence))
+    .map(row=>({sequence:row.sequence,subjectKind:row.fact.subjectKind,field:row.fact.field,value:row.fact.value,operation:row.fact.operation})));
+  const position=spatial.find(row=>row.sequence===place.positionSequence);
+  const relation=place.parentId;
+  const location=place.position;
   const scannerDerived=active.some(row=>row.fact.derivation.scannerDerived||row.fact.derivation.origin==='SCANNER');
   const evidence=kind==='BOULDER'&&position&&position.spatial.role==='subject_position'&&!position.fact.uncertain&&!scannerDerived&&
     (position.spatial.positionalUncertainty===null||position.spatial.positionalUncertainty.horizontalMetres<=10)&&
     ['SOURCE','FIELD'].includes(position.fact.derivation.origin)&&position.fact.derivation.inputs.length===0?position:null;
   return {id:catalogRecordId(sourceId,subjectId),kind,withdrawn:active.length===0,sourceParentId:relation,scannerDerived,
     visibility:active.some(row=>row.fact.visibility==='MEMBERS')?'MEMBERS' as const:'PUBLIC' as const,
-    values:{name:text('name',240)||(text('source_label',200)?`${(subjectKind??'place').replace(/^./u,letter=>letter.toUpperCase())} ${text('source_label',200)}`:`Unnamed ${subjectKind??'place'}`),description:text('description',10000)??text('notes',10000)??'',
-      location:location?.type==='Point'?location:null,footprint:area?.spatial.normalized?.geometry??position?.spatial.extent??null,
+    values:{name:place.name.slice(0,240),description:text('description',10000)??text('notes',10000)??'',
+      location,footprint:place.footprint,
       grade:text('grade',50)} satisfies CatalogValues,
     evidence:evidence?{revisionId:evidence.fact.revisionId,observationId:evidence.fact.observationId,
       approval:evidence.fact.approval,citation:evidence.fact.citation,location:location!,sequence:evidence.sequence}:null,

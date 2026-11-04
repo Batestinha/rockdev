@@ -180,6 +180,20 @@ test('a region a source states holds its areas against distance, and sources nam
  assert.ok(!places.some(item=>item.sourceSubjectId==='range-too'),'a shared region is not reported as an area');
 });
 
+test('a sector stays in the area its source states, however close another area is',async()=>{
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;
+  return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const place=(subject:string,kind:string,name:string,x:number,y:number,parent?:string)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind)),
+  ...(parent?[fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent})]:[])];
+ await deliver([...place('area-a','area','Area A Fixture',-9.5,38.5),...place('sector-a','sector','Sector A Fixture',-9.5,38.5,'area-a'),
+  ...place('inner-a','sector','Inner A Fixture',-9.5001,38.5,'sector-a')],randomUUID());
+ await deliver([...place('area-b','area','Area B Fixture',-9.501,38.5),...place('sector-b','sector','Sector B Fixture',-9.501,38.5,'area-b')],randomUUID());
+ const parents=async()=>Object.fromEntries((await pool.query(`SELECT sector.name,area.name area FROM rockdev.development_place_containers sector
+   JOIN rockdev.development_place_containers area ON area.id=sector.parent_id WHERE sector.kind='SECTOR' AND sector.tombstoned_at IS NULL AND sector.name IN('Sector A Fixture','Inner A Fixture','Sector B Fixture')`)).rows.map(row=>[row.name,row.area]));
+ await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
+ assert.deepEqual(await parents(),{'Sector A Fixture':'Area A Fixture','Inner A Fixture':'Area A Fixture','Sector B Fixture':'Area B Fixture'});
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;

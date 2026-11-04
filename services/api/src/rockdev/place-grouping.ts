@@ -96,6 +96,20 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     WHERE boulder.id=ANY($1::uuid[]) AND boulder.creation_origin='CATALOG' AND sector.kind='SECTOR' AND sector.source_kind='CATALOG'
       AND sector.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows.map(row=>[row.id,row.sector] as const):[]);
   // A region a source states holds its areas however far apart they are, and never takes in another source's.
+  // A sector stays in the area its source states, however near another area's sectors are.
+  if(kind==="AREA"&&catalog)for(const row of (await client.query<{id:string;area:string}>(`WITH RECURSIVE climb AS (
+      SELECT binding.record_id sector,binding.source_id,binding.source_parent_subject_id parent,0 hops
+      FROM rockdev.catalog_source_bindings binding JOIN rockdev.development_place_containers place ON place.id=binding.record_id
+      WHERE binding.record_kind='SECTOR' AND binding.withdrawn_at IS NULL AND binding.record_id=ANY($1::uuid[]) AND place.last_human_editor_id IS NULL
+        AND binding.source_parent_subject_id IS NOT NULL
+      UNION ALL SELECT climb.sector,climb.source_id,up.source_parent_subject_id,climb.hops+1 FROM climb
+      JOIN rockdev.catalog_source_bindings up ON up.source_id=climb.source_id AND up.source_subject_id=climb.parent AND up.record_kind='SECTOR'
+      WHERE climb.hops<8 AND up.source_parent_subject_id IS NOT NULL)
+    SELECT DISTINCT ON(climb.sector) climb.sector id,place.id area FROM climb
+    LEFT JOIN rockdev.catalog_source_bindings stated ON stated.source_id=climb.source_id AND stated.source_subject_id=climb.parent AND stated.record_kind='AREA' AND stated.withdrawn_at IS NULL
+    LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=climb.source_id AND alias.source_subject_id=climb.parent
+    JOIN rockdev.development_place_containers place ON place.id=coalesce(alias.record_id,stated.record_id) AND place.kind='AREA' AND place.tombstoned_at IS NULL
+    ORDER BY climb.sector,climb.hops`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.area);
   if(kind==="REGION"&&catalog)for(const row of (await client.query<{id:string;region:string}>(`SELECT area.id,region.id region
     FROM rockdev.development_place_containers area JOIN rockdev.development_place_containers region ON region.id=area.parent_id
     WHERE area.id=ANY($1::uuid[]) AND region.kind='REGION' AND region.source_kind='CATALOG' AND region.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.region);
