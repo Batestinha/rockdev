@@ -193,7 +193,7 @@ export class CatalogSourceImporter {
               }
             }
             if(binding.record_kind==='PROBLEM'&&subject.sourceParentId){
-              const parent=(await c.query<Binding>('SELECT * FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,subject.sourceParentId])).rows[0];
+              const parent=await this.sourceParent(c,entry.source_id,subject.sourceParentId);
               // Editing metadata does not override its source parent. Attaching
               // to a real drawing does: that ordinary photo owns the parent now.
               if(parent&&parent.record_kind!=='PROBLEM')await c.query(`UPDATE rockdev.undrawn_problems

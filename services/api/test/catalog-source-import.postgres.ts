@@ -238,6 +238,18 @@ test('a new parent from a source moves the place with no boulder involved, and a
  assert.equal(await region(),'Later Reading Fixture','what a person arranged stays');
 });
 
+test('a problem under an area two sources share reaches that area',async()=>{
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;
+  return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const place=(subject:string,kind:string,name:string,x:number,y:number)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind))];
+ await deliver(place('shared-one','area','Shared Fixture',-9.6,38.4),randomUUID());
+ await deliver([...place('shared-two','area','Shared Fixture',-9.6,38.4),fact('loose-climb','problem','name','Loose Climb Fixture'),
+  fact('loose-climb','problem','spatial_observation',point('loose-climb',-9.6,38.4,'problem')),
+  fact('loose-climb','problem','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'shared-two'})],randomUUID());
+ const found=(await pool.query(`SELECT place.name,place.kind FROM rockdev.undrawn_problems problem JOIN rockdev.development_place_containers place ON place.id=problem.container_place_id WHERE problem.name='Loose Climb Fixture'`)).rows;
+ assert.deepEqual(found.map(row=>[row.name,row.kind]),[['Shared Fixture','AREA']]);
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
