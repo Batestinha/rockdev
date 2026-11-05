@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 
 /** RockDB builds the one tree of places from sources and every application reads it. Rockdev places its
  * records on that tree and works out nothing itself; what a person changed here stays on top of it. */
-export interface SourcePlaceRow {id:string;sourceId:string;subjectId:string;kind:string;name:string;parentId:string|null;
+export interface SourcePlaceRow {id:string;sourceId:string;subjectId:string;kind:string;stage?:string|null;name:string;parentId:string|null;
   position:unknown|null;footprint:unknown|null;boulderCount:number;subjects:{sourceId:string;subjectId:string}[]}
 export interface SourcePlaces {digest:string;places:SourcePlaceRow[]}
 
