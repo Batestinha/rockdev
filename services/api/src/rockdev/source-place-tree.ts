@@ -107,14 +107,16 @@ export async function applySourcePlaces(client:PoolClient,tree:SourcePlaces):Pro
         parent_id=CASE WHEN wanted.parent_record IS NOT NULL AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=target.parent_id AND current.last_human_editor_id IS NOT NULL) THEN wanted.parent_record ELSE target.parent_id END,
         depth=CASE WHEN wanted.parent_record IS NOT NULL AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=target.parent_id AND current.last_human_editor_id IS NOT NULL)
           THEN (SELECT depth+1 FROM rockdev.development_place_containers up WHERE up.id=wanted.parent_record) ELSE target.depth END,
-        label_point=coalesce(wanted.point,target.label_point),
+        label_point=CASE WHEN wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) AND wanted.point IS NOT NULL AND NOT ST_Covers(wanted.shape,wanted.point) THEN ST_PointOnSurface(wanted.shape)
+          WHEN wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) AND wanted.point IS NULL AND target.label_point IS NOT NULL AND NOT ST_Covers(wanted.shape,target.label_point) THEN ST_PointOnSurface(wanted.shape)
+          ELSE coalesce(wanted.point,target.label_point) END,
         footprint=CASE WHEN wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) THEN wanted.shape ELSE target.footprint END,
         footprint_mode=CASE WHEN wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) THEN 'AUTOMATIC'::rockdev.place_footprint_mode ELSE target.footprint_mode END,
         aggregate_revision=target.aggregate_revision+1,geometry_revision=target.geometry_revision+1
       FROM wanted WHERE target.id=wanted.record AND target.tombstoned_at IS NULL AND target.last_human_editor_id IS NULL AND (
         target.name IS DISTINCT FROM wanted.name
         OR (wanted.parent_record IS NOT NULL AND target.parent_id IS DISTINCT FROM wanted.parent_record AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=target.parent_id AND current.last_human_editor_id IS NOT NULL))
-        OR (wanted.point IS NOT NULL AND (target.label_point IS NULL OR NOT ST_OrderingEquals(target.label_point,wanted.point)))
+        OR (wanted.point IS NOT NULL AND (target.label_point IS NULL OR NOT ST_OrderingEquals(target.label_point,wanted.point)) AND (wanted.shape IS NULL OR NOT ST_IsValid(wanted.shape) OR ST_Covers(wanted.shape,wanted.point)))
         OR (wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) AND (target.footprint IS NULL OR NOT ST_OrderingEquals(target.footprint,wanted.shape))))
       RETURNING target.id`,[json,kind])).rows;
     changed+=rows.length;
