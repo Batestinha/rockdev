@@ -268,7 +268,7 @@ export class CatalogSourceImporter {
        CASE WHEN $4::jsonb IS NULL THEN NULL ELSE 'CATALOG' END,1,1,'CATALOG','DEVELOPMENT_ADVANCED','BOULDER','AUTOMATIC')`,[id,v.name,v.description,v.location?JSON.stringify(v.location):null]);
     else if(kind==='PROBLEM')await c.query('INSERT INTO rockdev.undrawn_problems(id,name,description,grade) VALUES($1,$2,$3,$4)',[id,v.name,v.description,v.grade]);
     else await c.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,notes,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
-      VALUES($1,$2,NULL,0,$3,$4,'POTENTIAL_UNVISITED',ST_SetSRID(ST_GeomFromGeoJSON($5),4326),
+      VALUES($1,$2,NULL,0,$3,$4,'DEVELOPMENT_ADVANCED',ST_SetSRID(ST_GeomFromGeoJSON($5),4326),
        ST_SetSRID(ST_GeomFromGeoJSON($6),4326),'AUTOMATIC','CATALOG',NULL,'AUTOMATIC')`,[id,kind,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
   }
   private async current(c:PoolClient,b:Binding):Promise<Native>{
@@ -311,7 +311,7 @@ export class CatalogSourceImporter {
       footprint=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN incoming.shape
         ELSE ST_Buffer(incoming.point::geography,25)::geometry END,
       footprint_mode=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN place.footprint_mode ELSE 'PROVISIONAL' END,
-      geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1,lifecycle=CASE WHEN catalog_archived_at IS NOT NULL THEN 'POTENTIAL_UNVISITED'::rockdev.place_lifecycle ELSE lifecycle END,catalog_archived_at=NULL FROM incoming WHERE place.id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
+      geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1,lifecycle=CASE WHEN catalog_archived_at IS NOT NULL THEN 'DEVELOPMENT_ADVANCED'::rockdev.place_lifecycle ELSE lifecycle END,catalog_archived_at=NULL FROM incoming WHERE place.id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
   }
   private async archive(c:PoolClient,b:Binding){
     if(b.record_kind==='PROBLEM')await c.query('UPDATE rockdev.undrawn_problems SET archived_at=coalesce(archived_at,clock_timestamp()),revision=revision+1 WHERE id=$1',[b.record_id]);

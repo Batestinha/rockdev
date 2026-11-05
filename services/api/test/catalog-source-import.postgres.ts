@@ -285,6 +285,21 @@ test('a landmark a source names is listed under its place, and leaves when the s
  assert.equal((await browse.page({mode:'FLAT',q:'Old Mill',records:'PLACES',limit:10})).nodes.length,0,'a page that does not ask gets none');
 });
 
+test('a place from a source is at Development advanced with or without boulders, and a group of its own is not',async()=>{
+ const from=randomUUID(),stage=async(id:string)=>(await pool.query('SELECT lifecycle FROM rockdev.development_place_containers WHERE id=$1',[id])).rows[0]?.lifecycle;
+ const link=(child:string,kind:string,target:string)=>fact(child,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target});
+ await deliver([fact('stage-area','area','name','Stage area'),fact('stage-sector','sector','name','Empty sector'),link('stage-sector','sector','stage-area')],from);
+ const sector=catalogRecordId(from,'stage-sector'),area=catalogRecordId(from,'stage-area');
+ assert.equal(await stage(sector),'DEVELOPMENT_ADVANCED','a sector the source names with nothing in it yet');
+ assert.equal(await stage(area),'DEVELOPMENT_ADVANCED','the area above it');
+ await owner.query("UPDATE rockdev.development_place_containers SET aggregate_revision=aggregate_revision+1 WHERE id=$1",[sector]);
+ assert.equal(await stage(sector),'DEVELOPMENT_ADVANCED','any later change keeps it there');
+ const own=randomUUID();
+ await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
+   VALUES($1,'SECTOR',NULL,0,'Own empty group','DEVELOPMENT_ADVANCED',ST_SetSRID(ST_Point(-9.2,38.6),4326),ST_Buffer(ST_SetSRID(ST_Point(-9.2,38.6),4326)::geography,25)::geometry,'AUTOMATIC','DIRECT',$2,'AUTOMATIC')`,[own,actor]);
+ assert.equal(await stage(own),'POTENTIAL_UNVISITED','a group nobody imported still follows what is inside it');
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
