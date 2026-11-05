@@ -339,6 +339,29 @@ test('what a source moves reaches boulders, problems and landmarks through the t
  assert.equal((await pool.query('SELECT name FROM rockdev.undrawn_problems WHERE id=$1',[problem])).rows[0].name,'Line after');
 });
 
+test('a stray boulder joins a sector within distance or gets its own chain, and created containers come and go',async()=>{
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const link=(child:string,kind:string,target:string)=>fact(child,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target});
+ const parent=async(boulder:string)=>(await pool.query('SELECT parent_place_id FROM rockdev.boulders WHERE id=$1',[boulder])).rows[0].parent_place_id;
+ const place=async(id:string)=>(await pool.query('SELECT id,kind,parent_id,name,lifecycle,tombstoned_at FROM rockdev.development_place_containers WHERE id=$1',[id])).rows[0];
+ const home=randomUUID(),stray=randomUUID(),far=randomUUID();
+ await deliver([fact('held-a','area','name','Held Area'),fact('held-s','sector','name','Held Sector'),link('held-s','sector','held-a'),
+   fact('held-b','boulder','name','Held Boulder'),fact('held-b','boulder','spatial_observation',point('held-b',-8.5,39.5,'boulder')),link('held-b','boulder','held-s')],home);
+ await deliver([fact('near-b','boulder','name','Near Stray'),fact('near-b','boulder','spatial_observation',point('near-b',-8.5005,39.5,'boulder'))],stray);
+ assert.equal(await parent(catalogRecordId(stray,'near-b')),catalogRecordId(home,'held-s'),'within distance it joins');
+ const farPosition=fact('far-b','boulder','spatial_observation',point('far-b',-7.2,41.2,'boulder'));
+ await deliver([fact('far-b','boulder','name','Far Stray'),farPosition],far);
+ const sector=await place(await parent(catalogRecordId(far,'far-b')));
+ assert.equal(sector.kind,'SECTOR');assert.equal(sector.lifecycle,'DEVELOPMENT_ADVANCED');
+ const area=await place(sector.parent_id),region=await place(area.parent_id);
+ assert.equal(area.kind,'AREA');assert.equal(region.kind,'REGION');assert.equal(region.parent_id,null);
+ // It comes within reach of a stated sector: the created chain merges away; the stated sector never moves.
+ await deliver([fact('far-b','boulder','spatial_observation',point('far-b',-8.5002,39.5,'boulder'),farPosition)],far);
+ assert.equal(await parent(catalogRecordId(far,'far-b')),catalogRecordId(home,'held-s'));
+ for(const id of [sector.id,area.id,region.id])assert.ok((await place(id)).tombstoned_at,'created container retired');
+ assert.equal((await place(catalogRecordId(home,'held-s'))).tombstoned_at,null);
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;

@@ -1,8 +1,9 @@
 import type {PoolClient} from 'pg';
+import {catalogRecordId} from './catalog-import-model.js';
 
 /** RockDB builds the one tree of places from sources and every application reads it. Rockdev places its
  * records on that tree and works out nothing itself; what a person changed here stays on top of it. */
-export interface SourcePlaceRow {id:string;sourceId:string;subjectId:string;kind:string;stage?:string|null;name:string;parentId:string|null;
+export interface SourcePlaceRow {id:string;sourceId:string;subjectId:string;kind:string;stage?:string|null;auto?:boolean;name:string;parentId:string|null;
   position:unknown|null;footprint:unknown|null;boulderCount:number;subjects:{sourceId:string;subjectId:string}[]}
 export interface SourcePlaces {digest:string;places:SourcePlaceRow[]}
 
@@ -49,6 +50,38 @@ async function uniteSubjects(client:PoolClient,places:readonly SourcePlaceRow[])
   }
 }
 
+/** A place the tree created has a record like any other, once, so that photos and edits can attach to it. */
+async function createMissing(client:PoolClient,places:readonly SourcePlaceRow[],kind:string){
+  for(const place of places){
+    if(!place.auto||place.kind!==kind)continue;
+    const exists=(await client.query('SELECT 1 FROM rockdev.catalog_source_bindings WHERE source_id=$1 AND source_subject_id=$2',[place.sourceId,place.subjectId])).rowCount;
+    if(exists){await client.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=NULL WHERE source_id=$1 AND source_subject_id=$2 AND withdrawn_at IS NOT NULL',[place.sourceId,place.subjectId]);continue;}
+    const id=catalogRecordId(place.sourceId,place.subjectId);
+    await client.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,notes,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
+      VALUES($1,$2,NULL,0,$3,'','DEVELOPMENT_ADVANCED',CASE WHEN $4::jsonb IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($4),4326) END,
+        CASE WHEN $5::jsonb IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON($5),4326) END,'AUTOMATIC','CATALOG',NULL,'AUTOMATIC')`,
+      [id,kind.toUpperCase(),place.name,place.position?JSON.stringify(place.position):null,place.footprint?JSON.stringify(place.footprint):null]);
+    await client.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,baseline,scanner_derived,visibility,sequence,source_parent_subject_id)
+      VALUES($1,$2,$3,$4,'{}'::jsonb,false,'MEMBERS',0,NULL)`,[place.sourceId,place.subjectId,id,kind.toUpperCase()]);
+  }
+}
+
+/** A created place the tree no longer has merged into another, or its boulders found a stated home. */
+async function retireCreated(client:PoolClient,places:readonly SourcePlaceRow[]){
+  const live=places.filter(place=>place.auto).map(place=>place.sourceId+':'+place.subjectId);
+  const gone=(await client.query<{source_id:string;source_subject_id:string;record_id:string;record_kind:string}>(`SELECT binding.source_id,binding.source_subject_id,binding.record_id,binding.record_kind FROM rockdev.catalog_source_bindings binding
+    WHERE binding.source_subject_id LIKE 'auto-%' AND binding.withdrawn_at IS NULL AND NOT (binding.source_id::text||':'||binding.source_subject_id)=ANY($1::text[])
+    ORDER BY CASE binding.record_kind WHEN 'SECTOR' THEN 0 WHEN 'AREA' THEN 1 ELSE 2 END`,[live])).rows;
+  for(const row of gone){
+    await client.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=clock_timestamp(),updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[row.source_id,row.source_subject_id]);
+    await client.query(`UPDATE rockdev.development_place_containers place SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',tombstone_reason=$2,aggregate_revision=aggregate_revision+1
+      WHERE place.id=$1 AND place.tombstoned_at IS NULL AND place.last_human_editor_id IS NULL
+        AND NOT EXISTS(SELECT 1 FROM rockdev.boulders b WHERE b.parent_place_id=place.id AND b.tombstoned_at IS NULL AND b.archived_at IS NULL)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers c WHERE c.parent_id=place.id AND c.tombstoned_at IS NULL)`,[row.record_id,`automatic_${row.record_kind.toLowerCase()}_retired`]);
+  }
+  return gone.length;
+}
+
 /** Puts every record where the tree says. Returns how many changed; an unchanged tree writes nothing. */
 export async function applySourcePlaces(client:PoolClient,tree:SourcePlaces):Promise<number>{
   await uniteSubjects(client,tree.places);
@@ -56,6 +89,7 @@ export async function applySourcePlaces(client:PoolClient,tree:SourcePlaces):Pro
   let changed=0;
   // From the top, because a place's depth follows its parent's.
   for(const kind of ['region','area','sector']){
+    await createMissing(client,tree.places,kind);
     const rows=(await client.query<{id:string}>(`${LOADED},
       wanted AS (SELECT place.*,own.record,up.record parent_record,
           CASE WHEN place.position IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) END point,
@@ -119,5 +153,7 @@ export async function applySourcePlaces(client:PoolClient,tree:SourcePlaces):Pro
       landmark.name IS DISTINCT FROM wanted.name
       OR (wanted.point IS NOT NULL AND (landmark.location IS NULL OR NOT ST_OrderingEquals(landmark.location,wanted.point)))
       OR (wanted.parent_record IS NOT NULL AND landmark.parent_record_id IS DISTINCT FROM wanted.parent_record))`,[json]);
-  return changed+(boulders.rowCount??0)+(problems.rowCount??0)+(landmarks.rowCount??0);
+  // Only once everything has left them.
+  const retired=await retireCreated(client,tree.places);
+  return changed+(boulders.rowCount??0)+(problems.rowCount??0)+(landmarks.rowCount??0)+retired;
 }
