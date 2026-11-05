@@ -81,6 +81,8 @@ FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/packages/map-delivery /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
 COPY --from=build --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
 COPY --from=build --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
@@ -98,6 +100,8 @@ FROM ${ROCKDEV_MAP_PACK_WORKER_BASE_IMAGE} AS map-pack-worker
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/packages/map-delivery /app/services/map-pack-worker/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
 COPY --from=build --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
 COPY --from=build --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
@@ -115,6 +119,8 @@ FROM ${ROCKDEV_DRAWPILE_WORKER_BASE_IMAGE} AS drawpile-outbox-worker
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT
@@ -128,6 +134,8 @@ FROM ${ROCKDEV_MEDIA_GATEWAY_BASE_IMAGE} AS media-gateway
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/media-gateway/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/media-gateway/dist /app/services/media-gateway/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
@@ -140,6 +148,8 @@ FROM ${ROCKDEV_MEDIA_RETENTION_BASE_IMAGE} AS media-retention-worker
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/media-retention-worker/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/media-retention-worker/dist /app/services/media-retention-worker/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
@@ -153,6 +163,8 @@ USER 0:0
 RUN rm -rf /app/packages /app/services/drawpile-export-worker/dist \
     && rm -f /app/services/drawpile-export-worker/runtime-integrity-v1.json
 COPY --from=build --chown=0:0 /src/packages /app/packages
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/drawpile-export-worker/dist /app/services/drawpile-export-worker/dist
 COPY --from=build --chmod=0444 /src/services/drawpile-export-worker/export-protocol-v1.json /app/services/drawpile-export-worker/export-protocol-v1.json
 COPY --from=build --chmod=0555 /src/scripts/create-drawpile-runtime-integrity.mjs /tmp/create-drawpile-runtime-integrity.mjs
@@ -176,6 +188,8 @@ FROM ${ROCKDEV_DRAWPILE_COMMAND_AGENT_BASE_IMAGE} AS drawpile-command-agent
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/drawpile-command-agent/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/drawpile-command-agent/dist /app/services/drawpile-command-agent/dist
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
@@ -188,6 +202,8 @@ FROM ${ROCKDEV_MERGIN_INTAKE_BASE_IMAGE} AS mergin-intake-worker
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT
@@ -201,6 +217,8 @@ FROM ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_BASE_IMAGE} AS mergin-offline-publisher
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT
@@ -214,6 +232,8 @@ FROM ${ROCKDEV_MERGIN_ATTACHMENT_BASE_IMAGE} AS mergin-attachment-worker
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/api/dist
 COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
 COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 ARG ROCKDEV_SOURCE_COMMIT

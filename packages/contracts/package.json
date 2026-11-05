@@ -24,7 +24,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "zod": "^3.25.76"
+    "zod": "^3.25.76",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.7.0-71bef2684a75acc3.tgz"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

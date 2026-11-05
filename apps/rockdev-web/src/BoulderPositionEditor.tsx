@@ -16,7 +16,7 @@ type PositionRequest = z.infer<typeof RockdevBoulderPositionRequestSchema>;
 type Observation = Pick<PositionRequest, "location" | "positionSource" | "accuracyMetres" | "observedAt">;
 type Reviewed = { request: PositionRequest; transport: "DIRECT" | "MERGIN_COMMAND" | "DEVICE" };
 
-export type PositionDraft={longitude:number|null;latitude:number|null;reason:string};
+export type PositionDraft={longitude:number|null;latitude:number|null;reason:string;accuracyMetres?:number|null};
 export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onClose, onDone, initialDraft, onDraft }: {
   initialDraft?:PositionDraft|undefined;onDraft?:((draft:PositionDraft)=>void)|undefined;
   place: Boulder; open: boolean; mapMarker: [number, number] | undefined;
@@ -28,8 +28,9 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
   const [longitude, setLongitude] = useState<number | null>(initialDraft?initialDraft.longitude:place.location?.coordinates[0] ?? null);
   const [latitude, setLatitude] = useState<number | null>(initialDraft?initialDraft.latitude:place.location?.coordinates[1] ?? null);
   const [gps, setGps] = useState<{ accuracyMetres: number; observedAt: string }>();
+  const [accuracyMetres,setAccuracyMetres]=useState<number|null>(initialDraft?.accuracyMetres??null);
   const [reason, setReason] = useState(initialDraft?.reason??"");
-  useEffect(()=>{onDraft?.({longitude,latitude,reason});},[longitude,latitude,reason,onDraft]);
+  useEffect(()=>{onDraft?.({longitude,latitude,reason,accuracyMetres});},[longitude,latitude,reason,accuracyMetres,onDraft]);
   const [reviewed, setReviewed] = useState<Reviewed>();
   const [attempted, setAttempted] = useState(false);
   const [canRevise, setCanRevise] = useState(false);
@@ -62,6 +63,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
           positionSource: "GPS", accuracyMetres: position.coords.accuracy, observedAt });
         setLongitude(checked.location.coordinates[0]); setLatitude(checked.location.coordinates[1]);
         setGps({ accuracyMetres: position.coords.accuracy, observedAt });
+        setAccuracyMetres(position.coords.accuracy);
       } catch (caught) { setError(caught instanceof Error ? caught.message : "This GPS fix is invalid"); }
     }, failure => {
       if (generation !== fixGeneration.current) return;
@@ -75,7 +77,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
       if (longitude === null || latitude === null) throw new Error("Enter both latitude and longitude");
       const observation: Observation = { location: { type: "Point", coordinates: [longitude, latitude] },
         positionSource: gps ? "GPS" : "MANUAL", observedAt: gps?.observedAt ?? new Date().toISOString(),
-        ...(gps ? { accuracyMetres: gps.accuracyMetres } : {}) };
+        ...(accuracyMetres===null?{}:{accuracyMetres}) };
       const mutationId = crypto.randomUUID();
       if (offline.online) {
         const detail = await loadPlaceDetail(place.placeId);
@@ -130,7 +132,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
     } finally { setBusy(false); }
   };
 
-  const pick=useCallback((lng:number,lat:number)=>{if(reviewed||busy||locating)return;setLongitude(lng);setLatitude(lat);setGps(undefined);},[reviewed,busy,locating]);
+  const pick=useCallback((lng:number,lat:number)=>{if(reviewed||busy||locating)return;setLongitude(lng);setLatitude(lat);setGps(undefined);setAccuracyMetres(null);},[reviewed,busy,locating]);
   useEffect(()=>{onMapChange(open?{coordinatePicking:!reviewed&&!busy&&!locating,onCoordinatePick:pick,
     ...(longitude!==null&&latitude!==null?{marker:[longitude,latitude] as [number,number]}:{})}:undefined);return()=>onMapChange(undefined);
   },[open,reviewed,busy,locating,pick,longitude,latitude,onMapChange]);
@@ -141,16 +143,20 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
         <Typography.Paragraph>{t("Click the map, enter coordinates, or capture a GPS fix. Review the position before saving it.")}</Typography.Paragraph>
         <Space wrap>
           <label>{t("Latitude")}<InputNumber aria-label={t("Boulder latitude")} min={-90} max={90} value={latitude} disabled={busy || locating}
-            onChange={value => { setLatitude(value); setGps(undefined); }} /></label>
+            onChange={value => { setLatitude(value); setGps(undefined);setAccuracyMetres(null); }} /></label>
           <label>{t("Longitude")}<InputNumber aria-label={t("Boulder longitude")} min={-180} max={180} value={longitude} disabled={busy || locating}
-            onChange={value => { setLongitude(value); setGps(undefined); }} /></label>
+            onChange={value => { setLongitude(value); setGps(undefined);setAccuracyMetres(null); }} /></label>
         </Space>
         <Space wrap>
           <Button icon={<Crosshair size={16} />} loading={locating} disabled={busy} onClick={locate}>{t("Capture GPS position")}</Button>
           <Button icon={<MapPin size={16} />} disabled={!mapMarker || busy || locating} onClick={() => {
-            if (mapMarker) { setLongitude(mapMarker[0]); setLatitude(mapMarker[1]); setGps(undefined); }
+            if (mapMarker) { setLongitude(mapMarker[0]); setLatitude(mapMarker[1]); setGps(undefined);setAccuracyMetres(null); }
           }}>{t("Use map marker")}</Button>
         </Space>
+        <label>{t("Position uncertainty (metres)")}<InputNumber aria-label={t("Position uncertainty (metres)")}
+          min={0} max={100} value={accuracyMetres} disabled={busy||locating||Boolean(gps)}
+          onChange={setAccuracyMetres} /></label>
+        <Typography.Text type="secondary">{t("Enter a supported radius around this position, or leave it blank if unknown. An approximate position can still help learning about the surrounding area.")}</Typography.Text>
         {gps ? <Typography.Text type="secondary">{t("GPS accuracy {value1} m · observed {value2}", {value1: gps.accuracyMetres.toFixed(1), value2: new Date(gps.observedAt).toLocaleString(dateLocale)})}</Typography.Text> : null}
         {offline.online ? <Input.TextArea aria-label={t("Position reason")} placeholder={t("Reason for this position (required for a Mergin change)")} maxLength={2000}
           value={reason} disabled={busy || locating} onChange={event => setReason(event.target.value)} /> : null}
@@ -159,6 +165,7 @@ export function BoulderPositionEditor({ place, open, mapMarker, onMapChange, onC
         <Descriptions size="small" column={1} items={[
           { key: "position", label: t("Latitude, longitude"), children: `${reviewed.request.location.coordinates[1]}, ${reviewed.request.location.coordinates[0]}` },
           { key: "source", label: t("Position source"), children: reviewed.request.positionSource === "GPS" ? t("GPS · {value1} m accuracy",{value1:reviewed.request.accuracyMetres?.toFixed(1)??t("Unknown")}) : t("Manual") },
+          { key: "uncertainty",label:t("Position uncertainty (metres)"),children:reviewed.request.accuracyMetres??t("Unknown") },
           { key: "observed", label: t("Observed"), children: new Date(reviewed.request.observedAt!).toLocaleString(dateLocale) },
           ...(reviewed.request.reason ? [{ key: "reason", label: t("Reason"), children: reviewed.request.reason }] : []),
         ]} />

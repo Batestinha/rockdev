@@ -10,7 +10,6 @@ import {catalogRecordId} from '../src/rockdev/catalog-import-model.js';
 import {RockdevPhotoService} from '../src/rockdev/photo-service.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {CollaborationService} from '../src/rockdev/collaboration-service.js';
-import {RockdevBrowseV2Service} from '../src/rockdev/browse-v2-service.js';
 import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 import {applyUseFeedback} from '../src/rockdev/discovery-use-feedback.js';
 import {pointFeedbackPartition} from '../src/rockdev/discovery-point-learning.js';
@@ -463,7 +462,8 @@ test('independent imported positives use measured point-cloud features and fixed
   const correction=fact('scanner-derived','boulder','spatial_observation',spatial('scanner-derived'),derived);await deliver([correction]);
   const derivedId=catalogRecordId(source,'scanner-derived');
   assert.equal((await pool.query('SELECT scanner_derived FROM rockdev.catalog_source_bindings WHERE record_id=$1',[derivedId])).rows[0].scanner_derived,true);
-  assert.equal((await pool.query("SELECT 1 FROM rockdev.discovery_observations WHERE observation->>'placeId'=$1 AND method='CATALOG_SOURCE'",[derivedId])).rowCount,0);
+  assert.equal((await pool.query("SELECT 1 FROM rockdev.discovery_observations WHERE observation->>'placeId'=$1 AND method='CATALOG_SOURCE'",[derivedId])).rowCount,1,
+   'an independent source correction can establish a place whose earlier coordinates came from the scanner');
  // A guide split into files states one area in each; they share it, and sectors from each sit under it.
  const secondFile=randomUUID(),relationFor=(child:string,kind:string,target:string)=>fact(child,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target});
  await deliver([fact('guide-area','area','name','Malveira'),fact('guide-s1','sector','name','Obelix'),relationFor('guide-s1','sector','guide-area')]);
@@ -473,4 +473,18 @@ test('independent imported positives use measured point-cloud features and fixed
  const parents=(await pool.query("SELECT name,parent_id FROM rockdev.development_place_containers WHERE kind='SECTOR' AND name IN ('Obelix','Vivendas') ORDER BY name")).rows;
  assert.deepEqual(parents.map(row=>row.parent_id),[areas[0].id,areas[0].id],'sectors from both files sit under it');
  }finally{await fixture.end();}
+});
+
+test('approximate guidebook positions become area evidence, and withdrawal removes that evidence',async()=>{
+ const value=spatial('area-learning-boulder');value.positionalUncertainty={horizontalMetres:1000,confidenceLevel:.9,method:'Printed search radius'};
+ const position=fact('area-learning-boulder','boulder','spatial_observation',value);
+ await deliver([fact('area-learning-boulder','boulder','name','Approximate guidebook boulder'),position]);
+ const place=catalogRecordId(source,'area-learning-boulder');
+ const evidence=(await pool.query('SELECT active,support FROM rockdev.discovery_area_learning_evidence WHERE place_id=$1',[place])).rows[0];
+ assert.equal(evidence.active,true);assert.equal(evidence.support.region.radiusMetres,1000);
+ assert.equal(evidence.support.instanceLabels,'UNKNOWN');
+ assert.equal((await pool.query("SELECT 1 FROM rockdev.discovery_observations WHERE method='CATALOG_SOURCE' AND observation->>'placeId'=$1",[place])).rowCount,0);
+ await withdraw([position]);
+ assert.equal((await pool.query('SELECT active FROM rockdev.discovery_area_learning_evidence WHERE place_id=$1',[place])).rows[0].active,false);
+ assert.equal((await pool.query("SELECT 1 FROM rockdev.discovery_observations WHERE observation->>'placeId'=$1 AND presence='ABSENT'",[place])).rowCount,0);
 });

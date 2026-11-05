@@ -6,6 +6,7 @@ import type {DatabasePool} from '../database.js';
 import {discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 import {capturePointFeedback} from './discovery-point-learning.js';
 import type {DiscoveryLearningService} from './discovery-learning-service.js';
+import {stageLearningEvidence} from '@topomare/rockexplorer/climbing/learning';
 
 export async function discoveryFeedbackPolicy(db:DiscoveryDatabase) {
   return DiscoveryFeedbackPolicySchema.parse((await db.query<{policy:unknown}>('SELECT policy FROM rockdev.discovery_feedback_policy WHERE singleton')).rows[0]!.policy);
@@ -84,16 +85,19 @@ export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningSe
     if((await c.query('SELECT 1 WHERE rockdev.discovery_object_is_product_quarantined($1)',[row.object_id])).rowCount){
       await finish('UNUSABLE','Product-quarantined fixture evidence is retained but excluded from learning');continue;
     }
-    const truth=(await c.query<{id:string;revision:number;actor_user_id:string;presence:string;method:string;observation:{kind:'BOULDER'|'LOW_CLIFF';location:unknown;footprint?:unknown}}>(
+    const truth=(await c.query<{id:string;revision:number;actor_user_id:string;presence:string;method:string;observation:{kind:'BOULDER'|'LOW_CLIFF';location:unknown;footprint?:unknown;lifecycle?:string;horizontalUncertaintyMetres?:number|null}}>(
       'SELECT * FROM rockdev.discovery_effective_observations WHERE object_id=$1 AND id=$2',[row.object_id,row.observation_id])).rows[0];
     if(!truth||!['PRESENT','ABSENT'].includes(truth.presence)||!truth.observation.location){await finish('UNUSABLE','No current located presence decision');continue;}
+    if(truth.method==='PLACE_STAGE'&&!stageLearningEvidence(truth.observation.lifecycle??'',truth.presence,truth.observation.horizontalUncertaintyMetres??null)){
+      await finish('UNUSABLE','Object labels need established development and documented position accuracy; bounded coarse positions remain area evidence');continue;
+    }
     const objectEvidence=await c.query('SELECT 1 FROM rockdev.discovery_candidates WHERE object_id=$1 LIMIT 1',[row.object_id]);
     if(['PLACE_STAGE','CATALOG_SOURCE'].includes(truth.method)&&truth.presence==='PRESENT'&&!objectEvidence.rowCount&&
       (await nearbyDirectCandidates(c,truth.observation.location,policy.manualMatchDistanceMetres,truth.observation.kind,row.object_id)).length) {
       await finish('NEAR_CANDIDATE','Nearby direct evidence needs an explicit object association; no duplicate missed-positive label');continue;
     }
-    // Imported leads teach the scanner only through co-located scanner evidence,
-    // and never as absence or as a missed detection.
+    // Established guidebook observations use the same point-cloud and missed
+    // detection path as independently confirmed development places.
     const labels=truth.method==='CATALOG_SOURCE'?'SCANNER':(await c.query<{policy:'SCANNER'|'PRESENCE_VIA_SCANNER'|'NONE'}>('SELECT rockdev.discovery_object_label_policy($1) policy',[row.object_id])).rows[0]!.policy;
     if(labels==='NONE'||(labels==='PRESENCE_VIA_SCANNER'&&truth.presence!=='PRESENT')){
       await finish('UNUSABLE','Imported lead decisions do not teach the scanner without its own positive scanner evidence');continue;

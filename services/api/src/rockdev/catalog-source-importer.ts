@@ -13,6 +13,7 @@ import {DiscoveryLearningService} from './discovery-learning-service.js';
 import {refreshDiscoveryContexts} from './discovery-context-service.js';
 import {nameImportedGroups,reconcilePlaceGroups} from './place-grouping.js';
 import {applySourcePlaces,fetchSourcePlaces} from './source-place-tree.js';
+import {writeAreaLearningEvidence} from './discovery-area-learning.js';
 
 type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string;withdrawn_at?:Date|null};
 type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
@@ -289,11 +290,13 @@ export class CatalogSourceImporter {
     else await c.query("UPDATE rockdev.development_place_containers SET lifecycle='ARCHIVED',catalog_archived_at=clock_timestamp(),aggregate_revision=aggregate_revision+1 WHERE id=$1 AND catalog_archived_at IS NULL",[b.record_id]);
   }
   private async evidence(c:PoolClient,b:Binding,subject:ReturnType<typeof catalogSubject>,sequence:number){
+    await writeAreaLearningEvidence(c,b.record_id,`source:${b.source_id}:${b.source_subject_id}`,subject.areaEvidence);
     const current=(await c.query(`SELECT ST_Equals(location,ST_SetSRID(ST_GeomFromGeoJSON($2),4326)) location_matches,
       standalone_lifecycle lifecycle,archived_at FROM rockdev.boulders WHERE id=$1`,
       [b.record_id,subject.evidence?JSON.stringify(subject.evidence.location):null])).rows[0]!;
-    const lineage=(await c.query('SELECT scanner_derived FROM rockdev.catalog_source_bindings WHERE record_id=$1',[b.record_id])).rows[0];
-    const eligible=Boolean(!lineage?.scanner_derived&&subject.evidence&&!subject.withdrawn&&!current.archived_at&&current.lifecycle!=='BUSTED'&&current.location_matches);
+    // Independence is checked on the selected observation by the core. A past
+    // scanner discovery must not disqualify later independent source evidence.
+    const eligible=Boolean(subject.evidence&&!subject.withdrawn&&!current.archived_at&&current.lifecycle==='DEVELOPMENT_ADVANCED'&&current.location_matches);
     const withdrawn=await c.query(`INSERT INTO rockdev.catalog_source_observation_withdrawals(observation_id,sequence,reason)
       SELECT id,$2,'Source observation superseded or withdrawn' FROM rockdev.discovery_observations
       WHERE method='CATALOG_SOURCE' AND observation->>'placeId'=$1 AND (NOT $3 OR observation->>'sourceRevisionId'<>$4)

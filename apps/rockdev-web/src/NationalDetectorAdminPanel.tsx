@@ -42,6 +42,8 @@ export function NationalDetectorAdminPanel({online=true}:{online?:boolean}) {
           {evidence?<Typography.Text type="secondary">{t("Delivery: {value1} applied · {value2} waiting for source · {value3} near candidate · {value4} held out · {value5} unusable",{value1:evidence.delivery.APPLIED,value2:evidence.delivery.WAITING_SOURCE,value3:evidence.delivery.NEAR_CANDIDATE,value4:evidence.delivery.HELD_OUT,value5:evidence.delivery.UNUSABLE})}</Typography.Text>:null}
           <Typography.Text type="secondary">{t("{value1} changed examples since {value2}. {value3} training/evaluation jobs pending.", {value1: item.changedExamples, value2: item.lastTrainingAt ? new Date(item.lastTrainingAt).toLocaleString() : t("the first snapshot"), value3: item.pendingJobs})}</Typography.Text>
           {item.learningMode==='POINT_COMMUNITY'?<Typography.Paragraph>{tm(item.message)}</Typography.Paragraph>:null}
+          {item.areaEvidence?<Typography.Paragraph>{t("Area evidence: {value1} established places retained; {value2} with assessed scan coverage; {value3} usable for training; {value4} with no detected candidates.",{
+            value1:item.areaEvidence.retainedPlaces,value2:item.areaEvidence.coveredPlaces,value3:item.areaEvidence.trainingPlaces,value4:item.areaEvidence.emptyPlaces})}</Typography.Paragraph>:null}
           <Space wrap>
             <Button disabled={busy||!online} onClick={()=>void action("learning/pause",{modality:item.modality,paused:!item.paused})}>{item.paused ? t("Resume automatic learning") : t("Pause automatic learning")}</Button>
             <Button disabled={busy||!online||!item.activeModel} onClick={()=>void action("learning/rollback",{modality:item.modality})}>{t("Roll back and pause")}</Button></Space>

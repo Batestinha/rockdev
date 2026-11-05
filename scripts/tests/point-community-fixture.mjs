@@ -29,7 +29,7 @@ export async function pointCommunityChecks(db){
    await db.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
     SELECT $1::uuid,$2::uuid,$3::uuid,$1::text,'BOULDER','LIDAR',$4,'community-fixture',$5,location,footprint,.5,$6,false FROM rockdev.discovery_objects WHERE id=$2`,
     [candidate,object,job,engine,sha,JSON.stringify(payload)]);
-   const observationData={kind:'BOULDER',location,method:'PLACE_STAGE',placeId:randomUUID(),lifecycle:presence?'POTENTIAL_UNVISITED':'BUSTED'};
+   const observationData={kind:'BOULDER',location,method:'PLACE_STAGE',placeId:randomUUID(),lifecycle:presence?'DEVELOPMENT_ADVANCED':'BUSTED',horizontalUncertaintyMetres:2};
    if(observe)await db.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
     VALUES($1,$2,1,$3,$4,$5,$6,'PLACE_STAGE',clock_timestamp())`,[observation,object,actor,sha,JSON.stringify(observationData),presence?'PRESENT':'ABSENT']);
    return {object,candidate,observation,payload,observationData,presence};
@@ -65,7 +65,7 @@ export async function pointCommunityChecks(db){
   check('actual-ranking-weights-trained',model.model.weights.some(w=>Math.abs(w)>.01));
   check('geographic-ranking-checks-pass',model.model.accepted&&model.model.metrics.VALIDATION.auc===1&&model.model.metrics.TEST.auc===1,{metrics:model.model.metrics,weights:model.model.weights,snapshotSha256:model.snapshot_sha256});
   check('partial-feedback-does-not-claim-area-accuracy',model.model.accuracy==='AREA_PRECISION_RECALL_NOT_ESTABLISHED');
-  check('model-retains-immutable-source-and-observation-bindings',model.snapshot.length===samples.length+1&&model.snapshot.every(e=>e.source_sha256===sha&&e.observation_id));
+  check('model-retains-immutable-source-and-observation-bindings',model.snapshot.objectExamples.length===samples.length+1&&model.snapshot.objectExamples.every(e=>e.source_sha256===sha&&e.observation_id));
   const ranked=[];for(const sample of samples.slice(0,2))ranked.push((await db.query("SELECT rockdev.discovery_point_rank($1,'BOULDER',.5) score",[JSON.stringify(sample.payload)])).rows[0].score);
   check('learned-ranking-separates-corrected-negatives',ranked[0]>.5&&ranked[1]<.5&&ranked.every(n=>n>=.3&&n<=.7));
   const visible=(await db.query('SELECT score,excluded FROM rockdev.discovery_effective_candidate_read($1)',[[ignored.object]])).rows[0];

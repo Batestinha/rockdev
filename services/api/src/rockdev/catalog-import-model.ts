@@ -1,5 +1,6 @@
 import {SourceSpatialObservationV1Schema,type ReviewedFactRevisionV1} from '@topomare/rockdev-contracts';
 import {sourceSubjectPlace} from '@topomare/rockexplorer/source-subject';
+import {sourceLearningEligibility,sourceLearningSupport} from '@topomare/rockexplorer/climbing/source-learning';
 import {discoveryDigest,discoveryUuid} from './discovery-support.js';
 export type CatalogRecordKind='REGION'|'AREA'|'SECTOR'|'BOULDER'|'PROBLEM';
 export type CatalogValues={name:string;description:string;location:{type:'Point';coordinates:[number,number]}|null;footprint:unknown|null;grade:string|null};
@@ -32,14 +33,15 @@ export function catalogSubject(sourceId:string,subjectId:string,rows:SourceFact[
   const relation=place.parentId;
   const location=place.position;
   const scannerDerived=active.some(row=>row.fact.derivation.scannerDerived||row.fact.derivation.origin==='SCANNER');
-  const evidence=kind==='BOULDER'&&position&&position.spatial.role==='subject_position'&&!position.fact.uncertain&&!scannerDerived&&
-    (position.spatial.positionalUncertainty===null||position.spatial.positionalUncertainty.horizontalMetres<=10)&&
-    ['SOURCE','FIELD'].includes(position.fact.derivation.origin)&&position.fact.derivation.inputs.length===0?position:null;
+  const evidence=kind&&position&&sourceLearningEligibility(kind,position.fact,position.spatial,position.sequence).eligible?position:null;
+  const areaEvidence=!evidence&&kind?spatial.map(row=>sourceLearningSupport(kind,row.fact,row.spatial,row.sequence).area)
+    .find(support=>support.eligible):undefined;
   return {id:catalogRecordId(sourceId,subjectId),kind,landmark:subjectKind==='place',withdrawn:active.length===0,sourceParentId:relation,scannerDerived,
     visibility:active.some(row=>row.fact.visibility==='MEMBERS')?'MEMBERS' as const:'PUBLIC' as const,
     values:{name:place.name.slice(0,240),description:text('description',10000)??text('notes',10000)??'',
       location,footprint:place.footprint,
       grade:text('grade',50)} satisfies CatalogValues,
+    areaEvidence:areaEvidence??{eligible:false as const,reason:'NO_CURRENT_INDEPENDENT_PRESENCE' as const},
     evidence:evidence?{revisionId:evidence.fact.revisionId,observationId:evidence.fact.observationId,
       approval:evidence.fact.approval,citation:evidence.fact.citation,location:location!,sequence:evidence.sequence}:null,
     // Distinct contradictory source claims remain inspectable alongside the selected latest claim.

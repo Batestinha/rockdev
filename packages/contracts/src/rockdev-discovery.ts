@@ -279,6 +279,7 @@ export const DiscoveryStoredObservationSchema = z.union([
     method: z.literal("PLACE_STAGE"), presence: z.enum(["PRESENT", "ABSENT"]),
     kind: z.enum(["BOULDER", "LOW_CLIFF"]), placeId: UuidSchema,
     lifecycle: RockdevPlaceLifecycleSchema,sourceStageDecisionId:UuidSchema.optional(),
+    horizontalUncertaintyMetres:z.number().finite().nonnegative().nullable().optional(),
   }).strict(),
 ]);
 export const DiscoveryObjectCreateSchema=z.object({requestId:UuidSchema,kind:DiscoveryKindSchema,
@@ -295,6 +296,8 @@ export const DiscoverySceneAnnotationRequestSchema = z.object({
 }).strict();
 export const DiscoveryLearningStatusSchema = z.object({
   modality: DiscoveryModalitySchema, paused: z.boolean(), learningMode:z.enum(["POINT_COMMUNITY","RASTER_HISTORICAL"]).optional(),
+  areaEvidence:z.object({retainedPlaces:z.number().int().nonnegative(),coveredPlaces:z.number().int().nonnegative(),
+    trainingPlaces:z.number().int().nonnegative(),emptyPlaces:z.number().int().nonnegative()}).strict().optional(),
   positives: z.number().int().nonnegative(), negatives: z.number().int().nonnegative(), trainingAreas: z.number().int().nonnegative(),
   changedExamples: z.number().int().nonnegative(), ready: z.boolean(),
   classes:z.array(z.object({kind:z.enum(["BOULDER","LOW_CLIFF"]),positives:z.number().int().nonnegative(),

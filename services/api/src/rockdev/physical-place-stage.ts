@@ -5,16 +5,41 @@ import { discoveryDigest, discoveryUuid } from './discovery-support.js';
 import { DiscoveryLearningService } from './discovery-learning-service.js';
 import { refreshDiscoveryContexts } from './discovery-context-service.js';
 import {associatePhysicalPlace} from './discovery-place-matching.js';
+import {areaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {writeAreaLearningEvidence} from './discovery-area-learning.js';
+
+/** Retain the supplied accuracy with the geometry revision that it describes.
+ * An edit without accuracy stays unknown; no inherited precision is invented. */
+export async function recordPhysicalPosition(client:PoolClient,actor:string,placeId:string,mutationId:string,
+  accuracyMetres:number|null){
+  await client.query(`INSERT INTO rockdev.physical_place_position_evidence(place_id,geometry_revision,mutation_id,actor_user_id,location,horizontal_uncertainty_metres)
+    SELECT id,geometry_revision,$2,$3,location,$4 FROM rockdev.boulders WHERE id=$1
+    ON CONFLICT(place_id,geometry_revision) DO NOTHING`,[placeId,mutationId,actor,accuracyMetres]);
+}
 
 /** Persist an explicit stage decision even for an unlocated physical record.
  * Located records also expose that decision through the discovery observation history. */
 export async function recordPhysicalStage(client:PoolClient,pool:DatabasePool,actor:string,placeId:string,mutationId:string,linkedObjectId?:string) {
-  const place=(await client.query<{feature_kind:'BOULDER'|'LOW_CLIFF';lifecycle:RockdevPlaceLifecycle|'ARCHIVED';location:{type:'Point';coordinates:[number,number]}|null}>(
-    `SELECT feature_kind,standalone_lifecycle lifecycle,ST_AsGeoJSON(location)::jsonb location FROM rockdev.boulders WHERE id=$1 AND place_epoch=2`,[placeId])).rows[0]!;
+  const place=(await client.query<{feature_kind:'BOULDER'|'LOW_CLIFF';lifecycle:RockdevPlaceLifecycle|'ARCHIVED';location:{type:'Point';coordinates:[number,number]}|null;uncertainty:number|null}>(
+    `SELECT place.feature_kind,place.standalone_lifecycle lifecycle,ST_AsGeoJSON(place.location)::jsonb location,
+      position.horizontal_uncertainty_metres uncertainty FROM rockdev.boulders place
+      LEFT JOIN rockdev.physical_place_position_evidence position ON position.place_id=place.id
+        AND position.geometry_revision=place.geometry_revision AND ST_Equals(position.location,place.location)
+      WHERE place.id=$1 AND place.place_epoch=2`,[placeId])).rows[0]!;
   if(place.lifecycle==='ARCHIVED')return;
   const id=discoveryUuid(`place-stage:${placeId}:${mutationId}`),presence=place.lifecycle==='BUSTED'?'ABSENT':'PRESENT';
   await client.query(`INSERT INTO rockdev.physical_place_stage_decisions(id,place_id,mutation_id,actor_user_id,lifecycle,presence)
     VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(place_id,mutation_id) DO NOTHING RETURNING id`,[id,placeId,mutationId,actor,place.lifecycle,presence]);
+  const area=(await client.query<{id:string;revision:number;footprint:ClimbingRecord['spatial']['footprint']}>(`SELECT parent.id,parent.geometry_revision revision,ST_AsGeoJSON(parent.footprint)::jsonb footprint
+    FROM rockdev.boulders place JOIN rockdev.development_place_containers parent ON parent.id=place.parent_place_id
+    WHERE place.id=$1 AND parent.kind='SECTOR' AND parent.footprint_mode='CURATED' AND parent.tombstoned_at IS NULL`,[placeId])).rows[0];
+  await writeAreaLearningEvidence(client,placeId,'development-stage',areaLearningSupport({kind:place.feature_kind,stage:place.lifecycle,
+    spatial:{point:place.location,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:place.uncertainty,evidenceIds:[id]},
+    establishment:[{id,origin:'DEVELOPMENT',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,presence,
+      position:place.location,horizontalUncertaintyMetres:place.uncertainty,containingArea:area?.footprint??null,
+      citationId:area?`${id}:sector:${area.id}:geometry:${area.revision}`:id,revision:1}],
+  }));
   if(!place.location)return;
   if(!linkedObjectId)await associatePhysicalPlace(client,placeId);
   let objectId=linkedObjectId ?? (await client.query<{object_id:string}>(`SELECT object_id FROM rockdev.discovery_reviewed_objects WHERE place_id=$1 AND place_kind='BOULDER'
@@ -33,12 +58,15 @@ export async function recordPhysicalStage(client:PoolClient,pool:DatabasePool,ac
   const changed:string[]=[];
   for(const {object_id:target} of objects){
     await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`discovery-observation:${target}`]);
-    const current=(await client.query<{presence:string;observation:{kind:string;location:unknown}}>("SELECT presence,observation FROM rockdev.discovery_effective_observations WHERE object_id=$1",[target])).rows[0];
-    if(current?.presence===presence&&current.observation.kind===place.feature_kind&&discoveryDigest(current.observation.location)===discoveryDigest(place.location))continue;
+    const current=(await client.query<{presence:string;method:string;observation:{kind:string;location:unknown;lifecycle?:string;horizontalUncertaintyMetres?:number|null}}>("SELECT presence,method,observation FROM rockdev.discovery_effective_observations WHERE object_id=$1",[target])).rows[0];
+    if(current?.presence===presence&&current.observation.kind===place.feature_kind&&discoveryDigest(current.observation.location)===discoveryDigest(place.location)&&
+      (current.method!=='PLACE_STAGE'||current.observation.lifecycle===place.lifecycle&&
+        (current.observation.horizontalUncertaintyMetres??null)===place.uncertainty))continue;
     const revision=Number((await client.query<{revision:number}>("SELECT coalesce(max(revision),0)::int revision FROM rockdev.discovery_observations WHERE object_id=$1",[target])).rows[0]!.revision);
     const observationId=discoveryUuid(`place-stage:${placeId}:${mutationId}:${target}`);
     const observation=DiscoveryStoredObservationSchema.parse({requestId:observationId,objectId:target,placeId,expectedRevision:revision,method:'PLACE_STAGE',
-      sourceStageDecisionId:id,presence,kind:place.feature_kind,location:place.location,lifecycle:place.lifecycle,observedAt:sourceStage.created_at.toISOString()});
+      sourceStageDecisionId:id,presence,kind:place.feature_kind,location:place.location,lifecycle:place.lifecycle,
+      horizontalUncertaintyMetres:place.uncertainty,observedAt:sourceStage.created_at.toISOString()});
     await client.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
       VALUES($1,$2,$3,$4,$5,$6,$7,'PLACE_STAGE',$8) ON CONFLICT(id) DO NOTHING`,[observationId,target,revision+1,actor,discoveryDigest({actor,observation}),JSON.stringify(observation),presence,observation.observedAt]);
     changed.push(target);

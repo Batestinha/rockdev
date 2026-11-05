@@ -68,9 +68,12 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   const source=approach.paths.find(path=>path.pathId===reusePath)!,prefix=source.segmentIds.slice(0,reuseCount),
     start=prefix.length?approach.segments.find(segment=>segment.segmentId===prefix.at(-1))!.sections.at(-1)!.coordinates.at(-1)!:
       source.coordinates[0]!;
-  const addShared=()=>{if(!sector)return;const next={sectorId:sector,pathId:reusePath};
-    if(owners.some(owner=>ownerKey(owner)===ownerKey(next))){setError('This Sector already uses that path.');return;}
-    setOwners(current=>[...current,next]);setSector(undefined);setHistory(undefined);};
+  const addShared=()=>{if(!sector)return;
+    // A separate complete approach for this sector reuses the same segments.
+    // Notes, ratings and future edits now have an unambiguous owner.
+    const path:Path={pathId:crypto.randomUUID(),segmentIds:[...source.segmentIds],notes:source.notes,
+      characteristics:source.characteristics.filter(item=>item.status==='ACTIVE').map(({key,value,valueSchemaVersion})=>({key,value,valueSchemaVersion}))};
+    setPaths(current=>[...current,path]);setOwners(current=>[...current,{sectorId:sector,pathId:path.pathId}]);setSector(undefined);setHistory(undefined);};
   const addPath=(sections:ApproachSection[])=>{if(!sector)throw Error('Choose an owning Sector first.');
     const branch=sections.length?{segmentId:crypto.randomUUID(),sections}:undefined,path:Path={pathId:crypto.randomUUID(),
       segmentIds:[...prefix,...(branch?[branch.segmentId]:[])],notes:'',characteristics:[]};
@@ -92,7 +95,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
     onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okText={t('Save associations')} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
     <Space direction="vertical" style={{width:'100%'}}>
       {error?<Alert type="error" showIcon message={tm(error)}/>:null}
-      <Typography.Paragraph>{t('Each Sector can keep several path alternatives, and the same saved path may serve several Sectors.')}</Typography.Paragraph>
+      <Typography.Paragraph>{t('Each complete approach belongs to one Sector. Approaches can reuse any or all of the same path segments.')}</Typography.Paragraph>
       {active.map(owner=><Checkbox key={ownerKey(owner)} checked={owners.some(item=>ownerKey(item)===ownerKey(owner))} disabled={busy}
         onChange={event=>setOwners(current=>event.target.checked?[...current,owner]:current.filter(item=>ownerKey(item)!==ownerKey(owner)))}>
         {label(owner.sectorId)} · {t('path {value1}',{value1:owner.pathId.slice(0,8)})}</Checkbox>)}
@@ -104,7 +107,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
         <Select aria-label={t('Existing path')} value={reusePath} style={{width:'100%'}} options={approach.paths.filter(path=>!path.retiredAt)
           .map(path=>({value:path.pathId,label:t('{value1} m · path {value2}',{value1:Math.round(path.distanceMetres),value2:path.pathId.slice(0,8)})}))}
           onChange={value=>{setReusePath(value);setReuseCount(0);setHistory(undefined);}}/>
-        <Button type="primary" onClick={addShared}>{t('Share this complete path')}</Button>
+        <Button type="primary" onClick={addShared}>{t('Create approach using all these segments')}</Button>
         <Select aria-label={t('Reuse path through segment')} value={reuseCount} style={{width:'100%'}} options={[
           {value:0,label:t('Draw from parking')},...source.segmentIds.map((id,index)=>({value:index+1,label:t('Reuse through segment {value1} · {value2} m',
             {value1:index+1,value2:Math.round(approachLength(joinApproachCoordinates(approach.segments.find(segment=>segment.segmentId===id)!.sections.map(section=>section.coordinates))))})}))]}

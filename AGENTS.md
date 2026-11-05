@@ -2,9 +2,13 @@
 
 ## Ownership
 
-This repository owns only Rockdev development state, protected working media, Mergin projections,
-Drawpile authoring state, and RockDB proposal/evidence/source boundaries. Platform owns users,
-credentials, browser sessions, and grants. RockDB owns canonical Catalog state.
+Rockdev is the editor of Rockexplorer climbing records. Rockexplorer owns shared
+identity, source claims, corrections, hierarchy, lifecycle, access, characteristics,
+media/topo references and learning eligibility. This repository retains editor
+workflows and specialist scanner, Mergin and Drawpile services. Existing tables
+and endpoints remain migration compatibility until their checked authority
+cutover; do not introduce another shared model here. Platform owns users,
+credentials, browser sessions and grants.
 
 - Never add IAM, Keycloak, Hub, Gallery/Piwigo, WABP, Rockingest, or canonical Catalog runtime.
 - Never read another repository's database or introduce a shared database credential.

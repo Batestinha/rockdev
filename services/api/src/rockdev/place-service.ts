@@ -1,5 +1,5 @@
 import {RockdevPlaceGroupingRequestSchema,RockdevPlaceGroupingResponseSchema,SearchAreaProspectSchema,type SearchAreaProspect} from "@topomare/rockdev-contracts";
-import { recordPhysicalStage, linkedPhysicalPlace, correctedPhysicalStage } from "./physical-place-stage.js";
+import { recordPhysicalStage, recordPhysicalPosition, linkedPhysicalPlace, correctedPhysicalStage } from "./physical-place-stage.js";
 import { reconcilePlaceGroups, refreshGroupFootprints } from "./place-grouping.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -1839,6 +1839,7 @@ export class RockdevPlaceService {
             geometry_revision = geometry_revision + 1
         WHERE id = $1
       `, [boulderId, JSON.stringify(request.location), request.positionSource]);
+      await recordPhysicalPosition(client,actorUserId,boulderId,request.mutationId,request.accuracyMetres??null);
       await recordPhysicalStage(client,this.pool,actorUserId,boulderId,request.mutationId);
       await reconcilePlaceGroups(client,actorUserId,request.mutationId);
       const row = await this.loadBoulder(client, boulderId);

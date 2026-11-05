@@ -1,4 +1,4 @@
-import {recordPhysicalStage} from "./physical-place-stage.js";
+import {recordPhysicalStage,recordPhysicalPosition} from "./physical-place-stage.js";
 import {reconcilePlaceGroups,refreshGroupFootprints} from "./place-grouping.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -659,6 +659,7 @@ export class MerginReconciliationService {
     if(request.operation==='CONTAINER_GEOMETRY'){
       await client.query("UPDATE rockdev.boulders SET membership_mode='MANUAL',aggregate_revision=aggregate_revision+1 WHERE parent_place_id=$1 AND tombstoned_at IS NULL AND membership_mode<>'MANUAL'",[placeId]);
     }
+    if(boulder&&request.operation==='BOULDER_POSITION')await recordPhysicalPosition(client,actor.subject,placeId,input.command.commandId,request.accuracyMetres??null);
     if(boulder && ['LIFECYCLE','BOULDER_POSITION'].includes(request.operation))await recordPhysicalStage(client,this.pool,actor.subject,placeId,input.command.commandId);
     if(boulder && ['LIFECYCLE','BOULDER_POSITION'].includes(request.operation))await reconcilePlaceGroups(client,actor.subject,input.command.commandId);
     const evidence={commandId:input.command.commandId,intakeBatchId:batchId,sourceProjectId:project.id,sourceFeatureId:source.featureId,

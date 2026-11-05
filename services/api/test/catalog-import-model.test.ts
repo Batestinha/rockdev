@@ -10,6 +10,22 @@ function spatial(subject:string){return SourceSpatialObservationV1Schema.parse({
  normalization:{recipeVersion:'v1',software:'source',softwareVersion:'1',operation:'identity',grids:[],warnings:[]},
  unknownReasons:{crs:null,datum:null,axisOrder:null,sourcePrecision:null,positionalUncertainty:null,normalization:null,extent:'No measured boundary'}});}
 describe('ordinary catalog imports',()=>{
+ it('uses precise source-established places without a duplicate development visit',()=>{
+  const subject=catalogSubject('source','b1',[{sequence:1,fact:fact('spatial_observation',spatial('b1'))}]);
+  expect(subject.evidence).not.toBeNull();
+ });
+ it('keeps approximate positions for area learning without making object labels',()=>{
+  for(const uncertainty of [null,{horizontalMetres:1000,confidenceLevel:null,method:'regional reference'}]){
+   const value=spatial('b1');value.positionalUncertainty=uncertainty;value.unknownReasons.positionalUncertainty=uncertainty?null:'Not stated';
+   const subject=catalogSubject('source','b1',[{sequence:1,fact:fact('spatial_observation',value)}]);
+   expect(subject.evidence).toBeNull();expect(subject.areaEvidence.eligible).toBe(uncertainty!==null);
+  }
+ });
+ it('accepts independent source derivation and rejects prediction-derived coordinates',()=>{
+  const value=spatial('b1'),derived={origin:'CATALOG',scannerDerived:false,inputs:[{sourceSystem:'CLIMBING_INGEST',sourceId:'source',observationId:'printed',revisionId:'revision'}]} as ReviewedFactRevisionV1['derivation'];
+  expect(catalogSubject('source','b1',[{sequence:2,fact:fact('spatial_observation',value,{derivation:derived})}]).evidence).not.toBeNull();
+  expect(catalogSubject('source','b1',[{sequence:2,fact:fact('spatial_observation',value,{derivation:{...derived,scannerDerived:true}})}]).evidence).toBeNull();
+ });
  it('updates untouched fields and preserves concurrent local edits',()=>{
   const result=mergeCatalogFields(base,{...base,name:'Local name'},{...base,name:'Source correction',description:'New evidence'});
   expect(result.values).toMatchObject({name:'Local name',description:'New evidence'});
