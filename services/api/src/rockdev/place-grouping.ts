@@ -95,32 +95,9 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     FROM rockdev.boulders boulder JOIN rockdev.development_place_containers sector ON sector.id=boulder.parent_place_id
     WHERE boulder.id=ANY($1::uuid[]) AND boulder.creation_origin='CATALOG' AND sector.kind='SECTOR' AND sector.source_kind='CATALOG'
       AND sector.tombstoned_at IS NULL`,[children.map(c=>c.id)])).rows.map(row=>[row.id,row.sector] as const):[]);
-  // A sector stays in the area its source states, however near another area's sectors are.
-  if(kind==="AREA"&&catalog)for(const row of (await client.query<{id:string;area:string}>(`WITH RECURSIVE climb AS (
-      SELECT binding.record_id sector,binding.source_id,binding.source_parent_subject_id parent,0 hops
-      FROM rockdev.catalog_source_bindings binding JOIN rockdev.development_place_containers place ON place.id=binding.record_id
-      WHERE binding.record_kind='SECTOR' AND binding.withdrawn_at IS NULL AND binding.record_id=ANY($1::uuid[]) AND place.last_human_editor_id IS NULL
-        AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=place.parent_id AND current.last_human_editor_id IS NOT NULL)
-        AND binding.source_parent_subject_id IS NOT NULL
-      UNION ALL SELECT climb.sector,climb.source_id,up.source_parent_subject_id,climb.hops+1 FROM climb
-      JOIN rockdev.catalog_source_bindings up ON up.source_id=climb.source_id AND up.source_subject_id=climb.parent AND up.record_kind='SECTOR'
-      WHERE climb.hops<8 AND up.source_parent_subject_id IS NOT NULL)
-    SELECT DISTINCT ON(climb.sector) climb.sector id,place.id area FROM climb
-    LEFT JOIN rockdev.catalog_source_bindings stated ON stated.source_id=climb.source_id AND stated.source_subject_id=climb.parent AND stated.record_kind='AREA' AND stated.withdrawn_at IS NULL
-    LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=climb.source_id AND alias.source_subject_id=climb.parent
-    JOIN rockdev.development_place_containers place ON place.id=coalesce(alias.record_id,stated.record_id) AND place.kind='AREA' AND place.tombstoned_at IS NULL
-    ORDER BY climb.sector,climb.hops`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.area);
-  // A region a source states holds its areas however far apart they are, and never takes in another source's.
-  if(kind==="REGION"&&catalog)for(const row of (await client.query<{id:string;region:string}>(`SELECT DISTINCT ON(area.id) area.id,region.id region
-    FROM rockdev.development_place_containers area
-    JOIN rockdev.catalog_source_bindings binding ON binding.record_id=area.id AND binding.record_kind='AREA' AND binding.withdrawn_at IS NULL
-    LEFT JOIN rockdev.catalog_source_bindings stated ON stated.source_id=binding.source_id AND stated.source_subject_id=binding.source_parent_subject_id AND stated.record_kind='REGION' AND stated.withdrawn_at IS NULL
-    LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=binding.source_id AND alias.source_subject_id=binding.source_parent_subject_id
-    JOIN rockdev.development_place_containers region ON region.id=coalesce(alias.record_id,stated.record_id) AND region.kind='REGION' AND region.tombstoned_at IS NULL
-    WHERE area.id=ANY($1::uuid[]) AND area.last_human_editor_id IS NULL
-      -- What a person arranged or corrected stays, whatever a later reading says.
-      AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=area.parent_id AND current.id<>region.id AND current.last_human_editor_id IS NOT NULL)
-    ORDER BY area.id,binding.updated_at`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.region);
+  // A place from a source stays where the source place tree put it, however near others are.
+  if(kind!=="SECTOR"&&catalog)for(const row of (await client.query<{id:string;parent_id:string}>(`SELECT id,parent_id FROM rockdev.development_place_containers
+    WHERE id=ANY($1::uuid[]) AND source_kind='CATALOG' AND parent_id IS NOT NULL`,[children.map(c=>c.id)])).rows)pinned.set(row.id,row.parent_id);
   const imported=pinned.size?groupWithImportedSectors(children,edges.map(edge=>({...edge,metres:Number(edge.metres??0)})),pinned):{parts:components(children,edges),sectors:[] as string[]};
   const parts=imported.parts,byId=new Map(children.map(c=>[c.id,c]));
   const offers=parts.flatMap((members,index)=>groups.map(group=>({index,group,
@@ -208,47 +185,6 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
 }
 
 /** Rebuild all three transitive proximity graphs inside the physical edit transaction. */
-/** Files of one guide can state one area before either has a good position, and end up as two.
- * Once they sit together under one name they are one: the later file shares the first's place. */
-const SAME_AREA_METRES=5000;
-async function uniteStatedAreas(client:PoolClient){
-  const pairs=(await client.query<{source_id:string;source_subject_id:string;duplicate:string;kept:string}>(`SELECT DISTINCT ON(later.id) binding.source_id,binding.source_subject_id,later.id duplicate,earlier.id kept
-    FROM rockdev.development_place_containers later
-    JOIN rockdev.catalog_source_bindings binding ON binding.record_id=later.id AND binding.record_kind='AREA' AND binding.withdrawn_at IS NULL
-    JOIN rockdev.development_place_containers earlier ON earlier.kind='AREA' AND earlier.source_kind='CATALOG' AND earlier.tombstoned_at IS NULL AND earlier.id<>later.id
-      AND lower(earlier.name)=lower(later.name) AND (earlier.created_at,earlier.id)<(later.created_at,later.id)
-      AND ST_DWithin(earlier.label_point::geography,later.label_point::geography,$1)
-    WHERE later.kind='AREA' AND later.source_kind='CATALOG' AND later.tombstoned_at IS NULL AND later.last_human_editor_id IS NULL
-      AND NOT EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings own WHERE own.record_id=earlier.id AND own.source_id=binding.source_id)
-    ORDER BY later.id,earlier.created_at,earlier.id`,[SAME_AREA_METRES])).rows;
-  for(const pair of pairs){
-    await client.query(`INSERT INTO rockdev.catalog_area_aliases(source_id,source_subject_id,record_id) VALUES($1,$2,$3)
-      ON CONFLICT(source_id,source_subject_id) DO UPDATE SET record_id=excluded.record_id`,[pair.source_id,pair.source_subject_id,pair.kept]);
-    await client.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=clock_timestamp(),updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[pair.source_id,pair.source_subject_id]);
-    await client.query(`UPDATE rockdev.development_place_containers SET parent_id=$2,depth=(SELECT depth+1 FROM rockdev.development_place_containers WHERE id=$2),
-      aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1 WHERE parent_id=$1 AND tombstoned_at IS NULL`,[pair.duplicate,pair.kept]);
-    await client.query(`UPDATE rockdev.development_place_containers SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',
-      tombstone_reason='automatic_area_retired',aggregate_revision=aggregate_revision+1 WHERE id=$1`,[pair.duplicate]);
-  }
-}
-
-/** Whether a source states a parent the tree does not show yet. A new parent moves no boulder, so nothing else would regroup. */
-export async function sourceParentsOutOfStep(client:Pick<PoolClient,'query'>){
-  return (await client.query<{out:boolean}>(`WITH stated AS (
-      SELECT child.id,child.parent_id,place.id stated_id FROM rockdev.catalog_source_bindings binding
-      JOIN rockdev.development_place_containers child ON child.id=binding.record_id AND child.tombstoned_at IS NULL AND child.footprint IS NOT NULL AND child.last_human_editor_id IS NULL
-      LEFT JOIN rockdev.catalog_source_bindings direct ON direct.source_id=binding.source_id AND direct.source_subject_id=binding.source_parent_subject_id AND direct.withdrawn_at IS NULL
-      LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=binding.source_id AND alias.source_subject_id=binding.source_parent_subject_id
-      JOIN rockdev.development_place_containers place ON place.id=coalesce(alias.record_id,direct.record_id) AND place.tombstoned_at IS NULL
-        AND place.kind=CASE child.kind WHEN 'AREA' THEN 'REGION'::rockdev.place_kind ELSE 'AREA'::rockdev.place_kind END
-      WHERE binding.record_kind IN ('AREA','SECTOR') AND binding.withdrawn_at IS NULL
-        AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=child.parent_id AND current.last_human_editor_id IS NOT NULL))
-    SELECT EXISTS(SELECT 1 FROM stated WHERE parent_id IS DISTINCT FROM stated_id)
-      OR EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings binding JOIN rockdev.development_place_containers region ON region.id=binding.record_id
-        WHERE binding.record_kind='REGION' AND binding.withdrawn_at IS NOT NULL AND region.tombstoned_at IS NULL AND region.last_human_editor_id IS NULL
-          AND NOT EXISTS(SELECT 1 FROM rockdev.catalog_source_bindings other WHERE other.record_id=region.id AND other.withdrawn_at IS NULL)) out`)).rows[0]!.out;
-}
-
 export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,mutationId:string,previewDistances?:RockdevGroupingDistancesV1):Promise<void>{
   await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:physical-place-groups',0))");
   const accessSnapshot=await captureAccessRegroupSnapshot(client);
@@ -277,7 +213,6 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,m
     WHERE place_epoch=2 AND parent_place_id IS NOT NULL AND tombstoned_at IS NULL AND archived_at IS NULL
       AND (location IS NULL OR standalone_lifecycle='BUSTED')`);
   const flattenedParents=new Map(nested.map(row=>[row.id,row.parent_id]));
-  if((await client.query<{present:boolean}>("SELECT to_regclass('rockdev.catalog_area_aliases') IS NOT NULL present")).rows[0]!.present)await uniteStatedAreas(client);
   const areaParents=await reconcileLevel(client,"SECTOR",actor,mutationId,distances,retainNames,new Map(),flattenedParents);
   await refreshGroupFootprints(client,actor,mutationId,"SECTOR");
   const regionParents=await reconcileLevel(client,"AREA",actor,mutationId,distances,retainNames,areaParents,flattenedParents);
@@ -290,7 +225,6 @@ export async function reconcilePlaceGroups(client:PoolClient,actor:string|null,m
       AND area.parent_id IS NOT NULL AND sector.depth<>2 RETURNING sector.id`)).rows;
   for(const row of revised)await recordGroupGeometry(client,row.id,actor,{kind:"AUTOMATIC_GROUP_DEPTH",mutationId});
   await refreshGroupFootprints(client,actor,mutationId,"REGION");
-  await centreImportedPlaces(client,actor,mutationId);
   await nameImportedGroups(client);
   await transferRegroupedAccess(client,actor,mutationId,accessSnapshot);
   await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[previous]);
@@ -328,41 +262,13 @@ export async function nameImportedGroups(client:PoolClient):Promise<void>{
 }
 
 // Neighbouring imported sectors can be metres apart: a wide margin would overlap them.
-const IMPORTED_SECTOR_MARGIN_METRES=2;
-/** A place from a source sits at the centre of the source's boulders inside it, as it does in RockDB.
- * A person's edit stands, and a point outside the shape would break the place, so it stays until the shape follows. */
-const OFF_CENTRE=`WITH RECURSIVE inside(place,location,hops) AS (
-      SELECT boulder.parent_place_id,boulder.location,0 FROM rockdev.boulders boulder
-      WHERE boulder.parent_place_id IS NOT NULL AND boulder.location IS NOT NULL AND boulder.creation_origin='CATALOG'
-        AND boulder.tombstoned_at IS NULL AND boulder.archived_at IS NULL AND boulder.standalone_lifecycle<>'BUSTED'
-      UNION ALL SELECT parent.parent_id,inside.location,inside.hops+1 FROM inside
-      JOIN rockdev.development_place_containers parent ON parent.id=inside.place
-      WHERE parent.parent_id IS NOT NULL AND inside.hops<8),
-    centres AS (SELECT place,ST_Centroid(ST_Collect(location)) centre FROM inside GROUP BY place),
-    off AS (SELECT place.id,centres.centre FROM centres JOIN rockdev.development_place_containers place ON place.id=centres.place
-      WHERE place.source_kind='CATALOG' AND place.tombstoned_at IS NULL AND place.last_human_editor_id IS NULL
-        AND place.footprint IS NOT NULL AND ST_Covers(place.footprint,centres.centre)
-        AND (place.label_point IS NULL OR ST_Distance(place.label_point::geography,centres.centre::geography)>1))`;
-export async function importedPlacesOffCentre(client:Pick<PoolClient,'query'>){
-  return (await client.query<{out:boolean}>(`${OFF_CENTRE} SELECT EXISTS(SELECT 1 FROM off) OR EXISTS(SELECT 1 FROM rockdev.development_place_containers place
-    JOIN rockdev.catalog_source_bindings binding ON binding.record_id=place.id AND binding.withdrawn_at IS NULL AND binding.record_kind IN ('AREA','REGION')
-    WHERE place.source_kind='CATALOG' AND place.tombstoned_at IS NULL AND place.last_human_editor_id IS NULL AND cardinality(place.name_components)>0) "out"`)).rows[0]!.out;
-}
-async function centreImportedPlaces(client:PoolClient,actor:string|null,mutationId:string):Promise<void>{
-  const changed=(await client.query<{id:string;kind:string}>(`${OFF_CENTRE}
-    UPDATE rockdev.development_place_containers place SET label_point=off.centre,
-      geometry_revision=place.geometry_revision+1,aggregate_revision=place.aggregate_revision+1
-    FROM off WHERE place.id=off.id RETURNING place.id,place.kind::text kind`)).rows;
-  for(const row of changed)await recordGroupGeometry(client,row.id,actor,{kind:`IMPORTED_${row.kind}_CENTRE`,mutationId});
-}
-
 export async function refreshGroupFootprints(client:PoolClient,actor:string|null,mutationId:string,only?:Kind):Promise<void>{
   const kinds:Kind[]=only?[only]:["SECTOR","AREA","REGION"];
   for(const kind of kinds){
     const changed=(await client.query<{id:string}>(kind==="SECTOR"?`WITH hulls AS (
-      SELECT p.id,ST_Buffer(ST_ConvexHull(ST_Collect(b.location))::geography,CASE WHEN p.source_kind='CATALOG' THEN ${IMPORTED_SECTOR_MARGIN_METRES} ELSE 25 END)::geometry(Polygon,4326) footprint
+      SELECT p.id,ST_Buffer(ST_ConvexHull(ST_Collect(b.location))::geography,25)::geometry(Polygon,4326) footprint
       FROM rockdev.development_place_containers p JOIN rockdev.boulders b ON b.parent_place_id=p.id
-      WHERE p.kind='SECTOR' AND p.tombstoned_at IS NULL AND b.location IS NOT NULL
+      WHERE p.kind='SECTOR' AND p.source_kind<>'CATALOG' AND p.tombstoned_at IS NULL AND b.location IS NOT NULL
         AND b.tombstoned_at IS NULL AND b.archived_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(NULL,b.id) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
@@ -370,7 +276,7 @@ export async function refreshGroupFootprints(client:PoolClient,actor:string|null
       FROM hulls h WHERE p.id=h.id AND (p.footprint IS NULL OR NOT ST_Equals(p.footprint,h.footprint)) RETURNING p.id`:`WITH hulls AS (
       SELECT p.id,ST_ConvexHull(ST_Collect(child.footprint))::geometry(Polygon,4326) footprint
       FROM rockdev.development_place_containers p JOIN rockdev.development_place_containers child ON child.parent_id=p.id
-      WHERE p.kind=$1 AND p.tombstoned_at IS NULL AND child.tombstoned_at IS NULL
+      WHERE p.kind=$1 AND p.source_kind<>'CATALOG' AND p.tombstoned_at IS NULL AND child.tombstoned_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(child.id,NULL) GROUP BY p.id)
       UPDATE rockdev.development_place_containers p SET footprint=h.footprint,label_point=ST_PointOnSurface(h.footprint),
         footprint_mode='AUTOMATIC',geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1
