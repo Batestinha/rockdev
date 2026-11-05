@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {RockdevBrowseV2Service} from '../src/rockdev/browse-v2-service.js';
 import pg from 'pg';
-import {sourceAreaPlaces,CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
+import {CatalogSourceImporter} from '../src/rockdev/catalog-source-importer.js';
+import {sourcePlaceTree} from '@topomare/rockexplorer/source-place-tree';
 import {reconcilePlaceGroups} from '../src/rockdev/place-grouping.js';
 import {catalogRecordId} from '../src/rockdev/catalog-import-model.js';
 import {RockdevPhotoService} from '../src/rockdev/photo-service.js';
@@ -24,7 +25,17 @@ const pool=new pg.Pool({connectionString:url,max:3,options:'-c role=rockdev_api'
 const source=randomUUID(),actor=randomUUID(),hash='a'.repeat(64);
 let sequence=Number((await pool.query('SELECT after_sequence FROM rockdev.catalog_import_state')).rows[0].after_sequence),page:any;
 const originalFetch=globalThis.fetch;
-globalThis.fetch=async()=>new Response(JSON.stringify(page),{status:200,headers:{'content-type':'application/json'}});
+// RockDB's side of the tree: what it would build from the facts delivered so far.
+const treeOfDelivered=async()=>{
+  const rows=(await owner.query('SELECT source_id,source_subject_id,sequence,fact FROM rockdev.catalog_import_heads WHERE active ORDER BY sequence')).rows,subjects=new Map<string,any>();
+  for(const row of rows){const key=row.source_id+'|'+row.source_subject_id;
+    if(!subjects.has(key))subjects.set(key,{sourceId:row.source_id,subjectId:row.source_subject_id,facts:[]});
+    subjects.get(key).facts.push({sequence:Number(row.sequence),subjectKind:row.fact.subjectKind,field:row.fact.field,value:row.fact.value});}
+  const places=sourcePlaceTree([...subjects.values()]).filter(place=>['region','area','sector','boulder'].includes(place.kind));
+  return {schemaVersion:1,contract:'catalog.source-places.v1',digest:discoveryDigest(places),places};
+};
+const servesFixture=async(url:any)=>new Response(JSON.stringify(String(url).includes('/source-places')?await treeOfDelivered():page),{status:200,headers:{'content-type':'application/json'}});
+globalThis.fetch=servesFixture;
 const importer=new CatalogSourceImporter(pool,'https://rockdb.example.test/api','fixture-token');
 function fact(subject:string,kind:string,field:string,value:unknown,previous?:any){return ReviewedFactRevisionV1Schema.parse({sourceSubjectId:subject,subjectKind:kind,field,value,
  observationId:`${subject}:${field}`,revisionId:randomUUID(),revision:previous?previous.revision+1:1,previousRevisionId:previous?.revisionId??null,sourceVersionId:randomUUID(),
@@ -176,13 +187,6 @@ test('a region a source states holds its areas against distance, and sources nam
  assert.deepEqual(await parents(),expected,'the coast stays out though it is beside the range');
  await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
  assert.deepEqual(await parents(),expected,'regrouping by distance leaves it alone');
- // An area already beside another source's region goes to the one its own source states.
- await pool.query(`UPDATE rockdev.development_place_containers beach SET parent_id=range.id,aggregate_revision=beach.aggregate_revision+1,geometry_revision=beach.geometry_revision+1 FROM rockdev.development_place_containers range WHERE beach.name='Beach Fixture' AND range.name='Serra Fixture'`);
- await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
- assert.deepEqual(await parents(),expected,'an area returns to the region its source states');
- const places=await sourceAreaPlaces(pool);
- assert.equal(places.filter(item=>item.region?.name==='Serra Fixture').length,3);
- assert.ok(!places.some(item=>item.sourceSubjectId==='range-too'),'a shared region is not reported as an area');
 });
 
 test('a sector stays in the area its source states, however close another area is',async()=>{
@@ -205,16 +209,15 @@ test('two sources that stated one area end up sharing it',async()=>{
  const place=(subject:string,kind:string,name:string,x:number,y:number,parent?:string)=>[fact(subject,kind,'name',name),fact(subject,kind,'spatial_observation',point(subject,x,y,kind)),
   ...(parent?[fact(subject,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:parent})]:[])];
  // The second was too far away to share when it arrived.
- await deliver([...place('shared-1','area','Shared Fixture',-8.0,38.5),...place('in-1','sector','In One Fixture',-8.0,38.5,'shared-1')],randomUUID());
- await deliver([...place('shared-2','area','Shared Fixture',-7.5,38.5),...place('in-2','sector','In Two Fixture',-7.5,38.5,'shared-2')],randomUUID());
+ const firstSource=randomUUID(),secondSource=randomUUID(),far=place('shared-2','area','Shared Fixture',-7.5,38.5);
+ await deliver([...place('shared-1','area','Shared Fixture',-8.0,38.5),...place('in-1','sector','In One Fixture',-8.0,38.5,'shared-1')],firstSource);
+ await deliver([...far,...place('in-2','sector','In Two Fixture',-7.5,38.5,'shared-2')],secondSource);
  const live=async()=>(await pool.query(`SELECT count(*)::int n FROM rockdev.development_place_containers WHERE name='Shared Fixture' AND tombstoned_at IS NULL`)).rows[0].n;
  assert.equal(await live(),2);
  // A sector already retired from it must not stop the two sharing.
- await deliver([...place('gone','sector','Gone Fixture',-7.5,38.5,'shared-2')],(await pool.query(`SELECT source_id FROM rockdev.catalog_source_bindings WHERE source_subject_id='shared-2'`)).rows[0].source_id);
+ await deliver([...place('gone','sector','Gone Fixture',-7.5,38.5,'shared-2')],secondSource);
  await pool.query(`UPDATE rockdev.development_place_containers SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',tombstone_reason='automatic_sector_retired',aggregate_revision=aggregate_revision+1 WHERE name='Gone Fixture'`);
- await pool.query(`UPDATE rockdev.development_place_containers SET label_point=ST_SetSRID(ST_Point(-8.001,38.5),4326),footprint=ST_Buffer(ST_SetSRID(ST_Point(-8.001,38.5),4326)::geography,25)::geometry,aggregate_revision=aggregate_revision+1,geometry_revision=geometry_revision+1
-   WHERE name='Shared Fixture' AND tombstoned_at IS NULL AND ST_X(label_point)>-7.9`);
- await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
+ await deliver([fact('shared-2','area','spatial_observation',point('shared-2',-8.001,38.5,'area'),far[1])],secondSource);
  assert.equal(await live(),1,'one area');
  const parents=(await pool.query(`SELECT sector.name,area.name area FROM rockdev.development_place_containers sector JOIN rockdev.development_place_containers area ON area.id=sector.parent_id WHERE sector.name IN('In One Fixture','In Two Fixture')`)).rows;
  assert.deepEqual(parents.map(row=>row.area),['Shared Fixture','Shared Fixture']);
@@ -314,7 +317,7 @@ test('a restarted importer resumes the same watermark before materializing, and 
  page={schemaVersion:1,contract:'catalog.spatial-facts.v1',through,nextAfter:++sequence,hasMore:false,items:[item(last,sequence)]};
  globalThis.fetch=async input=>{const request=new URL(String(input));assert.equal(request.searchParams.get('through'),String(through));assert.equal(request.searchParams.get('after'),String(start+1));return new Response(JSON.stringify(page));};
  await restarted.receivePage();await restarted.materialize();
- globalThis.fetch=async()=>new Response(JSON.stringify(page));
+ globalThis.fetch=servesFixture;
  assert.deepEqual((await pool.query('SELECT name,notes FROM rockdev.boulders WHERE id=$1',[catalogRecordId(source,'paged')])).rows[0],{name:'Before the watermark',notes:'Complete after restart'});
 });
 test('independent imported positives use measured point-cloud features and fixed geographic holdouts',async()=>{
@@ -373,8 +376,5 @@ test('independent imported positives use measured point-cloud features and fixed
  assert.equal(areas.length,1,'one area for the guide');
  const parents=(await pool.query("SELECT name,parent_id FROM rockdev.development_place_containers WHERE kind='SECTOR' AND name IN ('Obelix','Vivendas') ORDER BY name")).rows;
  assert.deepEqual(parents.map(row=>row.parent_id),[areas[0].id,areas[0].id],'sectors from both files sit under it');
- const places=await sourceAreaPlaces(pool),joined=places.find(item=>item.sourceSubjectId==='guide-area-2');
- assert.deepEqual(joined?.sameAs,{sourceId:source,sourceSubjectId:'guide-area'},'RockDB is told the second file names the same place');
- assert.equal(places.find(item=>item.sourceSubjectId==='guide-area')?.sameAs,null);
  }finally{await fixture.end();}
 });
