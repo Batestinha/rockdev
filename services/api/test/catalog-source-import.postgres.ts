@@ -362,6 +362,23 @@ test('a stray boulder joins a sector within distance or gets its own chain, and 
  assert.equal((await place(catalogRecordId(home,'held-s'))).tombstoned_at,null);
 });
 
+test('a sector the source now says is a landmark leaves the map as a sector, and its boulders move up',async()=>{
+ const from=randomUUID();
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const link=(child:string,kind:string,target:string,previous?:any)=>fact(child,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target},previous);
+ const name=fact('heap','sector','name','Rocky Heap Fixture'),within=link('heap','sector','heap-real'),rock=link('heap-b','boulder','heap');
+ await deliver([fact('heap-a','area','name','Heap Area'),fact('heap-real','sector','name','Heap Real Sector'),link('heap-real','sector','heap-a'),name,within,
+   fact('heap-b','boulder','name','Heap Boulder'),fact('heap-b','boulder','spatial_observation',point('heap-b',-8.6,39.1,'boulder')),rock],from);
+ const sector=catalogRecordId(from,'heap'),boulder=catalogRecordId(from,'heap-b');
+ assert.equal((await pool.query('SELECT parent_place_id FROM rockdev.boulders WHERE id=$1',[boulder])).rows[0].parent_place_id,sector);
+ const asPlace=(previous:any)=>{const next=fact(previous.sourceSubjectId,'place',previous.field,previous.value,previous);return next;};
+ await deliver([asPlace(name),asPlace(within),link('heap-b','boulder','heap-real',rock)],from);
+ assert.equal((await pool.query('SELECT parent_place_id FROM rockdev.boulders WHERE id=$1',[boulder])).rows[0].parent_place_id,catalogRecordId(from,'heap-real'),'its boulder moved up');
+ assert.ok((await pool.query('SELECT tombstoned_at FROM rockdev.development_place_containers WHERE id=$1',[sector])).rows[0].tombstoned_at,'the sector is gone');
+ const landmark=(await pool.query('SELECT name,parent_record_id,withdrawn_at FROM rockdev.catalog_source_landmarks WHERE source_id=$1 AND source_subject_id=$2',[from,'heap'])).rows[0];
+ assert.equal(landmark.name,'Rocky Heap Fixture');assert.equal(landmark.withdrawn_at,null);assert.equal(landmark.parent_record_id,catalogRecordId(from,'heap-real'));
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;
