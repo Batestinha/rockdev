@@ -193,8 +193,11 @@ export class CatalogSourceImporter {
       }
     }
     // The tree decides where every place from a source goes; grouping then only sees to what no source states.
-    if(tree&&(pending.length||tree.digest!==this.appliedTree)){
-      if(await applySourcePlaces(c,tree))regroup=true;
+    if(tree){
+      const moved=await applySourcePlaces(c,tree);
+      if(moved)regroup=true;
+      // Nothing arrived and the tree is the same, so something else moved a place off it. It is back; say so.
+      if(moved&&!pending.length&&tree.digest===this.appliedTree)console.warn('Places from sources had left the tree and were put back',{moved,digest:tree.digest});
       this.appliedTree=tree.digest;
     }
     if(regroup)await reconcilePlaceGroups(c,null,randomUUID());
@@ -263,14 +266,14 @@ export class CatalogSourceImporter {
       geometry_revision=geometry_revision+CASE WHEN ST_AsGeoJSON(location)::jsonb IS DISTINCT FROM $4::jsonb THEN 1 ELSE 0 END,aggregate_revision=aggregate_revision+1,
       archived_at=CASE WHEN archived_service='rockdev.catalog-import' THEN NULL ELSE archived_at END,
       archive_reason=CASE WHEN archived_service='rockdev.catalog-import' THEN NULL ELSE archive_reason END,archived_service=NULL WHERE id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null]);
-    // A source can move a place outside the shape grouping gave it. Its point must stay inside its shape,
-    // so an automatic shape follows the point, while a shape a person drew keeps the point it already has.
+    // The source place tree places a container. Here its point and shape only change for a person's own
+    // decision on a conflict, or when it has none yet.
     else await c.query(`WITH incoming AS (SELECT ST_SetSRID(ST_GeomFromGeoJSON($4),4326) point,ST_SetSRID(ST_GeomFromGeoJSON($5),4326) shape)
       UPDATE rockdev.development_place_containers place SET name=$2,notes=$3,
-      label_point=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NULL THEN incoming.point ELSE place.label_point END,
-      footprint=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN incoming.shape
+      label_point=CASE WHEN place.last_human_editor_id IS NULL AND place.label_point IS NOT NULL THEN place.label_point WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NULL THEN incoming.point ELSE place.label_point END,
+      footprint=CASE WHEN place.last_human_editor_id IS NULL AND place.footprint IS NOT NULL THEN place.footprint WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN incoming.shape
         ELSE ST_Buffer(incoming.point::geography,25)::geometry END,
-      footprint_mode=CASE WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN place.footprint_mode ELSE 'PROVISIONAL' END,
+      footprint_mode=CASE WHEN place.last_human_editor_id IS NULL AND place.footprint IS NOT NULL THEN place.footprint_mode WHEN incoming.point IS NULL OR incoming.shape IS NULL OR ST_Covers(incoming.shape,incoming.point) OR place.last_human_editor_id IS NOT NULL THEN place.footprint_mode ELSE 'PROVISIONAL' END,
       geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1,lifecycle=CASE WHEN catalog_archived_at IS NOT NULL THEN 'DEVELOPMENT_ADVANCED'::rockdev.place_lifecycle ELSE lifecycle END,catalog_archived_at=NULL FROM incoming WHERE place.id=$1`,[b.record_id,v.name,v.description,v.location?JSON.stringify(v.location):null,v.footprint?JSON.stringify(v.footprint):null]);
   }
   private async archive(c:PoolClient,b:Binding){

@@ -31,7 +31,7 @@ const treeOfDelivered=async()=>{
   for(const row of rows){const key=row.source_id+'|'+row.source_subject_id;
     if(!subjects.has(key))subjects.set(key,{sourceId:row.source_id,subjectId:row.source_subject_id,facts:[]});
     subjects.get(key).facts.push({sequence:Number(row.sequence),subjectKind:row.fact.subjectKind,field:row.fact.field,value:row.fact.value});}
-  const places=sourcePlaceTree([...subjects.values()]).filter(place=>['region','area','sector','boulder'].includes(place.kind));
+  const places=sourcePlaceTree([...subjects.values()]);
   return {schemaVersion:1,contract:'catalog.source-places.v1',digest:discoveryDigest(places),places};
 };
 const servesFixture=async(url:any)=>new Response(JSON.stringify(String(url).includes('/source-places')?await treeOfDelivered():page),{status:200,headers:{'content-type':'application/json'}});
@@ -301,6 +301,42 @@ test('a place from a source is at Development advanced with or without boulders,
  await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
    VALUES($1,'SECTOR',NULL,0,'Own empty group','DEVELOPMENT_ADVANCED',ST_SetSRID(ST_Point(-9.2,38.6),4326),ST_Buffer(ST_SetSRID(ST_Point(-9.2,38.6),4326)::geography,25)::geometry,'AUTOMATIC','DIRECT',$2,'AUTOMATIC')`,[own,actor]);
  assert.equal(await stage(own),'POTENTIAL_UNVISITED','a group nobody imported still follows what is inside it');
+});
+
+test('one sector per name: an empty one joins the one holding the boulders, with what was under it',async()=>{
+ const from=randomUUID(),other=randomUUID();
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const link=(child:string,kind:string,target:string)=>fact(child,kind,'subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:target});
+ await deliver([fact('dup-area','area','name','Dup Area'),fact('dup-empty','sector','name','DUP SECTOR'),link('dup-empty','sector','dup-area'),fact('dup-empty','sector','spatial_observation',point('dup-empty',-9.3,38.7,'sector')),
+   fact('dup-line','problem','name','Dup Line'),link('dup-line','problem','dup-empty')],from);
+ await deliver([fact('dup-area-2','area','name','Dup Area'),fact('dup-full','sector','name','Dup Sector'),link('dup-full','sector','dup-area-2'),
+   fact('dup-b','boulder','name','Dup Boulder'),fact('dup-b','boulder','spatial_observation',point('dup-b',-9.33,38.7,'boulder')),link('dup-b','boulder','dup-full')],other);
+ const live=(await pool.query(`SELECT id,name,parent_id,lifecycle FROM rockdev.development_place_containers WHERE kind='SECTOR' AND lower(name)='dup sector' AND tombstoned_at IS NULL`)).rows;
+ assert.equal(live.length,1,'one sector');assert.equal(live[0].name,'Dup Sector');assert.equal(live[0].lifecycle,'DEVELOPMENT_ADVANCED');
+ assert.equal((await pool.query('SELECT parent_place_id FROM rockdev.boulders WHERE id=$1',[catalogRecordId(other,'dup-b')])).rows[0].parent_place_id,live[0].id);
+ assert.equal((await pool.query('SELECT container_place_id FROM rockdev.undrawn_problems WHERE id=$1',[catalogRecordId(from,'dup-line')])).rows[0].container_place_id,live[0].id);
+ const shape=await pool.query('SELECT ST_X(label_point) x FROM rockdev.development_place_containers WHERE id=$1',[live[0].id]);
+ assert.ok(Math.abs(shape.rows[0].x+9.33)<1e-6,'it sits at its boulders, not where a sketch put the other');
+});
+
+test('what a source moves reaches boulders, problems and landmarks through the tree, and a person\'s edit stays',async()=>{
+ const from=randomUUID();
+ const point=(subject:string,x:number,y:number,kind:string)=>{const value=spatial(subject) as any;return {...value,subject:{...value.subject,sourceSubjectId:subject,kind},normalized:{...value.normalized,geometry:{type:'Point',coordinates:[x,y]}}};};
+ const named=fact('tree-b','boulder','name','Before');const position=fact('tree-b','boulder','spatial_observation',point('tree-b',-9.2,38.7,'boulder'));
+ const kept=fact('tree-k','boulder','name','Kept by source');const line=fact('tree-p','problem','name','Line before');
+ await deliver([fact('tree-a','area','name','Tree Area'),fact('tree-s','sector','name','Tree Sector'),fact('tree-s','sector','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'tree-a'}),
+   named,position,fact('tree-b','boulder','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'tree-s'}),kept,
+   line,fact('tree-p','problem','subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:'tree-b'})],from);
+ const boulder=catalogRecordId(from,'tree-b'),keptId=catalogRecordId(from,'tree-k'),problem=catalogRecordId(from,'tree-p');
+ await owner.query("SELECT set_config('rockdev.human_actor_id',$1,false)",[actor]);
+ await owner.query("UPDATE rockdev.boulders SET name='A person named this',aggregate_revision=aggregate_revision+1 WHERE id=$1",[keptId]);
+ await owner.query("SELECT set_config('rockdev.human_actor_id','',false)");
+ await deliver([fact('tree-b','boulder','name','After',named),fact('tree-b','boulder','spatial_observation',point('tree-b',-9.21,38.71,'boulder'),position),
+   fact('tree-k','boulder','name','Source changed its mind',kept),fact('tree-p','problem','name','Line after',line)],from);
+ const row=(await pool.query('SELECT name,ST_X(location) x FROM rockdev.boulders WHERE id=$1',[boulder])).rows[0];
+ assert.equal(row.name,'After');assert.ok(Math.abs(row.x+9.21)<1e-9);
+ assert.equal((await pool.query('SELECT name FROM rockdev.boulders WHERE id=$1',[keptId])).rows[0].name,'A person named this');
+ assert.equal((await pool.query('SELECT name FROM rockdev.undrawn_problems WHERE id=$1',[problem])).rows[0].name,'Line after');
 });
 
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
