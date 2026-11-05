@@ -70,9 +70,11 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     SELECT id,parent_place_id parent_id,created_at FROM rockdev.boulders
     WHERE place_epoch=2 AND tombstoned_at IS NULL AND archived_at IS NULL
       AND location IS NOT NULL AND standalone_lifecycle<>'BUSTED'
+      -- The tree says where a place from a source goes, also when that is nowhere yet.
+      AND (creation_origin<>'CATALOG' OR parent_place_id IS NOT NULL)
       AND NOT rockdev.product_place_is_quarantined(NULL,id) ORDER BY id LIMIT 10001`:`
     SELECT id,parent_id,created_at FROM rockdev.development_place_containers
-    WHERE kind=$1 AND tombstoned_at IS NULL AND (source_kind<>'CATALOG' OR footprint IS NOT NULL)
+    WHERE kind=$1 AND tombstoned_at IS NULL AND (source_kind<>'CATALOG' OR (footprint IS NOT NULL AND parent_id IS NOT NULL))
       AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY id LIMIT 10001`,childKind==="BOULDER"?[]:[childKind])).rows;
   if(children.length>10000)throw new Error(`${kind} hierarchy exceeds the transaction bound`);
   const groups=(await client.query<Group>(`SELECT id,parent_id,created_at,grouping_mode,kind,name,${retainNames?'name_components':"'{}'::text[] AS name_components"}
