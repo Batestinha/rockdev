@@ -19,6 +19,7 @@ SELECT jsonb_build_object('type','characteristics','data',to_jsonb(t)) FROM rock
 SELECT jsonb_build_object('type','bindings','data',to_jsonb(t)) FROM rockdev.catalog_source_bindings t ORDER BY source_id,source_subject_id;
 SELECT jsonb_build_object('type','areaAliases','data',to_jsonb(t)) FROM rockdev.catalog_area_aliases t ORDER BY source_id,source_subject_id;
 SELECT jsonb_build_object('type','stageDecisions','data',to_jsonb(t)) FROM rockdev.physical_place_stage_decisions t ORDER BY created_at,id;
+SELECT jsonb_build_object('type','positionEvidence','data',to_jsonb(t)-'location'||jsonb_build_object('location',ST_AsGeoJSON(t.location)::jsonb)) FROM rockdev.physical_place_position_evidence t ORDER BY place_id,geometry_revision;
 SELECT jsonb_build_object('type','presentations','data',to_jsonb(t)) FROM rockdev.boulder_presentation_snapshots t ORDER BY id;
 SELECT jsonb_build_object('type','numbering','data',to_jsonb(t)) FROM rockdev.boulder_numbering_state t ORDER BY boulder_id;
 SELECT jsonb_build_object('type','landmarks','data',to_jsonb(t)-'location'||jsonb_build_object('location',ST_AsGeoJSON(t.location)::jsonb)) FROM rockdev.catalog_source_landmarks t ORDER BY id;
