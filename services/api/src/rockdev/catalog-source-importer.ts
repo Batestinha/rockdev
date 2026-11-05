@@ -129,7 +129,9 @@ export class CatalogSourceImporter {
           continue;
         }
       }
-      if(!binding&&!subject.withdrawn&&subject.kind){
+      // A subject that shares another's place has no record of its own, and must not gain one when it arrives again.
+      const shared=!binding&&Boolean((await c.query('SELECT 1 FROM rockdev.catalog_area_aliases WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,entry.source_subject_id])).rowCount);
+      if(!binding&&!shared&&!subject.withdrawn&&subject.kind){
         await this.create(c,subject.id,subject.kind,subject.values);created=true;
         await c.query(`INSERT INTO rockdev.catalog_source_bindings(source_id,source_subject_id,record_id,record_kind,baseline,scanner_derived,visibility,sequence,source_parent_subject_id)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[entry.source_id,entry.source_subject_id,subject.id,subject.kind,JSON.stringify(subject.values),subject.scannerDerived,subject.visibility,entry.sequence,subject.sourceParentId]);

@@ -379,6 +379,26 @@ test('a sector the source now says is a landmark leaves the map as a sector, and
  assert.equal(landmark.name,'Rocky Heap Fixture');assert.equal(landmark.withdrawn_at,null);assert.equal(landmark.parent_record_id,catalogRecordId(from,'heap-real'));
 });
 
+test('a subject sharing a place gains no record when it arrives again, and a stray copy retires',async()=>{
+ const first=randomUUID(),second=randomUUID(),third=randomUUID(),live=async()=>(await pool.query("SELECT id FROM rockdev.development_place_containers WHERE name='Copy Range' AND tombstoned_at IS NULL")).rows;
+ await deliver([fact('copy-r','region','name','Copy Range')],first);
+ const again=fact('copy-r','region','name','Copy Range');
+ await deliver([again],second);
+ assert.equal((await live()).length,1);
+ await deliver([fact('copy-r','region','description','The range again.',undefined)],second);
+ assert.equal((await live()).length,1,'arriving again makes no second one');
+ await deliver([fact('copy-r','region','name','Copy Range')],third);
+ const own=randomUUID();
+ const service=await pool.connect();
+ try{await service.query('BEGIN');await service.query("SELECT set_config('rockdev.actor_service','rockdev.catalog-import',true)");
+  await service.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,notes,lifecycle,footprint_mode,source_kind,created_by,grouping_mode) VALUES($1,'REGION',NULL,0,'Copy Range','','DEVELOPMENT_ADVANCED','AUTOMATIC','CATALOG',NULL,'AUTOMATIC')`,[own]);
+  await service.query('COMMIT');}catch(error){await service.query('ROLLBACK');throw error;}finally{service.release();}
+ await owner.query('UPDATE rockdev.catalog_source_bindings SET record_id=$1,withdrawn_at=NULL WHERE source_id=$2 AND source_subject_id=$3',[own,third,'copy-r']);
+ assert.equal((await live()).length,2,'the copy an earlier release left');
+ await deliver([fact('copy-other','area','name','Copy Trigger')],third);
+ assert.equal((await live()).length,1,'the copy retires');
+});
+
 test('a restarted importer resumes the same watermark before materializing, and rejects partial final pages',async()=>{
  const first=fact('paged','boulder','name','Before the watermark'),last=fact('paged','boulder','description','Complete after restart');
  const start=sequence,through=start+2;

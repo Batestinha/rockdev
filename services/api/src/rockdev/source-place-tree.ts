@@ -26,14 +26,22 @@ const LOADED=`WITH places AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS ite
 async function uniteSubjects(client:PoolClient,places:readonly SourcePlaceRow[]){
   for(const place of places){
     if(!['region','area','sector'].includes(place.kind)||place.subjects.length<2)continue;
-    const held=(await client.query<{source_id:string;source_subject_id:string;record_id:string;human:boolean;ordinal:string;kind:string}>(`SELECT binding.source_id,binding.source_subject_id,
-        coalesce(alias.record_id,binding.record_id) record_id,container.last_human_editor_id IS NOT NULL human,subject.ordinal,container.kind::text kind
+    const held=(await client.query<{source_id:string;source_subject_id:string;record_id:string;own_record:string;live:boolean;human:boolean;ordinal:string;kind:string}>(`SELECT binding.source_id,binding.source_subject_id,
+        coalesce(alias.record_id,binding.record_id) record_id,binding.record_id own_record,binding.withdrawn_at IS NULL live,container.last_human_editor_id IS NOT NULL human,subject.ordinal,container.kind::text kind
       FROM jsonb_array_elements($1::jsonb) WITH ORDINALITY subject(value,ordinal)
       JOIN rockdev.catalog_source_bindings binding ON binding.source_id=(subject.value->>'sourceId')::uuid AND binding.source_subject_id=subject.value->>'subjectId'
       LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=binding.source_id AND alias.source_subject_id=binding.source_subject_id
       JOIN rockdev.development_place_containers container ON container.id=coalesce(alias.record_id,binding.record_id) AND container.tombstoned_at IS NULL
       ORDER BY subject.ordinal`,[JSON.stringify(place.subjects)])).rows;
     const kept=held[0];if(!kept)continue;
+    // A record made for a subject that already shares a place holds nothing and retires.
+    for(const row of held)if(row.live&&row.own_record!==row.record_id){
+      await client.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=clock_timestamp(),updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[row.source_id,row.source_subject_id]);
+      await client.query(`UPDATE rockdev.development_place_containers place SET tombstoned_at=clock_timestamp(),tombstoned_service='rockdev.catalog-import',tombstone_reason=$2,aggregate_revision=aggregate_revision+1
+        WHERE place.id=$1 AND place.tombstoned_at IS NULL AND place.last_human_editor_id IS NULL
+          AND NOT EXISTS(SELECT 1 FROM rockdev.boulders b WHERE b.parent_place_id=place.id AND b.tombstoned_at IS NULL AND b.archived_at IS NULL)
+          AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers c WHERE c.parent_id=place.id AND c.tombstoned_at IS NULL)`,[row.own_record,`automatic_${row.kind==='REGION'?'region':row.kind==='AREA'?'area':'sector'}_retired`]);
+    }
     for(const other of held.slice(1)){
       if(other.record_id===kept.record_id||other.human)continue;
       await client.query(`INSERT INTO rockdev.catalog_area_aliases(source_id,source_subject_id,record_id) VALUES($1,$2,$3)
