@@ -14,7 +14,7 @@ import {refreshDiscoveryContexts} from './discovery-context-service.js';
 import {nameImportedGroups,reconcilePlaceGroups} from './place-grouping.js';
 import {applySourcePlaces,fetchSourcePlaces} from './source-place-tree.js';
 
-type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string};
+type Binding={source_id:string;source_subject_id:string;record_id:string;record_kind:CatalogRecordKind;baseline:CatalogValues;sequence:string;withdrawn_at?:Date|null};
 type Native={values:CatalogValues;human:boolean;archived:boolean;tombstoned:boolean};
 export class CatalogImportConflictError extends Error {}
 export class CatalogSourceImporter {
@@ -120,6 +120,11 @@ export class CatalogSourceImporter {
       if(subject.landmark||subject.withdrawn){
         const done=await this.landmark(c,entry.source_id,entry.source_subject_id,subject);
         if(done){
+          // A place the source now says is a landmark was a container here: what was in it follows the tree, and it retires at the next grouping.
+          if(subject.landmark&&binding&&!binding.withdrawn_at){
+            await c.query('UPDATE rockdev.catalog_source_bindings SET withdrawn_at=clock_timestamp(),sequence=$3,updated_at=clock_timestamp() WHERE source_id=$1 AND source_subject_id=$2',[entry.source_id,entry.source_subject_id,entry.sequence]);
+            regroup=true;
+          }
           await c.query('DELETE FROM rockdev.catalog_import_queue WHERE source_id=$1 AND source_subject_id=$2 AND sequence<=$3',[entry.source_id,entry.source_subject_id,entry.sequence]);
           continue;
         }
