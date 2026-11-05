@@ -163,6 +163,9 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
     // that parent's name must still reach the next level. Carry pre-move ancestry
     // forward instead of relying only on the surviving child's parent pointer.
     nextParents.set(groupId,new Set(contributors.map(group=>group.parent_id).filter((id):id is string=>id!==null)));
+    // A place from a source is called what the source calls it, whatever earlier grouping merged into it.
+    if(retainNames&&imported.sectors.includes(groupId))await client.query(`UPDATE rockdev.development_place_containers SET name_components='{}',aggregate_revision=aggregate_revision+1
+      WHERE id=$1 AND source_kind='CATALOG' AND last_human_editor_id IS NULL AND cardinality(name_components)>0`,[groupId]);
     // An imported sector keeps its source name; what joins it adds to it silently.
     if(retainNames&&names.length&&!imported.sectors.includes(groupId)){
       const changed=await client.query(`UPDATE rockdev.development_place_containers
@@ -341,7 +344,9 @@ const OFF_CENTRE=`WITH RECURSIVE inside(place,location,hops) AS (
         AND place.footprint IS NOT NULL AND ST_Covers(place.footprint,centres.centre)
         AND (place.label_point IS NULL OR ST_Distance(place.label_point::geography,centres.centre::geography)>1))`;
 export async function importedPlacesOffCentre(client:Pick<PoolClient,'query'>){
-  return (await client.query<{out:boolean}>(`${OFF_CENTRE} SELECT EXISTS(SELECT 1 FROM off) "out"`)).rows[0]!.out;
+  return (await client.query<{out:boolean}>(`${OFF_CENTRE} SELECT EXISTS(SELECT 1 FROM off) OR EXISTS(SELECT 1 FROM rockdev.development_place_containers place
+    JOIN rockdev.catalog_source_bindings binding ON binding.record_id=place.id AND binding.withdrawn_at IS NULL AND binding.record_kind IN ('AREA','REGION')
+    WHERE place.source_kind='CATALOG' AND place.tombstoned_at IS NULL AND place.last_human_editor_id IS NULL AND cardinality(place.name_components)>0) "out"`)).rows[0]!.out;
 }
 async function centreImportedPlaces(client:PoolClient,actor:string|null,mutationId:string):Promise<void>{
   const changed=(await client.query<{id:string;kind:string}>(`${OFF_CENTRE}

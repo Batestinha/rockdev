@@ -262,6 +262,9 @@ test('a place from a source sits at the centre of its boulders, not where a sour
  const rows=(await pool.query(`SELECT name,ST_X(label_point) x,ST_Y(label_point) y FROM rockdev.development_place_containers WHERE name IN('Centre Sector Fixture','Centre Area Fixture')`)).rows;
  for(const row of rows){assert.ok(Math.abs(row.x-(-9.7001))<1e-6,`${row.name} x ${row.x}`);assert.ok(Math.abs(row.y-38.3)<1e-5,`${row.name} y ${row.y}`);}
  assert.equal(rows.length,2);
+ await pool.query(`UPDATE rockdev.development_place_containers SET name_components=ARRAY['Centre Area Fixture','Merged Away'],aggregate_revision=aggregate_revision+1 WHERE name='Centre Area Fixture'`);
+ await pool.connect().then(async c=>{try{await c.query('BEGIN');await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}finally{c.release();}});
+ assert.deepEqual((await pool.query(`SELECT name_components FROM rockdev.development_place_containers WHERE name='Centre Area Fixture'`)).rows[0].name_components,[],'a place from a source keeps only its own name');
 });
 
 test('a landmark a source names is listed under its place, and leaves when the source withdraws it',async()=>{
