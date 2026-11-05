@@ -64,6 +64,14 @@ describe.skipIf(!file)('independent approximate locations in point-cloud learnin
     expect(bags[0]!.candidates[0]).not.toHaveProperty('presence');
     expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_observations')).rows[0].n).toBe(0);
     expect(await pointAreaBags(c,'BOULDER',pointFeedbackPartition,[f.placeId])).toEqual([]);
+    // Candidate measurements and retained coverage can come from separate scans.
+    // Both scanners must remain dependencies when a newer candidate is selected.
+    await c.query('RESET ROLE');
+    const earlier=await scan(c,f.point);
+    await c.query('SET LOCAL ROLE rockdev_api');
+    const combined=await pointAreaBags(c,'BOULDER',pointFeedbackPartition);
+    expect(combined[0]!.scanJobIds).toEqual([s.job,earlier.job].sort());
+    expect(combined[0]!.candidates.map(candidate=>candidate.id)).toEqual([earlier.candidate]);
     await writeAreaLearningEvidence(c,f.placeId,'source:fixture',f.support(300));
     expect(await pointAreaBags(c,'BOULDER',pointFeedbackPartition)).toEqual([]);
   }));

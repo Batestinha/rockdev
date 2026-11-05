@@ -36,7 +36,7 @@ export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLI
     ORDER BY e.place_id,ST_Area(e.region::geography),e.evidence_key LIMIT 64)
     SELECT e.place_id,e.evidence_key,e.evidence_sha256,e.kind,e.support#>>'{confidenceLevel}' confidence,
       ST_XMin(e.projected) west,ST_YMin(e.projected) south,ST_XMax(e.projected) east,ST_YMax(e.projected) north,
-      candidates.items,candidates.n,coverage.job_ids
+      candidates.items,candidates.n,dependencies.job_ids
     FROM evidence e
     JOIN LATERAL(SELECT ST_UnaryUnion(ST_Collect(resolution.assessed)) geometry,array_agg(DISTINCT job.id ORDER BY job.id) job_ids FROM rockdev.discovery_scan_resolutions resolution
       JOIN rockdev.discovery_jobs job ON job.id=resolution.job_id
@@ -44,7 +44,7 @@ export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLI
         AND resolution.kind='SCAN' AND rockdev.discovery_resolution_valid(resolution)
         AND ST_Intersects(resolution.core,e.region) AND ST_Intersects(resolution.assessed,e.region)) coverage
       ON ST_Covers(coverage.geometry,e.region)
-    CROSS JOIN LATERAL(SELECT count(*) n,jsonb_agg(jsonb_build_object('id',candidate.id,'sourceSha256',candidate.source_sha256,
+    CROSS JOIN LATERAL(SELECT count(*) n,array_agg(DISTINCT candidate.job_id) job_ids,jsonb_agg(jsonb_build_object('id',candidate.id,'sourceSha256',candidate.source_sha256,
       'features',rockdev.discovery_point_features(candidate.payload)) ORDER BY candidate.id) items
       FROM (SELECT DISTINCT ON(candidate.object_id) candidate.* FROM rockdev.discovery_candidates candidate
         JOIN rockdev.discovery_jobs job ON job.id=candidate.job_id
@@ -55,7 +55,8 @@ export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLI
           AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_coverage superseded WHERE superseded.candidate_id=candidate.id)
           AND NOT rockdev.discovery_object_is_product_quarantined(candidate.object_id)
         ORDER BY candidate.object_id,candidate.created_at DESC,candidate.id LIMIT 513) candidate) candidates
-    WHERE candidates.n<=512 AND cardinality(coverage.job_ids)<=1024`,[kind,precisePlaceIds])).rows;
+    CROSS JOIN LATERAL(SELECT ARRAY(SELECT DISTINCT job FROM unnest(coverage.job_ids||coalesce(candidates.job_ids,'{}'::uuid[])) job ORDER BY job) job_ids) dependencies
+    WHERE candidates.n<=512 AND cardinality(dependencies.job_ids)<=1024`,[kind,precisePlaceIds])).rows;
   return rows.map(row=>{
     const bounds={west:Number(row.west),south:Number(row.south),east:Number(row.east),north:Number(row.north)},
       x=(bounds.west+bounds.east)/2,y=(bounds.south+bounds.north)/2,assigned=partition(x,y);
