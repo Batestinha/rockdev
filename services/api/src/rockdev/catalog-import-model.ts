@@ -24,7 +24,6 @@ export function catalogSubject(sourceId:string,subjectId:string,rows:SourceFact[
     ['problem','route','pitch'].includes(subjectKind??'')?'PROBLEM':subjectKind==='region'?'REGION':
       ['sector','wall','crag'].includes(subjectKind??'')?'SECTOR':subjectKind==='area'?'AREA':undefined;
   const claims=(field:string)=>active.filter(row=>row.fact.field===field);
-  const text=(field:string,max:number)=>{const value=claims(field)[0]?.fact.value;return typeof value==='string'?value.trim().slice(0,max):null;};
   const spatial=claims('spatial_observation').flatMap(row=>{const parsed=SourceSpatialObservationV1Schema.safeParse(row.fact.value);return parsed.success?[{...row,spatial:parsed.data}]:[];});
   // Name, place and parent come from the rule RockDB also follows. An unreadable observation is not a position.
   const place=sourceSubjectPlace(active.filter(row=>row.fact.field!=='spatial_observation'||spatial.some(item=>item.sequence===row.sequence))
@@ -38,9 +37,9 @@ export function catalogSubject(sourceId:string,subjectId:string,rows:SourceFact[
     .find(support=>support.eligible):undefined;
   return {id:catalogRecordId(sourceId,subjectId),kind,landmark:subjectKind==='place',withdrawn:active.length===0,sourceParentId:relation,scannerDerived,
     visibility:active.some(row=>row.fact.visibility==='MEMBERS')?'MEMBERS' as const:'PUBLIC' as const,
-    values:{name:place.name.slice(0,240),description:text('description',10000)??text('notes',10000)??'',
+    values:{name:place.name.slice(0,240),description:place.description.slice(0,10000),
       location,footprint:place.footprint,
-      grade:text('grade',50)} satisfies CatalogValues,
+      grade:place.grade?.slice(0,50)??null} satisfies CatalogValues,
     areaEvidence:areaEvidence??{eligible:false as const,reason:'NO_CURRENT_INDEPENDENT_PRESENCE' as const},
     evidence:evidence?{revisionId:evidence.fact.revisionId,observationId:evidence.fact.observationId,
       approval:evidence.fact.approval,citation:evidence.fact.citation,location:location!,sequence:evidence.sequence}:null,
