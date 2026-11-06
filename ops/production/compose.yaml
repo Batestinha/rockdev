@@ -937,6 +937,10 @@ services:
     <<: *runtime
     image: ${ROCKDEV_DRAWPILE_SERVER_IMAGE:?set a digest-pinned Drawpile server image}
     mem_limit: 768m
+    # Retained sessions keep both session and recording files open, including
+    # sleeping sessions. The default 1024 descriptors prevents new TLS logins.
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
     command: ["--sessions", "/var/lib/drawpile/sessions", "--database", "/var/lib/drawpile/config.db", "--ssl-cert", "/run/secrets/server-certificate", "--ssl-key", "/run/secrets/server-key", "--listen", "0.0.0.0", "--port", "27750", "--websocket-listen", "0.0.0.0", "--websocket-port", "27751", "--web-admin-port", "27780", "--web-admin-access", "all", "--web-admin-auth-file", "/run/secrets/admin-credential", "--extauth", "${ROCKDEV_DRAWPILE_EXTAUTH_HANDOFF_URL:?set reviewed Drawpile external-auth handoff URL}"]
     secrets:
       - <<: *node-secret
