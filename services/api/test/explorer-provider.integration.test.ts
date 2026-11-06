@@ -34,6 +34,7 @@ describe.skipIf(!file)('RockDB Explorer media provider over HTTP and PostGIS',()
       const server=Fastify();
       try {
         const actor=randomUUID(),place=randomUUID();
+        await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-media-provider-test',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",[sha,actor]);
         await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
           position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
           VALUES($1,NULL,'Provider fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),
@@ -56,6 +57,15 @@ describe.skipIf(!file)('RockDB Explorer media provider over HTTP and PostGIS',()
         }
         expect((await fetch(endpoint,{headers})).status).toBe(404); // Stored bytes alone confer no provider access.
         expect(reads).toBe(0);
+        const proofBody={requestId:randomUUID(),assetId:saved.photoId,versionId:null};
+        const proofResponse=await fetch(provider+'/v1/providers/rockdb-explorer/climbing-media-proof',{method:'POST',headers:{...headers,'content-type':'application/json'},body:JSON.stringify(proofBody)});
+        expect(proofResponse.status).toBe(200);
+        expect(await proofResponse.json()).toMatchObject({requestId:proofBody.requestId,placeId:place,
+          media:{assetId:saved.photoId,provider:'ROCKDEV',kind:'PHOTO',sha256:sha,byteSize:bytes.length}});
+        const canonicalEndpoint=provider+'/v1/providers/rockdb-explorer/media/climbing/'+saved.photoId+'/photo/'+sha;
+        expect((await fetch(canonicalEndpoint)).status).toBe(401);
+        expect(Buffer.from(await (await fetch(canonicalEndpoint,{headers})).arrayBuffer())).toEqual(bytes);
+        expect((await fetch(canonicalEndpoint.replace(sha,'f'.repeat(64)),{headers})).status).toBe(404);
         await owner.query('RESET ROLE');
         await owner.query("UPDATE rockdev.boulders SET standalone_lifecycle='DEVELOPMENT_ADVANCED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[place]);
         await owner.query('SET LOCAL ROLE rockdev_api');

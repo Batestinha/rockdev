@@ -2,7 +2,8 @@ import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {z,ZodError} from 'zod';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingRecordSchema,RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
-import {ClimbingCommandBatchSchema,EditSchema,MergeSchema} from '@topomare/rockexplorer/climbing/record-state';
+import {ClimbingCommandBatchSchema,EditSchema,MergeSchema,ObserveSchema} from '@topomare/rockexplorer/climbing/record-state';
+import {MediaAttachSchema} from '@topomare/rockexplorer/climbing/media';
 
 type Authorize=(request:FastifyRequest,reply:FastifyReply,work:(credential:string)=>Promise<unknown>)=>Promise<unknown>;
 /** The editor transports the original credential and owner commands. Revisions,
@@ -31,6 +32,8 @@ export function registerClimbingEditorRoutes(server:FastifyInstance,client:Climb
   route('POST','/records',(credential,request)=>{const body=z.object({mutationId:z.string().uuid(),record:ClimbingRecordSchema}).strict().parse(request.body);
     return client.create(credential,body.mutationId,body.record);});
   route('PATCH','/records/:id',(credential,request)=>client.edit(credential,id(request),EditSchema.parse(request.body)));
+  route('POST','/records/:id/observations',(credential,request)=>client.observe(credential,id(request),ObserveSchema.parse(request.body)));
+  route('POST','/records/:id/media',(credential,request)=>client.attachMedia(credential,id(request),MediaAttachSchema.parse(request.body)));
   route('POST','/commands',(credential,request)=>client.batch(credential,ClimbingCommandBatchSchema.parse(request.body)));
   route('POST','/merges',(credential,request)=>client.merge(credential,MergeSchema.parse(request.body)));
 }
