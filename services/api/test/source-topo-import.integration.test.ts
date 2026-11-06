@@ -14,7 +14,7 @@ import {ClimbingNative} from '../src/rockdev/climbing-native.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("source topo import",()=>{
-  it('imports an owner-only source problem and waits when its replica is stale',async()=>{
+  it.each(['boulder_unavailable','media_gateway_unavailable'])('recovers %s with the same owner-only source import and waits for a fresh replica',async(failureCode)=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const sourceId=randomUUID(),boulder=randomUUID(),problem=randomUUID(),person=randomUUID();
       const image=Buffer.from('owner source photo'),sha=createHash('sha256').update(image).digest('hex');
@@ -46,7 +46,29 @@ describe.skipIf(!file)("source topo import",()=>{
       const importer=new SourceTopoImporter(pool,photos,new RockdevTopoWorkflowService(pool,photos,gateway),
         {controlOrigin:'https://media.example',rockdevOrigin:'https://rockdev.example'});
       const upload=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(null,{status:204}));
-      try{await importer.tick();}finally{upload.mockRestore();}
+      try{
+        await owner.query('RESET ROLE');
+        await owner.query("UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code='upload_terminal',completed_at=clock_timestamp()-interval '2 minutes'");
+        await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
+        expect(upload).not.toHaveBeenCalled();
+        await owner.query('RESET ROLE');
+        await owner.query('UPDATE rockdev.source_topo_imports SET failure_code=$1',[failureCode]);
+        await owner.query('UPDATE rockdev.climbing_cache SET available=false WHERE id=$1',[boulder]);
+        await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
+        expect(upload).not.toHaveBeenCalled();
+        await owner.query('RESET ROLE');
+        await owner.query('UPDATE rockdev.climbing_cache SET available=true WHERE id=$1',[boulder]);
+        await owner.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '2 minutes'");
+        await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
+        expect(upload).not.toHaveBeenCalled();
+        await owner.query('RESET ROLE');
+        await owner.query('UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()');
+        await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();await importer.tick();
+        expect(upload).toHaveBeenCalledTimes(1);
+        expect((await pool.query("SELECT detail->>'previousFailureCode' failure FROM rockdev.audit_events WHERE action='source_topo_import.retry'")).rows)
+          .toEqual([{failure:failureCode}]);
+        expect((await pool.query('SELECT state,failure_code FROM rockdev.source_topo_imports')).rows).toEqual([{state:'PENDING',failure_code:null}]);
+      }finally{upload.mockRestore();}
       expect((await pool.query(`SELECT line.canonical_problem_id,line.created_by,import.boulder_id
         FROM rockdev.source_topo_import_lines item JOIN rockdev.topo_lines line ON line.id=item.line_id
         JOIN rockdev.source_topo_imports import ON import.id=item.import_id`)).rows)

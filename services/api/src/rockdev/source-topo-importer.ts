@@ -43,6 +43,25 @@ export class SourceTopoImporter{
     private readonly upload:{controlOrigin:string;rockdevOrigin:string},private readonly replacements?:RockdevPhotoReplacementService){}
 
   async tick(){
+    // A cache gap or a media outage is recoverable. Reopen only retained
+    // transient failures whose physical owner is present in a fresh replica;
+    // keep the exact upload/line identities and audit the previous failure.
+    if(this.photos.climbing)await this.pool.query(`WITH retry AS MATERIALIZED (
+      SELECT i.id,i.failure_code,i.completed_at FROM rockdev.source_topo_imports i
+      WHERE i.state='FAILED' AND i.failure_code IN ('boulder_unavailable','media_gateway_unavailable')
+        AND i.completed_at<clock_timestamp()-interval '1 minute'
+        AND EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
+          AND refreshed_at>clock_timestamp()-interval '60 seconds')
+        AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE (c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases))
+          AND c.available AND c.record->>'kind' IN ('BOULDER','LOW_CLIFF') AND c.record->>'stage'<>'ARCHIVED')
+      ORDER BY i.completed_at,i.id LIMIT 5 FOR UPDATE OF i SKIP LOCKED
+    ), audit AS (
+      INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)
+      SELECT 'source-topo-importer','source_topo_import.retry','source_topo_import',id::text,
+        jsonb_build_object('previousFailureCode',failure_code,'previousCompletedAt',completed_at,'reason','dependency_recovery')
+      FROM retry RETURNING target_id
+    ) UPDATE rockdev.source_topo_imports i SET state='PENDING',failure_code=NULL,completed_at=NULL
+      FROM audit WHERE i.id::text=audit.target_id`);
     const pending=(await this.pool.query<ImportRow>(`SELECT id,boulder_id,image_sha256,image_mime_type,image_width,image_height,image_bytes,
       upload_mutation_id,upload_id,photo_id,created_at FROM rockdev.source_topo_imports
       WHERE state='PENDING' ORDER BY created_at LIMIT 5`)).rows;
