@@ -276,7 +276,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           description={parkingContext.sectorNames.map(value=>value.name).join(', ')}/>:null}
         <ApproachMap editing {...(mapCatalog?{catalog:mapCatalog}:{})} online={online} center={mapCenter} readOnly={busy}
           endpoints={point.coordinate?[{id:point.id,name:point.name||'Parking',coordinate:point.coordinate}]:[]}
-          {...(place.kind==='SECTOR'&&place.footprint?{footprint:place.footprint as GeoJSON.Polygon}:{})} onPick={coordinate=>setPoint(value=>value?{...value,coordinate}:value)}/>
+          {...(place.kind==='SECTOR'&&place.footprint?{footprint:place.footprint}:{})} onPick={coordinate=>setPoint(value=>value?{...value,coordinate}:value)}/>
         <label>{t('Notes')}<Input.TextArea value={point.notes} maxLength={10000} onChange={event=>setPoint(value=>value?{...value,notes:event.target.value}:value)}/></label>
       </Space>:null}
     </ApproachEditorSurface>

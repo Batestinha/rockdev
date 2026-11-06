@@ -7,6 +7,8 @@ import {offlineMarkupRecording} from "./offline-markup-recording.js";
 import {RockdevPhotoPolicyError,type RockdevPhotoService} from "./photo-service.js";
 import type {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
 import type {RockdevPhotoReplacementService} from "./photo-replacement-service.js";
+import {climbingCacheConfigured} from './climbing-editor-fields.js';
+import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 
 /** Every photo, problem and line written here carries this actor, so a source
  * import can never be mistaken for something a person drew. */
@@ -107,11 +109,12 @@ export class SourceTopoImporter{
     }
     if(draft.state==="REDRAWING"||draft.state==="PUBLISHING"||draft.state==="CATALOG_PUBLISHED")draft=await replacements.confirm(SOURCE_IMPORT_ACTOR,replacementId,undefined as never);
     if(draft.state==="COMPLETED"){
-      // A replacement gives each problem a new line, so its source record follows it.
+      // Canonical problem identities survive replacement. Only the retired
+      // standalone installation needs its historical source-binding migration.
       const client=await this.pool.connect();
       try{
         await client.query("BEGIN");
-        for(const problem of draft.problems){
+        for(const problem of this.photos.climbing?[]:draft.problems){
           if(!problem.candidateProblemId)continue;
           // Later source updates read the problem record under the id the binding names.
           await client.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by,local_edit_at,last_editor_id,drawing_document_id)
@@ -148,7 +151,8 @@ export class SourceTopoImporter{
     if(!photoId)return;
     const lines=restyled?await this.lateLines(row.id,restyled):await this.lines(row.id);
     for(const line of lines.filter(item=>!item.line_id)){
-      const problem=(await this.pool.query<{revision:string}>('SELECT revision FROM rockdev.undrawn_problems WHERE id=$1',[line.source_problem_id])).rows[0];
+      const problem=this.photos.climbing?{revision:(await this.photos.climbing.cached(line.source_problem_id)).record.revision}:
+        (await this.pool.query<{revision:string}>('SELECT revision FROM rockdev.undrawn_problems WHERE id=$1',[line.source_problem_id])).rows[0];
       if(!problem)throw new RockdevPhotoPolicyError("line_not_found","The imported problem is not available");
       const created=await this.topos.attachSourceProblem(SOURCE_IMPORT_ACTOR,line.source_problem_id,photoId,line.operation_id,Number(problem.revision));
       await this.pool.query('UPDATE rockdev.source_topo_import_lines SET line_id=$2 WHERE operation_id=$1',[line.operation_id,created.lineId]);
@@ -281,6 +285,30 @@ const FeedSchema=z.object({items:z.array(z.object({sequence:z.number().int().pos
     points:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(2).max(1024)})).min(1),
   imageBase64:z.string().min(1)})).max(5)});
 type InboxLine=z.infer<typeof FeedSchema>["items"][number]["lines"][number];
+type SourceProblem={id:string;boulder_id:string|null;drawing_document_id:string|null;archived_at:Date|null};
+
+async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string):Promise<SourceProblem|undefined>{
+  if(!await climbingCacheConfigured(client))return (await client.query<SourceProblem>(`
+    SELECT problem.id,problem.boulder_id,problem.drawing_document_id,problem.archived_at
+    FROM rockdev.catalog_source_bindings binding JOIN rockdev.undrawn_problems problem ON problem.id=binding.record_id
+    WHERE binding.source_id=$1 AND binding.source_subject_id=$2 AND binding.record_kind='PROBLEM'
+      AND binding.withdrawn_at IS NULL FOR UPDATE OF problem`,[sourceId,subjectId])).rows[0];
+  if(!(await client.query(`SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
+    AND refreshed_at>clock_timestamp()-interval '60 seconds'`)).rowCount)
+    throw new ClimbingTransportError(503,'climbing_replica_pending');
+  const matches=(await client.query<SourceProblem>(`
+    SELECT problem.id,parent.id boulder_id,
+      (SELECT line.drawing_document_id FROM rockdev.topo_lines line WHERE line.canonical_problem_id=problem.id
+        OR line.canonical_problem_id=ANY(problem.aliases) OR line.id::text=ANY(problem.aliases) LIMIT 1) drawing_document_id,
+      CASE WHEN NOT problem.available OR problem.record->>'stage'='ARCHIVED' THEN problem.updated_at END archived_at
+    FROM rockdev.climbing_cache problem LEFT JOIN rockdev.climbing_media_bindings parent
+      ON parent.id::text=problem.record->>'parentId'
+    WHERE problem.record->>'kind'='PROBLEM' AND problem.record->'sources' @> $1::jsonb
+    ORDER BY problem.id LIMIT 2 FOR SHARE OF problem`,[JSON.stringify([{sourceId,subjectId}])])).rows;
+  // Conflicting source identity is not permission to pick an arbitrary route.
+  if(matches.length>1)throw new ClimbingTransportError(409,'ambiguous_source_problem');
+  return matches[0];
+}
 
 /** A line the width of what a person draws by default on this size of photo. */
 export function sourceMarkup(sha:string,width:number,height:number,points:InboxLine["points"]){
@@ -316,11 +344,7 @@ export class SourceTopoFeed{
       try{
         await client.query("BEGIN");
         if((await client.query("SELECT 1 FROM rockdev.source_topo_inbox_lines WHERE sequence=$1 AND source_subject_id=$2",[row.sequence,line.sourceSubjectId])).rowCount){await client.query("ROLLBACK");continue;}
-        const problem=(await client.query<{id:string;boulder_id:string|null;drawing_document_id:string|null;archived_at:Date|null}>(`
-          SELECT problem.id,problem.boulder_id,problem.drawing_document_id,problem.archived_at
-          FROM rockdev.catalog_source_bindings binding JOIN rockdev.undrawn_problems problem ON problem.id=binding.record_id
-          WHERE binding.source_id=$1 AND binding.source_subject_id=$2 AND binding.record_kind='PROBLEM' AND binding.withdrawn_at IS NULL FOR UPDATE OF problem`,
-        [row.source_id,line.sourceSubjectId])).rows[0];
+        const problem=await sourceProblem(client,row.source_id,line.sourceSubjectId);
         if(!problem||!problem.boulder_id){await client.query("ROLLBACK");continue;} // Not delivered or not placed on a boulder yet.
         if(problem.drawing_document_id||problem.archived_at){
           // Someone drew or removed this problem. Their work always stands.

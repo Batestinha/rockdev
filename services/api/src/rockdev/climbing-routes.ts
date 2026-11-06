@@ -23,6 +23,7 @@ export function registerClimbingEditorRoutes(server:FastifyInstance,client:Climb
     includeArchived:z.enum(['true','false']).default('true').transform(value=>value==='true')}).strict().parse(request.query);
     return client.page(credential,{limit:q.limit,includeArchived:q.includeArchived,...(q.after?{after:q.after}:{})});});
   route('GET','/records/:id',(credential,request)=>client.editorRecord(credential,id(request)));
+  route('GET','/sharing/:id',(credential,request)=>client.sharing(credential,id(request)));
   route('GET','/records/:id/evidence',(credential,request)=>client.evidence(credential,id(request)));
   route('GET','/changes',(credential,request)=>{const q=z.object({after:z.string().regex(/^\d{1,19}$/u).optional(),
     limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);

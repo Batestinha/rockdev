@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { reconcilePlaceGroups } from "./place-grouping.js";
+import type {ClimbingNative} from './climbing-native.js';
 import {
   canonicalJson,
   CharacteristicReadValueSchema,
@@ -254,6 +255,7 @@ export class RockdevPhotoService {
     private readonly access: AccessService,
     private readonly gateway?: RockdevMediaGateway,
     private readonly now: () => Date = () => new Date(),
+    readonly climbing?:ClimbingNative,
   ) {}
 
   async listPlaceMedia(
@@ -266,7 +268,8 @@ export class RockdevPhotoService {
     const placeId = UuidSchema.parse(placeIdInput);
     const query=RockdevPlaceMediaQueryV3Schema.parse(rawQuery);
     await this.requirePermission(actorUserId, "rockdev.view");
-    const scope = await this.pool.query<{
+    const ownerScope=this.climbing?await this.climbing.mediaPlaces(actorUserId,placeId,options.includeArchived===true):undefined;
+    const scope = ownerScope?{rows:[{scope_kind:ownerScope.kind,available:ownerScope.available}]}:await this.pool.query<{
       scope_kind: "SECTOR" | "BOULDER";
       available: boolean;
     }>(`
@@ -280,9 +283,8 @@ export class RockdevPhotoService {
       SELECT 'BOULDER' AS scope_kind,
              boulder.archived_at IS NULL
                AND boulder.tombstoned_at IS NULL
-               AND (boulder.parent_place_id IS NULL
-                 OR NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)) AS available
-      FROM rockdev.boulders AS boulder
+               AND rockdev.lock_current_media_boulder(boulder.id) AS available
+      FROM rockdev.media_boulders AS boulder
       WHERE boulder.id = $1 AND boulder.place_epoch = 2
         AND ($2::boolean OR boulder.archived_at IS NULL) AND boulder.tombstoned_at IS NULL
         AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
@@ -298,17 +300,18 @@ export class RockdevPhotoService {
       this.pool.query<PlaceMediaBoulderRow>(`
         SELECT boulder.id, boulder.parent_place_id, boulder.name, boulder.notes,
                boulder.source_kind, boulder.created_at, boulder.archived_at
-        FROM rockdev.boulders AS boulder
+        FROM rockdev.media_boulders AS boulder
         WHERE boulder.place_epoch = 2
           AND boulder.tombstoned_at IS NULL
           AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
           AND ($4::boolean OR boulder.archived_at IS NULL)
           AND (
-            ($2::text = 'SECTOR' AND boulder.parent_place_id = $1)
-            OR ($2::text = 'BOULDER' AND boulder.id = $1)
+            CASE WHEN $5::uuid[] IS NOT NULL THEN boulder.id=ANY($5) ELSE
+             ($2::text = 'SECTOR' AND boulder.parent_place_id = $1)
+             OR ($2::text = 'BOULDER' AND boulder.id = $1) END
           )
           AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($3::jsonb) filter
-            WHERE NOT EXISTS (SELECT 1 FROM rockdev.subject_characteristics characteristic
+            WHERE NOT EXISTS (SELECT 1 FROM rockdev.media_characteristics characteristic
               WHERE characteristic.boulder_id=boulder.id AND characteristic.status='ACTIVE'
                 AND characteristic.key::text=filter->>'key'
                 AND (NOT (filter ? 'usableAtHeightMetres') OR
@@ -318,7 +321,7 @@ export class RockdevPhotoService {
           ORDER BY boulder.name, boulder.id
           LIMIT 2001
       `, [placeId, target.scope_kind,JSON.stringify(query.boulderCharacteristicFilters),
-        options.includeArchived === true]),
+        options.includeArchived === true,ownerScope?.ids??null]),
       Promise.all([
         this.decision(actorUserId, "rockdev.boulder.add"),
         this.decision(actorUserId, "rockdev.photo.add"),
@@ -335,20 +338,21 @@ export class RockdevPhotoService {
     }
     const boulderIds = boulders.rows.map((row) => row.id);
     const boulderCharacteristics=boulderIds.length===0?{rows:[] as PlaceCharacteristicRow[]}:await this.pool.query<PlaceCharacteristicRow>(`
-      SELECT boulder_id,key::text,value_schema_version,payload,observed_at FROM rockdev.subject_characteristics
+      SELECT boulder_id,key::text,value_schema_version,payload,observed_at FROM rockdev.media_characteristics
       WHERE boulder_id=ANY($1::uuid[]) AND status='ACTIVE' ORDER BY boulder_id,key`,[boulderIds]);
     const photos = boulderIds.length === 0
       ? { rows: [] as PhotoListRow[] }
       : await this.pool.query<PhotoListRow>(`
-          SELECT photo.id, submission.boulder_id, submission.source_kind,
+          SELECT photo.id, coalesce(binding.canonical_id,submission.boulder_id::text)::uuid boulder_id, submission.source_kind,
                  photo.uploader_user_id, photo.freeze_state,
                  photo.canonical_pixel_sha256, submission.captured_at,
                  blob.sha256 AS blob_sha256, blob.mime_type, blob.width, blob.height
           FROM rockdev.photo_submissions AS submission
+          JOIN rockdev.climbing_media_bindings binding ON binding.id=submission.boulder_id
           JOIN rockdev.protected_photos AS photo ON photo.submission_id = submission.id
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
-          LEFT JOIN rockdev.boulder_photo_orders photo_order ON photo_order.boulder_id=submission.boulder_id
-          WHERE submission.boulder_id = ANY($1::uuid[])
+          LEFT JOIN rockdev.media_photo_orders photo_order ON photo_order.boulder_id=submission.boulder_id
+          WHERE coalesce(binding.canonical_id,submission.boulder_id::text)::uuid = ANY($1::uuid[])
             AND submission.archived_at IS NULL
             AND photo.deleted_at IS NULL
             AND photo.publication_state = 'ACTIVE'
@@ -373,7 +377,7 @@ export class RockdevPhotoService {
           FROM rockdev.topo_lines line
           WHERE drawing_document_id = ANY($1::uuid[])
             AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($2::jsonb) filter
-              WHERE NOT EXISTS (SELECT 1 FROM rockdev.subject_characteristics characteristic
+              WHERE NOT EXISTS (SELECT 1 FROM rockdev.media_characteristics characteristic
                 WHERE characteristic.topo_line_id=line.id AND characteristic.status='ACTIVE'
                   AND characteristic.key::text=filter->>'key'
                   AND (NOT (filter ? 'acceptedStars') OR (characteristic.payload->>'stars')::integer IN
@@ -388,7 +392,7 @@ export class RockdevPhotoService {
     const characteristics = lineIds.length === 0 ? { rows: [] as ProblemCharacteristicRow[] }
       : await this.pool.query<ProblemCharacteristicRow>(`
           SELECT topo_line_id,key::text,value_schema_version,payload,observed_at
-          FROM rockdev.subject_characteristics
+          FROM rockdev.media_characteristics
           WHERE topo_line_id=ANY($1::uuid[]) AND status='ACTIVE'
           ORDER BY topo_line_id,key`,[lineIds]);
     const exports = drawingIds.length === 0
@@ -523,6 +527,7 @@ export class RockdevPhotoService {
     const request = RockdevPhotoUploadIntentRequestSchema.parse(requestInput);
     const replacementId = replacementIdInput ? UuidSchema.parse(replacementIdInput) : null;
     await this.requirePermission(actorUserId, "rockdev.photo.add");
+    if(this.climbing)await this.climbing.record(actorUserId,boulderId);
     const gateway = this.requireGateway();
     const requestSha256 = this.requestDigest("PHOTO_UPLOAD_INTENT_CREATED", {
       boulderId,
@@ -676,6 +681,7 @@ export class RockdevPhotoService {
     const gateway = this.requireGateway();
     const initial = await this.readUploadIntent(uploadId);
     this.assertUploadFinalizeEligible(initial, actorUserId);
+    if(this.climbing)await this.climbing.record(actorUserId,initial.boulder_id);
     if (initial.state === "COMPLETED") return this.completedUploadResponse(initial);
     await this.assertCurrentPhotoTarget(this.pool, initial.boulder_id);
 
@@ -898,6 +904,7 @@ export class RockdevPhotoService {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const photoId = UuidSchema.parse(photoIdInput);
     await this.requirePermission(actorUserId, "rockdev.view");
+    if(this.climbing)await this.climbing.photo(actorUserId,photoId);
     const gateway = this.requireGateway();
     const client = await this.pool.connect();
     try {
@@ -910,7 +917,7 @@ export class RockdevPhotoService {
           SELECT blob.object_key, blob.sha256
           FROM rockdev.protected_photos AS photo
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-          JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+          JOIN rockdev.media_boulders AS boulder ON boulder.id = submission.boulder_id
           LEFT JOIN rockdev.development_sites AS site ON site.id = boulder.site_id
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           WHERE photo.id = $1
@@ -926,10 +933,9 @@ export class RockdevPhotoService {
                 AND site.current_state <> 'BUSTED')
               OR
               (boulder.place_epoch = 2
-                AND (boulder.parent_place_id IS NULL
-                  OR NOT rockdev.v2_place_has_blocked_ancestor(boulder.parent_place_id)))
+                AND rockdev.lock_current_media_boulder(boulder.id))
             )
-          FOR SHARE OF photo, submission, boulder, blob
+          FOR SHARE OF photo, submission, blob
         `,
         [photoId],
       );
@@ -971,6 +977,7 @@ export class RockdevPhotoService {
     const photoId = UuidSchema.parse(photoIdInput);
     const request = RockdevTopoStartRequestSchema.parse(requestInput);
     await this.requirePermission(actorUserId, "rockdev.topo.draw");
+    if(this.climbing)await this.climbing.photo(actorUserId,photoId);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -994,10 +1001,10 @@ export class RockdevPhotoService {
           FROM rockdev.protected_photos AS photo
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-          JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+          JOIN rockdev.media_boulders AS boulder ON boulder.id = submission.boulder_id
           WHERE photo.id = $1
             AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
-          FOR UPDATE OF photo, boulder
+          FOR UPDATE OF photo
         `,
         [photoId],
       );
@@ -1105,6 +1112,11 @@ export class RockdevPhotoService {
     const drawingDocumentId = UuidSchema.parse(drawingDocumentIdInput);
     const request = (options?.draft?RockdevDraftLineCreateRequestSchema:RockdevLineCreateRequestSchema).parse(requestInput);
     await this.requirePermission(actorUserId, "rockdev.topo.draw");
+    const ownerPlace=this.climbing?await this.climbing.drawing(actorUserId,drawingDocumentId):undefined;
+    const ownerProblem=this.climbing&&ownerPlace?(options?.sourceProblemId?
+      await this.climbing.record(actorUserId,options.sourceProblemId):await this.climbing.createProblem(actorUserId,ownerPlace.id,request)):undefined;
+    if(ownerProblem&&(ownerProblem.kind!=='PROBLEM'||ownerProblem.parentId!==ownerPlace?.id))
+      throw new RockdevPhotoPolicyError('idempotency_conflict','The problem belongs to another place');
     const requestSha256 = this.requestDigest("TOPO_LINE_CREATED", {
       drawingDocumentId,
       ...(options?.sourceProblemId?{sourceProblemId:options.sourceProblemId,expectedSourceRevision:options.expectedSourceRevision,mutationId:request.mutationId}:request),
@@ -1166,9 +1178,9 @@ export class RockdevPhotoService {
           JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
           JOIN rockdev.media_blobs AS blob ON blob.id = photo.blob_id
           JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-          JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+          JOIN rockdev.media_boulders AS boulder ON boulder.id = submission.boulder_id
           WHERE document.id = $1
-          FOR UPDATE OF document, photo, boulder
+          FOR UPDATE OF document, photo
         `,
         [drawingDocumentId],
       );
@@ -1191,7 +1203,7 @@ export class RockdevPhotoService {
           "Unavailable, deleted, busted, or failed drawings cannot accept problems",
         );
       }
-      if(options?.sourceProblemId){
+      if(options?.sourceProblemId&&!this.climbing){
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`rockdev:collaboration-structure:${options.sourceProblemId}`]);
         const source=(await client.query('SELECT revision,archived_at,drawing_document_id FROM rockdev.undrawn_problems WHERE id=$1 FOR UPDATE',[options.sourceProblemId])).rows[0];
         if(!source||source.archived_at||source.drawing_document_id||Number(source.revision)!==options.expectedSourceRevision)
@@ -1210,8 +1222,8 @@ export class RockdevPhotoService {
           INSERT INTO rockdev.topo_lines (
             id,drawing_document_id, mutation_id, request_sha256, stable_code, label,
             problem_name, grade_system, grade_value, description,
-            target_catalog_entity_id, base_catalog_version, created_by
-          ) VALUES (coalesce($12::uuid,gen_random_uuid()),$1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11)
+            target_catalog_entity_id, base_catalog_version, created_by,canonical_problem_id
+          ) VALUES (coalesce($12::uuid,gen_random_uuid()),$1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11,$13)
           RETURNING id, stable_code, semantic_layer_id
         `,
         [
@@ -1225,16 +1237,16 @@ export class RockdevPhotoService {
           request.description ?? null,
           request.targetCatalogEntityId ?? null,
           request.baseCatalogVersion ?? null,
-          actorUserId,options?.sourceProblemId??null,
+          actorUserId,options?.sourceProblemId??ownerProblem?.id??null,ownerProblem?.id??null,
         ],
       );
       const line = inserted.rows[0];
       if (!line) throw new Error("topo line insert returned no row");
-      if(options?.sourceProblemId)await client.query(`UPDATE rockdev.undrawn_problems problem SET drawing_document_id=$2,
+      if(options?.sourceProblemId&&!this.climbing)await client.query(`UPDATE rockdev.undrawn_problems problem SET drawing_document_id=$2,
         boulder_id=(SELECT submission.boulder_id FROM rockdev.drawing_documents document JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
           JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id WHERE document.id=$2),container_place_id=NULL,
         local_edit_at=clock_timestamp(),last_editor_id=$3,updated_at=clock_timestamp(),revision=revision+1 WHERE problem.id=$1`,[line.id,drawingDocumentId,actorUserId]);
-      for (const characteristic of request.characteristics) {
+      for (const characteristic of this.climbing?[]:request.characteristics) {
         await client.query(`INSERT INTO rockdev.subject_characteristics
           (topo_line_id,key,value_schema_version,payload,observer_user_id,observed_at,source)
           VALUES($1,$2,$3,$4::jsonb,$5,$6,'WEB')`,[line.id,characteristic.key,
@@ -1266,7 +1278,7 @@ export class RockdevPhotoService {
         brushPolicy: "AUTHENTICATED_ROUTE_BRUSH_ONLY",
         idempotencyKey: `drawpile-layer:${line.id}`,
       });
-      await reconcilePlaceGroups(client,actorUserId,request.mutationId);
+      if(!this.climbing)await reconcilePlaceGroups(client,actorUserId,request.mutationId);
       await client.query("COMMIT");
       return response;
     } catch (error) {
@@ -1310,9 +1322,9 @@ export class RockdevPhotoService {
         JOIN rockdev.protected_photos AS photo ON photo.id=document.photo_id
         JOIN rockdev.media_blobs AS blob ON blob.id=photo.blob_id
         JOIN rockdev.photo_submissions AS submission ON submission.id=photo.submission_id
-        JOIN rockdev.boulders AS boulder ON boulder.id=submission.boulder_id
+        JOIN rockdev.media_boulders AS boulder ON boulder.id=submission.boulder_id
         WHERE document.id=(SELECT drawing_document_id FROM rockdev.topo_lines WHERE id=$1)
-        FOR UPDATE OF document, photo, boulder`, [lineId])).rows[0];
+        FOR UPDATE OF document, photo`, [lineId])).rows[0];
       if (!document) throw new RockdevPhotoPolicyError("line_not_found", "Problem was not found");
       if (!["PENDING_PROVISION","ACTIVE"].includes(document.state) || document.photo_deleted_at !== null ||
           document.submission_archived_at !== null || document.blob_purged_at !== null ||
@@ -1329,7 +1341,7 @@ export class RockdevPhotoService {
         [lineId,request.problemName,request.gradeValue === null ? null : "Font",
         request.gradeValue,request.description]);
       if (request.characteristics !== undefined) {
-        await client.query(`DELETE FROM rockdev.subject_characteristics
+        await client.query(`DELETE FROM rockdev.media_characteristics
           WHERE topo_line_id=$1 AND key IN ('LANDING','HIGHBALL','TIDE_DEPENDENT')`, [lineId]);
         for (const characteristic of request.characteristics) {
           await client.query(`INSERT INTO rockdev.subject_characteristics
@@ -1383,6 +1395,7 @@ export class RockdevPhotoService {
     const photoId = UuidSchema.parse(inputValue.photoId);
     const actorUserId = UuidSchema.parse(inputValue.actorUserId);
     const { reason } = RockdevPhotoDeleteRequestSchema.parse({ reason: inputValue.reason });
+    if(this.climbing)await this.climbing.photo(actorUserId,photoId,true);
     const [adminDecision, ownDecision] = await Promise.all([
       this.access.check({
         userId: actorUserId,
@@ -1793,7 +1806,7 @@ export class RockdevPhotoService {
   private async assertCurrentPhotoTarget(queryable: Pick<DatabasePool, "query">, boulderId: string): Promise<void> {
     const result = await queryable.query<{ available: boolean }>(`
       SELECT rockdev.lock_current_media_boulder(boulder.id) AS available
-      FROM rockdev.boulders AS boulder WHERE boulder.id = $1
+      FROM rockdev.media_boulders AS boulder WHERE boulder.id = $1
         AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
     `, [boulderId]);
     if (!result.rows[0]) throw new RockdevPhotoPolicyError("boulder_not_found", "Boulder was not found");

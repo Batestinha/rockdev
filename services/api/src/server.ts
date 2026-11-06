@@ -208,6 +208,11 @@ import {
 } from "./rockdev/photo-service.js";
 import { RockdevMediaGatewayError } from "./rockdev/media-gateway.js";
 import { RockdevTopoWorkflowService } from "./rockdev/topo-workflow-service.js";
+import {withClimbingActor} from './rockdev/climbing-actor.js';
+import {ClimbingNative} from './rockdev/climbing-native.js';
+import {ClimbingOffline} from './rockdev/climbing-offline.js';
+import {ClimbingAccess} from './rockdev/climbing-access.js';
+import type {ClimbingCache} from './rockdev/climbing-cache.js';
 import {BoulderPhotoOrderService} from './rockdev/photo-order-service.js';
 import { RockdevPhotoReplacementService } from "./rockdev/photo-replacement-service.js";
 import { ManagedCatalogConflictError, ManagedCatalogDisconnectedError,
@@ -339,6 +344,7 @@ export function createServer(input: {
   mapCatalog?: RockdevNationalMapCatalog;
   sharedGeography?:GeographyClient;
   sharedClimbing?:ClimbingClient;
+  climbingCache?:ClimbingCache|undefined;
   navigationOrigin?:string;
   outdoorMapEnabled?:boolean;
   offlineNavigationEnabled?:boolean;
@@ -420,9 +426,11 @@ export function createServer(input: {
       ...(query.lifecycle?{stage:query.lifecycle}:{}),characteristicFilters:query.characteristicFilters},true);
   };
   const accessRoutes = new RockdevAccessRouteService(input.pool);
-  const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data',input.sharedGeography);
+  const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data',input.sharedGeography,input.sharedClimbing);
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
-  const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork);
+  const climbingOffline=input.sharedClimbing?new ClimbingOffline(input.pool,input.sharedClimbing):undefined;
+  const sharedApproachesV3=new RockdevSharedApproachServiceV3(input.pool,approachNetwork,input.sharedClimbing?
+    new ClimbingAccess(input.pool,input.sharedClimbing,approachNetwork,()=>climbingOffline?.current()):undefined);
   const osmContributions=new OsmContributionService(input.pool,new OsmClient(input.osm?.origin??'https://master.apis.dev.openstreetmap.org'),input.osm?.publishingEnabled===true);
   const pathNetwork=new PathNetworkService(input.pool,osmContributions.client),osmPathBundles=new OsmPathBundleService(input.pool,osmContributions.client,osmContributions.publishingEnabled);
   const osmEdits=new OsmObjectEditService(input.pool,osmContributions.client,osmContributions.publishingEnabled);
@@ -455,7 +463,8 @@ export function createServer(input: {
           last_failure_at=coalesce(EXCLUDED.last_failure_at,rockdev.national_provider_health.last_failure_at),
           consecutive_failures=CASE WHEN $3::text IS NULL THEN 0 ELSE rockdev.national_provider_health.consecutive_failures+1 END`,
         [source.sourceId,source.sourceVersion,failure]);}}):undefined;
-  const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway);
+  const nativeClimbing=input.sharedClimbing?new ClimbingNative(input.pool,input.sharedClimbing,input.climbingCache):undefined;
+  const photos = new RockdevPhotoService(input.pool, input.access, input.rockdevMediaGateway,undefined,nativeClimbing);
   const photoReplacements = new RockdevPhotoReplacementService(input.pool, input.access, photos,
     input.managedCatalog);
   const topoWorkflows = new RockdevTopoWorkflowService(
@@ -466,7 +475,7 @@ export function createServer(input: {
   );
   const offlineSyncV9 = new RockdevOfflineSyncV9Service(input.pool,input.access,places,collaboration,topoWorkflows,
     new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway),new RockdevOfflineMarkupSyncV9(topoWorkflows),
-    new RockdevOfflineReplacementSyncV9(photoReplacements,new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway)));
+    new RockdevOfflineReplacementSyncV9(photoReplacements,new RockdevOfflinePhotoSyncV9(photos,input.rockdevMediaGateway)),climbingPlaces);
   const offlineSyncV10=new RockdevOfflineSyncV10Service(input.pool,offlineSyncV9,new RockdevOfflineApproachSyncV10(input.access,sharedApproaches));
   const offlineSyncV11=new RockdevOfflineSyncV11Service(input.pool,offlineSyncV9,new RockdevOfflineApproachSyncV11(input.access,sharedApproachesV3));
   if (input.drawpileActivityToken) {
@@ -498,6 +507,7 @@ export function createServer(input: {
     input.pool,
     input.access,
     nationalCatalog,
+    climbingOffline,
   );
   const nationalMapPacks = new NationalMapPackService(input.pool, publicMapCatalog,approachNetwork,input.sharedGeography);
 
@@ -606,8 +616,8 @@ export function createServer(input: {
             .some(name=>path==='/internal/v1/rockdev/'+name)||
             path.startsWith('/internal/v1/rockdev/dgt-raw-assets/')&&
               ['topomare.rockdev.raw-storage.v1','topomare.rockdev.raw-file-ready.v1'].includes((request.body as {contract?:string})?.contract??'');
-          return guarded?withAcquisitionMutation(input.pool,request.headers,(request.body as {jobId?:string})?.jobId,
-            ()=>operation(actor,credential),path.startsWith('/internal/v1/rockdev/dgt-raw-assets/')).catch(error=>domainError(error,reply)):operation(actor,credential);
+          return withClimbingActor(actor.topomareUserId,credential,()=>guarded?withAcquisitionMutation(input.pool,request.headers,(request.body as {jobId?:string})?.jobId,
+            ()=>operation(actor,credential),path.startsWith('/internal/v1/rockdev/dgt-raw-assets/')).catch(error=>domainError(error,reply)):operation(actor,credential));
         },
         (permission,latencyMs)=>request.log.info({stage:"platform_authorization",permissionKey:permission,latencyMs},
           "Platform authorization stage"),
@@ -1373,7 +1383,8 @@ export function createServer(input: {
   server.get('/v1/rockdev/work-feed',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     reply.header('cache-control','private, no-store');
     const [photo,topo,curate,admin]=await Promise.all((['rockdev.photo.add','rockdev.topo.draw','rockdev.curate','rockdev.admin'] as const).map(key=>allowed(actor.topomareUserId,key)));
-    try{return await publication.workFeed(actor.topomareUserId,{photo:photo!,topo:topo!,curate:curate!,admin:admin!});}catch(e){return domainError(e,reply);}
+    try{return await publication.workFeed(actor.topomareUserId,{photo:photo!,topo:topo!,curate:curate!,admin:admin!},
+      input.sharedClimbing?await input.sharedClimbing.editorWorkspace(climbingCredential(request)):undefined);}catch(e){return domainError(e,reply);}
   }));
   server.post('/internal/v1/reviewed-facts/seal',{bodyLimit:8192,onRequest:async(request,reply)=>{
     reply.header('cache-control','no-store');
@@ -1869,7 +1880,7 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
 
-  const photoOrders=new BoulderPhotoOrderService(input.pool,input.access);
+  const photoOrders=new BoulderPhotoOrderService(input.pool,input.access,nativeClimbing);
   server.get('/v1/rockdev/boulders/:boulderId/photo-order',async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
     const {boulderId}=z.object({boulderId:UuidSchema}).strict().parse(request.params);
     try{return await photoOrders.read(actor.topomareUserId,boulderId);}catch(error){return domainError(error,reply);}
@@ -2121,7 +2132,7 @@ export function createServer(input: {
   server.get("/v11/rockdev/places/:placeId/collaboration",async(request,reply)=>
     authorized(request,reply,"rockdev.view",async(actor)=>{
       const {placeId}=PlaceParamsSchema.parse(request.params) as {placeId:string};
-      try{await places.detail(actor.topomareUserId,placeId);return await collaboration.snapshot(placeId);}
+      try{if(nativeClimbing)await nativeClimbing.record(actor.topomareUserId,placeId);else await places.detail(actor.topomareUserId,placeId);return await collaboration.snapshot(placeId);}
       catch(error){return domainError(error,reply);}
     }));
   server.get("/v11/rockdev/places/:placeId/events",async(request,reply)=>
@@ -2132,7 +2143,7 @@ export function createServer(input: {
       const header=request.headers["last-event-id"];
       const after=header&&typeof header==="string"?Number(header):query.after??0;
       if(!Number.isSafeInteger(after)||after<0)return reply.code(400).send({error:"invalid_event_cursor"});
-      try{await places.detail(actor.topomareUserId,placeId);}
+      try{if(nativeClimbing)await nativeClimbing.record(actor.topomareUserId,placeId);else await places.detail(actor.topomareUserId,placeId);}
       catch(error){return domainError(error,reply);}
       const presenceId=randomUUID();
       try{await collaboration.joinPresence(placeId,actor.topomareUserId,presenceId);}
@@ -2149,6 +2160,7 @@ export function createServer(input: {
         busy=true;
         try{
           if(Date.now()-lastPresenceRenewal>=15_000){
+            if(nativeClimbing)await nativeClimbing.record(actor.topomareUserId,placeId);
             if(!await collaboration.touchPresence(placeId,presenceId)){
               send("refresh_required",{reason:"presence_expired"});close();return;
             }
@@ -2609,9 +2621,9 @@ export function createServer(input: {
     }));
 
   server.get("/v6/rockdev/topo-problems/:problemId/editor-lease", async (request, reply) =>
-    authorized(request, reply, "rockdev.view", async () => {
+    authorized(request, reply, "rockdev.view", async (actor) => {
       const {problemId}=ProblemParamsSchema.parse(request.params) as {problemId:string};
-      try{return await topoWorkflows.editorStatus(problemId);}catch(error){return domainError(error,reply);}
+      try{return await topoWorkflows.editorStatus(problemId,actor.topomareUserId);}catch(error){return domainError(error,reply);}
     }));
 
   server.post("/v6/rockdev/topo-problems/:problemId/editor-done", async (request, reply) =>
@@ -2740,8 +2752,8 @@ export function createServer(input: {
     authorized(request,reply,'rockdev.curate',async actor=>{const {sectorId}=z.object({sectorId:UuidSchema}).strict().parse(request.params);
       try{return await sharedApproachesV3.preferences(actor.topomareUserId,sectorId,SectorApproachPreferencesV3Schema.parse(request.body));}catch(e){return domainError(e,reply);}}));
   server.get(`/v${accessVersion}/rockdev/access/parkings/:parkingId/context`,async(request,reply)=>
-    authorized(request,reply,'rockdev.view',async()=>{const {parkingId}=z.object({parkingId:UuidSchema}).strict().parse(request.params);
-      try{return await sharedApproachesV3.parkingContext(parkingId);}catch(e){return domainError(e,reply);}}));
+    authorized(request,reply,'rockdev.view',async actor=>{const {parkingId}=z.object({parkingId:UuidSchema}).strict().parse(request.params);
+      try{return await sharedApproachesV3.parkingContext(parkingId,actor.topomareUserId);}catch(e){return domainError(e,reply);}}));
   server.post(`/v${accessVersion}/rockdev/access/parkings`,{bodyLimit:2_097_152},async(request,reply)=>
     authorized(request,reply,'rockdev.curate',async actor=>{try{return reply.code(201).send(await sharedApproachesV3.createParking(
       actor.topomareUserId,RockdevParkingCreateRequestV3Schema.parse(request.body)));}catch(e){return domainError(e,reply);}}));

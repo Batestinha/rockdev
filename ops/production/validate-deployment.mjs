@@ -585,6 +585,11 @@ export function validateRenderedCompose(
       serviceNetworks(shared).includes('explorer-providers')&&shared.secrets.some(s=>s.source==='geography_provider_token'&&s.target==='geography-provider-token')&&
       shared.secrets.some(s=>s.source==='geography_provider_ca'&&s.target==='geography-provider-ca'),'shared_geography_boundary_invalid');
   }
+  invariant(model.services.api.environment.ROCKEXPLORER_CLIMBING_ORIGIN===requireEnvironment(environment,'ROCKEXPLORER_CLIMBING_ORIGIN')&&
+    /^https:\/\//.test(model.services.api.environment.ROCKEXPLORER_CLIMBING_ORIGIN)&&
+    ['token','cache-token'].every(role=>model.services.api.environment['ROCKEXPLORER_CLIMBING_'+role.replaceAll('-','_').toUpperCase()+'_FILE']==='/run/secrets/climbing-'+role&&
+      model.services.api.secrets.some(secret=>secret.source==='climbing_'+role.replaceAll('-','_')&&secret.target==='climbing-'+role)),
+    'shared_climbing_boundary_invalid');
   invariant(model.networks['explorer-providers']?.external===true&&model.networks['explorer-providers'].name==='topomare-providers-v1','shared_geography_network_invalid');
   const detectorWorker = model.services["terrain-detector-worker"];
   invariant(
@@ -784,7 +789,7 @@ export function validateRenderedCompose(
     secretNames.push(secret.name);
     secretFiles.push(secret.file);
   }
-  const expectedSecretCount = (dgtEnabled ? 76 : 74)+(explorerProviderEnabled(environment)?2:0);
+  const expectedSecretCount = (dgtEnabled ? 76 : 74)+(explorerProviderEnabled(environment)?2:0)+2;
   invariant(secretNames.length === expectedSecretCount &&
     new Set(secretNames).size === secretNames.length &&
     new Set(secretFiles).size === secretFiles.length, "secret_files_not_distinct");

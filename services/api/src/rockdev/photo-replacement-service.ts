@@ -39,6 +39,8 @@ export class RockdevPhotoReplacementService {
     private readonly photos: RockdevPhotoService,
     private readonly catalog?: ManagedCatalogBoundary) {}
 
+  private linked(source:Snapshot){return !this.photos.climbing&&Boolean(source.managedLink);}
+
   private async requireEditor(actorId: string) {
     for (const permissionKey of ["rockdev.photo.add", "rockdev.topo.draw"] as const) {
       const decision = await this.access.check({ userId: actorId, applicationKey: "rockdev", permissionKey });
@@ -78,13 +80,13 @@ export class RockdevPhotoReplacementService {
         mapping.catalog_problem_entity_id,mapping.catalog_version::text
       FROM rockdev.topo_lines line
       LEFT JOIN rockdev.managed_catalog_problem_mappings mapping ON mapping.topo_line_id=line.id
-      WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND line.archived_at IS NULL
+      WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND line.archived_at IS NULL AND line.climbing_archived_at IS NULL
       ORDER BY line.stable_code FOR SHARE OF line`, [photo.drawing_document_id])).rows : [];
     const ids = lines.map((line) => line.id);
     const values = ids.length ? (await client.query<{ topo_line_id: string; key: string;
       value_schema_version: number; payload: unknown }>(`
-      SELECT topo_line_id,key::text,value_schema_version,payload FROM rockdev.subject_characteristics
-      WHERE topo_line_id=ANY($1::uuid[]) AND status='ACTIVE' ORDER BY topo_line_id,key FOR SHARE`,[ids])).rows : [];
+      SELECT topo_line_id,key::text,value_schema_version,payload FROM rockdev.media_characteristics
+      WHERE topo_line_id=ANY($1::uuid[]) AND status='ACTIVE' ORDER BY topo_line_id,key`,[ids])).rows : [];
     let drawingBase:Snapshot["drawingBase"];
     if(withDrawingBase){
       const document=photo.drawing_document_id?(await client.query<{id:string;lifecycle_revision:string;latest_verified_revision_id:string|null;state:string}>(`
@@ -118,6 +120,7 @@ export class RockdevPhotoReplacementService {
     const actorId = UuidSchema.parse(actorInput), sourcePhotoId = UuidSchema.parse(sourcePhotoInput);
     const { mutationId } = z.object({ mutationId: UuidSchema }).strict().parse(requestInput);
     await this.requireEditor(actorId);
+    if(this.photos.climbing)await this.photos.climbing.photo(actorId,sourcePhotoId,true);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -166,6 +169,7 @@ export class RockdevPhotoReplacementService {
     const row = (await this.pool.query<DraftRow>(`SELECT * FROM rockdev.photo_replacements
       WHERE id=$1 AND actor_user_id=$2`,[replacementId,actorId])).rows[0];
     if (!row) throw conflict("Photo replacement was not found");
+    if(this.photos.climbing)await this.photos.climbing.photo(actorId,row.source_photo_id,true);
     const mappings = (await this.pool.query<{ source_line_id: string; candidate_line_id: string }>(`
       SELECT source_line_id,candidate_line_id FROM rockdev.photo_replacement_line_versions
       WHERE replacement_id=$1`,[replacementId])).rows;
@@ -224,17 +228,17 @@ export class RockdevPhotoReplacementService {
         const inserted=(await client.query<{ id: string; semantic_layer_id: string }>(`
           INSERT INTO rockdev.topo_lines(drawing_document_id,stable_code,label,problem_name,
             grade_system,grade_value,description,target_catalog_entity_id,base_catalog_version,
-            created_by,mutation_id,request_sha256)
-          VALUES($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+            created_by,mutation_id,request_sha256,canonical_problem_id)
+          VALUES($1,$2,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,(SELECT canonical_problem_id FROM rockdev.topo_lines WHERE id=$12))
           RETURNING id,semantic_layer_id`,
         [drawing.drawingDocumentId,line.stableCode,line.problemName,line.gradeSystem,line.gradeValue,
-          line.description,line.targetCatalogEntityId,line.baseCatalogVersion,actorId,mutationId,requestSha])).rows[0]!;
+          line.description,line.targetCatalogEntityId,line.baseCatalogVersion,actorId,mutationId,requestSha,line.id])).rows[0]!;
         await client.query(`INSERT INTO rockdev.photo_replacement_line_versions
           (replacement_id,source_line_id,candidate_line_id,stable_code,
             source_metadata_revision,source_lifecycle_revision)
           VALUES($1,$2,$3,$4,$5,$6)`,[replacementId,line.id,inserted.id,line.stableCode,
           line.metadataRevision,line.lifecycleRevision]);
-        for (const characteristic of line.characteristics) await client.query(`
+        for (const characteristic of this.photos.climbing?[]:line.characteristics) await client.query(`
           INSERT INTO rockdev.subject_characteristics
             (topo_line_id,key,value_schema_version,payload,observer_user_id,observed_at,source)
           VALUES($1,$2,$3,$4::jsonb,$5,clock_timestamp(),'WEB')`,
@@ -358,7 +362,7 @@ export class RockdevPhotoReplacementService {
         FROM rockdev.photo_replacement_line_versions version
         JOIN rockdev.topo_lines line ON line.id=version.candidate_line_id
         WHERE version.replacement_id=$1 AND line.drawing_document_id=$2
-          AND line.state='ACTIVE' AND line.archived_at IS NULL ORDER BY line.stable_code
+          AND line.state='ACTIVE' AND line.archived_at IS NULL AND line.climbing_archived_at IS NULL ORDER BY line.stable_code
         FOR SHARE OF line`,[replacementId,draft.candidate_drawing_id])).rows;
       if (versions.length!==source.lines.length || mapping.length!==versions.length)
         throw conflict("Replacement revision does not contain every carried problem");
@@ -366,7 +370,7 @@ export class RockdevPhotoReplacementService {
         value_schema_version: number; payload: unknown }>(`
         SELECT characteristic.topo_line_id,characteristic.key::text,
           characteristic.value_schema_version,characteristic.payload
-        FROM rockdev.subject_characteristics characteristic
+        FROM rockdev.media_characteristics characteristic
         WHERE characteristic.topo_line_id=ANY($1::uuid[]) AND characteristic.status='ACTIVE'
         ORDER BY characteristic.topo_line_id,characteristic.key FOR SHARE`,
       [versions.map((version)=>version.candidate_line_id)])).rows;
@@ -427,6 +431,7 @@ export class RockdevPhotoReplacementService {
   async confirm(actorInput:string,replacementInput:string,credential:RockdbRequestCredential) {
     const actorId=UuidSchema.parse(actorInput),replacementId=UuidSchema.parse(replacementInput);
     await this.requireEditor(actorId);
+    if(this.photos.climbing)await this.read(actorId,replacementId);
     const reserved=await this.reserveConfirmation(actorId,replacementId);
     if(reserved.state==="COMPLETED")return this.read(actorId,replacementId);
     if(reserved.state==="CATALOG_PUBLISHED")return this.finalize(actorId,replacementId);
@@ -463,7 +468,7 @@ export class RockdevPhotoReplacementService {
       if(draft.state==="COMPLETED"){await client.query("COMMIT");return {state:"COMPLETED"};}
       if(draft.state==="CATALOG_PUBLISHED"){await client.query("COMMIT");return {state:"CATALOG_PUBLISHED"};}
       if(draft.state==="PUBLISHING"){
-        const request=draft.catalog_request?CatalogPhotoReplacementRequestSchema.parse(draft.catalog_request):undefined;
+        const request=!this.photos.climbing&&draft.catalog_request?CatalogPhotoReplacementRequestSchema.parse(draft.catalog_request):undefined;
         await client.query("COMMIT");return {state:"PUBLISHING",...(request?{request}:{})};
       }
       if(draft.state!=="REDRAWING"||!draft.candidate_photo_id||!draft.candidate_drawing_id)
@@ -495,7 +500,7 @@ export class RockdevPhotoReplacementService {
         FROM rockdev.photo_replacement_line_versions version
         JOIN rockdev.topo_lines line ON line.id=version.candidate_line_id
         WHERE version.replacement_id=$1 AND line.drawing_document_id=$2
-          AND line.state='ACTIVE' AND line.archived_at IS NULL
+          AND line.state='ACTIVE' AND line.archived_at IS NULL AND line.climbing_archived_at IS NULL
         ORDER BY version.stable_code FOR SHARE OF line`,
       [replacementId,draft.candidate_drawing_id])).rows;
       const source=SnapshotSchema.parse(draft.source_snapshot);
@@ -503,16 +508,16 @@ export class RockdevPhotoReplacementService {
         "Replacement drawing is missing a carried problem");
       const activeLines=(await client.query<{id:string}>(`
         SELECT id FROM rockdev.topo_lines WHERE drawing_document_id=$1
-          AND state='ACTIVE' AND archived_at IS NULL ORDER BY id FOR SHARE`,
+          AND state='ACTIVE' AND archived_at IS NULL AND climbing_archived_at IS NULL ORDER BY id FOR SHARE`,
       [draft.candidate_drawing_id])).rows.map((row)=>row.id);
       if(canonicalJson(activeLines)!==canonicalJson(lineVersions.map((line)=>line.candidate_line_id).sort()))
         throw conflict("Replacement drawing contains an unexpected active problem");
       const candidateCharacteristics=(await client.query<{topo_line_id:string;key:string;
         value_schema_version:number;payload:unknown}>(`
         SELECT topo_line_id,key::text,value_schema_version,payload
-        FROM rockdev.subject_characteristics
+        FROM rockdev.media_characteristics
         WHERE topo_line_id=ANY($1::uuid[]) AND status='ACTIVE'
-        ORDER BY topo_line_id,key FOR SHARE`,[activeLines])).rows;
+        ORDER BY topo_line_id,key`,[activeLines])).rows;
       for(const line of lineVersions){
         const original=source.lines.find((item)=>item.id===line.source_line_id);
         if(!original||canonicalJson(original.characteristics)!==canonicalJson(
@@ -541,7 +546,7 @@ export class RockdevPhotoReplacementService {
             "Every carried problem needs unchanged metadata and a verified nonempty line");
         }
       }
-      const request=source.managedLink&&source.drawingDocumentId&&drawing.revision_id
+      const request=this.linked(source)&&source.managedLink&&source.drawingDocumentId&&drawing.revision_id
         ?CatalogPhotoReplacementRequestSchema.parse({schemaVersion:1,
           contract:"topomare.rockdb.photo-replacement.v1",replacementId,
           linkId:source.managedLink.catalogLinkId,idempotencyKey:replacementId,
@@ -551,8 +556,8 @@ export class RockdevPhotoReplacementService {
           sourceSnapshotSha256:draft.source_snapshot_sha256,
           expectedTopoVersion:source.managedLink.topoVersion,
           drawingRevisionId:drawing.revision_id}) : undefined;
-      if(source.managedLink&&!request)throw conflict("Linked RockDB topo needs a verified drawing revision");
-      if(source.managedLink){
+      if(this.linked(source)&&!request)throw conflict("Linked RockDB topo needs a verified drawing revision");
+      if(this.linked(source)&&source.managedLink){
         const changed=await client.query(`UPDATE rockdev.managed_catalog_links
           SET state='REPLACING' WHERE id=$1 AND state='ACTIVE'`,[source.managedLink.id]);
         if(changed.rowCount!==1)throw conflict("RockDB link changed before replacement confirmation");
@@ -602,6 +607,7 @@ export class RockdevPhotoReplacementService {
       WHERE id=$1 AND actor_user_id=$2`,[replacementId,actorId])).rows[0];
     if(!first)throw conflict("Photo replacement was not found");
     if(first.state==="COMPLETED")return this.read(actorId,replacementId);
+    const ownerPlace=this.photos.climbing?await this.photos.climbing.photo(actorId,first.source_photo_id,true):null;
     const client=await this.pool.connect();
     try{await client.query("BEGIN");
       const current=await this.snapshot(client,first.source_photo_id,SnapshotSchema.parse(first.source_snapshot).drawingBase!==undefined);
@@ -612,13 +618,13 @@ export class RockdevPhotoReplacementService {
         "Source photo changed before replacement finalization");
       if(draft.state==="COMPLETED"){await client.query("COMMIT");return this.read(actorId,replacementId);}
       const source=SnapshotSchema.parse(draft.source_snapshot);
-      const receipt=source.managedLink?CatalogPhotoReplacementReceiptSchema.parse(draft.catalog_receipt):null;
-      if(source.managedLink&&draft.state!=="CATALOG_PUBLISHED")throw conflict(
+      const receipt=this.linked(source)?CatalogPhotoReplacementReceiptSchema.parse(draft.catalog_receipt):null;
+      if(this.linked(source)&&draft.state!=="CATALOG_PUBLISHED")throw conflict(
         "RockDB publication must finish before switching photos");
-      if(!source.managedLink&&draft.state!=="PUBLISHING")throw conflict(
+      if(!this.linked(source)&&!["PUBLISHING","CATALOG_PUBLISHED"].includes(draft.state))throw conflict(
         "Replacement is not ready for local finalization");
       await client.query(`UPDATE rockdev.photo_replacements SET state='COMPLETED',
-        completed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,[replacementId]);
+        climbing_place_id=$2,completed_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,[replacementId,ownerPlace?.id??null]);
       // Activate the verified replacement before retiring its source. Stage
       // evaluation must never observe a photo-less boulder during this swap.
       await client.query(`UPDATE rockdev.protected_photos SET publication_state='ACTIVE'
@@ -668,7 +674,7 @@ export class RockdevPhotoReplacementService {
     const snapshot = SnapshotSchema.parse(row.source_snapshot);
     return { schemaVersion: 1 as const, replacementId: row.id, sourcePhotoId: row.source_photo_id,
       state: row.state, candidatePhotoId: row.candidate_photo_id, candidateDrawingId: row.candidate_drawing_id,
-      activeProblemCount: snapshot.lines.length, requiresCatalogPublication: !!snapshot.managedLink,
+      activeProblemCount: snapshot.lines.length, requiresCatalogPublication: this.linked(snapshot),
       problems: snapshot.lines.map((line) => ({ sourceProblemId: line.id, stableCode: line.stableCode,
         problemName: line.problemName ?? `Problem ${line.stableCode}` })) };
   }

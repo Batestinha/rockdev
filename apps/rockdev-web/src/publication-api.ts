@@ -1,5 +1,7 @@
 import {PlacePublicationStatusV1Schema,PublicationPreviewV1Schema,PublicationMutationV1Schema,WorkFeedV1Schema,UuidSchema} from '@topomare/rockdev-contracts';
 import {apiRequest} from '@topomare/rockdev-web-ui';
+import {ClimbingSharingSchema} from '@topomare/rockexplorer/climbing/sharing';
+import {RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
 
 async function request(path:string,init:RequestInit={}):Promise<unknown>{
   const deadline=AbortSignal.timeout(30_000);
@@ -18,6 +20,10 @@ async function request(path:string,init:RequestInit={}):Promise<unknown>{
   return body;
 }
 const placePath=(placeId:string)=>`/v1/rockdev/places/${encodeURIComponent(UuidSchema.parse(placeId))}/publication`;
+
+export async function loadClimbingSharing(placeId:string,signal?:AbortSignal){
+  return ClimbingSharingSchema.parse(await request('/v1/rockdev/climbing/sharing/'+encodeURIComponent(RecordIdSchema.parse(placeId)),signal?{signal}:{}));
+}
 
 export async function loadPublicationStatus(placeId:string,signal?:AbortSignal){
   const status=PlacePublicationStatusV1Schema.parse(await request(placePath(placeId),signal?{signal}:{}));

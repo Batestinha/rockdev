@@ -2,6 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {TrailRecordSchema,trailOsmStatus,PlacePublicationStatusV1Schema,PublicationPreviewV1Schema,PublicationMutationV1Schema,WorkFeedV1Schema,ROCKDEV_PUBLICATION_V1,ROCKDEV_WORK_FEED_V1,
   type PlacePublicationStatusV1,type PublicationPreviewV1,type PublicationDeliveryState,type PublicationPolicy,type WorkItemV1} from '@topomare/rockdev-contracts';
 import type {PoolClient} from 'pg';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import type {DatabasePool} from '../database.js';
 import {ACTIVE_LIFECYCLES,captureNodes,digest,type ProjectionMode} from './catalog-projection.js';
 
@@ -169,18 +170,36 @@ export class PlacePublicationService{
     }catch(e){await c.query('ROLLBACK').catch(()=>undefined);throw e;}finally{c.release();}
   }
   /** Bounded, permission-filtered work items from existing domain records. */
-  async workFeed(actor:string,can:{photo:boolean;topo:boolean;curate:boolean;admin:boolean}){return this.read(async c=>{
+  async workFeed(actor:string,can:{photo:boolean;topo:boolean;curate:boolean;admin:boolean},workspace?:Awaited<ReturnType<ClimbingClient['editorWorkspace']>>){return this.read(async c=>{
     const per=40,items:WorkItemV1[]=[];let limited=false;
     const resume=(r:Partial<WorkItemV1['resume']>):WorkItemV1['resume']=>({panel:null,place:null,tab:null,pathView:null,photo:null,problem:null,candidate:null,...r});
     const take=<T>(rows:T[])=>{if(rows.length>per){limited=true;return rows.slice(0,per);}return rows;};
+    const ownerPlaces=workspace?new Map(workspace.places.map(place=>[place.placeId,place])):undefined;
+    const aliases=new Map<string,string>();
+    if(ownerPlaces){
+      for(const id of ownerPlaces.keys())aliases.set(id,id);
+      for(const row of (await c.query('SELECT id,aliases FROM rockdev.climbing_cache WHERE id=ANY($1::text[])',[[...ownerPlaces.keys()]])).rows)
+        for(const alias of row.aliases)aliases.set(alias,row.id);
+      const recent=(await c.query(`SELECT id,owner_provenance->>'occurredAt' AS occurred_at FROM rockdev.climbing_cache
+        WHERE id=ANY($1::text[]) AND owner_provenance->>'actor'=$2 ORDER BY owner_provenance->>'occurredAt' DESC LIMIT $3`,
+        [[...ownerPlaces.keys()],actor,per+1])).rows;
+      for(const row of take(recent)){
+        const place=ownerPlaces.get(row.id)!;
+        items.push({id:'edit:'+place.placeId,kind:'RECENT_EDIT',status:'RECENT',title:place.name.slice(0,500),
+          detail:'You edited this place',updatedAt:row.occurred_at,resume:resume({place:place.placeId,tab:'overview'})});
+        if(can.photo&&place.kind==='BOULDER'&&!['ARCHIVED','BUSTED'].includes(place.lifecycle)&&!place.record.media.some(media=>media.kind==='PHOTO'&&media.status!=='ARCHIVED'))
+          items.push({id:'photos:'+place.placeId,kind:'NEEDS_PHOTOS',status:'NEEDS_ATTENTION',title:place.name.slice(0,500),
+            detail:'No photos yet',updatedAt:row.occurred_at,resume:resume({place:place.placeId,tab:'media'})});
+      }
+    }
     const visible=`tombstoned_at IS NULL`;
-    for(const r of take((await c.query(`SELECT * FROM (SELECT id,name,kind::text kind,last_human_edit_at at FROM rockdev.development_place_containers
+    if(!workspace)for(const r of take((await c.query(`SELECT * FROM (SELECT id,name,kind::text kind,last_human_edit_at at FROM rockdev.development_place_containers
         WHERE last_human_editor_id=$1 AND ${visible} AND NOT rockdev.product_place_is_quarantined(id,NULL) ORDER BY last_human_edit_at DESC LIMIT $2) a
       UNION ALL SELECT * FROM (SELECT id,name,feature_kind,last_human_edit_at FROM rockdev.boulders WHERE last_human_editor_id=$1 AND place_epoch=2 AND ${visible}
         AND NOT rockdev.product_place_is_quarantined(NULL,id) ORDER BY last_human_edit_at DESC LIMIT $2) b ORDER BY at DESC LIMIT $2`,[actor,per+1])).rows))
       items.push({id:`edit:${r.id}`,kind:'RECENT_EDIT',status:'RECENT',title:r.name.slice(0,500),detail:`You edited this ${String(r.kind).toLowerCase().replace(/_/gu,' ')}`,
         updatedAt:new Date(r.at).toISOString(),resume:resume({place:r.id,tab:'overview'})});
-    if(can.photo)for(const r of take((await c.query(`SELECT * FROM (SELECT b.id,b.name,b.feature_kind kind,b.last_human_edit_at at FROM rockdev.boulders b
+    if(can.photo&&!workspace)for(const r of take((await c.query(`SELECT * FROM (SELECT b.id,b.name,b.feature_kind kind,b.last_human_edit_at at FROM rockdev.boulders b
         WHERE b.last_human_editor_id=$1 AND b.place_epoch=2 AND b.tombstoned_at IS NULL AND b.archived_at IS NULL AND b.standalone_lifecycle::text=ANY($3::text[])
           AND NOT rockdev.product_place_is_quarantined(NULL,b.id) AND NOT EXISTS(SELECT 1 FROM rockdev.photo_submissions s JOIN rockdev.protected_photos p ON p.submission_id=s.id
             WHERE s.boulder_id=b.id AND s.archived_at IS NULL AND p.deleted_at IS NULL AND p.publication_state='ACTIVE') ORDER BY b.last_human_edit_at DESC LIMIT $2) b
@@ -194,19 +213,19 @@ export class PlacePublicationService{
         btrim(coalesce(l.description,''))='' no_description,
         coalesce((v.verification_result->'activeLinePixelCounts'->>l.id::text)::bigint,0)=0 no_drawing
       FROM rockdev.topo_lines l LEFT JOIN rockdev.current_problem_numbers numbers ON numbers.problem_id=l.id JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id JOIN rockdev.protected_photos p ON p.id=d.photo_id
-        JOIN rockdev.photo_submissions s ON s.id=p.submission_id JOIN rockdev.boulders b ON b.id=s.boulder_id
+        JOIN rockdev.photo_submissions s ON s.id=p.submission_id JOIN rockdev.media_boulders b ON b.id=s.boulder_id
         LEFT JOIN rockdev.drawing_revisions v ON v.id=d.latest_verified_revision_id
-      WHERE l.created_by=$1 AND l.state='ACTIVE' AND l.archived_at IS NULL AND d.state IN('PENDING_PROVISION','ACTIVE') AND d.archived_at IS NULL AND p.deleted_at IS NULL
+      WHERE l.created_by=$1 AND ($3::text[] IS NULL OR l.canonical_problem_id=ANY($3)) AND l.state='ACTIVE' AND l.archived_at IS NULL AND d.state IN('PENDING_PROVISION','ACTIVE') AND d.archived_at IS NULL AND p.deleted_at IS NULL
         AND s.archived_at IS NULL AND b.tombstoned_at IS NULL AND NOT rockdev.product_place_is_quarantined(NULL,b.id)
         AND (btrim(coalesce(l.description,''))='' OR coalesce((v.verification_result->'activeLinePixelCounts'->>l.id::text)::bigint,0)=0)
-      ORDER BY l.created_at DESC LIMIT $2`,[actor,per+1])).rows))
+      ORDER BY l.created_at DESC LIMIT $2`,[actor,per+1,workspace?.problems.map(p=>p.record.id)??null])).rows))
       items.push({id:`topo:${r.id}`,kind:'INCOMPLETE_TOPO',status:'NEEDS_ATTENTION',title:String(r.name).slice(0,500),
         detail:[r.no_description&&'Add a description',r.no_drawing&&'Draw or verify the line'].filter(Boolean).join(' · '),updatedAt:new Date(r.created_at).toISOString(),
         resume:resume({place:r.boulder_id,tab:'media',photo:r.photo_id,problem:r.id})});
     if(can.topo)for(const r of take((await c.query(`SELECT o.id,o.aggregate_id,o.created_at,o.attempts,o.last_error,s.boulder_id,p.id photo_id
       FROM rockdev.outbox o JOIN rockdev.drawing_documents d ON d.id=o.aggregate_id JOIN rockdev.protected_photos p ON p.id=d.photo_id
         JOIN rockdev.photo_submissions s ON s.id=p.submission_id
-      WHERE o.delivered_at IS NULL AND o.topic='drawing.revision.reconcile' AND o.payload->>'requestedBy'=$1::text ORDER BY o.id DESC LIMIT $2`,[actor,per+1])).rows))
+      WHERE ($3::text[] IS NULL OR s.boulder_id::text=ANY($3)) AND o.delivered_at IS NULL AND o.topic='drawing.revision.reconcile' AND o.payload->>'requestedBy'=$1::text ORDER BY o.id DESC LIMIT $2`,[actor,per+1,workspace?[...aliases.keys()]:null])).rows))
       items.push({id:`drawing:${r.id}`,kind:'DRAWING_VERIFICATION',status:r.attempts>0&&r.last_error?'NEEDS_ATTENTION':'RUNNING',title:'Drawing verification',
         detail:r.attempts>0&&r.last_error?'Verification is retrying':'Verifying the latest drawing',updatedAt:new Date(r.created_at).toISOString(),
         resume:resume({place:r.boulder_id,tab:'media',photo:r.photo_id})});
@@ -232,7 +251,7 @@ export class PlacePublicationService{
           resume:resume({panel:'paths',pathView:'trails',trail:r.id})});}
       const state=(await c.query('SELECT contract_mode,publication_policy FROM rockdev.catalog_projection_state WHERE singleton')).rows[0];
       const head=(await c.query('SELECT revision,attempts,last_error,next_attempt_at FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NULL AND superseded_at IS NULL ORDER BY revision LIMIT 1')).rows[0];
-      if(state.contract_mode==='V2'&&head?.attempts>0&&head.last_error)for(const r of take((await c.query(`WITH d AS (SELECT max(revision) revision FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NOT NULL),
+      if(!workspace&&state.contract_mode==='V2'&&head?.attempts>0&&head.last_error)for(const r of take((await c.query(`WITH d AS (SELECT max(revision) revision FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NOT NULL),
           l AS (SELECT max(revision) revision FROM rockdev.catalog_projection_outbox WHERE superseded_at IS NULL),
           roots AS (
             SELECT place_id,container_place_id,boulder_id,updated_at FROM rockdev.place_publication_readiness WHERE state='APPROVED' AND $2=false
@@ -256,6 +275,12 @@ export class PlacePublicationService{
         WHERE actor_user_id=$1 AND state NOT IN('DRAFT','COMPLETED','CANCELLED') ORDER BY updated_at DESC LIMIT $2`,[actor,per+1])).rows))
       items.push({id:`scan:${r.id}`,kind:'SCAN',status:r.queue_paused||Number(r.blocked)>0?'NEEDS_ATTENTION':'RUNNING',title:String(r.name).slice(0,500),
         detail:r.queue_paused?'Scan queue is paused':Number(r.blocked)>0?`${r.blocked} cells blocked`:'Scanning',updatedAt:new Date(r.updated_at).toISOString(),resume:resume({panel:'discovery'})});
+    if(workspace)for(let index=items.length-1;index>=0;index--){
+      const item=items[index]!;if(!item.resume.place)continue;
+      const canonical=aliases.get(item.resume.place);
+      if(!canonical){items.splice(index,1);continue;}
+      item.resume.place=canonical;
+    }
     items.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt)||a.id.localeCompare(b.id));
     if(items.length>200)limited=true;
     return WorkFeedV1Schema.parse({contract:ROCKDEV_WORK_FEED_V1,generatedAt:new Date().toISOString(),items:items.slice(0,200),limited});

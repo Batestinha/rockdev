@@ -12,7 +12,7 @@ export type SearchAreaRadiusPlace = {
   aggregateRevision: number;
   geometryRevision: number;
   labelPoint: { coordinates: [number, number] } | null;
-  footprint: { coordinates: readonly (readonly [number, number][])[] } | null;
+  footprint: Parameters<typeof searchAreaCircleRadiusMetres>[1] | null;
 };
 
 /** Radius of a circular search area. Mapped outlines stay as they were drawn. */

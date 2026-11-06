@@ -4,6 +4,7 @@ import type {PoolClient} from 'pg';
 import type {AccessService} from '../access-service.js';
 import {RockdevSharedApproachError} from './shared-approach-model.js';
 import {RockdevSharedApproachServiceV3} from './shared-approach-service-v3.js';
+import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 
 type Operation=C.RockdevOfflineApproachOperationV11;
 type Receipt=C.RockdevOfflineOperationReceiptV11;
@@ -37,7 +38,10 @@ export class RockdevOfflineApproachSyncV11{
         operation.kind==='APPROACH_PARKING_UPDATE'?await this.shared.updateParking(actor,operation.parkingId,C.RockdevParkingUpdateRequestV3Schema.parse(raw)):
         await this.shared.retireParking(actor,operation.parkingId,C.RockdevParkingRetireRequestV3Schema.parse(raw));
       return {operationId:operation.operationId,status:'APPLIED',recordId:response.resourceId,approachMutation:response};
-    }catch(error){if(error instanceof RockdevSharedApproachError)return {operationId:operation.operationId,
+    }catch(error){if(error instanceof ClimbingTransportError)return {operationId:operation.operationId,
+      status:[401,403].includes(error.status)?'REVOKED':error.status===409?'STALE':error.status>=500?'DEFERRED':'REJECTED',
+      reason:error.code,draftValue:operation};
+      if(error instanceof RockdevSharedApproachError)return {operationId:operation.operationId,
       status:error.code==='resource_unavailable'||error.code==='upgrade_required'?'DEFERRED':
         error.code==='revision_conflict'||error.code==='missing_owner_context'?'STALE':'REJECTED',reason:error.code,draftValue:operation};
       if(error instanceof C.ApproachSnapError)return {operationId:operation.operationId,status:'REJECTED',reason:error.code.toLowerCase(),draftValue:operation};

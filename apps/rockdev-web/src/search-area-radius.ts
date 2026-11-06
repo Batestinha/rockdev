@@ -60,8 +60,10 @@ function ringAreaSquareMetres(ring: readonly [number, number][]): number {
  */
 export function searchAreaCircleRadiusMetres(
   center: [number, number],
-  footprint: { coordinates: readonly (readonly [number, number][])[] },
+  footprint: { type?: 'Polygon'; coordinates: readonly (readonly [number, number][])[] } |
+    {type:'MultiPolygon';coordinates:readonly (readonly (readonly [number,number][])[])[]},
 ): number | undefined {
+  if(footprint.type==='MultiPolygon')return undefined;
   if (footprint.coordinates.length !== 1) return undefined;
   const ring = footprint.coordinates[0]!;
   const open = ring.length > 1 && ring[0]![0] === ring.at(-1)![0] && ring[0]![1] === ring.at(-1)![1]

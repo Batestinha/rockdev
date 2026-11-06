@@ -120,13 +120,16 @@ services:
     image: ${ROCKDEV_API_IMAGE:?set a digest-pinned Rockdev API image}
     mem_limit: 1g
     environment:
+      ROCKEXPLORER_CLIMBING_ORIGIN: ${ROCKEXPLORER_CLIMBING_ORIGIN:?set private climbing owner HTTPS origin}
+      ROCKEXPLORER_CLIMBING_TOKEN_FILE: /run/secrets/climbing-token
+      ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE: /run/secrets/climbing-cache-token
+      NODE_EXTRA_CA_CERTS: /run/secrets/geography-provider-ca
       ROCKDEV_DEPLOYMENT_MODE: production
       ROCKDEV_DATABASE_URL_FILE: /run/secrets/database-url
       ROCKDEV_GEOGRAPHY_PROFILE_FILE: /run/geography/profile.json
       ROCKDEV_PUBLIC_ORIGIN: ${ROCKDEV_PUBLIC_ORIGIN:?set canonical Rockdev public origin}
       ROCKEXPLORER_PROVIDER_ORIGIN: ${ROCKEXPLORER_PROVIDER_ORIGIN:?set private geography HTTPS origin}
       ROCKEXPLORER_PROVIDER_TOKEN_FILE: /run/secrets/geography-provider-token
-      NODE_EXTRA_CA_CERTS: /run/secrets/geography-provider-ca
       ROCKDEV_HTTP_HOST: 0.0.0.0
       ROCKDEV_HTTP_PORT: "3300"
       ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN: ${ROCKDEV_PLATFORM_AUTHORIZATION_ORIGIN:?set Platform origin}
@@ -169,6 +172,16 @@ services:
       ROCKDEV_OSM_PUBLISH_ENABLED: ${ROCKDEV_OSM_PUBLISH_ENABLED:-false}
       ROCKDEV_CESIUM_3D_ENABLED: ${ROCKDEV_CESIUM_3D_ENABLED:-false}
     secrets:
+      - source: climbing_token
+        target: climbing-token
+        uid: "62004"
+        gid: "62004"
+        mode: 0600
+      - source: climbing_cache_token
+        target: climbing-cache-token
+        uid: "62004"
+        gid: "62004"
+        mode: 0600
       - <<: *node-secret
         source: api_database_url
         target: database-url
@@ -1462,6 +1475,10 @@ volumes:
     name: topomare-rockdev-drawpile-exports-v1
 
 secrets:
+  climbing_token:
+    file: ${ROCKEXPLORER_CLIMBING_TOKEN_FILE:?set private climbing token file}
+  climbing_cache_token:
+    file: ${ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE:?set private climbing cache-token file}
   geography_provider_token:
     file: ${ROCKEXPLORER_PROVIDER_TOKEN_FILE:?set private app-specific geography token}
   geography_provider_ca:

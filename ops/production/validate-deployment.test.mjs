@@ -481,7 +481,7 @@ test("disabled DGT acquisition omits its service and independently authenticated
   assert.equal(model.services["dgt-acquisition-agent"], undefined);
   assert.equal(model.secrets.dgt_agent_platform_client_secret, undefined);
   assert.equal(model.secrets.dgt_agent_machine_delegation, undefined);
-  assert.equal(Object.keys(model.secrets).length, 76);
+  assert.equal(Object.keys(model.secrets).length, 78);
   assert.doesNotThrow(() => validateRenderedCompose(model, environment, { allowExample: true }));
 });
 
@@ -583,7 +583,7 @@ test("enabled DGT acquisition retains its isolated two-secret boundary", async (
     assert.equal(enabledEnvironment.get("ROCKDEV_DGT_ACQUISITION_ENABLED"), "true");
     assert.equal(enabledEnvironment.get("ROCKDEV_SPATIAL_EPOCH_ENABLED"), "false");
     assert.equal(enabledEnvironment.get("ROCKDEV_DISCOVERY_ENABLED"), "false");
-    assert.equal(Object.keys(model.secrets).length, 78);
+    assert.equal(Object.keys(model.secrets).length, 80);
     assert.doesNotThrow(() => validateRenderedCompose(model, enabledEnvironment, {
       allowExample: true,
     }));
@@ -647,7 +647,7 @@ test("retired Mergin browser handoff has no API credential or configuration", ()
 
 test("single-host Compose uses scoped host files instead of Swarm-only external secrets", () => {
   const model = renderCompose(environmentPath.pathname);
-  assert.equal(Object.keys(model.secrets).length, 76);
+  assert.equal(Object.keys(model.secrets).length, 78);
   assert.equal(model.secrets.api_database_url.external, undefined);
   assert.equal(
     model.secrets.api_database_url.file,
@@ -930,5 +930,14 @@ test('geography profile binds only the configured file read-only without creatin
   for(const change of [{read_only:false},{source:'/etc/passwd'},{bind:{create_host_path:true}}]){
     const altered=structuredClone(model);Object.assign(altered.services.api.volumes.find(m=>m.target===mount.target),change);
     assert.throws(()=>validateRenderedCompose(altered,environment,{allowExample:true}),/compose_source_bind:api/u);
+  }
+});
+
+test('climbing owner transport is required and uses distinct editor and replica credentials',()=>{
+  const model=renderCompose(environmentPath.pathname);
+  validateRenderedCompose(model,environment,{allowExample:true});
+  for(const key of ['ROCKEXPLORER_CLIMBING_ORIGIN','ROCKEXPLORER_CLIMBING_TOKEN_FILE','ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE']){
+    const broken=structuredClone(model);delete broken.services.api.environment[key];
+    assert.throws(()=>validateRenderedCompose(broken,environment,{allowExample:true}),/shared_climbing_boundary_invalid/);
   }
 });

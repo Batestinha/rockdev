@@ -63,6 +63,7 @@ import type { DatabasePool } from "../database.js";
 import { RockdevPlaceService } from "./place-service.js";
 import {RockdevSharedApproachService} from './shared-approach-service.js';
 import {RockdevSharedApproachServiceV3} from './shared-approach-service-v3.js';
+import {ClimbingOffline} from './climbing-offline.js';
 
 interface BatchRow {
   id: string;
@@ -149,9 +150,11 @@ export class RockdevOfflineFieldService {
     private readonly pool: DatabasePool,
     private readonly access: AccessService,
     private readonly mapCatalog?: RockdevMapCatalog,
+    private readonly climbing?:ClimbingOffline,
   ) {}
 
   async nationalWorkspaceManifestV12(actorUserId:string,snapshotClient?:PoolClient):Promise<RockdevOfflineWorkspaceManifestV12>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV12(actorUserId,snapshotClient));
     await this.requirePermission(actorUserId,"rockdev.view");
     const client=snapshotClient??await this.pool.connect();
     try{
@@ -162,23 +165,25 @@ export class RockdevOfflineFieldService {
         "The workspace exceeds the bounded offline snapshot export");
       const ids=base.placeHierarchy.places.filter(place=>place.kind==="BOULDER").map(place=>place.placeId);
       const fieldProblems=(await client.query<{record:unknown}>(`
-        SELECT jsonb_build_object('problemId',line.id,'boulderId',submission.boulder_id,
+        SELECT jsonb_build_object('problemId',line.id,'boulderId',coalesce(binding.canonical_id,submission.boulder_id::text),
           'photoId',photo.id,'drawingDocumentId',document.id,'stableCode',line.stable_code,
           'name',line.problem_name,'number',coalesce(numbers.number,substring(line.stable_code from 2)::integer),'description',line.description,'gradeValue',line.grade_value,
-          'metadataRevision',line.metadata_revision,'lifecycleRevision',line.lifecycle_revision,
-          'archiveState',CASE WHEN line.archived_at IS NULL THEN 'ACTIVE' ELSE 'ARCHIVED' END,
+          'metadataRevision',line.metadata_revision,'lifecycleRevision',CASE WHEN line.canonical_problem_id IS NOT NULL THEN line.metadata_revision ELSE line.lifecycle_revision END,
+          'archiveState',CASE WHEN coalesce(line.archived_at,line.climbing_archived_at) IS NULL THEN 'ACTIVE' ELSE 'ARCHIVED' END,
           'characteristics',coalesce((SELECT jsonb_agg(jsonb_build_object(
             'key',value.key,'valueSchemaVersion',value.value_schema_version,'resolution','DIRECT',
             'sourceSubject',jsonb_build_object('kind','PROBLEM','subjectId',line.id),
             'observedAt',value.observed_at,'value',value.payload) ORDER BY value.key)
-            FROM rockdev.subject_characteristics value WHERE value.topo_line_id=line.id AND value.status='ACTIVE'),'[]'::jsonb)
+            FROM rockdev.media_characteristics value WHERE value.topo_line_id=line.id AND value.status='ACTIVE'),'[]'::jsonb)
         ) record FROM rockdev.topo_lines line
         LEFT JOIN rockdev.current_problem_numbers numbers ON numbers.problem_id=line.id
         JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
         JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
         JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
-        WHERE submission.boulder_id=ANY($1::uuid[]) AND line.state='ACTIVE' AND photo.deleted_at IS NULL
-        ORDER BY line.id LIMIT 50001`,[ids])).rows.map(row=>row.record);
+        LEFT JOIN rockdev.climbing_media_bindings binding ON binding.id=submission.boulder_id
+        WHERE coalesce(binding.canonical_id,submission.boulder_id::text)=ANY($1::text[]) AND line.state='ACTIVE' AND photo.deleted_at IS NULL
+          AND ($2::uuid[] IS NULL OR line.id=ANY($2::uuid[]))
+        ORDER BY line.id LIMIT 50001`,[ids,this.climbing?.current()?.nativeLineIds??null])).rows.map(row=>row.record);
       const drawingBases=(await client.query<{record:unknown}>(`
         SELECT jsonb_build_object('drawingDocumentId',document.id,'photoId',photo.id,
           'lifecycleRevision',document.lifecycle_revision,
@@ -188,18 +193,26 @@ export class RockdevOfflineFieldService {
         FROM rockdev.drawing_documents document
         JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
         JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+        LEFT JOIN rockdev.climbing_media_bindings binding ON binding.id=submission.boulder_id
         LEFT JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id
         LEFT JOIN rockdev.drawing_revisions revision ON revision.id=presented.revision_id AND revision.verified
-        WHERE submission.boulder_id=ANY($1::uuid[]) AND photo.deleted_at IS NULL
+        WHERE coalesce(binding.canonical_id,submission.boulder_id::text)=ANY($1::text[]) AND photo.deleted_at IS NULL
         ORDER BY document.id LIMIT 50001`,[ids])).rows.map(row=>row.record);
-      const parsedProblems=RockdevOfflineWorkspaceManifestV12Schema.innerType().shape.fieldProblems.parse(fieldProblems);
+      const parsedProblems=RockdevOfflineWorkspaceManifestV12Schema.innerType().shape.fieldProblems.parse(fieldProblems).map(problem=>{
+        const record=this.climbing?.current()?.nativeProblems.get(problem.problemId);if(!record)return problem;
+        return {...problem,name:record.name,description:record.description,gradeValue:record.grade?.value??null,
+          metadataRevision:record.revision,lifecycleRevision:record.revision,
+          archiveState:record.stage==='ARCHIVED'?'ARCHIVED' as const:problem.archiveState,
+          characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT' as const,
+            sourceSubject:{kind:'PROBLEM' as const,subjectId:problem.problemId}}))};
+      });
       const problemIds=parsedProblems.map(problem=>problem.problemId);
       const savedRevisions=(await client.query<{record_id:string;field_key:string;revision:string}>(`
         SELECT record_id,field_key,revision FROM rockdev.collaboration_field_revisions
         WHERE record_kind='PROBLEM' AND record_id=ANY($1::uuid[])`,[problemIds])).rows;
       const revisionByKey=new Map(savedRevisions.map(row=>[`${row.record_id}:${row.field_key}`,
         this.safeInteger(row.revision,"field revision")]));
-      const fieldRevisions=[...base.fieldRevisions.filter(field=>field.recordKind==="PLACE"),
+      const fieldRevisions=this.climbing?.current()?.fieldRevisions.filter(field=>field.recordKind==='PLACE'||problemIds.includes(field.recordId))??[...base.fieldRevisions.filter(field=>field.recordKind==="PLACE"),
         ...parsedProblems.flatMap(problem=>["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION",
           "CHARACTERISTIC_LANDING","CHARACTERISTIC_HIGHBALL","CHARACTERISTIC_TIDE_DEPENDENT"].map(fieldKey=>({
           recordKind:"PROBLEM" as const,recordId:problem.problemId,fieldKey,
@@ -218,6 +231,7 @@ export class RockdevOfflineFieldService {
   }
 
   async nationalWorkspaceManifestV13(actorUserId:string,approaches:RockdevSharedApproachService):Promise<RockdevOfflineWorkspaceManifestV13>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV13(actorUserId,approaches));
     await this.requirePermission(actorUserId,'rockdev.view');const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -247,15 +261,22 @@ export class RockdevOfflineFieldService {
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
 
-  async nationalWorkspaceManifestV16(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]){
+  async nationalWorkspaceManifestV16(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]):Promise<ReturnType<typeof RockdevOfflineWorkspaceManifestV16Schema.parse>>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV16(actorUserId,approaches,trails,trailIds));
     const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV15(actorUserId,approaches,trails,trailIds);
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const problems=await undrawnProblems(client,base.placeHierarchy.places.map(p=>p.placeId));
+      const owner=this.climbing?.current(),places=new Map(base.placeHierarchy.places.map(place=>[place.placeId,place]));
+      const problems=owner?owner.undrawnProblems.map(({record,updatedAt})=>({problemId:record.id,
+        boulderId:record.parentId&&places.get(record.parentId)?.kind==='BOULDER'?record.parentId:null,
+        containerPlaceId:record.parentId&&places.get(record.parentId)?.kind!=='BOULDER'?record.parentId:null,
+        name:record.name,description:record.description,grade:record.grade?.value??null,revision:record.revision,updatedAt,
+        archived:record.stage==='ARCHIVED'})):await undrawnProblems(client,base.placeHierarchy.places.map(p=>p.placeId));
       const revisions=(await client.query(`SELECT record_id,field_key,revision FROM rockdev.collaboration_field_revisions
         WHERE record_kind='PROBLEM' AND record_id=ANY($1::uuid[])`,[problems.map(p=>p.problemId)])).rows;
-      const fields=problems.flatMap(p=>['PROBLEM_NAME','DESCRIPTION','GRADE_VALUE'].map(fieldKey=>({recordKind:'PROBLEM' as const,
+      const fields=owner?owner.fieldRevisions.filter(field=>field.recordKind==='PROBLEM'&&problems.some(problem=>problem.problemId===field.recordId)):
+        problems.flatMap(p=>['PROBLEM_NAME','DESCRIPTION','GRADE_VALUE'].map(fieldKey=>({recordKind:'PROBLEM' as const,
         recordId:p.problemId,fieldKey,revision:Number(revisions.find(r=>r.record_id===p.problemId&&r.field_key===fieldKey)?.revision??1)})));
       const state={...base,schemaVersion:16,contract:'topomare.rockdev.offline.v16',undrawnProblems:problems,fieldRevisions:[...base.fieldRevisions,...fields]};
       const result=RockdevOfflineWorkspaceManifestV16Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
@@ -264,7 +285,8 @@ export class RockdevOfflineFieldService {
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
 
-  async nationalWorkspaceManifestV15(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]){
+  async nationalWorkspaceManifestV15(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]):Promise<ReturnType<typeof RockdevOfflineWorkspaceManifestV15Schema.parse>>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV15(actorUserId,approaches,trails,trailIds));
     const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV14(actorUserId,approaches);
     const savedTrails=await trails.snapshot(trailIds),sections=[...savedTrails.records.flatMap(t=>t.sections??[]),...base.access.approaches.flatMap(a=>a.segments.flatMap(s=>s.sections))],
       ids=[...new Set(sections.flatMap(s=>s.mode==='FREE'&&s.path?[s.path.segmentId]:[]))];
@@ -277,6 +299,7 @@ export class RockdevOfflineFieldService {
   }
 
   async nationalWorkspaceManifestV14(actorUserId:string,approaches:RockdevSharedApproachServiceV3):Promise<RockdevOfflineWorkspaceManifestV14>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV14(actorUserId,approaches));
     await this.requirePermission(actorUserId,'rockdev.view');const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -306,6 +329,7 @@ export class RockdevOfflineFieldService {
   }
 
   async nationalWorkspaceManifestV11(actorUserId:string,snapshotClient?:PoolClient,includeArchived=false):Promise<RockdevOfflineWorkspaceManifestV11> {
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV11(actorUserId,snapshotClient,includeArchived));
     const db=snapshotClient??this.pool;
     await this.requirePermission(actorUserId,"rockdev.view");
     if(!this.mapCatalog||this.mapCatalog.schemaVersion!==4)
@@ -317,9 +341,10 @@ export class RockdevOfflineFieldService {
       JOIN rockdev.mergin_projects project ON project.id=route.project_id
       WHERE route.accepts_new_work AND project.enabled AND project.last_reconciled_version>=0
       ORDER BY route.occurred_at DESC,route.id DESC LIMIT 1`)).rows[0];
-    const hierarchy=await new RockdevPlaceService(this.pool,this.access).tree(actorUserId,{
+    const ownerSnapshot=this.climbing?.current();
+    const hierarchy=ownerSnapshot?{places:ownerSnapshot.places,truncated:false}:await new RockdevPlaceService(this.pool,this.access).tree(actorUserId,{
       maximumDepth:32,includeArchived,limit:50_000,characteristicFilters:[]},snapshotClient);
-    const projectedPlaces=project?await this.currentProjectedPlaces(project.id,db):[];
+    const projectedPlaces=project?(await this.currentProjectedPlaces(project.id,db)).filter(place=>hierarchy.places.some(p=>p.placeId===place.placeId)):[];
     const problems=project?await this.currentProjectedProblems(project.id,projectedPlaces,db):[];
     const ids=[...new Set([...hierarchy.places.map(place=>place.placeId),...problems.map(problem=>problem.problemId)])];
     const revisionRows=ids.length?await db.query<{record_kind:"PLACE"|"PROBLEM";record_id:string;field_key:string;revision:string}>(`
@@ -327,7 +352,7 @@ export class RockdevOfflineFieldService {
       WHERE record_id=ANY($1::uuid[])`,[ids]):{rows:[]};
     const revisions=new Map(revisionRows.rows.map(row=>[
       `${row.record_kind}:${row.record_id}:${row.field_key}`,this.safeInteger(row.revision,"field revision")] as const));
-    const fieldRevisions=[
+    const fieldRevisions=ownerSnapshot?ownerSnapshot.fieldRevisions.filter(field=>field.recordKind==='PLACE'):[
       ...hierarchy.places.flatMap(place=>(place.kind==="AREA"||place.kind==="SECTOR"||place.kind==="BOULDER"
         ?["NAME","CHARACTERISTIC_TIDE_DEPENDENT"]:["NAME"]).map(fieldKey=>({
           recordKind:"PLACE" as const,recordId:place.placeId,fieldKey,

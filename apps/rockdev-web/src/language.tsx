@@ -22,6 +22,12 @@ export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  'Archiving hides this place from the viewer. Its history remains available in Rockdev.':'Arquivar oculta este local no visualizador. O histórico continua disponível no Rockdev.',
+  'The new stage is shared across apps. Access permissions still apply.':'A nova fase é partilhada entre aplicações. As permissões de acesso continuam a aplicar-se.',
+  'Connect to check access to this place in RockDB.':'Liga-te para verificar o acesso a este local no RockDB.',
+  'Rockdev and RockDB use the same climbing record. Saved edits, photos, topos and access information are shared automatically.':'O Rockdev e o RockDB usam o mesmo registo de escalada. As alterações guardadas, fotografias, topos e informações de acesso são partilhados automaticamente.',
+  'Access includes restrictions inherited from the sector, area and region.':'O acesso inclui as restrições herdadas do setor, da área e da região.',
+  'Restricted access':'Acesso restrito',
   ...portugueseCatalog,
   ...portugueseModernization,
   'Position uncertainty (metres)':'Incerteza da posição (metros)',

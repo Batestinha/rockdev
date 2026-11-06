@@ -1,6 +1,7 @@
 import {z} from "zod";
 import {UuidSchema,IsoDateTimeSchema} from "./common.js";
 import {RockdevOfflineWorkspaceManifestV10Schema} from "./rockdev-offline.js";
+import {ClimbingEditorPlaceSchema} from '@topomare/rockexplorer/climbing/editor-places';
 
 export const ROCKDEV_WORKSPACE_V11_CONTRACT="topomare.rockdev.offline.v11" as const;
 export const ROCKDEV_OFFLINE_SYNC_V8_CONTRACT="topomare.rockdev.offline-sync.v8" as const;
@@ -31,6 +32,9 @@ export const RockdevFieldRevisionSchema=RockdevFieldTargetSchema.extend({
 export const RockdevOfflineWorkspaceManifestV11Schema=RockdevOfflineWorkspaceManifestV10Schema.innerType()
   .extend({schemaVersion:z.literal(11),contract:z.literal(ROCKDEV_WORKSPACE_V11_CONTRACT),
     fieldSchemaVersion:z.literal("rockdev-field-v7"),
+    placeHierarchy:RockdevOfflineWorkspaceManifestV10Schema.innerType().shape.placeHierarchy.extend({
+      places:z.array(z.union([ClimbingEditorPlaceSchema,RockdevOfflineWorkspaceManifestV10Schema.innerType().shape.placeHierarchy.shape.places.element])).max(50_000),
+    }),
     fieldRevisions:z.array(RockdevFieldRevisionSchema).max(500_000),
   }).strict().superRefine((workspace,context)=>{
     const places=new Map(workspace.placeHierarchy.places.map(place=>[place.placeId,place] as const));

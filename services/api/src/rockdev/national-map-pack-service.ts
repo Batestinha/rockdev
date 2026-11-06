@@ -38,7 +38,7 @@ export class NationalMapPackService {
       try {plan=planNationalMapPack(request.schemaVersion===13?this.catalog:request.schemaVersion===12?mapCatalogV5(this.catalog):mapCatalogV4(this.catalog),request,id,new Date().toISOString(),frozen?.search??await loadGeographicSnapshot(client),
         frozen?.layers??await new MapLayerService(client).catalog({...request.bounds,revision:request.mapRevision,sourceSha256:request.sourceSha256}),
         await discoveryScanCoverage(this.pool,{...request.bounds,zoom:request.maximumZoom},client),geology?.binding,
-        request.schemaVersion>=9&&(request.schemaVersion<11||(request.savedSectorIds?.length??0)>0)?await this.network?.freezePack(request.bounds,request.savedSectorIds??[],client):undefined,
+        request.schemaVersion>=9&&(request.schemaVersion<11||(request.savedSectorIds?.length??0)>0)?await this.network?.freezePack(request.bounds,request.savedSectorIds??[],client,actor):undefined,
         request.schemaVersion>=11?frozen?.imagery??await new MapLayerService(client).freezeImagery(request.bounds,request.presentation!.localPublicationRevision,request.sourceIds.includes('ortofotos')):undefined);}
       catch(error) {throw new RockdevMapPackError("source_unavailable",error instanceof Error?error.message:"The selected map download is unavailable");}
       await client.query(`INSERT INTO rockdev.national_map_pack_requests(id,request_id,actor_user_id,request_sha256,plan,plan_sha256)

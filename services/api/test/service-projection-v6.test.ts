@@ -16,6 +16,29 @@ const actor="33333333-3333-4333-8333-333333333333";
 const mutation="44444444-4444-4444-8444-444444444444";
 
 describe("service-authored field-v6 projection",()=>{
+  it('retains historical humans while projecting an attributed owner service event into an older native package',()=>{
+    const database=new DatabaseSync(':memory:'),oldId='99999999-9999-4999-8999-999999999999';
+    try{
+      database.exec(readFileSync(new URL('../../../ops/mergin-project-v5/rockdev-field-v5.sql',import.meta.url),'utf8'));
+      database.exec(`CREATE TABLE rockdev_service_projection_v6(record_kind TEXT NOT NULL,record_id TEXT NOT NULL,
+        mutation_id TEXT NOT NULL UNIQUE,aggregate_revision INTEGER NOT NULL,snapshot_sha256 TEXT NOT NULL,
+        snapshot_json TEXT NOT NULL,human_actor_user_id TEXT NOT NULL,PRIMARY KEY(record_kind,record_id))`);
+      database.prepare('INSERT INTO rockdev_service_projection_v6 VALUES(?,?,?,?,?,?,?)').run('PLACE',oldId,oldId,1,'retained','{}',actor);
+      const snapshot={schemaVersion:6,contract:'topomare.rockdev.service-projection.v6',mutationId:mutation,
+        recordKind:'PLACE',recordId:boulder,placeId:boulder,fieldKey:'STRUCTURAL',fieldRevision:1,
+        actorUserId:null,ownerChange:{sequence:'42',actor:'service:rockingest',decisionId:'retained-approval',mutationId:mutation,
+          occurredAt:'2026-11-06T12:00:00Z'},subjectKind:'CONTAINER_PLACE',characteristics:[],
+        record:{id:boulder,kind:'REGION',parent_feature_id:null,name:'Owner region',lifecycle:'DEVELOPMENT_ADVANCED',
+          aggregate_revision:2,geometry_revision:2,source_feature_id:boulder,location:null,updated_at:'2026-11-06T12:00:00Z'}};
+      applyServiceProjectionV6(database,snapshot);
+      expect(database.prepare('SELECT human_actor_user_id FROM rockdev_service_projection_v6 WHERE record_id=?').get(oldId))
+        .toMatchObject({human_actor_user_id:actor});
+      const row=database.prepare('SELECT human_actor_user_id,snapshot_json FROM rockdev_service_projection_v6 WHERE record_id=?').get(boulder)!;
+      expect(row.human_actor_user_id).toBeNull();expect(JSON.parse(String(row.snapshot_json)).ownerChange).toEqual(snapshot.ownerChange);
+      expect(()=>applyServiceProjectionV6(database,{...snapshot,ownerChange:undefined})).toThrow(/owner event/);
+      expect(database.prepare('PRAGMA foreign_key_check').all()).toEqual([]);
+    }finally{database.close();}
+  });
   it("accepts a growing Mergin finish response and verifies the committed marker",async()=>{
     const directory=mkdtempSync(join(tmpdir(),"rockdev-service-finish-"));
     const path=join(directory,"rockdev.gpkg"),observedAt="2026-09-24T12:00:00.000Z";

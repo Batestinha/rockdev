@@ -5,7 +5,9 @@ import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes} from "./service-projection-v6.js";
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
-import {ClimbingEditorFields} from './climbing-editor-fields.js';
+import {ClimbingEditorFields,cachedClimbingFieldRecord,climbingCacheConfigured} from './climbing-editor-fields.js';
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {fieldValue} from '@topomare/rockexplorer/climbing/fields';
 
 const Kind = z.enum(["PLACE", "PROBLEM"]);
 const Key = z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u);
@@ -33,7 +35,7 @@ export class CollaborationError extends Error {
 }
 
 type Located = { placeId: string; subject: "CONTAINER_PLACE" | "BOULDER" | "TOPO_LINE";
-  placeKind?:string; undrawn?:boolean };
+  placeKind?:string; undrawn?:boolean;ownerRecord?:ClimbingRecord;legacy?:boolean };
 type LeaseRow = { lease_id: string; actor_user_id: string; expires_at: Date; active:boolean };
 type CommitResponse = {placeId:string;fieldRevision:number;sequence:number;value:unknown;
   replayed:boolean;projection:"PENDING"};
@@ -41,7 +43,7 @@ type CommitResponse = {placeId:string;fieldRevision:number;sequence:number;value
 export class CollaborationService {
   private readonly ownerFields:ClimbingEditorFields|undefined;
   constructor(private readonly pool: DatabasePool,owner?:ClimbingClient) {
-    this.ownerFields=owner?new ClimbingEditorFields(owner):undefined;
+    this.ownerFields=owner?new ClimbingEditorFields(owner,pool):undefined;
   }
 
   private validate(targetInput: unknown): FieldTarget {
@@ -52,6 +54,16 @@ export class CollaborationService {
   }
 
   private async locate(client: PoolClient, target: FieldTarget): Promise<Located> {
+    if(this.ownerFields){
+      const record=await this.ownerFields.cached(client,target),physical=['BOULDER','LOW_CLIFF'].includes(record.kind);
+      const legacy=(await client.query(`SELECT EXISTS(SELECT 1 FROM rockdev.boulders WHERE id=$1)
+        OR EXISTS(SELECT 1 FROM rockdev.development_place_containers WHERE id=$1)
+        OR EXISTS(SELECT 1 FROM rockdev.topo_lines WHERE id=$1) AS present`,[target.recordId])).rows[0].present;
+      if(!this.ownerFields.supports(target)&&!legacy)throw new CollaborationError('record_not_found','Native drawing layer was not found');
+      return {placeId:record.kind==='PROBLEM'?record.parentId!:record.id,
+        subject:record.kind==='PROBLEM'?'TOPO_LINE':physical?'BOULDER':'CONTAINER_PLACE',placeKind:record.kind,
+        ownerRecord:record,legacy};
+    }
     if (target.recordKind === "PLACE") {
       const place = (await client.query<{ id: string;kind:string }>(
         "SELECT id,kind FROM rockdev.development_place_containers WHERE id=$1 AND tombstoned_at IS NULL",
@@ -90,6 +102,12 @@ export class CollaborationService {
   }
 
   private async locateProjection(client:PoolClient,target:FieldTarget):Promise<Located>{
+    if(this.ownerFields||await climbingCacheConfigured(client)){
+      const record=await cachedClimbingFieldRecord(client,target,true);
+      return {placeId:record.kind==='PROBLEM'?record.parentId!:record.id,
+        subject:record.kind==='PROBLEM'?'TOPO_LINE':['BOULDER','LOW_CLIFF'].includes(record.kind)?'BOULDER':'CONTAINER_PLACE',
+        placeKind:record.kind,ownerRecord:record};
+    }
     if(target.recordKind==="PLACE"){
       const container=(await client.query<{id:string;kind:string}>(
         "SELECT id,kind FROM rockdev.development_place_containers WHERE id=$1",[target.recordId])).rows[0];
@@ -268,6 +286,8 @@ export class CollaborationService {
   }
 
   private async currentValue(client: PoolClient, target: FieldTarget, located: Located): Promise<unknown> {
+    if(this.ownerFields?.supports(target)&&located.ownerRecord&&!located.legacy)
+      return this.ownerFields.nativeValue(target,fieldValue(located.ownerRecord,this.ownerFields.target(target)));
     if (target.fieldKey.startsWith("CHARACTERISTIC_")) {
       const row = (await client.query<{ value_schema_version: number; payload: unknown }>(`
         SELECT value_schema_version,payload FROM rockdev.subject_characteristics
@@ -288,6 +308,17 @@ export class CollaborationService {
   }
 
   private async writeValue(client: PoolClient, target: FieldTarget, located: Located, value: unknown, actorId: string,gradeSystem='Font') {
+    if(this.ownerFields){
+      if(this.ownerFields.supports(target))return;
+      // Color belongs to the native drawing. It must not advance or rewrite
+      // the owner's problem metadata revision.
+      await client.query('UPDATE rockdev.topo_lines SET line_color=$2 WHERE id=$1',[target.recordId,value]);
+      await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
+        SELECT 'drawing.revision.reconcile',drawing_document_id,jsonb_build_object('drawingDocumentId',drawing_document_id,
+          'requestedBy',$2::uuid,'reason','METADATA_CHANGED','idempotencyKey','drawing-color:'||$3::text)
+        FROM rockdev.topo_lines WHERE id=$1`,[target.recordId,actorId,randomUUID()]);
+      return;
+    }
     if(located.undrawn){
       const column=({PROBLEM_NAME:'name',GRADE_VALUE:'grade',DESCRIPTION:'description'} as Record<string,string>)[target.fieldKey]!;
       if(target.fieldKey==='PROBLEM_NAME'&&value===null)throw new CollaborationError('field_invalid','A problem needs a name');
@@ -343,11 +374,37 @@ export class CollaborationService {
     }
   }
 
-  private async projectionSnapshot(client:PoolClient,target:FieldTarget,located:Located,actorId:string,
+  private async projectionSnapshot(client:PoolClient,target:FieldTarget,located:Located,actorId:string|null,
     mutationId:string,fieldRevision:number){
     const subject=located.subject;
-    let record:Record<string,unknown>;
-    if(located.undrawn){
+    let record:Record<string,unknown>,ownerChange:unknown;
+    if(located.ownerRecord){
+      const core=located.ownerRecord,physical=['BOULDER','LOW_CLIFF'].includes(core.kind);
+      const retained=(await client.query('SELECT available,owner_provenance FROM rockdev.climbing_cache WHERE id=$1 AND revision=$2',[core.id,core.revision])).rows[0];
+      ownerChange=retained?.owner_provenance??undefined;
+      const featureRows=(await client.query<{id:string;feature_id:string}>(`SELECT core.id,coalesce(native.feature_id,core.id) feature_id
+        FROM rockdev.climbing_cache core LEFT JOIN LATERAL(
+          SELECT source_feature_id::text feature_id,id::text native_id FROM rockdev.development_place_containers
+            WHERE (id::text=core.id OR id::text=ANY(core.aliases)) AND source_feature_id IS NOT NULL
+          UNION ALL SELECT source_feature_id::text,id::text FROM rockdev.boulders
+            WHERE (id::text=core.id OR id::text=ANY(core.aliases)) AND source_feature_id IS NOT NULL
+          ORDER BY native_id LIMIT 1) native ON true WHERE core.id=ANY($1::text[])`,[[core.id,core.parentId].filter(Boolean)])).rows;
+      const feature=new Map(featureRows.map(row=>[row.id,row.feature_id]));
+      const depth=Number((await client.query(`WITH RECURSIVE ancestors AS(
+        SELECT record->>'parentId' parent,0 depth FROM rockdev.climbing_cache WHERE id=$1
+        UNION ALL SELECT parent.record->>'parentId',ancestors.depth+1 FROM ancestors
+          JOIN rockdev.climbing_cache parent ON parent.id=ancestors.parent WHERE ancestors.depth<34)
+        SELECT max(depth) depth FROM ancestors`,[core.id])).rows[0]?.depth??0);
+      record={id:target.recordId,name:core.name,description:core.description,...(!physical&&core.kind!=='PROBLEM'?{kind:core.kind}:{}),
+        parent_id:core.parentId,parent_feature_id:core.parentId?feature.get(core.parentId)??core.parentId:null,
+        source_feature_id:feature.get(core.id)??core.id,source_kind:'ROCKEXPLORER',depth,
+        lifecycle:core.stage,aggregate_revision:core.revision,geometry_revision:core.revision,
+        location:core.spatial.point,updated_at:new Date().toISOString(),deleted:core.stage==='ARCHIVED'||retained?.available===false,
+        ...(physical?{notes:core.description,feature_kind:core.kind}:{}),
+        ...(core.kind==='PROBLEM'?{stable_code:(await client.query('SELECT stable_code FROM rockdev.topo_lines WHERE id=$1',[target.recordId])).rows[0]?.stable_code??core.id,
+          problem_name:core.name,grade_system:core.grade?.system??null,grade_value:core.grade?.value??null,
+          metadata_revision:core.revision,boulder_id:core.parentId,boulder_source_feature_id:feature.get(core.parentId!)??core.parentId}:{})};
+    }else if(located.undrawn){
       record=(await client.query(`SELECT problem.id,problem.id::text stable_code,problem.name problem_name,
         CASE WHEN problem.grade IS NULL THEN NULL ELSE 'Font' END grade_system,problem.grade grade_value,
         problem.description,problem.revision metadata_revision,coalesce(boulder.source_feature_id,boulder.id) boulder_source_feature_id,
@@ -386,7 +443,7 @@ export class CollaborationService {
         JOIN rockdev.boulders boulder ON boulder.id=submission.boulder_id
         WHERE line.id=$1`,[target.recordId])).rows[0]!;
     }
-    const characteristics=(await client.query<{key:string;value_schema_version:number;payload:unknown}>(`
+    const characteristics=located.ownerRecord?.characteristics??(await client.query<{key:string;value_schema_version:number;payload:unknown}>(`
       SELECT key,value_schema_version,payload FROM rockdev.subject_characteristics
       WHERE subject_kind=$1 AND subject_id=$2 AND status='ACTIVE' ORDER BY key`,
     [subject,target.recordId])).rows.map(row=>({key:row.key,valueSchemaVersion:row.value_schema_version,value:row.payload}));
@@ -399,7 +456,7 @@ export class CollaborationService {
     const snapshot={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",mutationId,
       recordKind:target.recordKind,recordId:target.recordId,placeId:located.placeId,
       fieldKey:target.fieldKey,fieldRevision,subjectKind:subject,record,characteristics,
-      actorUserId:actorId};
+      actorUserId:actorId,...(ownerChange?{ownerChange}:{})};
     return {snapshot,projectId,aggregateRevision:Number(record.aggregate_revision??record.metadata_revision)};
   }
 
@@ -462,7 +519,7 @@ export class CollaborationService {
     try{
       await client.query("BEGIN");
       const dirty=(await client.query<{record_kind:"PLACE"|"PROBLEM";record_id:string;
-        place_id:string;actor_user_id:string}>(`SELECT dirty.record_kind,dirty.record_id,
+        place_id:string;actor_user_id:string|null}>(`SELECT dirty.record_kind,dirty.record_id,
           dirty.place_id,dirty.actor_user_id
         FROM rockdev.service_projection_dirty_v6 dirty
         LEFT JOIN rockdev.development_place_containers container
@@ -489,7 +546,8 @@ export class CollaborationService {
         SELECT EXISTS(SELECT 1 FROM rockdev.development_place_containers WHERE id=$1) AS container`,
       [dirty.record_id])).rows[0]?.container?"CONTAINER_PLACE":"BOULDER";
       const undrawn=dirty.record_kind==='PROBLEM'&&Boolean((await client.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1 AND drawing_document_id IS NULL',[dirty.record_id])).rowCount);
-      const located:Located={placeId:dirty.place_id,subject,...(undrawn?{undrawn:true}:{})};
+      const ownerConfigured=await climbingCacheConfigured(client);
+      const located:Located=ownerConfigured?await this.locateProjection(client,target):{placeId:dirty.place_id,subject,...(undrawn?{undrawn:true}:{})};
       const mutationId=randomUUID();
       const {snapshot,aggregateRevision}=await this.projectionSnapshot(client,target,located,
         dirty.actor_user_id,mutationId,1);
@@ -601,6 +659,7 @@ export class CollaborationService {
         // Refresh after the accepted command: the local tables are a specialist
         // projection, including when a source changed the field meanwhile.
         const current=await owner.record(target,credential);
+        located.ownerRecord=current;
         gradeSystem=current.grade?.system??'Font';
         const bound=await owner.bind(client,target,await this.revision(client,target),
           await this.currentValue(client,target,located),current);
@@ -647,7 +706,7 @@ export class CollaborationService {
         `rockdev-v6:${request.mutationId}`,
         createHash("sha256").update(serviceProjectionMarkerBytes(normalizedProjection)).digest("hex")]);
       }
-      if(located.subject==="TOPO_LINE"&&!located.undrawn){
+      if(located.subject==="TOPO_LINE"&&!located.undrawn&&!this.ownerFields){
         // A problem metadata edit also advances its Boulder aggregate revision.
         // The field-mutation guard suppresses the structural trigger in this
         // transaction, so retain that parent projection explicitly.

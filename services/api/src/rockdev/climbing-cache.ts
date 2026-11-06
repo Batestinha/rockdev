@@ -13,15 +13,17 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
   if(page.consumer!=='rockdev-cache'||BigInt(page.through)<BigInt(after)||page.hasMore&&page.through===after)
     throw Error('Invalid climbing cache page');
   for(const entry of page.entries){
-    const result=await c.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,$2,$3,$4,$5)
+    const result=await c.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record,owner_provenance) VALUES($1,$2,$3,$4,$5,$6)
       ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,available=excluded.available,aliases=excluded.aliases,
-        record=excluded.record,updated_at=clock_timestamp() WHERE rockdev.climbing_cache.revision<excluded.revision RETURNING id`,
-      [entry.id,entry.revision,entry.available,entry.aliases,JSON.stringify(entry.record)]);
+        record=excluded.record,owner_provenance=excluded.owner_provenance,updated_at=clock_timestamp() WHERE rockdev.climbing_cache.revision<excluded.revision RETURNING id`,
+      [entry.id,entry.revision,entry.available,entry.aliases,JSON.stringify(entry.record),entry.provenance?JSON.stringify(entry.provenance):null]);
     if(!result.rowCount){
       const current=(await c.query('SELECT revision,record,available,aliases FROM rockdev.climbing_cache WHERE id=$1',[entry.id])).rows[0];
       if(Number(current?.revision)!==entry.revision)continue;
       if(discoveryDigest(current.record)!==discoveryDigest(entry.record)||current.available!==entry.available||
         discoveryDigest([...current.aliases].sort())!==discoveryDigest([...entry.aliases].sort()))throw Error('A climbing revision changed its contents');
+      if(entry.provenance)await c.query(`UPDATE rockdev.climbing_cache SET owner_provenance=$3
+        WHERE id=$1 AND revision=$2 AND owner_provenance IS NULL`,[entry.id,entry.revision,JSON.stringify(entry.provenance)]);
     }
     await writeCorePointEvidence(c,entry.record,entry.available);
     if(!['BOULDER','LOW_CLIFF','AREA','SECTOR'].includes(entry.record.kind)){

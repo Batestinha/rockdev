@@ -7,6 +7,9 @@ import {ApproachNetworkShardSchema,ApproachNetworkManifestSchema,ApproachSnapErr
   type ApproachNetworkShard} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import type {PoolClient} from 'pg';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {projectAccess} from '@topomare/rockexplorer/climbing/access-projection';
+import {climbingActorCredential} from './climbing-actor.js';
 type SnapMemo={manifests:Map<string,ApproachNetworkManifest>;shards:Map<string,ApproachNetworkShard>;prepared:Map<string,ApproachNetworkPrepared>};
 const digest=(bytes:string|Buffer)=>createHash('sha256').update(bytes).digest('hex');
 
@@ -27,7 +30,8 @@ export function sameApproachSnapEvidence(expected:SnapEvidence,actual:SnapEviden
 }
 
 export class ApproachNetworkService{
-  constructor(private readonly pool:DatabasePool,private readonly mapStoreRoot:string,private readonly geography?:GeographyClient){
+  constructor(private readonly pool:DatabasePool,private readonly mapStoreRoot:string,private readonly geography?:GeographyClient,
+    private readonly climbing?:ClimbingClient){
     if(!isAbsolute(mapStoreRoot))throw Error('Approach network needs an absolute immutable map-store root');
   }
   async current(snapshotClient?:PoolClient){
@@ -78,17 +82,22 @@ export class ApproachNetworkService{
     const memo:SnapMemo={manifests:new Map(),shards:new Map(),prepared:new Map()};
     for(const section of sections){await this.validate(section,memo);await new Promise(resolve=>setImmediate(resolve));}
   }
-  async freezePack(bounds:{west:number;south:number;east:number;north:number},sectorIds:string[],client:PoolClient):Promise<NationalPackApproachNetwork[]>{
+  async freezePack(bounds:{west:number;south:number;east:number;north:number},sectorIds:string[],client:PoolClient,actor?:string):Promise<NationalPackApproachNetwork[]>{
     const current=await this.current(client);
     if(!current)throw new ApproachSnapError('MISSING_COVERAGE','The current pedestrian authoring network is unavailable');
-    if(sectorIds.length){
+    const workspace=this.climbing?await this.climbing.editorWorkspace(climbingActorCredential(actor??'')):undefined;
+    if(workspace){
+      if(sectorIds.some(id=>!workspace.places.some(p=>p.placeId===id&&p.kind==='SECTOR'&&p.lifecycle!=='ARCHIVED')))
+        throw Error('Saved approach owners must be available active Sectors');
+    }else if(sectorIds.length){
       const sectors=await client.query(`SELECT id FROM rockdev.development_place_containers
         WHERE id=ANY($1::uuid[]) AND kind='SECTOR' AND tombstoned_at IS NULL`,[sectorIds]);
       if(sectors.rowCount!==sectorIds.length)throw Error('Saved approach owners must be active Sectors');
     }
     const selections=new Map<string,{binding:{releaseId:string;manifestSha256:string};anchors:ApproachCoordinate[][]}>();
     selections.set(current.releaseId,{binding:current,anchors:[[[bounds.west,bounds.south],[bounds.east,bounds.north]]]});
-    const rows=(await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.shared_approaches approach
+    const rows=workspace?projectAccess([...workspace.access,...workspace.places.map(place=>place.record)]).approaches
+      .filter(a=>a.owners.some(o=>sectorIds.includes(o.sectorId))).map(payload=>({payload})):(await client.query<{payload:unknown}>(`SELECT payload FROM rockdev.shared_approaches approach
       WHERE retired_at IS NULL AND EXISTS(SELECT 1 FROM rockdev.shared_approach_owners owner WHERE owner.approach_id=approach.id
         AND owner.retired_at IS NULL AND owner.sector_id=ANY($1::uuid[])) ORDER BY id LIMIT 129`,[sectorIds])).rows;
     if(rows.length>128)throw Error('Choose fewer Sectors to retain their complete approach coverage');

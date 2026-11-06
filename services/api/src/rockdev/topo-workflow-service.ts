@@ -165,7 +165,7 @@ export class RockdevTopoWorkflowService {
         WHERE document.id=ANY($1::uuid[])
       `, [drawingIds]),
       lineIds.length === 0 ? { rows: [] as LinePresentationRow[] } : this.pool.query<LinePresentationRow>(`
-        SELECT line.id topo_line_id,line.description,line.line_color,line.archived_at,line.archive_reason,
+        SELECT line.id topo_line_id,line.description,line.line_color,coalesce(line.archived_at,line.climbing_archived_at) archived_at,line.archive_reason,
           lease.actor_display_name active_lease_name,
           EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch
             WHERE launch.topo_line_id=line.id AND launch.consumed_at IS NULL
@@ -363,6 +363,12 @@ export class RockdevTopoWorkflowService {
   }
 
   async attachSourceProblem(actor:string,problemId:string,photoId:string,mutationId:string,expectedRevision:number){
+    if(this.photos.climbing){
+      const problem=await this.photos.climbing.record(actor,problemId),drawing=await this.startTopo(actor,photoId);
+      return this.photos.createLine(actor,drawing.drawingDocumentId,{mutationId,problemName:problem.name,
+        description:problem.description,...(problem.grade?.system==='Font'?{gradeSystem:'Font' as const,gradeValue:problem.grade.value}:{}),
+        observedAt:new Date().toISOString(),characteristics:[]},{draft:true,sourceProblemId:problemId,expectedSourceRevision:problem.revision});
+    }
     const problem=(await this.pool.query('SELECT * FROM rockdev.undrawn_problems WHERE id=$1',[problemId])).rows[0];
     if(!problem)throw new RockdevPhotoPolicyError('line_not_found','Problem was not found');
     const drawing=await this.startTopo(actor,photoId);
@@ -392,6 +398,7 @@ export class RockdevTopoWorkflowService {
     const actorUserId = UuidSchema.parse(actor.userId);
     const problemId = UuidSchema.parse(problemIdInput);
     const request = RockdevEditorLaunchRequestSchema.parse(input);
+    if(this.photos.climbing)await this.photos.climbing.line(actorUserId,problemId);
     if (!this.#editorOrigin) throw new RockdevPhotoPolicyError("drawing_unavailable", "Scoped drawing editor is not configured");
     const client = await this.pool.connect();
     try {
@@ -499,6 +506,7 @@ export class RockdevTopoWorkflowService {
     if (rows.rows.length === 0 || !rows.rows.some((row) => row.problem_id === row.target_problem_id)) {
       throw new RockdevPhotoPolicyError("editor_launch_expired", "Editor launch is no longer active");
     }
+    if(this.photos.climbing)await this.photos.climbing.line(actorUserId,rows.rows[0]!.target_problem_id);
     const numbers=problemNumbers(rows.rows.map(row=>({id:row.problem_id,stableCode:row.stable_code})),rows.rows[0]?.verification_result);
     const numbering=(await this.pool.query(`SELECT n.boulder_id,n.revision,n.number_offset FROM rockdev.working_photo_numbering n
       JOIN rockdev.topo_editor_launches launch ON launch.drawing_document_id=n.drawing_document_id WHERE launch.id=$1`,[launchId])).rows[0];
@@ -520,8 +528,10 @@ export class RockdevTopoWorkflowService {
     });
   }
 
-  async editorStatus(problemIdInput: string) {
+  async editorStatus(problemIdInput: string,actorUserId?:string) {
     const problemId = UuidSchema.parse(problemIdInput);
+    if(this.photos.climbing){if(!actorUserId)throw new RockdevPhotoPolicyError('permission_denied','Authorization is required');
+      await this.photos.climbing.line(actorUserId,problemId);}
     const row = (await this.pool.query<{ actor_display_name: string | null; connected_at: Date | null;
       disconnected_at: Date | null; retry_at: Date | null; reconciling: boolean }>(`
       SELECT lease.actor_display_name,lease.connected_at,lease.disconnected_at,
@@ -546,6 +556,7 @@ export class RockdevTopoWorkflowService {
     const actorUserId = UuidSchema.parse(actorUserIdInput);
     const problemId = UuidSchema.parse(problemIdInput);
     const request = RockdevEditorDoneRequestSchema.parse(input);
+    if(this.photos.climbing)await this.photos.climbing.line(actorUserId,problemId,true);
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -754,6 +765,8 @@ export class RockdevTopoWorkflowService {
     const targetId = UuidSchema.parse(targetIdInput);
     const request = RockdevArchiveRequestSchema.parse(input);
     const digest = requestDigest({ targetKind, targetId, operation, ...request });
+    const ownerTarget=this.photos.climbing?(targetKind==='PROBLEM'?await this.photos.climbing.line(actorUserId,targetId,true):
+      await this.photos.climbing.drawing(actorUserId,targetId,true)):undefined;
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -809,11 +822,12 @@ export class RockdevTopoWorkflowService {
           FROM cancelled WHERE launch.id=cancelled.launch_id`, [targetId]);
       let revision: number;
       let changed=false;
+      const ownerRecord=ownerTarget&&targetKind==='PROBLEM'?await this.photos.climbing!.problemLifecycle(actorUserId,ownerTarget.id,request,operation):undefined;
       if (targetKind === "PROBLEM") {
         const row = (await client.query<{ lifecycle_revision: string; archived_at: Date | null }>(
           "SELECT lifecycle_revision,archived_at FROM rockdev.topo_lines WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
         if (!row) throw new RockdevPhotoPolicyError("line_not_found", "Problem was not found");
-        if(request.expectedLifecycleRevision!==undefined&&Number(row.lifecycle_revision)!==request.expectedLifecycleRevision)
+        if(!ownerRecord&&request.expectedLifecycleRevision!==undefined&&Number(row.lifecycle_revision)!==request.expectedLifecycleRevision)
           throw new RockdevPhotoPolicyError("metadata_revision_conflict","Problem archive state changed since it was saved");
         if (operation === "ARCHIVE" && !row.archived_at) {
           await client.query(`UPDATE rockdev.topo_lines SET archived_at=clock_timestamp(),archived_by=$2,
@@ -831,7 +845,7 @@ export class RockdevTopoWorkflowService {
             archived_by_topo=false,lifecycle_revision=lifecycle_revision+1 WHERE id=$1`, [targetId]);
           changed=true;
         }
-        revision = safeInteger(row.lifecycle_revision, "problem lifecycle revision") + (changed?1:0);
+        revision = ownerRecord?.revision??safeInteger(row.lifecycle_revision, "problem lifecycle revision") + (changed?1:0);
       } else {
         const row = (await client.query<{ lifecycle_revision: string; state: string; archived_at: Date | null }>(
           "SELECT lifecycle_revision,state::text,archived_at FROM rockdev.drawing_documents WHERE id=$1 FOR UPDATE", [targetId])).rows[0];
@@ -868,7 +882,7 @@ export class RockdevTopoWorkflowService {
         `rockdev.topo.${targetKind.toLocaleLowerCase()}.${operation.toLocaleLowerCase()}`,
         targetKind === "TOPO" ? "drawing.document" : "topo.problem", targetId,
         JSON.stringify({ reason: request.reason, lifecycleRevision: revision })]);
-      if(changed)await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
+      if(changed&&!this.photos.climbing)await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
         SELECT 'catalog.managed_revision',link.id,jsonb_build_object('managedLinkId',link.id,
           'drawingDocumentId',link.drawing_document_id,'operation',$2::text,'targetKind',$3::text,'targetId',$4::uuid,
           'idempotencyKey','managed-lifecycle:'||$5::text)
@@ -881,8 +895,9 @@ export class RockdevTopoWorkflowService {
         WHERE NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
           WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1
             AND pending.delivered_at IS NULL)`, [drawingId,actorUserId,request.mutationId]);
-      if(changed)await reconcilePlaceGroups(client,actorUserId,request.mutationId);
+      if(changed&&!this.photos.climbing)await reconcilePlaceGroups(client,actorUserId,request.mutationId);
       await client.query("COMMIT");
+      if(ownerRecord)await this.photos.climbing!.refresh(ownerRecord);
       return response;
     } catch (error) {
       await client.query("ROLLBACK").catch(() => undefined);

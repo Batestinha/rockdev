@@ -8,6 +8,9 @@ import {SourceTopoFeed,SourceTopoImporter,sourceImportAccess,startSourceTopoImpo
 import {RockdevPhotoReplacementService} from './rockdev/photo-replacement-service.js';
 import {RockdevPhotoService} from './rockdev/photo-service.js';
 import {RockdevTopoWorkflowService} from './rockdev/topo-workflow-service.js';
+import {ClimbingNative} from './rockdev/climbing-native.js';
+import {ClimbingRenderSync,startClimbingRenderSync} from './rockdev/climbing-render-sync.js';
+import {SOURCE_IMPORT_ACTOR} from './rockdev/source-topo-importer.js';
 import {CatalogProjectionProducer,startCatalogProjection} from './rockdev/catalog-projection.js';
 import {HttpPlatformOsm} from './platform-osm.js';
 import {osmOrigin} from './rockdev/osm-client.js';
@@ -49,6 +52,7 @@ const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
 if(config.sharedClimbing)await pool.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=false WHERE singleton');
 const climbingCache=config.sharedClimbing?new ClimbingCache(pool,new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.cacheToken)):undefined;
+const sharedClimbing=config.sharedClimbing?new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.token):undefined;
 if(climbingCache)while(await climbingCache.poll()){ /* Finish owner bootstrap before specialist jobs start. */ }
 if(config.geographyProfileFile)await activateGeographyProfile(pool,await loadGeographyProfile(config.geographyProfileFile));
 const platformServiceToken = new PlatformClientCredentialsTokenProvider({
@@ -122,7 +126,7 @@ const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.jso
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const catalogSourceImports=!config.sharedClimbing&&config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
 const server = createServer({
-  ...(config.sharedClimbing?{sharedClimbing:new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.token)}:{}),
+  ...(sharedClimbing?{sharedClimbing,climbingCache}:{}),
   ...(sharedGeography?{sharedGeography}:{}),
   ...(catalogSourceImports?{catalogSourceImports}:{}),
   platformOsm:new HttpPlatformOsm(config.platformAuthorization.origin,()=>platformServiceToken.token()),
@@ -163,8 +167,10 @@ const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>placeExtents
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(pool)}):async()=>{};
 const stopClimbingCache=climbingCache?startClimbingCache(climbingCache,error=>server.log.error({err:error},'Climbing specialist cache retained for retry')):async()=>{};
+const stopClimbingRenders=sharedClimbing?startClimbingRenderSync(new ClimbingRenderSync(pool),()=>server.log.error({event:'climbing-render-retained-for-retry'})):async()=>{};
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
-const sourceTopoPhotos=mediaGateway?new RockdevPhotoService(pool,sourceImportAccess(access) as unknown as AccessService,mediaGateway):undefined;
+const sourceTopoPhotos=mediaGateway?new RockdevPhotoService(pool,sourceImportAccess(access) as unknown as AccessService,mediaGateway,undefined,
+  sharedClimbing?new ClimbingNative(pool,sharedClimbing,climbingCache,SOURCE_IMPORT_ACTOR):undefined):undefined;
 const stopSourceTopoImports=sourceTopoPhotos&&config.mediaGateway?startSourceTopoImports(new SourceTopoImporter(pool,sourceTopoPhotos,
   new RockdevTopoWorkflowService(pool,sourceTopoPhotos,mediaGateway),{controlOrigin:config.mediaGateway.controlOrigin,rockdevOrigin:process.env.ROCKDEV_PUBLIC_ORIGIN??'https://rockdev.topomare.de'},
   new RockdevPhotoReplacementService(pool,sourceImportAccess(access) as unknown as AccessService,sourceTopoPhotos)),
@@ -198,6 +204,7 @@ const shutdown = async (): Promise<void> => {
   await stopScanningMaintenance();
   await stopScanningSourceMaintenance();
   await stopManagedCatalogWorker();
+  await stopClimbingRenders();
   await stopDrawingRevisionWorker();
   await server.close();
   await pool.end();

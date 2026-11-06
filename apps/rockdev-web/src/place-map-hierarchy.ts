@@ -1,5 +1,6 @@
 import {type RockdevPlaceV4} from './current-places.js';
 import {MAP_PLACE_EXPANSION_ZOOMS} from '@topomare/rockexplorer/map/hierarchy';
+import {geometryCoordinates} from '@topomare/rockexplorer/map/map-hits';
 
 export type ContainerPlace = Exclude<RockdevPlaceV4, { kind: "BOULDER" }>;
 
@@ -39,7 +40,7 @@ export function visiblePlaceRepresentatives(
 export {containerExploreMaximumZoom} from '@topomare/rockexplorer/map/selection-camera';
 
 export function placeFootprintBounds(place: ContainerPlace): [[number, number], [number, number]] {
-  const ring = place.footprint?.coordinates[0];
+  const ring = place.footprint ? geometryCoordinates(place.footprint) : undefined;
   if (!ring?.length) throw new Error("Selected place footprint has no exterior ring");
   const longitudes = ring.map(point => point[0]);
   const latitudes = ring.map(point => point[1]);

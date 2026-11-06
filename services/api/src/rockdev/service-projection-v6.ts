@@ -2,6 +2,7 @@ import {createHash} from "node:crypto";
 import {DatabaseSync} from "node:sqlite";
 import {canonicalJson} from "@topomare/rockdev-contracts";
 import {z} from "zod";
+import {ClimbingReplicaProvenanceSchema} from '@topomare/rockexplorer/climbing/replica';
 import {geoPackagePoint,TerminalPublicationError} from "./mergin-offline-publisher.js";
 
 const Uuid=z.string().uuid();
@@ -10,7 +11,7 @@ const Revision=z.union([z.number().int().positive().safe(),z.string().regex(/^[1
 const Characteristic=z.object({key:z.string(),valueSchemaVersion:z.number().int().positive(),value:z.unknown()}).strict();
 const Base=z.object({schemaVersion:z.literal(6),contract:z.literal("topomare.rockdev.service-projection.v6"),
   mutationId:Uuid,recordId:Uuid,placeId:Uuid,fieldKey:z.string().min(1).max(80),fieldRevision:Revision,
-  actorUserId:Uuid,characteristics:z.array(Characteristic).max(32)});
+  actorUserId:Uuid.nullable(),ownerChange:ClimbingReplicaProvenanceSchema.optional(),characteristics:z.array(Characteristic).max(32)});
 const PlaceRecord=z.object({id:Uuid,parent_feature_id:Uuid.nullable(),name:z.string().min(1).max(240),
   kind:z.enum(["REGION","AREA","SECTOR","SEARCH_AREA"]).optional(),feature_kind:z.enum(["BOULDER","LOW_CLIFF"]).nullable().optional(),
   notes:z.string().nullable().optional(),lifecycle:z.string(),aggregate_revision:Revision,geometry_revision:Revision,
@@ -25,7 +26,10 @@ export const ServiceProjectionSnapshotV6Schema=z.discriminatedUnion("recordKind"
   Base.extend({recordKind:z.literal("PLACE"),subjectKind:z.enum(["CONTAINER_PLACE","BOULDER"]),
     record:PlaceRecord}),
   Base.extend({recordKind:z.literal("PROBLEM"),subjectKind:z.literal("TOPO_LINE"),record:ProblemRecord}),
-]);
+]).superRefine((snapshot,context)=>{
+  if(snapshot.actorUserId===null&&!snapshot.ownerChange)
+    context.addIssue({code:'custom',message:'A service-authored projection requires its retained owner event'});
+});
 export type ServiceProjectionSnapshotV6=z.infer<typeof ServiceProjectionSnapshotV6Schema>;
 
 export const serviceProjectionMarkerPath=(mutationId:string)=>`service-projections-v6/${Uuid.parse(mutationId)}.json`;
@@ -38,6 +42,8 @@ export const serviceProjectionMarkerBytes=(snapshot:ServiceProjectionSnapshotV6)
 
 const oldContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') OR lifecycle IN ('DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'))";
 const currentContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') OR lifecycle IN ('POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'))";
+const oldContainerLocationCheck="CHECK (kind='BOULDER' OR geom IS NOT NULL)";
+const currentContainerLocationCheck="CHECK (geom IS NULL OR typeof(geom)='blob')";
 
 /** Field-v5 was published before automatic Potential groups existed. Upgrade
  * the downloaded GeoPackage in one transaction, retaining its native schema
@@ -46,11 +52,14 @@ function permitPotentialContainers(database:DatabaseSync):void{
   const definition=database.prepare(`SELECT sql FROM sqlite_master
     WHERE type='table' AND name='development_places'`).get() as {sql:string}|undefined;
   if(!definition?.sql)throw new TerminalPublicationError("field_schema_mismatch","Native place table is missing");
-  if(definition.sql.includes(currentContainerStageCheck))return;
-  if(!definition.sql.includes(oldContainerStageCheck))throw new TerminalPublicationError("field_schema_mismatch",
+  if(definition.sql.includes(currentContainerStageCheck)&&definition.sql.includes(currentContainerLocationCheck))return;
+  if(!definition.sql.includes(oldContainerStageCheck)&&!definition.sql.includes(currentContainerStageCheck))throw new TerminalPublicationError("field_schema_mismatch",
     "Native place stage constraint differs from reviewed field-v5 schema");
+  if(!definition.sql.includes(oldContainerLocationCheck)&&!definition.sql.includes(currentContainerLocationCheck))
+    throw new TerminalPublicationError('field_schema_mismatch','Native place location constraint differs');
   const create=definition.sql.replace(/^CREATE TABLE\s+development_places\s*\(/iu,
-    "CREATE TABLE development_places_rockdev_v6_upgrade (").replace(oldContainerStageCheck,currentContainerStageCheck);
+    "CREATE TABLE development_places_rockdev_v6_upgrade (").replace(oldContainerStageCheck,currentContainerStageCheck)
+    .replace(oldContainerLocationCheck,currentContainerLocationCheck);
   if(create===definition.sql||!create.startsWith("CREATE TABLE development_places_rockdev_v6_upgrade ("))
     throw new TerminalPublicationError("field_schema_mismatch","Native place table cannot be upgraded safely");
   const dependent=(database.prepare(`SELECT type,sql FROM sqlite_master
@@ -85,7 +94,24 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
     database.exec(`CREATE TABLE IF NOT EXISTS rockdev_service_projection_v6 (
       record_kind TEXT NOT NULL,record_id TEXT NOT NULL,mutation_id TEXT NOT NULL UNIQUE,
       aggregate_revision INTEGER NOT NULL,snapshot_sha256 TEXT NOT NULL,snapshot_json TEXT NOT NULL,
-      human_actor_user_id TEXT NOT NULL,PRIMARY KEY(record_kind,record_id))`);
+      human_actor_user_id TEXT,PRIMARY KEY(record_kind,record_id))`);
+    // Older native snapshots required a human for every event. Keep their
+    // retained rows while allowing an explicitly attributed owner service event.
+    const actorColumn=database.prepare('PRAGMA table_info(rockdev_service_projection_v6)').all()
+      .find(column=>column.name==='human_actor_user_id');
+    if(actorColumn?.notnull===1){
+      const definition=String(database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='rockdev_service_projection_v6'").get()!.sql);
+      const create=definition.replace(/^CREATE TABLE\s+rockdev_service_projection_v6\s*\(/iu,'CREATE TABLE rockdev_service_projection_v6_owner_upgrade (')
+        .replace(/human_actor_user_id TEXT NOT NULL/iu,'human_actor_user_id TEXT');
+      if(create===definition||!create.startsWith('CREATE TABLE rockdev_service_projection_v6_owner_upgrade ('))
+        throw new TerminalPublicationError('field_schema_mismatch','Native owner provenance table differs');
+      const indexes=database.prepare("SELECT sql FROM sqlite_master WHERE tbl_name='rockdev_service_projection_v6' AND type IN ('index','trigger') AND sql IS NOT NULL").all();
+      database.exec(create);
+      database.exec(`INSERT INTO rockdev_service_projection_v6_owner_upgrade SELECT * FROM rockdev_service_projection_v6;
+        DROP TABLE rockdev_service_projection_v6;
+        ALTER TABLE rockdev_service_projection_v6_owner_upgrade RENAME TO rockdev_service_projection_v6;`);
+      for(const index of indexes)database.exec(String(index.sql));
+    }
     const digest=createHash("sha256").update(canonicalJson(snapshot)).digest("hex");
     const revision=snapshot.recordKind==="PLACE"?snapshot.record.aggregate_revision:snapshot.record.metadata_revision;
     const existing=database.prepare(`SELECT aggregate_revision,snapshot_sha256 FROM rockdev_service_projection_v6

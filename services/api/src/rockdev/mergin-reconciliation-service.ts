@@ -580,7 +580,7 @@ export class MerginReconciliationService {
     if(version.publicationMarkers.length!==1||marker?.kind!=="SERVICE_PROJECTION_V6"||
       version.provenanceKind!==MERGIN_NATIVE_GPKG_V1_PROVENANCE||version.changes.length>1)
       throw new MerginReconciliationError("service_projection_echo_ambiguous","Service projection has unexpected native changes");
-    const row=(await client.query<{mutation_id:string;target_project_id:string;actor_user_id:string;
+    const row=(await client.query<{mutation_id:string;target_project_id:string;actor_user_id:string|null;
       record_kind:"PLACE"|"PROBLEM";record_id:string;aggregate_revision:string;snapshot:unknown;
       snapshot_sha256:string;marker_sha256:string;native_service_author:string|null;
       native_version:string|null;state:string}>(`SELECT mutation_id,target_project_id,actor_user_id,record_kind,record_id,

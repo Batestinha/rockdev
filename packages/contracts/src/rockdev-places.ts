@@ -1,3 +1,4 @@
+import {SpatialEvidenceSchema,FootprintSchema} from '@topomare/rockexplorer/climbing/model';
 import { SearchAreaProspectSchema } from "./discovery-area-types.js";
 import { z } from "zod";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
@@ -508,7 +509,7 @@ export const RockdevPlaceGeometryUpdateRequestSchema = z.object({
   expectedGeometryRevision: RevisionSchema,
   expectedSourceProjectVersion: z.number().int().nonnegative().safe().optional(),
   labelPoint: GeoJsonPointSchema,
-  footprint: ExteriorPolygonSchema,
+  footprint: FootprintSchema,
   reason: z.string().trim().min(1).max(2_000),
 }).strict();
 export type RockdevPlaceGeometryUpdateRequest = z.infer<
@@ -685,7 +686,7 @@ export const RockdevBoulderPositionRequestSchema = z.object({
   reason: z.string().trim().min(1).max(2_000).optional(),
   location: GeoJsonPointSchema,
   positionSource: z.enum(["MANUAL", "GPS"]),
-  accuracyMetres: z.number().min(0).max(100).optional(),
+  accuracyMetres: SpatialEvidenceSchema.innerType().shape.horizontalUncertaintyMetres.unwrap().optional(),
   observedAt: IsoDateTimeSchema.optional(),
 }).strict();
 

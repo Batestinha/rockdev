@@ -37,6 +37,7 @@ import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './m
 import {AdmittedRootResource} from './cesium-admitted-root.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 import {AREA_SELECTION_MAX_ZOOM} from './detector-map-policy.js';
+import {geometryCoordinates} from '@topomare/rockexplorer/map/map-hits';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
   endpoint:Cesium3DEndpoint;admittedRoot?:object;runtime:CesiumRuntimeState;onReady?:()=>void;onLoading:(loading:boolean)=>void;
@@ -423,13 +424,13 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.selectedFootprint?.footprint||!(props.footprintFocusRevision??0)||focused.current.footprint===props.footprintFocusRevision)return;
     focused.current.footprint=props.footprintFocusRevision;
-    fitCamera(props.selectedFootprint.footprint.coordinates.flat());
+    fitCamera(geometryCoordinates(props.selectedFootprint.footprint));
   },[props.footprintFocusRevision,props.active,revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.accessOverlay||!(props.accessFitRevision??0)||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
     fitCamera([...props.accessOverlay.parkings.map(p=>p.coordinate),
-      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint?.coordinates.flat()??[])]);
+      ...props.accessOverlay.lines.flatMap(l=>l.coordinates),...(props.selectedFootprint?.footprint?geometryCoordinates(props.selectedFootprint.footprint):[])]);
   },[props.accessFitRevision,props.active,revision]);
   const navigate=(delta:number,north=false)=>{
     const v=viewer.current;if(!v||v.isDestroyed())return;

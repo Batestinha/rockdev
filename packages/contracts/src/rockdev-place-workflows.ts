@@ -1,3 +1,4 @@
+import {SpatialEvidenceSchema} from '@topomare/rockexplorer/climbing/model';
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevActorSchema, RockdevPlatformUserActorSchema } from "./rockdev-actor.js";
@@ -25,7 +26,7 @@ export const RockdevPlaceMerginCommandRequestSchema = z.discriminatedUnion("oper
   z.object({ ...CommandBase, operation: z.literal("RENAME"), name: z.string().trim().min(1).max(240) }).strict(),
   z.object({ ...CommandBase, operation: z.literal("LIFECYCLE"), reason: Reason.optional(), lifecycle: RockdevPlaceLifecycleSchema }).strict(),
   z.object({ ...CommandBase, operation: z.literal("BOULDER_POSITION"), location: GeoJsonPointSchema,
-    positionSource: z.enum(["MANUAL", "GPS"]), accuracyMetres: z.number().min(0).max(100).optional(),
+    positionSource: z.enum(["MANUAL", "GPS"]), accuracyMetres: SpatialEvidenceSchema.innerType().shape.horizontalUncertaintyMetres.unwrap().optional(),
     observedAt: IsoDateTimeSchema.optional() }).strict(),
   z.object({ ...CommandBase, operation: z.literal("CONTAINER_GEOMETRY"),
     labelPoint: GeoJsonPointSchema, footprint: RockdevPlaceGeometryUpdateRequestSchema.shape.footprint }).strict(),

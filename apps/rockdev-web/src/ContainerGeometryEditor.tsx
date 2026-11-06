@@ -9,6 +9,9 @@ import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import { PlaceSearchResults } from "./PlaceSearchResults.js";
 import { boundaryFootprint, type BoundaryCoordinate, type PlaceGeometryDraft } from "./place-geometry-map.js";
 import { confirmContainer, createRegion, loadPlaceDetail, previewContainer, updatePlaceGeometry } from "./place-api.js";
+import {footprintParts,footprintRing,editFootprintRing} from '@topomare/rockexplorer/climbing/boundary-edit';
+import {geometryCoordinates} from '@topomare/rockexplorer/map/map-hits';
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 
 type Container = Exclude<RockdevPlaceV4,{kind:"BOULDER"}>;
 export type ContainerGeometryIntent = {mode:"REGION";initialPoint?:BoundaryCoordinate} |
@@ -44,7 +47,8 @@ function PreviewMembers({preview}:{preview:RockdevGeometryPreviewV2}) {
   </Space>;
 }
 
-export type GeometryDraft={name:string;basis:"PROVISIONAL"|"KNOWN_BOULDERS";vertices:BoundaryCoordinate[];reason:string;label:{longitude:number|null;latitude:number|null}};
+export type GeometryDraft={name:string;basis:"PROVISIONAL"|"KNOWN_BOULDERS";vertices:BoundaryCoordinate[];reason:string;label:{longitude:number|null;latitude:number|null};
+  footprint?:NonNullable<ClimbingRecord['spatial']['footprint']>;part?:number;ring?:number};
 export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,onDone,initialDraft,onDraft}: {
   initialDraft?:GeometryDraft|undefined;onDraft?:((draft:GeometryDraft)=>void)|undefined;
   intent:ContainerGeometryIntent;open:boolean;online:boolean;onMapChange:(state:WorkspaceMapEditing|undefined)=>void;
@@ -55,7 +59,10 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
   const context=intent.mode==="EDIT"?intent.place:intent.mode==="CREATE"?intent.parent:undefined;
   const [name,setName]=useState(initialDraft?.name??(intent.mode==="EDIT"?intent.place.name:""));
   const [basis,setBasis]=useState<"PROVISIONAL"|"KNOWN_BOULDERS">(initialDraft?.basis??"KNOWN_BOULDERS");
-  const [vertices,setVertices]=useState<BoundaryCoordinate[]>(initialDraft?.vertices??(intent.mode==="EDIT"?(intent.place.footprint?.coordinates[0]?.slice(0,-1)??[]):[]));
+  const [baseFootprint,setBaseFootprint]=useState(initialDraft?.footprint??(intent.mode==='EDIT'?intent.place.footprint:null));
+  const [part,setPart]=useState(initialDraft?.part??0),[ring,setRing]=useState(initialDraft?.ring??0);
+  const [vertices,setVertices]=useState<BoundaryCoordinate[]>(initialDraft?.vertices??footprintRing(baseFootprint,part,ring));
+  const currentFootprint=useMemo(()=>{try{return editFootprintRing(baseFootprint,vertices,part,ring);}catch{return undefined;}},[baseFootprint,vertices,part,ring]);
   const initialPoint=intent.mode==="REGION"?intent.initialPoint:context?.labelPoint?.coordinates;
   const [labelFields,setLabelFields]=useState<{longitude:number|null;latitude:number|null}>(initialDraft?.label??{longitude:initialPoint?.[0]??null,latitude:initialPoint?.[1]??null});
   const labelPoint=useMemo<BoundaryCoordinate|undefined>(()=>labelFields.longitude!==null&&labelFields.latitude!==null?[labelFields.longitude,labelFields.latitude]:undefined,[labelFields]);
@@ -64,7 +71,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
   const [selectedVertex,setSelectedVertex]=useState<number>();
   const [seeds,setSeeds]=useState<RockdevPlaceBrowseEntry[]>([]),[query,setQuery]=useState("");
   const [reason,setReason]=useState(initialDraft?.reason??"");
-  useEffect(()=>{onDraft?.({name,basis,vertices,reason,label:labelFields});},[name,basis,vertices,reason,labelFields,onDraft]);
+  useEffect(()=>{onDraft?.({name,basis,vertices,reason,label:labelFields,part,ring,...(currentFootprint??baseFootprint?{footprint:(currentFootprint??baseFootprint)!}:{})});},[name,basis,vertices,reason,labelFields,part,ring,currentFootprint,baseFootprint,onDraft]);
   const [editBase,setEditBase]=useState(intent.mode==="EDIT"?intent.place:undefined),[latestPlace,setLatestPlace]=useState<Container>();
   const [prepared,setPrepared]=useState<Prepared>(),[preview,setPreview]=useState<RockdevGeometryPreviewV2>();
   const [busy,setBusy]=useState(false),[attempted,setAttempted]=useState(false),[canRevise,setCanRevise]=useState(true);
@@ -78,8 +85,9 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
     ...(preview?{labelPoint:preview.computedLabelPoint.coordinates}:labelPoint?{labelPoint}:{}),
     ...(selectedVertex!==undefined?{selectedVertex}:{}),
     seeds:seeds.flatMap(seed=>seed.location?[{placeId:seed.placeId,name:seed.name,location:seed.location.coordinates}]:[]),
-  }),[vertices,labelPoint,preview,selectedVertex,seeds,intent.mode,basis]);
-  const frame=useMemo(()=>({key:frameKey,coordinates:draft.vertices.length?draft.vertices:context?.footprint?.coordinates[0]??(draft.labelPoint?[draft.labelPoint]:[])}),[frameKey,draft,context]);
+    ...(!preview&&currentFootprint?{footprint:currentFootprint}:{}),
+  }),[vertices,labelPoint,preview,selectedVertex,seeds,intent.mode,basis,currentFootprint]);
+  const frame=useMemo(()=>({key:frameKey,coordinates:draft.footprint?geometryCoordinates(draft.footprint):draft.vertices.length?draft.vertices:context?.footprint?geometryCoordinates(context.footprint):(draft.labelPoint?[draft.labelPoint]:[])}),[frameKey,draft,context]);
   const drawing=!prepared&&(intent.mode!=="CREATE"||basis==="PROVISIONAL");
   const expired=preview!==undefined&&Date.parse(preview.expiresAt)<=Date.now();
   const kind=intent.mode==="REGION"?"Region":intent.mode==="EDIT"?intent.place.kind.toLowerCase():intent.kind.toLowerCase();
@@ -100,7 +108,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
           next={mode:"CREATE",body,confirmationMutationId:crypto.randomUUID()};
         }else{
           if(!labelPoint)throw new Error("Set the label point on the map");
-          const geometry={footprint:boundaryFootprint(vertices),labelPoint:{type:"Point" as const,coordinates:labelPoint}};
+          const geometry={footprint:intent.mode==='EDIT'?editFootprintRing(baseFootprint,vertices,part,ring):boundaryFootprint(vertices),labelPoint:{type:"Point" as const,coordinates:labelPoint}};
           if(intent.mode==="REGION")next={mode:"REGION",body:RockdevRegionCreateV2RequestSchema.parse({mutationId,name,...geometry})};
           else {
             const detail=await loadPlaceDetail(intent.place.placeId),capability=detail.capabilities.geometry;
@@ -160,7 +168,7 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
     <Space direction="vertical" size="middle" style={{width:"100%"}}>
       {error?<Alert type="error" message={tm(error)}/>:null}
       {latestPlace&&!prepared?<Button onClick={()=>{
-        setEditBase(latestPlace);setVertices(latestPlace.footprint?.coordinates[0]?.slice(0,-1)??[]);setLabelFields({longitude:latestPlace.labelPoint?.coordinates[0]??null,latitude:latestPlace.labelPoint?.coordinates[1]??null});
+        setEditBase(latestPlace);setBaseFootprint(latestPlace.footprint);setPart(0);setRing(0);setVertices(footprintRing(latestPlace.footprint));setLabelFields({longitude:latestPlace.labelPoint?.coordinates[0]??null,latitude:latestPlace.labelPoint?.coordinates[1]??null});
         setName(latestPlace.name);setSelectedVertex(undefined);setLatestPlace(undefined);setError(undefined);setFrameKey(value=>value+1);
       }}>{t("Load current boundary and replace this draft")}</Button>:null}
       {intent.mode==="CREATE"?<Typography.Text>{t("Parent: {value1} · {value2}", {value1: intent.parent.name, value2: intent.parent.kind})}</Typography.Text>:null}
@@ -183,6 +191,10 @@ export function ContainerGeometryEditor({intent,open,online,onMapChange,onClose,
           }}/></div>
       </>:null}
       {drawing?<>
+        {footprintParts(baseFootprint).flat().length>1?<Select aria-label={t('Boundary section')} value={`${part}:${ring}`} disabled={busy||!currentFootprint}
+          options={footprintParts(baseFootprint).flatMap((rings,p)=>rings.map((_,r)=>({value:`${p}:${r}`,label:r===0?t('Section {value1}',{value1:p+1}):t('Section {value1} · hole {value2}',{value1:p+1,value2:r})})))}
+          onChange={value=>{if(!currentFootprint)return;const [p,r]=value.split(':').map(Number);setBaseFootprint(currentFootprint);setPart(p!);setRing(r!);
+            setVertices(footprintRing(currentFootprint,p!,r!));setSelectedVertex(undefined);setFrameKey(value=>value+1);}}/>:null}
         <Typography.Text>{t("Click to add vertices, choose a vertex to move, or place the purple label point. The label must lie inside the boundary.")}</Typography.Text>
         <Space wrap><Segmented value={tool} disabled={busy} options={[{value:"ADD",label:t("Add vertices")},{value:"MOVE",label:t("Move vertex")},{value:"LABEL",label:t("Set label point")},{value:"PAN",label:t("Pan map")}]} onChange={value=>setTool(value as typeof tool)}/>
           <Button disabled={!vertices.length||busy} onClick={()=>{setVertices(rows=>rows.slice(0,-1));setSelectedVertex(undefined);}}>{t("Remove last vertex")}</Button>

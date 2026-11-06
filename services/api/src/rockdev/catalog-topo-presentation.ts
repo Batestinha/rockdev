@@ -14,7 +14,7 @@ export function catalogTopoPresentation(drawing:{id:string;photo_id:string;revis
   const parsed=DrawingRenderedPresentationSchema.safeParse(proof&&typeof proof==='object'&&'presentation' in proof?proof.presentation:undefined);
   if(!drawing.revision_id||!drawing.sha256||!parsed.success)return undefined;
   const byId=new Map(lines.map(line=>[line.id,line]));
-  return {schemaVersion:1,photoId:drawing.photo_id,documentId:drawing.id,revisionId:drawing.revision_id,sha256:drawing.sha256,
+  return {schemaVersion:1 as const,photoId:drawing.photo_id,documentId:drawing.id,revisionId:drawing.revision_id,sha256:drawing.sha256,
     routes:parsed.data.routes.map(route=>{const line=byId.get(route.lineId);return {
       problemId:route.lineId,number:route.number,color:route.labelColor,labelDrawn:route.labelDrawn,
       name:line?(line.problem_name?.trim()||`Problem ${route.number}`):null,

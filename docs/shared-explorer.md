@@ -42,3 +42,20 @@ cached authorization decision is introduced.
 The basemap refresh preserves strict artifact fields and rebinds coverage receipts
 when replacing an archive, retaining the previous archive as history. This fixes
 repeated refresh failures without changing source data or disabling acquisition.
+
+### Ownership completion, 6 November 2026
+
+Rockexplorer 1.13.0 owns access commands and sharing decisions as well as the
+climbing record. Rockdev's access contracts re-export the owner schemas. Native
+photos, Drawpile render generations, source topos, offline fields and Mergin
+projections bind to canonical place/problem IDs; the specialist replica never
+authorizes a human read or edit. Migrations 366–373 preserve native evidence and
+provenance while removing dependencies on legacy canonical rows. The sharing
+panel reads the owner's effective audience and links directly to RockDB.
+
+Qualification includes owner-only upload/replacement, source topo admission,
+original-credential offline edits, service-only Mergin echoes, preserved render
+numbering and inherited privacy. Production Compose requires separate editor
+and replica credentials; the existing provider trust bundle must include the
+climbing owner's CA. Deployment and live acceptance are tracked in
+Rockexplorer's `docs/climbing-core.md` and the retained release receipts.

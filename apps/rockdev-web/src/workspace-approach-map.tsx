@@ -14,7 +14,7 @@ export type ApproachMapState={
   /** Follow-paths points that snapped: from the clicked point to where it joins the path. */snapLinks?:[ApproachCoordinate,ApproachCoordinate][];selectedPoint?:number;selectedSection?:number;
   comparisonPaths?:ApproachCoordinate[][];editing?:boolean;readOnly?:boolean;free?:boolean;radiusMetres?:number;
   reviewLabels?:{start:string;end:string};
-  endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon;freeFinalEndpoint?:boolean;freeStart?:boolean;
+  endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];footprint?:GeoJSON.Polygon|GeoJSON.MultiPolygon;freeFinalEndpoint?:boolean;freeStart?:boolean;
   /** Segment ids that already exist, so the map can tell followed RockDev trails from new drawing. */existing?:string[];
 };
 export type ApproachMapVertex=import('./map-line-draft.js').MapLineVertex;

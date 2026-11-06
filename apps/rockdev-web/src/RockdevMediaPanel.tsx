@@ -113,7 +113,7 @@ export function RockdevMediaPanel({
   const [recentActivity,setRecentActivity]=useState<string[]>([]);
   const [problemTarget, setProblemTarget] = useState<{ drawing?: Drawing; photoId: string; problem?: RockdevProblemRecordV3 }>();
   const [deleteTarget, setDeleteTarget] = useState<string>();
-  const [archiveTarget, setArchiveTarget] = useState<{ id: string; restore: boolean }>();
+  const [archiveTarget, setArchiveTarget] = useState<{ id: string; restore: boolean;revision:number }>();
   const [replacementTarget, setReplacementTarget] = useState<{ photoId: string; draft?: RockdevPhotoReplacementDraft }>();
   const [replacementUploading, setReplacementUploading] = useState(false);
   const [lineForm] = Form.useForm<LineFields>();
@@ -281,7 +281,7 @@ export function RockdevMediaPanel({
     const values = await archiveForm.validateFields();
     setBusy(true); setError(undefined);
     try {
-      await (archiveTarget.restore ? restoreProblem : archiveProblem)(archiveTarget.id, values.reason);
+      await (archiveTarget.restore ? restoreProblem : archiveProblem)(archiveTarget.id, values.reason,archiveTarget.revision);
       setArchiveTarget(undefined); archiveForm.resetFields(); reload();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not change archive state"); }
     finally { setBusy(false); }
@@ -400,7 +400,7 @@ export function RockdevMediaPanel({
                     problems={photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map(problem=>problemDetails({
                       problem,references:referencesForPhoto(photo.id),onReference:openReference,busy,t,
                       onEdit:()=>openProblem(photo.id,photo.drawing!,problem),onResume:()=>void launchEditor(problem.id,photo.id),
-                      onArchive:()=>setArchiveTarget({id:problem.id,restore:false}),onRestore:()=>setArchiveTarget({id:problem.id,restore:true}),
+                      onArchive:()=>setArchiveTarget({id:problem.id,restore:false,revision:problem.metadataRevision}),onRestore:()=>setArchiveTarget({id:problem.id,restore:true,revision:problem.metadataRevision}),
                     }))}
                     updating={photo.drawing?.previewUpdating ?? false}
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&

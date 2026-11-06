@@ -20,6 +20,8 @@ import {RockdevOfflineMarkupSyncV9} from "./offline-markup-sync-v9.js";
 import {RockdevOfflineReplacementSyncV9} from "./offline-replacement-sync-v9.js";
 import type {RockdbRequestCredential} from "./catalog-proposal-boundary.js";
 import {RockdevMediaGatewayError} from "./media-gateway.js";
+import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
+import type {ClimbingPlaces} from './climbing-places.js';
 
 export class RockdevOfflineSyncV9Error extends Error{
   constructor(readonly code:"idempotency_conflict"|"batch_not_found",message:string){super(message);}
@@ -37,7 +39,8 @@ export class RockdevOfflineSyncV9Service{
   constructor(private readonly pool:DatabasePool,private readonly access:AccessService,
     private readonly places:RockdevPlaceService,private readonly collaboration:CollaborationService,
     private readonly topos?:RockdevTopoWorkflowService,private readonly photoSync?:RockdevOfflinePhotoSyncV9,
-    private readonly markupSync?:RockdevOfflineMarkupSyncV9,private readonly replacementSync?:RockdevOfflineReplacementSyncV9){}
+    private readonly markupSync?:RockdevOfflineMarkupSyncV9,private readonly replacementSync?:RockdevOfflineReplacementSyncV9,
+    private readonly owner?:Pick<ClimbingPlaces,'create'|'position'|'stage'|'detail'>){}
 
   private async operationSlot():Promise<()=>void>{
     if(this.active<2)this.active++;
@@ -270,9 +273,23 @@ export class RockdevOfflineSyncV9Service{
         const result=await this.collaboration.mutateOffline(actorUserId,{
           mutationId:operation.operationId,recordKind:operation.recordKind,recordId:operation.recordId,
           fieldKey:operation.fieldKey,expectedFieldRevision:operation.expectedFieldRevision,
-          value:operation.value,observedAt:operation.observedAt});
+          value:operation.value,observedAt:operation.observedAt},credential?Buffer.from(JSON.stringify(credential)).toString('base64url'):undefined);
         return {operationId:operation.operationId,status:"APPLIED",recordId:operation.recordId,
           fieldRevision:result.fieldRevision};
+      }
+      if(this.owner){
+        if(!credential)throw new ClimbingTransportError(401,'authorization_required');
+        const original=Buffer.from(JSON.stringify(credential)).toString('base64url');
+        // The journal keeps its original mutation identity and revision. A
+        // lost reply replays the owner receipt; it never rebases a saved edit.
+        const result=operation.kind==='BOULDER_CREATE'?
+          await this.owner.create(original,actorUserId,this.boulderRequest(operation)):
+          operation.kind==='BOULDER_POSITION'?
+            await this.owner.position(original,operation.placeId,this.placeRequest(operation)):
+            await this.owner.stage(original,operation.placeId,this.placeRequest(operation),operation.observedAt??null);
+        return {operationId:operation.operationId,status:'APPLIED',recordId:result.place.placeId,
+          aggregateRevision:result.place.aggregateRevision,geometryRevision:result.place.geometryRevision,
+          ...(operation.kind==='BOULDER_CREATE'?{localPlaceId:operation.localPlaceId}:{})};
       }
       const result=operation.kind==="BOULDER_CREATE"?
         await this.places.createBoulder(actorUserId,this.boulderRequest(operation)):
@@ -284,6 +301,15 @@ export class RockdevOfflineSyncV9Service{
         ...(result.place.geometryRevision?{geometryRevision:result.place.geometryRevision}:{}),
         ...(operation.kind==="BOULDER_CREATE"?{localPlaceId:operation.localPlaceId}:{})};
     }catch(error){
+      if(error instanceof ClimbingTransportError){
+        const stale=error.status===409&&['REVISION_CONFLICT','SOURCE_REVISION_CONFLICT'].includes(error.code);
+        const status=error.status===401||error.status===403?'REVOKED':error.status>=500||error.status===429?'DEFERRED':stale?'STALE':'REJECTED';
+        const current=stale&&this.owner&&credential&&'placeId' in operation?
+          await this.owner.detail(Buffer.from(JSON.stringify(credential)).toString('base64url'),operation.placeId):undefined;
+        return {operationId:operation.operationId,status,reason:error.code,draftValue:operation,
+          ...(current?{recordId:current.place.placeId,aggregateRevision:current.place.aggregateRevision,
+            geometryRevision:current.place.geometryRevision,currentValue:current.place}:{})};
+      }
       if(error instanceof RockdevMediaGatewayError)return {operationId:operation.operationId,status:"DEFERRED",reason:error.code};
       if(error instanceof ZodError)return {operationId:operation.operationId,status:"REJECTED",reason:"invalid_field_value"};
       if(error instanceof RockdevPhotoPolicyError&&error.code==="metadata_revision_conflict"&&operation.kind==="ARCHIVE_STATE"){

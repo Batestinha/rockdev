@@ -1,0 +1,199 @@
+import {randomUUID} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import Fastify from 'fastify';
+import {describe,it,expect,vi} from 'vitest';
+import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {MediaSnapshotProofSchema} from '@topomare/rockexplorer/climbing/media';
+import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {RockdevPhotoService,type RockdevMediaGateway} from '../src/rockdev/photo-service.js';
+import {RockdevPhotoReplacementService} from '../src/rockdev/photo-replacement-service.js';
+import {ClimbingNative} from '../src/rockdev/climbing-native.js';
+import {ClimbingRenderSync} from '../src/rockdev/climbing-render-sync.js';
+import {withClimbingActor} from '../src/rockdev/climbing-actor.js';
+import {registerClimbingMediaProvider} from '../src/rockdev/climbing-media-provider.js';
+import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingEditorPlacesIndex} from '@topomare/rockexplorer/climbing/editor-places';
+import {FieldEditSchema,fieldPatch} from '@topomare/rockexplorer/climbing/fields';
+import {CollaborationService} from '../src/rockdev/collaboration-service.js';
+import {ClimbingOffline} from '../src/rockdev/climbing-offline.js';
+import {RockdevOfflineFieldService} from '../src/rockdev/offline-field-service.js';
+import {RockdevMapCatalogV3Schema} from '@topomare/rockdev-contracts';
+import {nationalMapCatalog} from '../../../scripts/tests/national-map-catalog-fixture.js';
+import {ClimbingCommandBatchSchema,newHumanRecord,orderPhotos,problemLifecycle,type RecordState} from '@topomare/rockexplorer/climbing/record-state';
+import {BoulderPhotoOrderService} from '../src/rockdev/photo-order-service.js';
+import {RockdevTopoWorkflowService} from '../src/rockdev/topo-workflow-service.js';
+import {PlacePublicationService} from '../src/rockdev/publication-service.js';
+
+const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
+const base=(id:string,parentId:string|null,kind:ClimbingRecord['kind']):ClimbingRecord=>ClimbingRecordSchema.parse({id,parentId,kind,
+  revision:1,name:'Owner '+kind,description:'Owner description',visibility:'PRIVATE',stage:'DEVELOPMENT_STARTED',generated:false,
+  spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],
+  media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
+  it('uploads to a new owner place, binds a new owner problem, and preserves that identity through replacement',async()=>{
+    await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID(),region=randomUUID(),area=randomUUID(),sector=randomUUID(),place=randomUUID();
+      await c.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'native-owner-fixture',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
+      await c.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+      const records=new Map<string,ClimbingRecord>(),receipts=new Map<string,ClimbingRecord>(),versions=new Map<string,ClimbingRecord>();
+      const ownerStates=new Map<string,RecordState>();
+      const save=async(record:ClimbingRecord)=>{
+        records.set(record.id,record);versions.set(record.id+':'+record.revision,structuredClone(record));
+        await c.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,$2,true,$3,$4)
+          ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,record=excluded.record`,[record.id,record.revision,[record.id],JSON.stringify(record)]);
+      };
+      for(const record of [base(region,null,'REGION'),base(area,region,'AREA'),base(sector,area,'SECTOR'),base(place,sector,'BOULDER')])await save(record);
+      await c.query('SET LOCAL ROLE rockdev_api');
+      await c.query('UPDATE rockdev.climbing_cache SET owner_provenance=$2 WHERE id=$1',[place,JSON.stringify({actor,
+        sequence:'1',decisionId:'synthetic-owner-decision',mutationId:randomUUID(),occurredAt:new Date().toISOString()})]);
+      const workspace=new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([...records.values()].map(record=>({record,
+        updatedAt:new Date().toISOString()})),new Map(),'fixture')).workspace();
+      const workFeed=new PlacePublicationService(pool),permissions={photo:true,topo:false,curate:false,admin:false};
+      expect((await workFeed.workFeed(actor,permissions,workspace)).items).toEqual(expect.arrayContaining([
+        expect.objectContaining({kind:'RECENT_EDIT',title:'Owner BOULDER',resume:expect.objectContaining({place})}),
+        expect.objectContaining({kind:'NEEDS_PHOTOS',resume:expect.objectContaining({place})}),
+      ]));
+      expect((await workFeed.workFeed(actor,permissions,{revision:'hidden',places:[],problems:[],access:[]})).items).toEqual([]);
+      const credential={kind:'BEARER',token:'isolated-original-human-credential'},encoded=Buffer.from(JSON.stringify(credential)).toString('base64url');
+      const owner={record:vi.fn(async(value:string,id:string)=>{expect(value).toBe(encoded);return records.get(id)!;}),
+        batch:vi.fn(async(value:string,raw:unknown)=>{expect(value).toBe(encoded);const batch=ClimbingCommandBatchSchema.parse(raw);
+          const replay=receipts.get(batch.mutationId);if(replay)return {records:[replay],replayed:true,sequence:'1'};
+          expect(batch.commands).toHaveLength(1);const command=batch.commands[0]!;
+          if(command.operation!=='PHOTO_ORDER'&&command.operation!=='PROBLEM_LIFECYCLE')throw Error('Unexpected fixture command');
+          const record=records.get(command.id)!,prior=ownerStates.get(command.id),state={...newHumanRecord(record),record,
+            ...(prior?.beforeArchiveStage?{beforeArchiveStage:prior.beforeArchiveStage}:{})};
+          const next=command.operation==='PHOTO_ORDER'?orderPhotos(state,command):problemLifecycle(state,command);
+          ownerStates.set(command.id,next);await save(next.record);receipts.set(batch.mutationId,next.record);
+          return {records:[next.record],replayed:false,sequence:'1'};}),
+        editorRecord:vi.fn(async(value:string,id:string)=>{expect(value).toBe(encoded);return records.get(id)!;}),
+        editorWorkspace:vi.fn(async(value:string)=>{expect(value).toBe(encoded);
+          return new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([...records.values()].map(record=>({record,
+            updatedAt:new Date().toISOString()})),new Map(),'fixture')).workspace();}),
+        field:vi.fn(async(value:string,id:string,raw:unknown)=>{expect(value).toBe(encoded);const edit=FieldEditSchema.parse(raw);
+          const prior=receipts.get(edit.mutationId);if(prior)return {record:prior,replayed:true,sequence:'1'};
+          const record=records.get(id)!,basis=versions.get(id+':'+edit.expectedRevision)!;
+          const next={...record,...fieldPatch(record,basis,edit),revision:record.revision+1};
+          await save(next);receipts.set(edit.mutationId,next);return {record:next,replayed:false,sequence:'1'};}),
+        create:vi.fn(async(value:string,mutation:string,record:ClimbingRecord)=>{expect(value).toBe(encoded);
+          const prior=receipts.get(mutation);if(prior)return {record:prior,replayed:true,sequence:'1'};
+          await save(record);receipts.set(mutation,record);return {record,replayed:false,sequence:'1'};})} as unknown as ClimbingClient;
+      const expected=new Map<string,string>(),gateway:RockdevMediaGateway={
+        authorizeUpload:async request=>{expected.set(request.uploadId,request.expectedSha256);return {uploadUrl:'https://fixture.invalid/upload',uploadMethod:'PUT',requiredHeaders:{}};},
+        finalizeUpload:async request=>{const sha=expected.get(request.uploadId)!;return {objectKey:'sha256/'+sha.slice(0,2)+'/'+sha,sha256:sha,
+          byteSize:2048,mimeType:'image/jpeg',width:100,height:100,canonicalPixelSha256:sha,pixelDecoderSha256:'c'.repeat(64),verifiedAt:new Date().toISOString()};},
+        authorizeRead:async()=>({url:'https://fixture.invalid/photo',expiresAt:new Date(Date.now()+60000).toISOString()}),
+      };
+      const photos=new RockdevPhotoService(pool,{check:async()=>({allowed:true})} as never,gateway,undefined,new ClimbingNative(pool,owner));
+      const replacements=new RockdevPhotoReplacementService(pool,{check:async()=>({allowed:true})} as never,photos);
+      const upload=(sha:string)=>({mutationId:randomUUID(),fileName:'fixture.jpg',byteSize:2048,mimeType:'image/jpeg' as const,
+        sha256:sha,width:100,height:100,capturedAt:new Date().toISOString()});
+      await withClimbingActor(actor,credential,async()=>{
+        const intent=await photos.createUploadIntent(actor,place,upload('1'.repeat(64))),photo=await photos.completeUpload(actor,intent.uploadId,{});
+        expect((await pool.query('SELECT 1 FROM rockdev.boulders WHERE id=$1',[place])).rowCount).toBe(0);
+        expect((await photos.listPlaceMedia(actor,place)).boulders[0]).toMatchObject({id:place,name:'Owner BOULDER',photos:[{id:photo.photoId}]});
+        const drawing=await photos.startTopo(actor,photo.photoId,{expectedBackgroundPixelSha256:'1'.repeat(64)});
+        const request={mutationId:randomUUID(),problemName:'Original climbing problem',description:'Original problem description',observedAt:new Date().toISOString(),
+          characteristics:[{key:'LANDING' as const,valueSchemaVersion:1 as const,value:{stars:2 as const}}]};
+        const line=await photos.createLine(actor,drawing.drawingDocumentId,request);
+        expect((await photos.createLine(actor,drawing.drawingDocumentId,request)).lineId).toBe(line.lineId);
+        const source=(await pool.query('SELECT canonical_problem_id FROM rockdev.topo_lines WHERE id=$1',[line.lineId])).rows[0];
+        expect(records.get(source.canonical_problem_id)).toMatchObject({kind:'PROBLEM',parentId:place,name:request.problemName});
+        expect((await pool.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1',[line.lineId])).rowCount).toBe(0);
+        const link=randomUUID();
+        await c.query(`INSERT INTO rockdev.managed_catalog_links(id,drawing_document_id,catalog_link_id,accepted_proposal_id,state,
+          boulder_catalog_entity_id,catalog_topo_entity_id,catalog_topo_version,visibility,accepted_by_curator_id,accepted_at)
+          VALUES($1,$2,$3,$4,'ACTIVE',$5,$6,1,'MEMBERS',$7,clock_timestamp())`,[link,drawing.drawingDocumentId,randomUUID(),randomUUID(),place,randomUUID(),actor]);
+        await c.query(`INSERT INTO rockdev.managed_catalog_problem_mappings(managed_link_id,topo_line_id,stable_code,catalog_problem_entity_id,catalog_version,last_metadata_revision)
+          VALUES($1,$2,$3,$4,1,1)`,[link,line.lineId,line.stableCode,source.canonical_problem_id]);
+        const draft=await replacements.begin(actor,photo.photoId,{mutationId:randomUUID()}),candidateIntent=await replacements.uploadIntent(actor,draft.replacementId,upload('2'.repeat(64)));
+        await photos.completeUpload(actor,candidateIntent.uploadId,{});
+        const candidate=await replacements.prepare(actor,draft.replacementId),candidateLine=(await pool.query(`SELECT l.id,l.semantic_layer_id,l.canonical_problem_id FROM rockdev.topo_lines l
+          JOIN rockdev.photo_replacement_line_versions v ON v.candidate_line_id=l.id WHERE v.replacement_id=$1`,[draft.replacementId])).rows[0];
+        expect(candidateLine.canonical_problem_id).toBe(source.canonical_problem_id);
+        expect([...records.values()].filter(record=>record.kind==='PROBLEM')).toHaveLength(1);
+        expect(candidate.requiresCatalogPublication).toBe(false);
+        // Simulate the independent native renderer's verified receipt. The
+        // application still has to validate every carried identity and pixel.
+        await c.query('RESET ROLE');
+        await c.query(`UPDATE rockdev.drawing_documents SET state='ACTIVE',provisioned_at=clock_timestamp(),
+          drawpile_session_ulid='01j5a7b8c9d0e1f2g3h4jkmnpq',drawpile_photo_layer_id=1 WHERE id=$1`,[candidate.candidateDrawingId]);
+        await c.query('UPDATE rockdev.topo_lines SET drawpile_layer_id=257 WHERE id=$1',[candidateLine.id]);
+        const revision=randomUUID(),mapping=[{problemId:candidateLine.id,stableCode:line.stableCode,semanticLayerId:candidateLine.semantic_layer_id,
+          drawpileLayerId:'257',metadataRevision:1}];
+        await c.query(`INSERT INTO rockdev.drawing_revisions(id,drawing_document_id,revision_number,cut_session_ulid,cut_reset_start_id,cut_history_position,
+          recording_prefix_sha256,snapshot_sha256,active_line_mapping,metadata_revision,rendered_object_key,rendered_png_sha256,rendered_png_byte_size,
+          verification_result,verified,requested_at,verified_at) VALUES($1,$2,1,'01j5a7b8c9d0e1f2g3h4jkmnpq',0,1,$3,$4,$5,1,$6,$7,2048,$8,true,clock_timestamp(),clock_timestamp())`,
+          [revision,candidate.candidateDrawingId,'8'.repeat(64),'9'.repeat(64),JSON.stringify(mapping),'sha256/aa/'+'a'.repeat(64),'a'.repeat(64),
+            JSON.stringify({activeLinePixelCounts:{[candidateLine.id]:42}})]);
+        await c.query('UPDATE rockdev.drawing_documents SET latest_verified_revision_id=$2 WHERE id=$1',[candidate.candidateDrawingId,revision]);
+        await c.query('SET LOCAL ROLE rockdev_api');
+        expect((await replacements.confirm(actor,draft.replacementId,{} as never)).state).toBe('COMPLETED');
+        expect((await replacements.confirm(actor,draft.replacementId,{} as never)).state).toBe('COMPLETED');
+        expect((await photos.listPlaceMedia(actor,place)).boulders[0]!.photos.map(photo=>photo.id)).toEqual([candidate.candidatePhotoId]);
+        await new ClimbingRenderSync(pool).poll();
+        const generation=(await pool.query('SELECT manifest FROM rockdev.climbing_render_states WHERE place_id=$1',[place])).rows[0].manifest;
+        expect(generation.photos).toMatchObject([{photoId:candidate.candidatePhotoId,ownerProblemIds:[source.canonical_problem_id]}]);
+        const server=Fastify();registerClimbingMediaProvider({server,pool},async()=>{});
+        try{
+          const response=await server.inject({method:'POST',url:'/v1/providers/rockdb-explorer/climbing-media-snapshot',payload:{requestId:randomUUID(),placeId:place}});
+          expect(response.statusCode,response.body).toBe(200);
+          expect(MediaSnapshotProofSchema.parse(response.json()).content.media).toMatchObject([{assetId:candidate.candidatePhotoId,kind:'PHOTO'}]);
+        }finally{await server.close();}
+        await save({...records.get(source.canonical_problem_id)!,revision:2,name:'Edited once in Rockexplorer'});
+        expect((await pool.query('SELECT problem_name,metadata_revision FROM rockdev.topo_lines WHERE id=$1',[line.lineId])).rows[0])
+          .toMatchObject({problem_name:'Edited once in Rockexplorer',metadata_revision:'2'});
+        await c.query('SAVEPOINT reject_native_metadata');
+        await expect(c.query('UPDATE rockdev.topo_lines SET problem_name=$2 WHERE id=$1',[candidateLine.id,'Independent competing name'])).rejects.toMatchObject({code:'55000'});
+        await c.query('ROLLBACK TO SAVEPOINT reject_native_metadata');await c.query('RELEASE SAVEPOINT reject_native_metadata');
+        const collaboration=new CollaborationService(pool,owner),target={recordKind:'PLACE',recordId:place,fieldKey:'NAME'};
+        const before=await collaboration.read(target,encoded),rename={mutationId:randomUUID(),...target,
+          expectedFieldRevision:before.fieldRevision,value:'One shared boulder name'};
+        await collaboration.mutateOffline(actor,rename,encoded);
+        expect((await collaboration.mutateOffline(actor,rename,encoded)).replayed).toBe(true);
+        expect(records.get(place)!.name).toBe('One shared boulder name');
+        expect((await pool.query('SELECT 1 FROM rockdev.boulders WHERE id=$1',[place])).rowCount).toBe(0);
+        const catalog=nationalMapCatalog(RockdevMapCatalogV3Schema.parse(JSON.parse(await readFile(
+          new URL('../../../scripts/tests/current-geospatial-fixture.json',import.meta.url),'utf8')).catalog));
+        const offline=new RockdevOfflineFieldService(pool,{check:async()=>({allowed:true})} as never,catalog,new ClimbingOffline(pool,owner));
+        const workspace=await offline.nationalWorkspaceManifestV12(actor);
+        expect(workspace.placeHierarchy.places.find(item=>item.placeId===place)).toMatchObject({name:'One shared boulder name',source:'ROCKEXPLORER'});
+        expect(workspace.fieldProblems.find(problem=>problem.problemId===candidateLine.id)).toMatchObject({name:'Edited once in Rockexplorer',metadataRevision:2});
+        const savedField=workspace.fieldRevisions.find(field=>field.recordId===candidateLine.id&&field.fieldKey==='PROBLEM_NAME')!;
+        await collaboration.mutateOffline(actor,{mutationId:randomUUID(),recordKind:'PROBLEM',recordId:candidateLine.id,
+          fieldKey:'PROBLEM_NAME',expectedFieldRevision:savedField.revision,value:'Edited from the saved owner workspace'},encoded);
+        expect(records.get(source.canonical_problem_id)!.name).toBe('Edited from the saved owner workspace');
+        expect((await pool.query('SELECT problem_name FROM rockdev.topo_lines WHERE id=$1',[candidateLine.id])).rows[0].problem_name)
+          .toBe('Edited from the saved owner workspace');
+        const extraIntent=await photos.createUploadIntent(actor,place,upload('4'.repeat(64))),extra=await photos.completeUpload(actor,extraIntent.uploadId,{});
+        const provider=Fastify();registerClimbingMediaProvider({server:provider,pool},async()=>{});
+        try{
+          const response=await provider.inject({method:'POST',url:'/v1/providers/rockdb-explorer/climbing-media-snapshot',payload:{requestId:randomUUID(),placeId:place}});
+          expect(response.statusCode,response.body).toBe(200);const content=MediaSnapshotProofSchema.parse(response.json()).content;
+          await save({...records.get(place)!,revision:records.get(place)!.revision+1,media:content.media});
+        }finally{await provider.close();}
+        const order=new BoulderPhotoOrderService(pool,{check:async()=>({allowed:true})} as never,new ClimbingNative(pool,owner));
+        const initial=await order.read(actor,place),reorder={mutationId:randomUUID(),expectedRevision:initial.revision,
+          photoIds:[extra.photoId,candidate.candidatePhotoId]};
+        const ordered=await order.reorder(actor,place,reorder);expect(ordered.photoIds).toEqual(reorder.photoIds);expect(ordered.numberingPending).toBe(true);
+        expect((await order.reorder(actor,place,reorder)).photoIds).toEqual(reorder.photoIds);
+        await expect(order.reorder(actor,place,{...reorder,mutationId:randomUUID()})).rejects.toThrow(/changed/u);
+        await new ClimbingRenderSync(pool).poll();
+        const reordered=(await pool.query('SELECT manifest FROM rockdev.climbing_render_states WHERE place_id=$1',[place])).rows[0].manifest;
+        expect(reordered.photos.map((photo:{photoId:string})=>photo.photoId)).toEqual(reorder.photoIds);
+        const workflow=new RockdevTopoWorkflowService(pool,photos,gateway),archive={mutationId:randomUUID(),reason:'Synthetic owner lifecycle',
+          expectedLifecycleRevision:records.get(source.canonical_problem_id)!.revision};
+        const archived=await workflow.archiveProblem(actor,candidateLine.id,archive);
+        expect(archived.archiveState).toBe('ARCHIVED');expect(records.get(source.canonical_problem_id)!.stage).toBe('ARCHIVED');
+        expect((await workflow.archiveProblem(actor,candidateLine.id,archive)).replayed).toBe(true);
+        expect((await pool.query('SELECT bool_and(climbing_archived_at IS NOT NULL) archived FROM rockdev.topo_lines WHERE canonical_problem_id=$1',
+          [source.canonical_problem_id])).rows[0].archived).toBe(true);
+        await workflow.restoreProblem(actor,candidateLine.id,{mutationId:randomUUID(),reason:'Synthetic owner restore',expectedLifecycleRevision:archived.lifecycleRevision});
+        expect(records.get(source.canonical_problem_id)!.stage).toBe('DEVELOPMENT_STARTED');
+        expect((await pool.query('SELECT bool_and(climbing_archived_at IS NULL) restored FROM rockdev.topo_lines WHERE canonical_problem_id=$1',
+          [source.canonical_problem_id])).rows[0].restored).toBe(true);
+      });
+      await expect(photos.createUploadIntent(actor,place,upload('3'.repeat(64)))).rejects.toMatchObject({status:401});
+    });
+  },30000);
+});

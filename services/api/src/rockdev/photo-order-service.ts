@@ -4,9 +4,22 @@ import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 import type {AccessService} from '../access-service.js';
 import {RockdevPhotoPolicyError} from './photo-service.js';
+import {ClimbingNative} from './climbing-native.js';
+import {climbingActorCredential} from './climbing-actor.js';
+import {orderedPhotos} from '@topomare/rockexplorer/climbing/topo-numbering';
 
 export class BoulderPhotoOrderService{
-  constructor(private readonly pool:DatabasePool,private readonly access:AccessService){}
+  constructor(private readonly pool:DatabasePool,private readonly access:AccessService,private readonly climbing?:ClimbingNative){}
+  private async ownerOrder(actor:string,id:string,canReorder:boolean){
+    const record=await this.climbing!.record(actor,id),photoIds=orderedPhotos(record,record.media.filter(media=>
+      media.provider==='ROCKDEV'&&media.kind==='PHOTO'&&media.status==='READY').map(media=>media.id));
+    const state=(await this.pool.query(`SELECT state.revision,state.manifest,presentation.revision presented
+      FROM rockdev.climbing_render_states state LEFT JOIN rockdev.climbing_render_presentations presentation ON presentation.id=state.presentation_id
+      WHERE state.place_id=$1`,[record.id])).rows[0];
+    const pending=!state||state.presented!==state.revision||canonicalJson(state.manifest.photos.map((photo:{photoId:string})=>photo.photoId))!==canonicalJson(photoIds);
+    return BoulderPhotoOrderSchema.parse({schemaVersion:1,boulderId:record.id,revision:record.revision,photoIds,
+      numberingRevision:Number(state?.revision??0),numberingPending:pending,canReorder});
+  }
   private async available(client:PoolClient,boulderId:string){
     const result=await client.query(`SELECT id FROM rockdev.boulders WHERE id=$1 AND place_epoch=2
       AND tombstoned_at IS NULL AND archived_at IS NULL AND NOT rockdev.product_place_is_quarantined(NULL,id)`,[boulderId]);
@@ -24,6 +37,8 @@ export class BoulderPhotoOrderService{
       numberingRevision:row.numbering_revision,numberingPending:row.pending,canReorder});
   }
   async read(actor:string,id:string){
+    if(this.climbing){const decision=await this.access.check({userId:actor,applicationKey:'rockdev',permissionKey:'rockdev.topo.draw'});
+      return this.ownerOrder(actor,id,decision.allowed);}
     const boulderId=UuidSchema.parse(id),client=await this.pool.connect();
     try{await this.available(client,boulderId);
       const decision=await this.access.check({userId:actor,applicationKey:'rockdev',permissionKey:'rockdev.topo.draw'});
@@ -34,6 +49,12 @@ export class BoulderPhotoOrderService{
     const actor=UuidSchema.parse(actorInput),boulderId=UuidSchema.parse(id),input=BoulderPhotoOrderMutationSchema.parse(raw);
     const decision=await this.access.check({userId:actor,applicationKey:'rockdev',permissionKey:'rockdev.topo.draw'});
     if(!decision.allowed)throw new RockdevPhotoPolicyError('permission_denied','Editing permission is required','rockdev.topo.draw',decision.reason);
+    if(this.climbing){
+      const record=await this.climbing.record(actor,boulderId);
+      const receipt=await this.climbing.owner.batch(climbingActorCredential(actor),{mutationId:input.mutationId,commands:[{
+        operation:'PHOTO_ORDER',id:record.id,expectedRevision:input.expectedRevision,provider:'ROCKDEV',photoIds:input.photoIds}]});
+      await this.climbing.refresh(receipt.records[0]!);return this.ownerOrder(actor,record.id,true);
+    }
     const hash=createHash('sha256').update(canonicalJson({actor,boulderId,...input})).digest('hex'),client=await this.pool.connect();
     try{await client.query('BEGIN');await this.available(client,boulderId);
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",['photo-order-mutation:'+input.mutationId]);

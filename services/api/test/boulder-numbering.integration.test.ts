@@ -22,6 +22,7 @@ describe.skipIf(!url)('boulder photo order and saved numbering',()=>{
    authorizeRead:async()=>({url:'https://fixture.invalid/photo',expiresAt:new Date(Date.now()+60000).toISOString()}),
   };
   const photos=new RockdevPhotoService(runtime,access,gateway),orders=new BoulderPhotoOrderService(runtime,access);
+  await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'numbering-owner-fixture',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
   await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
    VALUES($1,NULL,'Numbering fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[boulder,actor]);
   const upload=async(capturedAt:string)=>{
@@ -76,6 +77,25 @@ describe.skipIf(!url)('boulder photo order and saved numbering',()=>{
   expect((await saved()).drawing_revisions[db]).toBe(rb);
   allowed=false;expect((await orders.read(actor,boulder)).canReorder).toBe(false);
   await expect(orders.reorder(actor,boulder,{mutationId:randomUUID(),expectedRevision:changed.revision,photoIds:[b,a]})).rejects.toThrow('permission');allowed=true;
+  // Enabling the owner cannot change labels on an image which still presents
+  // the previous immutable numbering. Switch only with its promoted generation.
+  const transition=await owner.connect();
+  try{
+    await transition.query('BEGIN');
+    const current=await numbers(),shown=async()=>Object.fromEntries((await transition.query(
+      'SELECT problem_id,number FROM rockdev.current_problem_numbers WHERE problem_id=ANY($1::uuid[])',[[left,right,other]])).rows.map(r=>[r.problem_id,r.number]));
+    await transition.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+    expect(await shown()).toEqual(current);
+    await transition.query('UPDATE rockdev.climbing_media_bindings SET canonical_id=$1::text WHERE id=$1::uuid',[boulder]);
+    await transition.query("INSERT INTO rockdev.climbing_render_generations(place_id,revision,manifest) VALUES($1,1,'{}')",[boulder]);
+    await transition.query("INSERT INTO rockdev.climbing_render_states(place_id,revision,manifest) VALUES($1,1,'{}')",[boulder]);
+    expect(await shown()).toEqual(current);
+    const promoted=randomUUID(),next={[left]:10,[right]:11,[other]:12};
+    await transition.query(`INSERT INTO rockdev.climbing_render_presentations(id,place_id,revision,photo_ids,drawing_revisions,numbers)
+      VALUES($1,$2,1,$3,'{}',$4)`,[promoted,boulder,[a,b],JSON.stringify(next)]);
+    await transition.query('UPDATE rockdev.climbing_render_states SET presentation_id=$2 WHERE place_id=$1',[boulder,promoted]);
+    expect(await shown()).toEqual(next);
+  }finally{await transition.query('ROLLBACK');transition.release();}
   const newest=await upload('2025-01-01T00:00:00.000Z');expect((await orders.read(actor,boulder)).photoIds).toEqual([newest,a,b]);
   await owner.query(`UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture withdrawal' WHERE boulder_id=$1`,[boulder,actor]);
   expect((await orders.read(actor,boulder)).photoIds).toEqual([]);

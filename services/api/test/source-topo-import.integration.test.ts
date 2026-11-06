@@ -8,9 +8,56 @@ import {RockdevTopoWorkflowService} from "../src/rockdev/topo-workflow-service.j
 import {DrawpileOutboxWorker} from "../src/rockdev/drawpile-outbox-worker.js";
 import {DrawingRevisionWorker} from "../src/rockdev/drawing-revision-worker.js";
 import {SOURCE_IMPORT_ACTOR,SourceTopoFeed,SourceTopoImporter,sourceImportAccess} from "../src/rockdev/source-topo-importer.js";
+import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingNative} from '../src/rockdev/climbing-native.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("source topo import",()=>{
+  it('imports an owner-only source problem and waits when its replica is stale',async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const sourceId=randomUUID(),boulder=randomUUID(),problem=randomUUID(),person=randomUUID();
+      const image=Buffer.from('owner source photo'),sha=createHash('sha256').update(image).digest('hex');
+      await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'owner-source-topo-fixture',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),person]);
+      await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+      const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null)=>ClimbingRecordSchema.parse({id,kind,parentId,
+        revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
+        spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+        sources:kind==='PROBLEM'?[{sourceId,subjectId:'source-route'}]:[],characteristics:[],media:[],establishment:[],grade:null,
+        sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+      for(const r of [record(boulder,'BOULDER',randomUUID()),record(problem,'PROBLEM',boulder)])
+        await owner.query('INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,true,$2,$3)',[r.id,[r.id],JSON.stringify(r)]);
+      await owner.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes)
+        VALUES(1,$1,$2,$3,747,528,7,'Owner guidebook p7',$4,$5)`,[sourceId,randomUUID(),sha,JSON.stringify([
+          {sourceSubjectId:'source-route',label:'19',points:[{x:.2,y:.9},{x:.3,y:.1}]},
+          {sourceSubjectId:'not-delivered',label:'20',points:[{x:.4,y:.9},{x:.5,y:.1}]}
+        ]),image]);
+      await owner.query('SET LOCAL ROLE rockdev_api');
+      const feed=new SourceTopoFeed(pool,'https://fixture.invalid','fixture');
+      await feed.admit();await feed.admit();
+      expect((await pool.query('SELECT source_problem_id FROM rockdev.source_topo_import_lines')).rows).toEqual([{source_problem_id:problem}]);
+      expect((await pool.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1',[problem])).rowCount).toBe(0);
+      const gateway:RockdevMediaGateway={authorizeUpload:async()=>({uploadUrl:'https://media.example/upload',uploadMethod:'PUT',requiredHeaders:{}}),
+        finalizeUpload:async()=>({objectKey:'sha256/'+sha.slice(0,2)+'/'+sha,sha256:sha,byteSize:image.length,mimeType:'image/jpeg',
+          width:747,height:528,canonicalPixelSha256:'b'.repeat(64),pixelDecoderSha256:'c'.repeat(64),verifiedAt:new Date().toISOString()}),
+        authorizeRead:async()=>({url:'https://media.example/read',expiresAt:new Date(Date.now()+60000).toISOString()})};
+      const photos=new RockdevPhotoService(pool,sourceImportAccess({check:async()=>({allowed:false})}) as never,gateway,undefined,
+        new ClimbingNative(pool,{} as ClimbingClient,undefined,SOURCE_IMPORT_ACTOR));
+      const importer=new SourceTopoImporter(pool,photos,new RockdevTopoWorkflowService(pool,photos,gateway),
+        {controlOrigin:'https://media.example',rockdevOrigin:'https://rockdev.example'});
+      const upload=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(null,{status:204}));
+      try{await importer.tick();}finally{upload.mockRestore();}
+      expect((await pool.query(`SELECT line.canonical_problem_id,line.created_by,import.boulder_id
+        FROM rockdev.source_topo_import_lines item JOIN rockdev.topo_lines line ON line.id=item.line_id
+        JOIN rockdev.source_topo_imports import ON import.id=item.import_id`)).rows)
+        .toEqual([{canonical_problem_id:problem,created_by:SOURCE_IMPORT_ACTOR,boulder_id:boulder}]);
+      await owner.query('RESET ROLE');
+      await owner.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '2 minutes'");
+      await owner.query('SET LOCAL ROLE rockdev_api');
+      await expect(feed.admit()).rejects.toMatchObject({code:'climbing_replica_pending'});
+      expect((await pool.query("SELECT 1 FROM rockdev.source_topo_inbox_lines WHERE source_subject_id='not-delivered'")).rowCount).toBe(0);
+    });
+  });
   it("draws source lines on ordinary route layers and keeps people out until it finishes",async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const person=randomUUID(),boulder=randomUUID(),image=Buffer.from("fixture topo photo"),sha=createHash("sha256").update(image).digest("hex"),pixel="b".repeat(64);

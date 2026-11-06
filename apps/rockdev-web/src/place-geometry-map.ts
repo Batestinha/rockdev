@@ -3,6 +3,7 @@ import { RockdevRegionCreateV2RequestSchema } from "@topomare/rockdev-contracts"
 export type BoundaryCoordinate = [number,number];
 export type PlaceGeometryDraft = {
   vertices: BoundaryCoordinate[];
+  footprint?:GeoJSON.Polygon|GeoJSON.MultiPolygon;
   labelPoint?: BoundaryCoordinate;
   selectedVertex?: number;
   seeds?: { placeId:string; name:string; location:BoundaryCoordinate }[];
@@ -20,7 +21,8 @@ export function geometryDraftGeoJson(draft?:PlaceGeometryDraft):GeoJSON.FeatureC
   const features:GeoJSON.Feature[]=[];
   if(draft.vertices.length>=2)features.push({type:"Feature",properties:{kind:"boundary"},geometry:{type:"LineString",
     coordinates:draft.vertices.length>=3?[...draft.vertices,draft.vertices[0]!]:draft.vertices}});
-  if(draft.vertices.length>=3)features.push({type:"Feature",properties:{kind:"area"},geometry:{type:"Polygon",coordinates:[[...draft.vertices,draft.vertices[0]!]]}});
+  if(draft.footprint)features.push({type:'Feature',properties:{kind:'area'},geometry:draft.footprint});
+  else if(draft.vertices.length>=3)features.push({type:"Feature",properties:{kind:"area"},geometry:{type:"Polygon",coordinates:[[...draft.vertices,draft.vertices[0]!]]}});
   draft.vertices.forEach((coordinate,index)=>features.push({type:"Feature",properties:{kind:"vertex",index,selected:index===draft.selectedVertex},geometry:{type:"Point",coordinates:coordinate}}));
   if(draft.labelPoint)features.push({type:"Feature",properties:{kind:"label"},geometry:{type:"Point",coordinates:draft.labelPoint}});
   for(const seed of draft.seeds??[])features.push({type:"Feature",properties:{kind:"seed",placeId:seed.placeId,name:seed.name},geometry:{type:"Point",coordinates:seed.location}});

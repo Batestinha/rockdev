@@ -1,3 +1,4 @@
+import type {ClimbingAccess} from './climbing-access.js';
 import {retainPathSections} from './path-section-service.js';
 import {normalizePathTopology} from './path-network-service.js';
 import {bindApproachSectors} from './approach-endpoint-service.js';
@@ -33,11 +34,12 @@ const associationKey=(sectorId:string,pathId:string)=>`${sectorId}:${pathId}`;
 
 export class RockdevSharedApproachServiceV3{
   private readonly legacy:RockdevAccessRouteService;
-  constructor(private readonly pool:DatabasePool,private readonly network:ApproachNetworkService){
+  constructor(private readonly pool:DatabasePool,private readonly network:ApproachNetworkService,private readonly climbing?:ClimbingAccess){
     this.legacy=new RockdevAccessRouteService(pool);
   }
 
   async forPlace(actorUserId:string,placeId:string,rawQuery:unknown={}){
+    if(this.climbing)return this.climbing.forPlace(actorUserId,placeId,rawQuery);
     const query=ApproachQueryV3Schema.parse({characteristicFilters:[],...rawQuery as object}),client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await client.query('SET LOCAL statement_timeout=8000');
@@ -77,7 +79,8 @@ export class RockdevSharedApproachServiceV3{
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }
 
-  async parkingContext(parkingId:string){
+  async parkingContext(parkingId:string,actorUserId?:string){
+    if(this.climbing){if(!actorUserId)throw new Error('Original actor is required');return this.climbing.parkingContext(actorUserId,parkingId);}
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await this.requireV3Read(client);
@@ -114,6 +117,7 @@ export class RockdevSharedApproachServiceV3{
   }
 
   async offlineContext(actorUserId:string,sectorIds:string[],client:PoolClient){
+    if(this.climbing)return this.climbing.offlineContext(actorUserId,sectorIds,client);
     await this.requireV3Read(client);
     const rows=(await client.query<{payload:unknown}>(`SELECT approach.payload FROM rockdev.shared_approaches approach
       WHERE approach.retired_at IS NULL AND approach.access_schema_version=3 AND EXISTS(
@@ -142,6 +146,7 @@ export class RockdevSharedApproachServiceV3{
 
   async create(actorUserId:string,input:z.infer<typeof ApproachCreateRequestV3Schema>){
     const request=ApproachCreateRequestV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'CREATE',request});
     return this.mutation(actorUserId,'APPROACH',request.approachId,request,async client=>{
       if((await client.query(`SELECT 1 FROM rockdev.shared_approaches WHERE id=$1`,[request.approachId])).rowCount)
         throw new RockdevSharedApproachError('idempotency_conflict','Approach identity already exists');
@@ -175,6 +180,7 @@ export class RockdevSharedApproachServiceV3{
 
   async identity(actorUserId:string,approachId:string,input:z.infer<typeof ApproachIdentityPatchV3Schema>){
     const request=ApproachIdentityPatchV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'IDENTITY',id:approachId,request});
     return this.mutation(actorUserId,'APPROACH',approachId,request,async client=>{
       const current=await this.load(client,approachId),base=editApproachIdentityV3(current.record,request);
       const record=base.parkingId===null||base.parkingId===current.record.parkingId?base:connectApproachParkingV3(base,base.paths.map(path=>path.pathId),
@@ -186,6 +192,7 @@ export class RockdevSharedApproachServiceV3{
 
   async segment(actorUserId:string,approachId:string,segmentId:string,input:z.infer<typeof ApproachSegmentPatchV3Schema>){
     const request=ApproachSegmentPatchV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'SEGMENT',id:approachId,segmentId,request});
     return this.mutation(actorUserId,'SEGMENT',segmentId,{...request,approachId},async client=>{
       const current=await this.load(client,approachId),result=editApproachSegmentV3(current.record,segmentId,request);
       await this.validate(client,result.record);await this.persist(client,actorUserId,request,result.record,current.revision);
@@ -197,6 +204,7 @@ export class RockdevSharedApproachServiceV3{
 
   async path(actorUserId:string,approachId:string,pathId:string,input:z.infer<typeof ApproachPathPatchV3Schema>){
     const request=ApproachPathPatchV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'PATH',id:approachId,pathId,request});
     return this.mutation(actorUserId,'PATH',pathId,{...request,approachId},async client=>{
       const current=await this.load(client,approachId),result=editApproachPathV3(current.record,pathId,actorUserId,request);
       await this.validate(client,result.record);await this.persist(client,actorUserId,request,result.record,current.revision);
@@ -207,6 +215,7 @@ export class RockdevSharedApproachServiceV3{
 
   async owners(actorUserId:string,approachId:string,input:z.infer<typeof ApproachMembershipPatchV3Schema>){
     const request=ApproachMembershipPatchV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'OWNERS',id:approachId,request});
     return this.mutation(actorUserId,'OWNERS',approachId,request,async client=>{
       const current=await this.load(client,approachId),record=editApproachMembershipV3(current.record,actorUserId,request);
       await this.validate(client,record);await this.persist(client,actorUserId,request,record,current.revision);
@@ -216,6 +225,7 @@ export class RockdevSharedApproachServiceV3{
 
   async retire(actorUserId:string,approachId:string,input:z.infer<typeof ApproachRetireV3Schema>){
     const request=ApproachRetireV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'RETIRE',id:approachId,request});
     return this.mutation(actorUserId,'APPROACH',approachId,{...request,action:'RETIRE'},async client=>{
       const current=await this.load(client,approachId),record=retireApproachV3(current.record,request,new Date().toISOString());
       await this.persist(client,actorUserId,request,record,current.revision,request.reason);
@@ -225,6 +235,7 @@ export class RockdevSharedApproachServiceV3{
 
   async preferences(actorUserId:string,sectorId:string,input:z.infer<typeof SectorApproachPreferencesV3Schema>){
     const request=SectorApproachPreferencesV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'PREFERENCES',id:sectorId,request});
     return this.mutation(actorUserId,'PREFERENCES',sectorId,request,async client=>{
       await this.lockSectors(client,[sectorId]);
       const current=(await client.query<{revision:string}>(`SELECT revision::text FROM rockdev.sector_approach_preferences
@@ -249,6 +260,7 @@ export class RockdevSharedApproachServiceV3{
 
   async createParking(actorUserId:string,input:z.infer<typeof RockdevParkingCreateRequestV3Schema>){
     const request=RockdevParkingCreateRequestV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'CREATE_PARKING',request});
     return this.mutation(actorUserId,'PARKING',request.parkingId,request,async client=>{
       await this.requireParkingPlaces(client,request.placeIds);
       if((await client.query(`SELECT 1 FROM rockdev.access_parkings WHERE id=$1`,[request.parkingId])).rowCount)
@@ -266,6 +278,7 @@ export class RockdevSharedApproachServiceV3{
 
   async updateParking(actorUserId:string,parkingId:string,input:z.infer<typeof RockdevParkingUpdateRequestV3Schema>){
     const request=RockdevParkingUpdateRequestV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'UPDATE_PARKING',id:parkingId,request});
     return this.mutation(actorUserId,'PARKING',parkingId,request,async client=>{
       const old=(await client.query<{aggregate_revision:string;geometry_revision:string;location:unknown;tombstoned_at:Date|null}>(`
         SELECT aggregate_revision::text,geometry_revision::text,ST_AsGeoJSON(location,15)::jsonb location,tombstoned_at
@@ -303,6 +316,7 @@ export class RockdevSharedApproachServiceV3{
 
   async retireParking(actorUserId:string,parkingId:string,input:z.infer<typeof RockdevParkingRetireRequestV3Schema>){
     const request=RockdevParkingRetireRequestV3Schema.parse(input);
+    if(this.climbing)return this.climbing.command(actorUserId,{operation:'RETIRE_PARKING',id:parkingId,request});
     return this.mutation(actorUserId,'PARKING',parkingId,{...request,action:'RETIRE'},async client=>{
       const old=(await client.query<{aggregate_revision:string;tombstoned_at:Date|null}>(`SELECT aggregate_revision::text,tombstoned_at
         FROM rockdev.access_parkings WHERE id=$1 FOR UPDATE`,[parkingId])).rows[0];

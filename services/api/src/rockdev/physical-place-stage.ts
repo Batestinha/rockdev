@@ -6,7 +6,7 @@ import { DiscoveryLearningService } from './discovery-learning-service.js';
 import { refreshDiscoveryContexts } from './discovery-context-service.js';
 import {associatePhysicalPlace} from './discovery-place-matching.js';
 import {areaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
-import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import type {EstablishmentEvidence} from '@topomare/rockexplorer/climbing/model';
 import {writeAreaLearningEvidence} from './discovery-area-learning.js';
 
 /** Retain the supplied accuracy with the geometry revision that it describes.
@@ -31,7 +31,9 @@ export async function recordPhysicalStage(client:PoolClient,pool:DatabasePool,ac
   const id=discoveryUuid(`place-stage:${placeId}:${mutationId}`),presence=place.lifecycle==='BUSTED'?'ABSENT':'PRESENT';
   await client.query(`INSERT INTO rockdev.physical_place_stage_decisions(id,place_id,mutation_id,actor_user_id,lifecycle,presence)
     VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(place_id,mutation_id) DO NOTHING RETURNING id`,[id,placeId,mutationId,actor,place.lifecycle,presence]);
-  const area=(await client.query<{id:string;revision:number;footprint:ClimbingRecord['spatial']['footprint']}>(`SELECT parent.id,parent.geometry_revision revision,ST_AsGeoJSON(parent.footprint)::jsonb footprint
+  // This legacy path reads the curated source polygon, never a derived display
+  // outline. Keep its training geometry tied to that retained evidence revision.
+  const area=(await client.query<{id:string;revision:number;footprint:EstablishmentEvidence['containingArea']}>(`SELECT parent.id,parent.geometry_revision revision,ST_AsGeoJSON(parent.footprint)::jsonb footprint
     FROM rockdev.boulders place JOIN rockdev.development_place_containers parent ON parent.id=place.parent_place_id
     WHERE place.id=$1 AND parent.kind='SECTOR' AND parent.footprint_mode='CURATED' AND parent.tombstoned_at IS NULL`,[placeId])).rows[0];
   await writeAreaLearningEvidence(client,placeId,'development-stage',areaLearningSupport({kind:place.feature_kind,stage:place.lifecycle,

@@ -9,8 +9,10 @@ import {CollaborationError,CollaborationService} from "../src/rockdev/collaborat
 import {RockdevOfflineSyncV9Service} from "../src/rockdev/offline-sync-v9-service.js";
 import {canonicalJson,type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
 import {createHash} from "node:crypto";
+import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
+import type {ClimbingPlaces} from '../src/rockdev/climbing-places.js';
 
-function fixture(){
+function fixture(owner?:Pick<ClimbingPlaces,'create'|'position'|'stage'|'detail'>){
   const batches=new Map<string,{actor_user_id:string;request_sha256:string;accepted_at:Date}>();
   const operations=new Map<string,unknown>();
   const commits=new Map<string,unknown>();
@@ -108,7 +110,7 @@ function fixture(){
   const service=new RockdevOfflineSyncV9Service(pool,{check} as unknown as AccessService,
     {createBoulder,positionBoulder,detail} as unknown as RockdevPlaceService,
     {mutateOffline,offlineMutationDigest} as unknown as CollaborationService,
-    {archiveProblem} as never);
+    {archiveProblem} as never,undefined,undefined,undefined,owner);
   const actor=randomUUID(),recordId=randomUUID();
   const field=(value:string)=>({kind:"FIELD_PATCH" as const,operationId:randomUUID(),
     observedAt:new Date().toISOString(),recordKind:"PLACE" as const,recordId,fieldKey:"NAME",
@@ -123,6 +125,42 @@ function fixture(){
 }
 
 describe("offline sync v9 receipt boundary",()=>{
+  it('preserves the human credential when replaying saved field edits',async()=>{
+    const f=fixture(),credential={kind:'BEARER' as const,authorization:'Bearer original-offline-user'};
+    await f.service.submit(f.actor,f.batch([f.field('Shared value')]),credential);
+    expect(f.mutateOffline).toHaveBeenCalledWith(f.actor,expect.objectContaining({value:'Shared value'}),
+      Buffer.from(JSON.stringify(credential)).toString('base64url'));
+  });
+  it('replays an owner position after losing the local receipt without invoking the old writer',async()=>{
+    const placeId=randomUUID(),receipts=new Map<string,unknown>();let writes=0;
+    const position=vi.fn(async(_credential:string,id:string,request:{mutationId:string})=>{
+      if(!receipts.has(request.mutationId)){writes++;receipts.set(request.mutationId,{place:{placeId:id,aggregateRevision:9,geometryRevision:9}});}
+      return receipts.get(request.mutationId);
+    });
+    const owner={position,create:vi.fn(),stage:vi.fn(),detail:vi.fn()} as unknown as Pick<ClimbingPlaces,'create'|'position'|'stage'|'detail'>;
+    const f=fixture(owner),credential={kind:'BEARER' as const,authorization:'Bearer original-offline-user'},operation={
+      operationId:randomUUID(),kind:'BOULDER_POSITION' as const,placeId,expectedAggregateRevision:8,expectedGeometryRevision:8,
+      location:{type:'Point' as const,coordinates:[-8,40] as [number,number]},positionSource:'GPS' as const,
+      accuracyMetres:240,observedAt:'2026-11-06T12:00:00Z'};
+    const batch=f.batch([operation]);f.loseNextReceipt();
+    await expect(f.service.submit(f.actor,batch,credential)).rejects.toThrow('receipt connection lost');
+    expect(await f.service.submit(f.actor,batch,credential)).toMatchObject({stage:'COMMITTED',results:[{status:'APPLIED',recordId:placeId,aggregateRevision:9}]});
+    expect(writes).toBe(1);expect(position).toHaveBeenCalledTimes(2);expect(position.mock.calls[1]).toEqual(position.mock.calls[0]);
+    expect(position.mock.calls[0]![2]).toMatchObject({mutationId:operation.operationId,expectedAggregateRevision:8,accuracyMetres:240});
+    expect(f.positionBoulder).not.toHaveBeenCalled();
+  });
+  it('retains a saved owner operation through outages and reports revision conflicts with the saved draft',async()=>{
+    const placeId=randomUUID(),position=vi.fn().mockRejectedValueOnce(new ClimbingTransportError(503,'climbing_unavailable'))
+      .mockRejectedValueOnce(new ClimbingTransportError(409,'REVISION_CONFLICT'));
+    const owner={position,create:vi.fn(),stage:vi.fn(),detail:vi.fn().mockResolvedValue({place:{placeId,aggregateRevision:12,geometryRevision:12}})};
+    const f=fixture(owner as never),credential={kind:'BEARER' as const,authorization:'Bearer original-offline-user'},operation={
+      operationId:randomUUID(),kind:'BOULDER_POSITION' as const,placeId,expectedAggregateRevision:8,expectedGeometryRevision:8,
+      location:{type:'Point' as const,coordinates:[-8,40] as [number,number]},positionSource:'MANUAL' as const,observedAt:'2026-11-06T12:00:00Z'};
+    const batch=f.batch([operation]);
+    expect(await f.service.submit(f.actor,batch,credential)).toMatchObject({stage:'RETRY_PENDING',results:[{status:'DEFERRED'}]});
+    expect(await f.service.submit(f.actor,batch,credential)).toMatchObject({stage:'NEEDS_REVIEW',results:[{status:'STALE',aggregateRevision:12,draftValue:operation}]});
+    expect(position.mock.calls[1]).toEqual(position.mock.calls[0]);expect(f.positionBoulder).not.toHaveBeenCalled();
+  });
   it("pins an account operation across batches and domain kinds before any domain acknowledgement",async()=>{
     const f=fixture(),first=f.field("Original field"),request=f.batch([first]);
     f.mutateOffline.mockRejectedValueOnce(new Error("Domain connection lost"));

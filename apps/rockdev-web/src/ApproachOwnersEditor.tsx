@@ -58,7 +58,7 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   const [sector,setSector]=useState<string>(),[reusePath,setReusePath]=useState(approach.paths[0]!.pathId),
     [reuseCount,setReuseCount]=useState(0),[history,setHistory]=useState<ApproachDrawingHistory>();
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
-  const [sectorBoundary,setSectorBoundary]=useState<{name:string;footprint:GeoJSON.Polygon}>();
+  const [sectorBoundary,setSectorBoundary]=useState<{name:string;footprint:GeoJSON.Polygon|GeoJSON.MultiPolygon}>();
   useEffect(()=>{setSectorBoundary(undefined);if(!sector)return;let cancelled=false;
     if(online)void loadPlaceDetail(sector).then(({place})=>{if(!cancelled&&place.kind==='SECTOR'&&place.footprint)setSectorBoundary({name:place.name,footprint:place.footprint});}).catch(e=>setError(String(e)));
     else{const place=workspace?.placeHierarchy.places.find(p=>p.placeId===sector);if(place?.kind==='SECTOR'&&place.footprint)setSectorBoundary({name:place.name,footprint:place.footprint});}

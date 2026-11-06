@@ -6,19 +6,9 @@ import {approachLength,joinApproachCoordinates,type ApproachSection} from './app
 import {canonicalJson} from './canonical-json.js';
 import {IncrementalSha256} from './sha256-incremental.js';
 
-export class RockdevSharedApproachError extends Error{
-  constructor(readonly code:'resource_not_found'|'resource_unavailable'|'revision_conflict'|'idempotency_conflict'|
-    'invalid_geometry'|'invalid_endpoint'|'invalid_place'|'missing_owner_context'|'invalid_membership'|'dependent_approaches'|'no_change'|
-    'upgrade_required',message:string){super(message);}
-}
+import {RockdevSharedApproachError,approachComponentIdentity,approachConflict} from '@topomare/rockexplorer/climbing/access-errors';
+export {RockdevSharedApproachError,approachComponentIdentity,approachConflict};
 type Context=z.infer<typeof ApproachOwnerContextSchema>;
-/** Original mutation plus component scope makes replayed browser/server drafts
- * agree on fork and connector identities without replacing queued requests. */
-export function approachComponentIdentity(mutationId:string,scope:string):string{
-  const sha=new IncrementalSha256().update(new TextEncoder().encode(`topomare.rockdev.approach-component.v1:${mutationId}:${scope}`)).digestHex();
-  return `${sha.slice(0,8)}-${sha.slice(8,12)}-5${sha.slice(13,16)}-${((Number.parseInt(sha[16]!,16)&3)|8).toString(16)}${sha.slice(17,20)}-${sha.slice(20,32)}`;
-}
-export const approachConflict=(message:string):never=>{throw new RockdevSharedApproachError('revision_conflict',message);};
 function equalRevision(actual:number,expected:number,component:string){if(actual!==expected)approachConflict(`${component} changed; compare the saved draft with its current revision`);}
 function active(record:ApproachRecord){if(record.retiredAt)throw new RockdevSharedApproachError('resource_unavailable','This approach is retired');}
 export function requireApproachOwnerContext(record:ApproachRecord,pathIds:readonly string[],context:readonly Context[],geometry:boolean){

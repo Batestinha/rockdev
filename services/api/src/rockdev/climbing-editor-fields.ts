@@ -2,18 +2,42 @@ import type {PoolClient} from 'pg';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {FieldEditSchema,fieldValue,type FieldEdit,type FieldTarget as OwnerTarget} from '@topomare/rockexplorer/climbing/fields';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
-import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import type {FieldTarget} from './collaboration-service.js';
+import type {DatabasePool} from '../database.js';
 
 export type OwnerFieldBasis={fieldRevision:number;canonicalId:string;canonicalRevision:number;value:unknown};
 export type OwnerFieldIntent={request_sha256:string;canonical_id:string;command:FieldEdit};
 const key=(target:FieldTarget)=>[target.recordKind,target.recordId,target.fieldKey];
+export async function climbingCacheConfigured(c:PoolClient){
+  if(!(await c.query("SELECT to_regclass('rockdev.climbing_cache_state') present")).rows[0]?.present)return false;
+  return Boolean((await c.query('SELECT configured FROM rockdev.climbing_cache_state WHERE singleton')).rows[0]?.configured);
+}
+
+/** The specialist publisher reads the same verified replica as the editor.
+ * Possessing it never authorizes a human read or a canonical write. */
+export async function cachedClimbingFieldRecord(c:PoolClient,target:FieldTarget,includeArchived=false){
+  const row=(await c.query(`SELECT core.record,core.available FROM rockdev.climbing_cache core
+    CROSS JOIN rockdev.climbing_cache_state state
+    WHERE state.singleton AND state.configured AND state.ready
+      AND state.refreshed_at>clock_timestamp()-interval '60 seconds'
+      AND (core.id=coalesce((SELECT canonical_problem_id FROM rockdev.topo_lines WHERE id=$1),$1::text)
+        OR $1::text=ANY(core.aliases)) LIMIT 1`,[target.recordId])).rows[0];
+  if(!row)throw new ClimbingTransportError(503,'climbing_replica_pending');
+  const record=ClimbingRecordSchema.parse(row.record);
+  if(!includeArchived&&(!row.available||record.stage==='ARCHIVED'))throw new ClimbingTransportError(404,'climbing_unavailable');
+  if((target.recordKind==='PROBLEM')!==(record.kind==='PROBLEM'))throw new ClimbingTransportError(409,'climbing_record_kind_changed');
+  return record;
+}
 
 /** Mechanical compatibility for retained field drafts. Leases and Mergin
  * projections stay in Rockdev; only the owner decides and commits the value. */
 export class ClimbingEditorFields{
-  constructor(private readonly owner:ClimbingClient){}
+  constructor(private readonly owner:ClimbingClient,private readonly pool?:DatabasePool){}
   supports(target:FieldTarget){return target.fieldKey!=='LINE_COLOR';}
+  async cached(c:PoolClient,target:FieldTarget,includeArchived=false){
+    return cachedClimbingFieldRecord(c,target,includeArchived);
+  }
   private credential(value:string|undefined){
     if(!value)throw new ClimbingTransportError(401,'authorization_required');return value;
   }
@@ -33,7 +57,9 @@ export class ClimbingEditorFields{
     if(target.fieldKey==='DESCRIPTION')return value??'';return value;
   }
   async authorize(target:FieldTarget,credential:string|undefined){
-    const record=await this.owner.record(this.credential(credential),target.recordId);
+    const binding=target.recordKind==='PROBLEM'&&this.pool?(await this.pool.query<{canonical_problem_id:string|null}>(
+      'SELECT canonical_problem_id FROM rockdev.topo_lines WHERE id=$1',[target.recordId])).rows[0]?.canonical_problem_id:undefined;
+    const record=await this.owner.record(this.credential(credential),binding??target.recordId);
     if((target.recordKind==='PROBLEM')!==(record.kind==='PROBLEM'))throw new ClimbingTransportError(409,'climbing_record_kind_changed');
     return record;
   }

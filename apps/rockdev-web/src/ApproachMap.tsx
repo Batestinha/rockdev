@@ -18,7 +18,7 @@ function StandaloneApproachMap({catalog,online,center,drawing,candidate,snapLink
   free?:boolean;freeFinalEndpoint?:boolean;freeStart?:boolean;radiusMetres?:number;endpoints?:{id:string;name:string;coordinate:ApproachCoordinate}[];
   comparisonPaths?:ApproachCoordinate[][];editing?:boolean;readOnly?:boolean;existing?:string[];selectedPoint?:number;selectedSection?:number;onSelectPoint?:(index:number,section?:number)=>void;
   reviewLabels?:{start:string;end:string};
-  footprint?:GeoJSON.Polygon;onPick:(coordinate:ApproachCoordinate)=>void;
+  footprint?:GeoJSON.Polygon|GeoJSON.MultiPolygon;onPick:(coordinate:ApproachCoordinate)=>void;
   onDrag?:(section:number,vertex:number,coordinate:ApproachCoordinate)=>void;onError?:(message:string)=>void;
 }){
   const {t}=useLanguage();

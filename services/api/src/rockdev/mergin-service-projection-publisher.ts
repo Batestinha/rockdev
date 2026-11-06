@@ -8,7 +8,7 @@ import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes} from "./
 import {CollaborationService} from "./collaboration-service.js";
 
 type Claim={mutationId:string;projectId:string;projectPath:string;upstreamProjectId:string;
-  actorUserId:string;snapshot:unknown;snapshotSha256:string;attemptCount:number};
+  actorUserId:string|null;snapshot:unknown;snapshotSha256:string;attemptCount:number};
 export type ServiceProjectionResult={status:"IDLE"}|{status:"VERIFIED"|"ECHO_VERIFIED"|"RETRY"|"FAILED";
   mutationId:string;projectVersion?:number;failureCode?:string};
 
@@ -101,7 +101,7 @@ export class MerginServiceProjectionPublisher {
   private async acknowledgeNextEcho():Promise<ServiceProjectionResult|undefined>{
     const next=(await this.pool.query<{mutation_id:string;target_project_id:string;
       project_path:string;upstream_project_id:string;provider_namespace:string;
-      native_version:string;actor_user_id:string;snapshot:unknown;snapshot_sha256:string;
+      native_version:string;actor_user_id:string|null;snapshot:unknown;snapshot_sha256:string;
       marker_sha256:string;native_service_author:string;native_receipt:unknown}>(`
       SELECT ledger.mutation_id,ledger.target_project_id,project.project_path,
         project.upstream_project_id,project.provider_namespace,ledger.native_version,
@@ -190,7 +190,7 @@ export class MerginServiceProjectionPublisher {
       await client.query(`UPDATE rockdev.service_projection_ledger_v6 SET state='PENDING',
         lease_owner=NULL,lease_expires_at=NULL,next_attempt_at=clock_timestamp()
         WHERE state='PUBLISHING' AND lease_expires_at<clock_timestamp()`);
-      const result=await client.query<{mutation_id:string;target_project_id:string;actor_user_id:string;
+      const result=await client.query<{mutation_id:string;target_project_id:string;actor_user_id:string|null;
         snapshot:unknown;snapshot_sha256:string;attempt_count:number;project_path:string;upstream_project_id:string}>(`
         SELECT ledger.mutation_id,coalesce(ledger.target_project_id,route.project_id) AS target_project_id,
           ledger.actor_user_id,ledger.snapshot,ledger.snapshot_sha256,ledger.attempt_count,
@@ -218,10 +218,13 @@ export class MerginServiceProjectionPublisher {
           AND NOT EXISTS(SELECT 1 FROM rockdev.subject_projection_work_v5 old JOIN rockdev.subject_projection_intents_v5 intent
             ON intent.id=old.intent_id WHERE intent.target_project_id=project.id
               AND old.status IN ('PUBLISHING','MERGIN_COMMITTED'))
-        ORDER BY CASE WHEN ledger.origin IN ('BASELINE','STRUCTURAL') AND container.id IS NOT NULL THEN 0
-          WHEN ledger.origin IN ('BASELINE','STRUCTURAL') AND boulder.id IS NOT NULL THEN 1
+        ORDER BY CASE WHEN (ledger.snapshot#>>'{record,deleted}')::boolean THEN
+            CASE ledger.snapshot->>'subjectKind' WHEN 'TOPO_LINE' THEN 10 WHEN 'BOULDER' THEN 11 ELSE 12 END
+          WHEN ledger.origin IN ('BASELINE','STRUCTURAL') AND ledger.snapshot->>'subjectKind'='CONTAINER_PLACE' THEN 0
+          WHEN ledger.origin IN ('BASELINE','STRUCTURAL') AND ledger.snapshot->>'subjectKind'='BOULDER' THEN 1
           WHEN ledger.origin IN ('BASELINE','STRUCTURAL') THEN 2 ELSE 3 END,
-          CASE WHEN ledger.origin IN ('BASELINE','STRUCTURAL') THEN container.depth END NULLS LAST,
+          CASE WHEN ledger.origin IN ('BASELINE','STRUCTURAL') THEN coalesce((ledger.snapshot#>>'{record,depth}')::int,container.depth)*
+            CASE WHEN (ledger.snapshot#>>'{record,deleted}')::boolean THEN -1 ELSE 1 END END NULLS LAST,
           ledger.enqueue_order FOR UPDATE OF ledger SKIP LOCKED LIMIT 1`);
       const row=result.rows[0];if(!row){await client.query("COMMIT");return undefined;}
       const lock=await client.query<{locked:boolean}>("SELECT pg_try_advisory_lock(hashtextextended($1::text,0)) locked",

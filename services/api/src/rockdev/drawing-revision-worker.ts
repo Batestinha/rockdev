@@ -278,9 +278,9 @@ export class DrawingRevisionWorker {
       // retain. It must not block previews of the successfully created layers.
       const lineRows = (await client.query<LineRow>(`
         SELECT id,stable_code,semantic_layer_id,drawpile_layer_id,metadata_revision::text,
-          lifecycle_revision::text,archived_at,line_color
+          lifecycle_revision::text,coalesce(archived_at,climbing_archived_at) archived_at,line_color
         FROM rockdev.topo_lines WHERE drawing_document_id=$1 AND state='ACTIVE'
-          AND (drawpile_layer_id IS NOT NULL OR archived_at IS NULL)
+          AND (drawpile_layer_id IS NOT NULL OR (archived_at IS NULL AND climbing_archived_at IS NULL))
         ORDER BY stable_code,id FOR SHARE
       `, [drawing.id])).rows;
       if (lineRows.some((line) => line.drawpile_layer_id === null)) throw new Error("retained problem layer is not provisioned");
@@ -399,9 +399,9 @@ export class DrawingRevisionWorker {
       WHERE link.drawing_document_id=$1::uuid AND link.state='ACTIVE'`, [request.drawingDocumentId, inserted.id]);
     const currentRows = (await client.query<LineRow>(`
       SELECT id,stable_code,semantic_layer_id,drawpile_layer_id,metadata_revision::text,
-        lifecycle_revision::text,archived_at,line_color
+        lifecycle_revision::text,coalesce(archived_at,climbing_archived_at) archived_at,line_color
       FROM rockdev.topo_lines WHERE drawing_document_id=$1 AND state='ACTIVE'
-        AND (drawpile_layer_id IS NOT NULL OR archived_at IS NULL)
+        AND (drawpile_layer_id IS NOT NULL OR (archived_at IS NULL AND climbing_archived_at IS NULL))
       ORDER BY stable_code,id`, [request.drawingDocumentId])).rows;
     const currentRetained = currentRows.map((line) => ({
       problemId: line.id,stableCode: line.stable_code,semanticLayerId: line.semantic_layer_id,

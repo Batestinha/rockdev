@@ -9,6 +9,7 @@ import {CollaborationService} from "../src/rockdev/collaboration-service.js";
 import {MerginServiceProjectionPublisher} from "../src/rockdev/mergin-service-projection-publisher.js";
 import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes,serviceProjectionMarkerPath}
   from "../src/rockdev/service-projection-v6.js";
+import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
@@ -120,6 +121,34 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       expect((await collaboration.read(target)).value).toBe("After native echo");
       expect((await owner.query(`SELECT count(*)::int AS count FROM rockdev.collaboration_events
         WHERE record_id=$1 AND event_kind='COMMIT'`,[place.placeId])).rows[0]!.count).toBe(1);
+      // A later owner event arrives through the disposable replica. The native
+      // publisher uses it even without a human HTTP client or a legacy row.
+      const region=randomUUID(),change={sequence:'100',actor:'service:rockingest',decisionId:'isolated-source-approval',
+        mutationId:randomUUID(),occurredAt:new Date().toISOString()};
+      const record=ClimbingRecordSchema.parse({id:region,revision:1,kind:'REGION',name:'Owner-only region',description:'',parentId:null,
+        visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+        sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+      await owner.query('UPDATE rockdev.service_projection_dirty_v6 SET processed_at=clock_timestamp() WHERE actor_user_id=$1',[actor]);
+      await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+      await owner.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record,owner_provenance) VALUES($1,1,true,$2,$3,$4)`,
+        [region,[region],JSON.stringify(record),JSON.stringify(change)]);
+      expect((await owner.query('SELECT actor_user_id FROM rockdev.service_projection_dirty_v6 WHERE record_id=$1',[region])).rows[0].actor_user_id).toBeNull();
+      await owner.query('SET LOCAL ROLE rockdev_mergin_worker');
+      expect(await new CollaborationService(pool).enqueueNextStructuralProjection()).toBe(true);
+      const sourceRow=(await owner.query('SELECT mutation_id,snapshot,snapshot_sha256,marker_sha256 FROM rockdev.service_projection_ledger_v6 WHERE record_id=$1',[region])).rows[0]!;
+      const sourceSnapshot=ServiceProjectionSnapshotV6Schema.parse(sourceRow.snapshot);
+      expect(sourceSnapshot).toMatchObject({actorUserId:null,ownerChange:change,record:{name:'Owner-only region',source_feature_id:region}});
+      const sourceBytes=serviceProjectionMarkerBytes(sourceSnapshot),sourceMarker={kind:'SERVICE_PROJECTION_V6',ledgerId:sourceRow.mutation_id,
+        path:serviceProjectionMarkerPath(sourceRow.mutation_id),size:sourceBytes.length,sha1:createHash('sha1').update(sourceBytes).digest('hex'),sha256:sourceRow.marker_sha256};
+      const sourcePublisher=new MerginServiceProjectionPublisher(pool as never,
+        {lease:async()=>({login:author,password:'fixture-secret',expiresAt:new Date(Date.now()+60_000).toISOString()})} as never,
+        {publishServiceProjection:async()=>({projectVersion:4,author}),verifyNativeServiceProjection:async()=>({projectVersion:4,
+          marker:sourceMarker,merginAuthor:author,versionManifestSha256:'1'.repeat(64),sourceGeoPackageSize:2048,
+          sourceGeoPackageSha1:'2'.repeat(40),sourceGeoPackageSha256:'3'.repeat(64)})} as never,'owner-fixture-publisher');
+      expect(await sourcePublisher.runOnce()).toMatchObject({status:'VERIFIED',mutationId:sourceRow.mutation_id});
+      expect(await sourcePublisher.runOnce()).toMatchObject({status:'ECHO_VERIFIED',mutationId:sourceRow.mutation_id});
+      expect((await owner.query('SELECT actor_user_id FROM rockdev.intake_batches WHERE project_id=$1 AND project_version=4',[project])).rows[0].actor_user_id).toBeNull();
+      await owner.query('RESET ROLE');
     });
   },30_000);
 });

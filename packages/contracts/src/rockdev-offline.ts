@@ -1,3 +1,4 @@
+import {SpatialEvidenceSchema} from '@topomare/rockexplorer/climbing/model';
 import { z } from "zod";
 import {
   GeoJsonPointSchema,
@@ -395,7 +396,7 @@ const OfflineBoulderPositionV3Schema = z.object({
   target: OfflinePlaceMutationV3TargetSchema,
   location: GeoJsonPointSchema,
   positionSource: z.enum(["MANUAL", "GPS"]),
-  accuracyMetres: z.number().min(0).max(100).optional(),
+  accuracyMetres: SpatialEvidenceSchema.innerType().shape.horizontalUncertaintyMetres.unwrap().optional(),
   observedAt: IsoDateTimeSchema,
 }).strict();
 

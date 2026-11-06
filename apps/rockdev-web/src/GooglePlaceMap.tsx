@@ -524,13 +524,16 @@ export function GooglePlaceMap(props: Props) {
     const footprints=props.containerFootprints??(props.selectedFootprint?[{place:props.selectedFootprint,active:true,interactive:false}]:[]);
     for(const {place,active,interactive,faded} of orderedContainerFootprints(footprints)){
       if(!place.footprint)continue;
-      const {polygon,casing}=createGoogleContainerPolygons(sdk,place.footprint.coordinates,place.kind,active,props.containerColors,faded);
+      const parts=place.footprint.type==='Polygon'?[place.footprint.coordinates]:place.footprint.coordinates;
+      for(const rings of parts){
+      const {polygon,casing}=createGoogleContainerPolygons(sdk,rings,place.kind,active,props.containerColors,faded);
       if(casing){instance.append(casing.element);selectedPolygons.current.push(casing.element);}
       polygon.element.setAttribute('aria-label',`${place.name} footprint`);
       if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
-        event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[markerHit(placeMapHit(place)!)],(place.labelPoint?.coordinates??place.footprint?.coordinates[0]?.[0]) as [number,number]);
+        event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[markerHit(placeMapHit(place)!)],place.labelPoint?.coordinates??rings[0]?.[0]);
         else latest.current.onSelect(place.placeId);});
       instance.append(polygon.element);selectedPolygons.current.push(polygon.element);
+      }
     }
     return()=>{for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];};
   },[props.active,props.selectedFootprint,props.containerFootprints,props.containerColors,revision]);
@@ -562,7 +565,7 @@ export function GooglePlaceMap(props: Props) {
     const overlay=props.accessOverlay;if(!props.active||!map.current||!overlay||(props.accessFitRevision??0)<=0||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
     const coordinates=[...overlay.parkings.map(value=>value.coordinate),...overlay.lines.flatMap(value=>value.coordinates)];
-    if(props.selectedFootprint?.footprint)coordinates.push(...props.selectedFootprint.footprint.coordinates.flat() as [number,number][]);if(!coordinates.length)return;
+    if(props.selectedFootprint?.footprint)coordinates.push(...geometryCoordinates(props.selectedFootprint.footprint));if(!coordinates.length)return;
     const west=Math.min(...coordinates.map(value=>value[0])),east=Math.max(...coordinates.map(value=>value[0])),
       south=Math.min(...coordinates.map(value=>value[1])),north=Math.max(...coordinates.map(value=>value[1])),
       span=Math.max(east-west,(north-south)/Math.max(.2,Math.cos((south+north)/2*Math.PI/180)),1e-5),zoom=Math.max(3,Math.min(18,Math.log2(360/span)-1.5));

@@ -180,8 +180,8 @@ async function mutateArchive(kind: "topo-problems" | "drawing-documents", id: st
   return RockdevArchiveResponseSchema.parse(await response.json());
 }
 
-export const archiveProblem = (id: string, reason: string) => mutateArchive("topo-problems", id, "archive", { mutationId: crypto.randomUUID(), reason });
-export const restoreProblem = (id: string, reason: string) => mutateArchive("topo-problems", id, "restore", { mutationId: crypto.randomUUID(), reason });
+export const archiveProblem = (id: string, reason: string, expectedLifecycleRevision:number) => mutateArchive("topo-problems", id, "archive", { mutationId: crypto.randomUUID(), reason,expectedLifecycleRevision });
+export const restoreProblem = (id: string, reason: string, expectedLifecycleRevision:number) => mutateArchive("topo-problems", id, "restore", { mutationId: crypto.randomUUID(), reason,expectedLifecycleRevision });
 export const archiveTopo = (id: string, reason: string) => mutateArchive("drawing-documents", id, "archive", { mutationId: crypto.randomUUID(), reason });
 export const restoreTopo = (id: string, reason: string) => mutateArchive("drawing-documents", id, "restore", { mutationId: crypto.randomUUID(), reason });
 

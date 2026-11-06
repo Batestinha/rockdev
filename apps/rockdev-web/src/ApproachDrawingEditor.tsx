@@ -26,7 +26,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   purpose='approach',disabled=false}:{
   catalog?:RockdevMapCatalog;online:boolean;network:z.infer<typeof ApproachNetworkBindingSchema>|null;
   start?:ApproachCoordinate;end?:ApproachCoordinate;initialSections?:ApproachSection[];initialRadius?:number;initialHistory?:ApproachDrawingHistory;
-  sectorBoundary?:{name:string;footprint:GeoJSON.Polygon};
+  sectorBoundary?:{name:string;footprint:GeoJSON.Polygon|GeoJSON.MultiPolygon};
   purpose?:'trail'|'approach';disabled?:boolean;
   onHistory?:(history:ApproachDrawingHistory)=>void;onSave:(sections:ApproachSection[])=>Promise<void>;
   onRadiusSave?:(radiusMetres:number)=>Promise<void>;

@@ -29,10 +29,10 @@ export class ClimbingPlaces{
       operation:'POSITION',id:RecordIdSchema.parse(id),expectedRevision:body.expectedAggregateRevision,position:body.location,
       horizontalUncertaintyMetres:body.accuracyMetres??null,method:body.positionSource,observedAt:body.observedAt??null}]});
   }
-  stage(credential:string,id:string,raw:unknown){
+  stage(credential:string,id:string,raw:unknown,observedAt:string|null=null){
     const body=RockdevPlaceTransitionV2RequestSchema.extend({lifecycle:DevelopmentStageSchema}).parse(raw);
     return this.execute(credential,{mutationId:body.mutationId,...(body.reason?{reason:body.reason}:{}),commands:[{
-      operation:'STAGE',id:RecordIdSchema.parse(id),expectedRevision:body.expectedAggregateRevision,stage:body.lifecycle,observedAt:null}]});
+      operation:'STAGE',id:RecordIdSchema.parse(id),expectedRevision:body.expectedAggregateRevision,stage:body.lifecycle,observedAt}]});
   }
   geometry(credential:string,id:string,raw:unknown){
     const body=RockdevPlaceGeometryUpdateRequestSchema.parse(raw);
