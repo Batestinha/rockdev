@@ -21,6 +21,6 @@ export function legendArtworkBadge(artwork:PlaceArtworkKey){
 
 /** Legend and filter symbol for one map vector kind. */
 export function MapVectorSymbol({kind}:{kind:MapVectorKind}){
-  return kind==='SECTOR'||kind==='AREA'||kind==='REGION'?<PlaceSymbol kind={kind} badge={false}/>
+  return kind==='SECTOR'||kind==='AREA'||kind==='REGION'||kind==='PLACE'?<PlaceSymbol kind={kind} badge={false}/>
     :<PlaceArtworkSymbol artwork={kind} badge={legendArtworkBadge(kind)}/>;
 }

@@ -1,4 +1,5 @@
-import type {CharacteristicMutationValue,CharacteristicReadValue,RockdevPlaceV5} from '@topomare/rockdev-contracts';
+import type {CharacteristicMutationValue,CharacteristicReadValue} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV5} from './current-places.js';
 import {Alert,Button,Card,Form,Input,InputNumber,Modal,Select,Typography} from 'antd';
 import {Pencil} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';

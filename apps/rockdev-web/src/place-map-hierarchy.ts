@@ -1,7 +1,7 @@
-import {type RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV4} from './current-places.js';
 import {MAP_PLACE_EXPANSION_ZOOMS} from '@topomare/rockexplorer/map/hierarchy';
 
-export type ContainerPlace = Extract<RockdevPlaceV4, { kind: "REGION" | "AREA" | "SECTOR" | "SEARCH_AREA" }>;
+export type ContainerPlace = Exclude<RockdevPlaceV4, { kind: "BOULDER" }>;
 
 export function placeMarkerPoint(place: RockdevPlaceV4): GeoJSON.Point | null {
   return place.kind === "BOULDER" ? place.location : place.labelPoint;

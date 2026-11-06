@@ -1,5 +1,6 @@
 import {useLanguage} from './language.js';
-import type { DiscoveryMapMarker,RockdevPlaceV4 } from "@topomare/rockdev-contracts";
+import type {DiscoveryMapMarker} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 import {PlaceSymbol} from './PlaceSymbol.js';
 import { candidatesFromMapHits } from "./detector-map-policy.js";
 import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";

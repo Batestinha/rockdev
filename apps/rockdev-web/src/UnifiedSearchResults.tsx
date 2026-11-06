@@ -1,7 +1,7 @@
 import {useCallback,useMemo} from "react";
 import {Alert,Button,List,Space,Tag,Typography} from "antd";
-import {characteristicFiltersRequireRemoteSubjects,type CharacteristicFilterQueryV2,
-  type RockdevBrowseNodeV2,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
+import {characteristicFiltersRequireRemoteSubjects,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV5} from './current-places.js';
 import {loadUnifiedSearch} from "./place-api.js";
 import {useBrowsePage} from "./use-browse-page.js";
 import {offlineBrowseNodes} from "./PlaceInventory.js";

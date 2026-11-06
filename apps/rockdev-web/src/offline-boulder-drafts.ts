@@ -1,4 +1,4 @@
-import {RockdevPlaceV5Schema,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
+import {RockdevPlaceV5Schema,type RockdevPlaceV5} from '@topomare/rockdev-contracts';
 import type {RockdevOfflineQueueEntry} from "./offline-storage.js";
 
 /** Local boulders join the same map grouping input as saved server places. */

@@ -1,7 +1,8 @@
 import {osmFeatureHit} from '@topomare/rockexplorer/map/osm-feature-hit';
 import {authoredTrailHit,TrailMapInfoSchema} from './trail-map.js';
 import type {GeoJSONSource,Map as MapLibreMap,PointLike} from 'maplibre-gl';
-import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import type {DiscoveryMapMarker} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 import type {MapContainerFootprint} from './map-hierarchy-context.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import {AuthorityRoutePropertiesSchema} from '@topomare/rockdev-contracts';

@@ -1,4 +1,5 @@
-import type {DiscoveryMapMarker,RockdevPlaceV4,OpportunitySource} from '@topomare/rockdev-contracts';
+import type {DiscoveryMapMarker,OpportunitySource} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 import {mapOpportunities,type MapOpportunity} from './map-opportunities.js';
 import {placeProspect} from './place-artwork.js';
 

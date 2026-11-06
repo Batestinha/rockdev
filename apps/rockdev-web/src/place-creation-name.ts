@@ -1,4 +1,4 @@
-import type { RockdevPlaceKind } from "@topomare/rockdev-contracts";
+import type {RockdevPlaceKind} from './current-places.js';
 
 const placeKindNames: Record<RockdevPlaceKind, string> = {
   REGION: "Region",
@@ -6,6 +6,7 @@ const placeKindNames: Record<RockdevPlaceKind, string> = {
   SECTOR: "Sector",
   BOULDER: "Boulder",
   SEARCH_AREA: "Search area",
+  PLACE: "Place",
 };
 
 export interface PlaceCreationNameInput {

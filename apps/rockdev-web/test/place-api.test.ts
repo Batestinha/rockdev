@@ -1,7 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { canonicalJson, rockdevPlacePageScope } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
-import { confirmContainer, createBoulder, loadPlaceCommands, loadPlaceDetail, loadPlaceChildren, loadPlaceInventory, positionBoulder, previewContainer, updatePlaceGeometry } from "../src/place-api.js";
+import { confirmContainer, createBoulder, loadPlaceCommands, loadPlaceDetail, loadPlaceChildren, loadPlaceInventory, loadMapChildrenPage,loadMapNodeViewport,positionBoulder, previewContainer, updatePlaceGeometry } from "../src/place-api.js";
+import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
+import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingEditorPlacesIndex} from '@topomare/rockexplorer/climbing/editor-places';
+import {filterMapPlaces,mapVectorKinds,defaultMapVectorStages} from '../src/map-vector-filter.js';
+import type {RockdevPlaceV5} from '../src/current-places.js';
 
 const { api } = vi.hoisted(() => ({ api: vi.fn() }));
 vi.mock("@topomare/rockdev-web-ui", () => ({ apiRequest: api }));
@@ -12,6 +17,27 @@ const response = (body: unknown) => new Response(JSON.stringify(body));
 
 describe("current place browsing transport", () => {
   beforeEach(() => api.mockReset());
+
+  it('opens a canonical landmark through a saved alias and keeps its scouted stage on the map',async()=>{
+    const record=ClimbingRecordSchema.parse({id:'source:opaque',revision:4,kind:'PLACE',name:'Source landmark',description:'',parentId:null,
+      visibility:'PRIVATE',stage:'SCOUTED',generated:false,spatial:{point:{type:'Point',coordinates:[-9,38]},footprint:null,
+        horizontalUncertaintyMetres:500,precision:'APPROXIMATE',evidenceIds:['guide:page']},sources:[],media:[],characteristics:[],establishment:[],
+      grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+    const owner=new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([{record,updatedAt:date}],new Map([['saved:alias',record.id]]),'epoch'));
+    const direct={transport:'DIRECT'},detail={...owner.detail('saved:alias'),capabilities:{rename:direct,lifecycle:direct,position:direct,geometry:direct}};
+    api.mockResolvedValueOnce(response(detail));
+    const loaded=await loadPlaceDetail('saved:alias');expect(loaded.place.placeId).toBe('source:opaque');
+    expect(loaded.place).toMatchObject({kind:'PLACE',lifecycle:'SCOUTED',record:{spatial:{horizontalUncertaintyMetres:500}}});
+    api.mockResolvedValueOnce(response({...detail,requestedId:'crossed'}));
+    await expect(loadPlaceDetail('saved:alias')).rejects.toThrow(/different place/);
+    const query={west:-10,south:37,east:-8,north:39,zoom:15},page=owner.page({...query,view:'VIEWPORT'},v=>createHash('sha256').update(JSON.stringify(v)).digest('hex'));
+    api.mockResolvedValueOnce(response(page));
+    const viewport=await loadMapNodeViewport(query);
+    expect(filterMapPlaces<RockdevPlaceV5>(viewport.places,mapVectorKinds,defaultMapVectorStages).map(p=>p.placeId)).toEqual([record.id]);
+    api.mockResolvedValueOnce(response(owner.page({view:'CHILDREN'},v=>String(v))));
+    expect((await loadMapChildrenPage({cursor:'opaque%7Bcursor%7D'})).places).toHaveLength(1);
+    expect(new URL(api.mock.calls.at(-1)![0],'https://example.invalid').searchParams.get('cursor')).toBe('opaque%7Bcursor%7D');
+  });
 
   it('loads the written inventory with candidates and bounded filters',async()=>{
     const page={schemaVersion:1,contract:'topomare.rockdev.place-inventory.v1',entries:[],truncated:false,nextCursor:null};

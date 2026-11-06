@@ -1,8 +1,5 @@
-import type {
-  RockdevMapCatalog,
-  RockdevMapSource,
-  RockdevPlaceV4,
-} from "@topomare/rockdev-contracts";
+import type {RockdevMapCatalog,RockdevMapSource} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 
 export const DEFAULT_TERRAIN_ENABLED = false;
 export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [

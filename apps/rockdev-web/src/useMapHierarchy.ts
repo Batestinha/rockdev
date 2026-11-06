@@ -1,5 +1,5 @@
 import {startTransition,useEffect,useRef,useState} from 'react';
-import type {RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 import {loadMapChildrenPage,loadPlaceDetail} from './place-api.js';
 import {clipRockdevNationalViewport,type MapViewport} from './map-view-policy.js';
 

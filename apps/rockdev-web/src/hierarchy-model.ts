@@ -1,18 +1,19 @@
-import { rockdevPlacePageScope, RockdevPlacePageResponseSchema, normalizeSearchText, geographicTextScore,shouldIncludeBusted,
-  type RockdevPlaceV4, type RockdevPlaceBrowseEntry } from "@topomare/rockdev-contracts";
+import {rockdevPlacePageScope,normalizeSearchText,geographicTextScore,shouldIncludeBusted} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceBrowseEntry,type RockdevPlacePageResponse} from './current-places.js';
+import {type RockdevPlaceV4} from './current-places.js';
 export const placeSearchText=normalizeSearchText;
 
 export function visibleOfflinePlaces(places:RockdevPlaceV4[],includeArchived:boolean) {
   const byId=new Map(places.map(place=>[place.placeId,place]));
   return places.filter(place=>{
     const seen=new Set<string>();let item:RockdevPlaceV4|undefined=place;
-    while(item){if(seen.has(item.placeId))return false;
+    while(item){if(seen.has(item.placeId)||!includeArchived&&item.lifecycle==="ARCHIVED")return false;
       seen.add(item.placeId);item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return true;
   });
 }
 
-export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH",raw:unknown) {
+export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH",raw:unknown):RockdevPlacePageResponse {
   const scope=rockdevPlacePageScope(mode,raw),byId=new Map(places.map(place=>[place.placeId,place]));
   const eligible=visibleOfflinePlaces(places,scope.includeArchived);
   if(scope.parentPlaceId){const parent=eligible.find(place=>place.placeId===scope.parentPlaceId);if(!parent||parent.kind==="BOULDER")throw new Error("This parent is unavailable in the offline workspace");}
@@ -46,6 +47,6 @@ export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH
       ...(place.kind==="BOULDER"?{featureKind:place.featureKind}:{}),lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,
       hasChildren:place.kind!=="BOULDER"&&visible.some(child=>child.parentPlaceId===place.placeId)};
   });
-  return RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places:entries,
-    nextCursor:start+scope.limit<matched.length?selected.at(-1)!.placeId:null});
+  return {schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places:entries,
+    nextCursor:start+scope.limit<matched.length?selected.at(-1)!.placeId:null};
 }

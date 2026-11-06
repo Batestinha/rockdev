@@ -1,4 +1,5 @@
-import type {DiscoveryMapMarker,RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import type {DiscoveryMapMarker} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 import type {DiscoveryCandidateChoice} from './DiscoveryCandidateChoices.js';
 import {detectorCandidatesGeoJson,isCurrentDetectorCandidate} from './detector-map-policy.js';
 import {candidateMapHit,markerHit,placeMapHit} from './map-hits.js';

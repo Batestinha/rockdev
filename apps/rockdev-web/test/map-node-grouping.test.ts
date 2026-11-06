@@ -85,7 +85,13 @@ describe("one named map hierarchy",()=>{
     const nodes=buildMapNodesV1(places,11,viewport);
     expect(nodes[0]).toMatchObject({kind:"PLACE",key:"place:parent",point:[-9.09,38.44]});
     expect(buildMapNodesV1(places,17,viewport).map(node=>node.key)).toEqual(["place:a"]);
-    expect(buildMapNodesV1(places,11,{...viewport,east:-9.13})).toEqual([]);
+    expect(buildMapNodesV1(places,11,{...viewport,east:-9.10})).toEqual([]);
+  });
+
+  it("includes either side of the antimeridian without including the middle of the world",()=>{
+    const places=[child("east",179),child("west",-179),child("middle",0)];
+    expect(buildMapNodesV1(places,19,{west:170,south:38,east:-170,north:39}).map(node=>node.key))
+      .toEqual(["place:east","place:west"]);
   });
 
   it("provides immediate child summaries and excludes distant markers from a tap chooser",()=>{

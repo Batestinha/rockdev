@@ -1,6 +1,7 @@
 import {useCallback,useEffect,useState} from 'react';
 import {z} from 'zod';
-import {DiscoverySourcesSchema,OpportunitySourceSchema,type DiscoverySources,type OpportunitySource,type RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import {DiscoverySourcesSchema,OpportunitySourceSchema,type DiscoverySources,type OpportunitySource} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV4} from './current-places.js';
 import {discoveryJson,discoveryPost} from './detector-review-api.js';
 import {placeProspect} from './place-artwork.js';
 

@@ -1,5 +1,5 @@
-import {isRockdevOfflineApproachOperation,RockdevOfflineFieldProblemV13Schema,rockdevProblemComplete,type RockdevOfflineFieldProblemV13,type RockdevOfflineOperationV10,RockdevPlaceV5Schema,RockdevOfflineFieldProblemV12Schema,type RockdevOfflineFieldProblemV12,
-  type RockdevOfflineOperationV9,type RockdevOfflineOperationReceiptV9,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
+import {isRockdevOfflineApproachOperation,RockdevOfflineFieldProblemV13Schema,rockdevProblemComplete,type RockdevOfflineFieldProblemV13,type RockdevOfflineOperationV10,RockdevOfflineFieldProblemV12Schema,type RockdevOfflineFieldProblemV12,type RockdevOfflineOperationV9,type RockdevOfflineOperationReceiptV9} from '@topomare/rockdev-contracts';
+import {RockdevPlaceV5Schema,type RockdevPlaceV5} from './current-places.js';
 import {validateOfflineApproachCapture} from './offline-approach-journal.js';
 import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "./offline-storage.js";
 
@@ -102,9 +102,10 @@ export function recoverOfflineStructuralDraft(operation:RockdevOfflineOperationV
 
 /** Apply unapplied device work to map/Browse without changing its saved server baseline. */
 export function offlinePlaceDrafts(entries:readonly RockdevOfflineQueueEntry[],accountId:string){
-  const patches=new Map<string,Partial<RockdevPlaceV5>>(),ids=new Set<string>();
+  type PreviewPatch={name?:string;lifecycle?:RockdevPlaceV5['lifecycle'];location?:GeoJSON.Point;positionSource?:string};
+  const patches=new Map<string,PreviewPatch>(),ids=new Set<string>();
   const characteristicPatches=new Map<string,Map<string,{value:unknown;observedAt:string}>>();
-  const add=(id:string,patch:Partial<RockdevPlaceV5>)=>{
+  const add=(id:string,patch:PreviewPatch)=>{
     ids.add(id);patches.set(id,{...patches.get(id),...patch});
   };
   for(const entry of entries){

@@ -4,7 +4,7 @@ import {detectorLabels} from './ScannerDetectorsPanel.js';
 import {PointCloudEvidence} from './PointCloudEvidence.js';
 import {useLanguage} from './language.js';
 import {CandidatePlaceReview} from "./CandidatePlaceReview.js";
-import type {RockdevPlaceV4} from "@topomare/rockdev-contracts";
+import type {RockdevPlaceV4} from './current-places.js';
 import {type DiscoveryCandidate,type DiscoveryLearningEvidenceV1,type DiscoveryStatus} from "@topomare/rockdev-contracts";
 import { Alert, Button, Collapse, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";

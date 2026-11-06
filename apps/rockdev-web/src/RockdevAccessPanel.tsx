@@ -1,13 +1,6 @@
 import {useLanguage} from './language.js';
-import type {
-  CharacteristicFilter,
-  CharacteristicMutationValue,
-  CharacteristicReadValue,
-  CharacteristicStars,
-  RockdevApproachRouteRecord,
-  RockdevPlaceV5,
-  RockdevAccessPlaceResponseV3,
-} from "@topomare/rockdev-contracts";
+import type {CharacteristicFilter,CharacteristicMutationValue,CharacteristicReadValue,CharacteristicStars,RockdevApproachRouteRecord,RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV5} from './current-places.js';
 import {
   Alert,Button,Card,Form,Input,InputNumber,Modal,Select,Space,Spin,Tag,Typography,
 } from "antd";

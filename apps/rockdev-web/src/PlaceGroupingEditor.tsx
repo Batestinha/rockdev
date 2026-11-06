@@ -1,7 +1,8 @@
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Input,Modal,Select,Space,Typography} from 'antd';
-import {RockdevPlaceGroupingResponseSchema,type RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import {RockdevPlaceGroupingResponseSchema} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV4} from './current-places.js';
 import {discoveryPost} from './detector-review-api.js';
 import {loadGroupingPlaces} from './place-api.js';
 import {placeProspect} from './place-artwork.js';

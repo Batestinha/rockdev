@@ -1,4 +1,4 @@
-import type {RockdevPlaceKind,RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceKind,RockdevPlaceV4} from './current-places.js';
 
 export type PlaceAncestor={placeId:string;name:string;kind:RockdevPlaceKind};
 

@@ -3,6 +3,8 @@ import {GeographyClient,GeographyProviderError} from '@topomare/geography-client
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
 import {ClimbingBrowse} from './rockdev/climbing-browse.js';
+import {ClimbingPlaces} from './rockdev/climbing-places.js';
+import {RecordIdSchema as ClimbingRecordIdSchema} from '@topomare/rockexplorer/climbing/model';
 import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/shared-geography.js';
 import {geographyProfile} from './rockdev/geography-profile.js';
 import {publicGeography} from '@topomare/rockdev-contracts';
@@ -352,7 +354,7 @@ export function createServer(input: {
     cesium3D?:boolean;
   };
 }) {
-  const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152 });
+  const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152,routerOptions:{maxParamLength:8192} });
   server.addHook('preValidation',async(request,reply)=>{
     const path=request.url.split('?')[0]!;
     if(olderPathWrite(request.method,path)||legacyPathTransport(path)&&needsPathEditorUpgrade(request.body)||sharedPathTransportNeedsUpgrade(path,request.body))return reply.code(426).send(pathUpgradeResponse);
@@ -399,6 +401,13 @@ export function createServer(input: {
       minimumSyncVersion:8,assignmentDraftsCleared:true});
   const browse = new RockdevBrowseService(input.pool);
   const browseV2 = new RockdevBrowseV2Service(input.pool);
+  const climbingPlaces=input.sharedClimbing?new ClimbingPlaces(input.sharedClimbing):undefined;
+  const climbingCredential=(request:FastifyRequest)=>{
+    const credential=credentialFromRequest(request);
+    if(!credential)throw new ClimbingTransportError(401,'authorization_required');
+    if(credential.kind==='MACHINE_DELEGATION')throw new ClimbingTransportError(403,'human_credential_required');
+    return Buffer.from(JSON.stringify(credential)).toString('base64url');
+  };
   const climbingBrowse=input.sharedClimbing?new ClimbingBrowse(input.sharedClimbing,browseV2):undefined;
   const accessRoutes = new RockdevAccessRouteService(input.pool);
   const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data',input.sharedGeography);
@@ -1440,13 +1449,15 @@ export function createServer(input: {
   server.get('/v6/rockdev/places/children',async(request,reply)=>
     authorized(request,reply,'rockdev.view',async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
-      try{return await places.mapChildren(actor.topomareUserId,request.query);}
+      try{
+        if(climbingPlaces)return await climbingPlaces.page(climbingCredential(request),'CHILDREN',request.query);return await places.mapChildren(actor.topomareUserId,request.query);}
       catch(error){return domainError(error,reply);}
     }));
   server.get(`/v5/rockdev/places`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      try{const query=RockdevPlaceTreeQuerySchema.parse(request.query);return await places.tree(actor.topomareUserId,{
+      try{
+        if(climbingPlaces)return await climbingPlaces.page(climbingCredential(request),'TREE',request.query);const query=RockdevPlaceTreeQuerySchema.parse(request.query);return await places.tree(actor.topomareUserId,{
         maximumDepth:query.maximumDepth,includeArchived:query.includeArchived,limit:query.limit,
         characteristicFilters:query.characteristicFilters,...(query.rootPlaceId?{rootPlaceId:query.rootPlaceId}:{})});}
       catch(error){return domainError(error,reply);}
@@ -1461,7 +1472,8 @@ export function createServer(input: {
   server.get(`/v5/rockdev/places/inventory`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      try{return await places.inventory(actor.topomareUserId,request.query,true);}
+      try{
+        return await places.inventory(actor.topomareUserId,request.query,true);}
       catch(error){return domainError(error,reply);}
     }));
   server.post('/v4/rockdev/actors/labels',{bodyLimit:8192},async(request,reply)=>
@@ -1505,13 +1517,15 @@ export function createServer(input: {
   server.get(`/v5/rockdev/places/viewport`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      try{return await places.viewport(actor.topomareUserId,RockdevPlaceViewportQuerySchema.parse(request.query));}
+      try{
+        if(climbingPlaces)return await climbingPlaces.page(climbingCredential(request),'VIEWPORT',request.query);return await places.viewport(actor.topomareUserId,RockdevPlaceViewportQuerySchema.parse(request.query));}
       catch(error){return domainError(error,reply);}
     }));
   server.get(`/v7/rockdev/places/viewport`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{
+        if(climbingPlaces)return await climbingPlaces.page(climbingCredential(request),'VIEWPORT',request.query);
         const query=RockdevPlaceViewportQueryV7Schema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
         const feed=await places.viewport(actor.topomareUserId,{west,south,east,north,zoom,limit,
@@ -1533,6 +1547,7 @@ export function createServer(input: {
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{
+        if(climbingPlaces)return await climbingPlaces.page(climbingCredential(request),'VIEWPORT',request.query);
         const query=RockdevMapNodeViewportQuerySchema.parse(request.query);
         const {west,south,east,north,zoom,limit}=query;
         const overview=zoom<=MAP_PLACE_EXPANSION_ZOOMS.REGION&&!query.q&&!query.kind&&!query.stage&&
@@ -1583,6 +1598,7 @@ export function createServer(input: {
       reply.header("cache-control", "no-store");
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
+        if(climbingPlaces)return await climbingPlaces.detail(climbingCredential(request),z.object({placeId:ClimbingRecordIdSchema}).strict().parse(request.params).placeId);
         const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
         const query = PlaceDetailQuerySchema.parse(request.query);
         // Platform authorizes the established v5 route. The explicit contract

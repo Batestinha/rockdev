@@ -1,9 +1,7 @@
 import { apiRequest } from "@topomare/rockdev-web-ui";
-import {
-  canonicalJson,GeographicOfflineRegionSchema,GeographicOfflineRequestSchema,matchesCharacteristicFilters,
-  RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,
-  type GeographicOfflineRegion,type RockdevPlaceV5,type RockdevSearchResponseV6,
-} from "@topomare/rockdev-contracts";
+import {canonicalJson,GeographicOfflineRegionSchema,GeographicOfflineRequestSchema,matchesCharacteristicFilters,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,type GeographicOfflineRegion} from '@topomare/rockdev-contracts';
+import {type RockdevSearchResponseV6} from './current-places.js';
+import {type RockdevPlaceV5} from './current-places.js';
 import { offlinePlacePage } from "./hierarchy-model.js";
 import { MAXIMUM_GEOGRAPHIC_PACK_BYTES, storeGeographicSearchRegion } from "./geographic-search-offline.js";
 
@@ -48,7 +46,7 @@ export async function loadOfflineSearch(raw:unknown,places:RockdevPlaceV5[]|unde
     }
   }
   // Downloaded geographic search belongs to the shared useGeographicSearch hook.
-  return RockdevSearchResponseV6Schema.parse(result);
+  return result;
 }
 export async function downloadGeographicSearchRegion(rawBounds: unknown): Promise<GeographicOfflineRegion> {
   const bounds = GeographicOfflineRequestSchema.parse(rawBounds), parameters = new URLSearchParams();

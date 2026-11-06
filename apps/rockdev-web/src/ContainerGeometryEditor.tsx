@@ -1,9 +1,7 @@
 import {useLanguage} from './language.js';
-import {
-  RockdevContainerGeometryPreviewRequestSchema, RockdevPlaceGeometryUpdateRequestSchema, RockdevRegionCreateV2RequestSchema,
-  type RockdevContainerGeometryPreviewRequest, type RockdevGeometryPreviewV2, type RockdevCurrentMapCatalog,
-  type RockdevPlaceBrowseEntry, type RockdevPlaceGeometryUpdateRequest, type RockdevPlaceV4, type RockdevRegionCreateV2Request,
-} from "@topomare/rockdev-contracts";
+import {RockdevContainerGeometryPreviewRequestSchema,RockdevPlaceGeometryUpdateRequestSchema,RockdevRegionCreateV2RequestSchema,type RockdevContainerGeometryPreviewRequest,type RockdevGeometryPreviewV2,type RockdevCurrentMapCatalog,type RockdevPlaceGeometryUpdateRequest,type RockdevRegionCreateV2Request} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceBrowseEntry} from './current-places.js';
+import {type RockdevPlaceV4} from './current-places.js';
 import { Alert, Button, Collapse, Descriptions, Input, InputNumber, List, Segmented, Select, Space, Tag, Typography } from "antd";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {WorkspacePanel} from "./WorkspacePanel.js";

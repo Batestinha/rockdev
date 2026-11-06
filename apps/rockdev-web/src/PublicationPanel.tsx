@@ -1,7 +1,8 @@
 import {Alert,Button,Descriptions,List,Modal,Skeleton,Space,Tag,Typography} from 'antd';
 import {ExternalLink} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
-import type {PlacePublicationStatusV1,PublicationDeliveryState,PublicationPreviewV1,RockdevPlaceLifecycle} from '@topomare/rockdev-contracts';
+import type {PlacePublicationStatusV1,PublicationDeliveryState,PublicationPreviewV1} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceLifecycle} from './current-places.js';
 import {useLanguage} from './language.js';
 import {changePublication,loadPublicationPreview,loadPublicationStatus,rockdbRecordUrl} from './publication-api.js';
 

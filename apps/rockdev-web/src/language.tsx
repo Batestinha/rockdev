@@ -304,6 +304,7 @@ const portuguese: Record<string, string> = {
   "Boulder": "Bloco",
   "Short cliff": "Escarpa baixa",
   "Web entry": "Registo na web",
+  "Shared climbing record": "Registo de escalada partilhado",
   "Mergin synchronized": "Sincronizado pelo Mergin",
   "Detector created": "Criado pelo detetor",
   "Online": "Online",

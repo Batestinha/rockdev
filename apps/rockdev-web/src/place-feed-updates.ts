@@ -1,4 +1,4 @@
-import type {RockdevPlaceFeedResponse} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceFeedResponse} from './current-places.js';
 
 type Feed = RockdevPlaceFeedResponse;
 type Place = Feed['places'][number];

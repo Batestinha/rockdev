@@ -2,10 +2,9 @@ import {GeographicResults,isCoordinateEntry,useGeographicSearch,type GeographicE
 import {AccessibleTag} from './AccessibleTag.js';
 import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
-import type {
-  GeographicSearchEntry,PlaceCharacteristicFilter,RockdevPlaceBrowseEntry,RockdevPlaceKind,RockdevPlaceLifecycle,
-  RockdevPlaceV5,RockdevSearchQueryV6,RockdevSearchResponseV6,
-} from "@topomare/rockdev-contracts";
+import type {GeographicSearchEntry,PlaceCharacteristicFilter,RockdevSearchQueryV6} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceBrowseEntry,RockdevSearchResponseV6} from './current-places.js';
+import type {RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from './current-places.js';
 import { Alert, Button, List, Segmented, Space, Tag, Typography } from "antd";
 import { MapPin, Mountain } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";

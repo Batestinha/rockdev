@@ -1,7 +1,8 @@
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Input,Select,Space,Typography} from 'antd';
-import type {DiscoveryCandidate,DiscoveryPlaceReviewRequest,RockdevPlaceV4,RockdevPlaceLifecycle} from '@topomare/rockdev-contracts';
+import type {DiscoveryCandidate,DiscoveryPlaceReviewRequest} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4,RockdevPlaceLifecycle} from './current-places.js';
 import {candidateDisplay,lifecyclePresentation} from './presentation-registry.js';
 import {PhotoPicker,usePhotoUploads} from './PhotoUploads.js';
 import {candidatePhotoKey,pendingPhotos} from './photo-upload-queue.js';
@@ -13,7 +14,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
   const draftKey=candidatePhotoKey(candidate.objectId),{queue,draft}=usePhotoUploads(draftKey);
   const saving=useRef(false);
   const [savedPlace,setSavedPlace]=useState<RockdevPlaceV4>();
-  const [stage,setStage]=useState<RockdevPlaceLifecycle>('POTENTIAL_UNVISITED'),[name,setName]=useState('');
+  const [stage,setStage]=useState<DiscoveryPlaceReviewRequest['lifecycle']>('POTENTIAL_UNVISITED'),[name,setName]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const retry=useRef<{signature:string;request:DiscoveryPlaceReviewRequest}|undefined>(undefined);
   useEffect(()=>{setStage('POTENTIAL_UNVISITED');setError(undefined);setSavedPlace(undefined);retry.current=undefined;

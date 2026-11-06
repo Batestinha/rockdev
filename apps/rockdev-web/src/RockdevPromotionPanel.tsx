@@ -1,6 +1,7 @@
 import {ReviewedFactsPanel} from './ReviewedFactsPanel.js';
 import {useLanguage} from './language.js';
-import type { PlacePromotionHistory,PlacePromotionReadiness,RockdevPlaceV4, RockdevCurrentPlacePromotionSnapshot, RockdevPlacePromotionSubmissionResponse } from "@topomare/rockdev-contracts";
+import type {PlacePromotionHistory,PlacePromotionReadiness,RockdevCurrentPlacePromotionSnapshot,RockdevPlacePromotionSubmissionResponse} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 import { Alert, Button, Card, Checkbox, Collapse, Descriptions, Input, Select, Space, Tag, Typography } from "antd";
 import { ExternalLink, FileCheck2, Send } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";

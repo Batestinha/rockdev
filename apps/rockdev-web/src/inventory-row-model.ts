@@ -1,4 +1,5 @@
-import type {GeologyContextResponse,LnegContextResponse,RockdevPlaceInventoryItem} from '@topomare/rockdev-contracts';
+import type {GeologyContextResponse,LnegContextResponse} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceInventoryItem} from './current-places.js';
 export function inventoryCoordinate(entry:RockdevPlaceInventoryItem){
   if(!entry.location)return 'Not located';
   const [longitude,latitude]=entry.location.coordinates;

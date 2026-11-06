@@ -1,8 +1,8 @@
 import {useEffect,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Input,Select,Space,Tag,Typography} from 'antd';
 import {apiRequest,platformRequest} from '@topomare/rockdev-web-ui';
-import {ReviewedPlaceDraftV1Schema,ReviewedPlaceStatusV1Schema,RockdevDeliveryAuthorizationV1Schema,
-  SourceSpatialObservationV1Schema,type RockdevPlaceV4,type ReviewedPlaceDraftV1,type ReviewedPlaceStatusV1} from '@topomare/rockdev-contracts';
+import {ReviewedPlaceDraftV1Schema,ReviewedPlaceStatusV1Schema,RockdevDeliveryAuthorizationV1Schema,SourceSpatialObservationV1Schema,type ReviewedPlaceDraftV1,type ReviewedPlaceStatusV1} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV4} from './current-places.js';
 import {useLanguage} from './language.js';
 const factLabels:Record<string,string>={name:'Name',climbing_discipline:'Climbing discipline',subject_relation:'Parent place',spatial_observation:'Recorded location',climbing_problem:'Climbing problem',protected_source_reference:'Protected topo reference',access_context:'Access information'};
 const deliveryLabels={UNSHARED:'Not shared',PENDING:'Queued for RockDB',DELIVERED:'Received by RockDB',RETRYING:'Waiting for retry'} as const;

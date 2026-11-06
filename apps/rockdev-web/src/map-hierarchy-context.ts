@@ -1,5 +1,5 @@
-import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,
-  type CharacteristicFilterQueryV2,type MapHierarchyExpansion,type RockdevPlaceV4,type RockdevPlaceV5} from '@topomare/rockdev-contracts';
+import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,type CharacteristicFilterQueryV2,type MapHierarchyExpansion} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV4,type RockdevPlaceV5} from './current-places.js';
 import type {ContainerPlace} from './place-map-hierarchy.js';
 import {filterMapPlaces,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
 
@@ -12,11 +12,11 @@ export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:str
 
 /** Apply exactly the same filters to loaded context and the ordinary feed.
  * Remote characteristic subjects must have an authoritative matching feed row. */
-export function filterHierarchyPlaces(places:readonly RockdevPlaceV4[],options:{
+export function filterHierarchyPlaces<T extends RockdevPlaceV4>(places:readonly T[],options:{
   kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
   kind?:string;stage?:string;characteristics:CharacteristicFilterQueryV2;remoteMatchedIds:ReadonlySet<string>;
   expansion?:MapHierarchyExpansion;bustedSearchAreas?:boolean;
-}):RockdevPlaceV4[]{
+}):T[]{
   const byId=new Map(places.map(place=>[place.placeId,place])),open=options.expansion&&new Set(options.expansion.openContainerIds);
   return filterMapPlaces(places,options.kinds,options.stages,{bustedSearchAreas:options.bustedSearchAreas===true}).filter(place=>{
     // Do not expose descendants of a closed sibling just because its parent

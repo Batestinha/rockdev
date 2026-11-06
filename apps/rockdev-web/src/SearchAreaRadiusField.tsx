@@ -1,11 +1,7 @@
 import { Button, InputNumber, Space, Typography } from "antd";
 import { useEffect, useState } from "react";
-import {
-  SEARCH_AREA_RADIUS_MAX_METRES,
-  SEARCH_AREA_RADIUS_MIN_METRES,
-  SearchAreaRadiusMetresSchema,
-  type RockdevPlaceV5,
-} from "@topomare/rockdev-contracts";
+import {SEARCH_AREA_RADIUS_MAX_METRES,SEARCH_AREA_RADIUS_MIN_METRES,SearchAreaRadiusMetresSchema} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV5} from './current-places.js';
 import { useLanguage } from "./language.js";
 import { updateSearchAreaRadius } from "./place-api.js";
 import { searchAreaCircleRadiusMetres } from "./search-area-radius.js";

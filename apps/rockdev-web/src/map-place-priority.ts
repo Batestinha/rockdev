@@ -1,4 +1,4 @@
-import type {RockdevPlaceV4} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from './current-places.js';
 
 /** Human-created and human-promoted records remain places even when their
  * original source was the detector. Source alone must not demote them. */

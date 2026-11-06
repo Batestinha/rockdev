@@ -4,8 +4,8 @@ import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {Alert,Button,Space,Typography} from "antd";
 import {ExplorerProvider,ListView,useExplorerBrowse,explorerTree,type ExplorerDataSource,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
 import "@topomare/rockexplorer/styles.css";
-import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,
-  type RockdevBrowseNodeV2,type RockdevPlaceV5} from "@topomare/rockdev-contracts";
+import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV5} from './current-places.js';
 import {loadPlaceDetail,loadUnifiedBrowse} from "./place-api.js";
 import {loadGeologyContext} from "./geology-context-api.js";
 import {inventoryGeology} from "./inventory-row-model.js";
@@ -55,14 +55,15 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
     const chain=[...ancestors,place],root=chain[0];
     if(!shouldIncludeBusted(props.includeBusted,props.stage)&&chain.some(item=>item.lifecycle==="BUSTED"))continue;
     const prefix=root?.kind==="REGION"?[]:[{nodeId:"branch:ungrouped",name:"Ungrouped",kind:"BRANCH" as const}];
-    const path=[...prefix,...chain.map(item=>({nodeId:`place:${item.placeId}`,name:item.name,kind:item.kind}))];
-    const archiveState="ACTIVE" as const;
+    const identity=(item:RockdevPlaceV5)=>(item.kind==='PLACE'?'landmark:':'place:')+item.placeId;
+    const path=[...prefix,...chain.map(item=>({nodeId:identity(item),name:item.name,kind:item.kind==='PLACE'?'LANDMARK' as const:item.kind}))];
+    const archiveState=chain.some(item=>item.lifecycle==='ARCHIVED')?'ARCHIVED' as const:'ACTIVE' as const;
     if(props.archive!=="ALL"&&props.archive!==archiveState)continue;
     if(props.kind&&props.kind!==place.kind&&(place.kind!=="BOULDER"||place.featureKind!==props.kind))continue;
     if(props.stage&&props.stage!==place.lifecycle)continue;
     if(props.query&&!place.name.normalize("NFKC").toLowerCase().includes(props.query.normalize("NFKC").toLowerCase()))continue;
     if(!matchesCharacteristicPath({places:chain.map(item=>item.characteristics),problems:[],approaches:[]},props.characteristicFilters))continue;
-    nodes.push({nodeId:`place:${place.placeId}`,parentNodeId:path.at(-2)?.nodeId??null,kind:place.kind,
+    nodes.push({nodeId:identity(place),parentNodeId:path.at(-2)?.nodeId??null,kind:place.kind==='PLACE'?'LANDMARK':place.kind,
       name:place.name,path,placeId:place.placeId,candidateId:null,photoId:null,problemId:null,mapPlaceId:place.placeId,
       stage:place.lifecycle,archiveState,lastEditedAt:place.updatedAt,grade:null,description:null,
       characteristics:place.characteristics,matched:true,hasChildren:parentIds.has(place.placeId)});

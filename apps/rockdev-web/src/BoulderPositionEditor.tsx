@@ -1,9 +1,8 @@
 import {useLanguage} from './language.js';
 import {WorkspacePanel} from "./WorkspacePanel.js";
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
-import {
-  RockdevBoulderPositionRequestSchema, type RockdevPlaceV4,
-} from "@topomare/rockdev-contracts";
+import {RockdevBoulderPositionRequestSchema} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV4} from './current-places.js';
 import { Alert, Button, Descriptions, Input, InputNumber, Space, Typography } from "antd";
 import { Crosshair, MapPin } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";

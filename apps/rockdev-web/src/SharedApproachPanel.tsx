@@ -8,11 +8,8 @@ import {useLanguage} from './language.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {Alert,Button,Card,Checkbox,Dropdown,Empty,Input,InputNumber,Modal,Popconfirm,Select,Space,Tag,Typography} from 'antd';
 import {ArrowDownToLine,EllipsisVertical,MoreHorizontal,Navigation,ParkingCircle,Pencil,Plus,RefreshCw,Share2,Trash2} from 'lucide-react';
-import {RockdevOfflineApproachOperationV11Schema,SectorApproachV3Schema,RockdevParkingContextV3Schema,
-  approachLength,approachDistanceCharacteristic,matchesApproachPathFiltersV3,
-  type ApproachRecordV3,type ApproachCoordinate,type ApproachPathRecordV3,
-  type ApproachSection,type CharacteristicStars,type RockdevPlaceV5,
-  type RockdevAccessPlaceResponseV3,type RockdevMapCatalog,type RockdevOfflineApproachOperationV11} from '@topomare/rockdev-contracts';
+import {RockdevOfflineApproachOperationV11Schema,SectorApproachV3Schema,RockdevParkingContextV3Schema,approachLength,approachDistanceCharacteristic,matchesApproachPathFiltersV3,type ApproachRecordV3,type ApproachCoordinate,type ApproachPathRecordV3,type ApproachSection,type CharacteristicStars,type RockdevAccessPlaceResponseV3,type RockdevMapCatalog,type RockdevOfflineApproachOperationV11} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceV5} from './current-places.js';
 import type {z} from 'zod';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {approachJournalDraftsV3} from './offline-approach-drafts-v3.js';

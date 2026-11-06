@@ -1,4 +1,6 @@
-import {geographicTextScore,matchesCharacteristicFilters,type CharacteristicFilter,type RockdevPlaceInventoryItem,type RockdevPlaceV4,type RockdevPlaceV5} from '@topomare/rockdev-contracts';
+import {geographicTextScore,matchesCharacteristicFilters,type CharacteristicFilter} from '@topomare/rockdev-contracts';
+import {type RockdevPlaceInventoryItem} from './current-places.js';
+import {type RockdevPlaceV4,type RockdevPlaceV5} from './current-places.js';
 
 export const inventoryTrail=(entry:RockdevPlaceInventoryItem)=>[...entry.breadcrumbs.map(part=>part.name),entry.name].join(' › ');
 
