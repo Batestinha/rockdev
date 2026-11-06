@@ -113,8 +113,23 @@ describe.skipIf(!file)("source topo import",()=>{
             baseSessionAndResetMatched:true,laterLiveHistoryAccepted:true,brushMessagesOnly:true,contributionLayerImmutable:true,
             durableSynchronized:true}})),
       };
+      // Native success can precede an unavailable owner during SQL completion.
+      // Model the agent's durable idempotency ledger: retry returns the same
+      // session/layer receipt and never executes the native command twice.
+      const afterNative=failureCode==='upload_expired',nativeResults=new Map<string,unknown>();
+      let hideAfterNative=false;
+      const retainedAgent=Object.fromEntries((['provisionDocument','createRouteLayer','replayTopoContribution'] as const).map(method=>{
+        const execute=agent[method];
+        return [method,async(r:any)=>{
+          if(!nativeResults.has(r.idempotencyKey))nativeResults.set(r.idempotencyKey,await execute(r));
+          if(hideAfterNative){await owner.query('RESET ROLE');
+            await owner.query('UPDATE rockdev.climbing_cache SET available=false WHERE id=$1',[boulder]);
+            await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');}
+          return nativeResults.get(r.idempotencyKey) as any;
+        }];
+      }));
       const reads={authorizeRead:async(r:any)=>({...r,url:"https://media.example/read",expiresAt:new Date(Date.now()+120000).toISOString()})};
-      const worker=new DrawpileOutboxWorker(pool as never,agent as never,reads,reads,{workerInstanceId:"source-topo-test",
+      const worker=new DrawpileOutboxWorker(pool as never,retainedAgent as never,reads,reads,{workerInstanceId:"source-topo-test",
         recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
       const step=async()=>{const result=await worker.runOnce();if(result.status!=="SUCCEEDED")throw new Error(JSON.stringify(result));return result;};
       await owner.query('RESET ROLE');
@@ -127,12 +142,14 @@ describe.skipIf(!file)("source topo import",()=>{
       if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=false WHERE id=$1',[boulder]);
       await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
       const obsolete=new DrawpileOutboxWorker({query:(sql:string,args?:unknown[])=>pool.query(sql.replaceAll('JOIN rockdev.media_boulders AS boulder','JOIN rockdev.boulders AS boulder'),args)} as never,
-        agent as never,reads,reads,{workerInstanceId:'source-topo-test',recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
-      const failed=await obsolete.runOnce();expect(failed).toMatchObject({status:'FAILED',failureCode:'drawing_unavailable'});
+        retainedAgent as never,reads,reads,{workerInstanceId:'source-topo-test',recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
+      hideAfterNative=afterNative;
+      const failed=await (afterNative?worker:obsolete).runOnce();expect(failed).toMatchObject({status:'FAILED',failureCode:'drawing_unavailable'});
+      hideAfterNative=false;
       if(failed.status!=='FAILED')throw Error('Expected failed command');
       const operation=randomUUID();
       await owner.query('RESET ROLE');
-      if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=true WHERE id=$1',[boulder]);
+      if(migrated||afterNative)await owner.query('UPDATE rockdev.climbing_cache SET available=true WHERE id=$1',[boulder]);
       await owner.query('SAVEPOINT cannot_reopen');
       await expect(owner.query("UPDATE rockdev.drawpile_command_controls SET terminal=false,terminal_at=NULL WHERE idempotency_key=$1",[failed.idempotencyKey])).rejects.toThrow(/immutable/);
       await owner.query('ROLLBACK TO SAVEPOINT cannot_reopen');
@@ -141,8 +158,10 @@ describe.skipIf(!file)("source topo import",()=>{
       expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[operation,failed.idempotencyKey])).rows[0].recovered).toBe(false);
       expect((await pool.query("SELECT previous_control->>'terminal' terminal,previous_execution->>'last_error' failure FROM rockdev.native_owner_command_recoveries")).rows)
         .toEqual([{terminal:'true',failure:'drawing_unavailable'}]);
+      if(afterNative)expect((await pool.query("SELECT previous_execution->'result_payload' result FROM rockdev.native_owner_command_recoveries")).rows[0].result)
+        .toEqual(nativeResults.get(failed.idempotencyKey));
       await owner.query('RESET ROLE');
-      expect((await owner.query("SELECT count(*)::int n FROM rockdev.drawpile_command_events WHERE kind='FAILED' AND terminal")).rows[0].n).toBe(1);
+      expect((await owner.query("SELECT count(*)::int n FROM rockdev.drawpile_command_events WHERE kind=$1 AND terminal",[afterNative?'ORPHANED':'FAILED'])).rows[0].n).toBe(1);
       await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
       await owner.query('SELECT pg_sleep(1.1)');
       expect(await step()).toMatchObject({commandTopic:'drawpile.document.provision'});
@@ -175,11 +194,13 @@ describe.skipIf(!file)("source topo import",()=>{
       await owner.query('RESET ROLE');
       if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=false WHERE id=$1',[boulder]);
       await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
-      const contributionFailure=await obsolete.runOnce();
+      hideAfterNative=afterNative;
+      const contributionFailure=await (afterNative?worker:obsolete).runOnce();
+      hideAfterNative=false;
       expect(contributionFailure).toMatchObject({status:'FAILED',commandTopic:'drawpile.topo_contribution.replay',failureCode:'drawing_unavailable'});
       if(contributionFailure.status!=='FAILED')throw Error('Expected rejected contribution');
       await owner.query('RESET ROLE');
-      if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=true WHERE id=$1',[boulder]);
+      if(migrated||afterNative)await owner.query('UPDATE rockdev.climbing_cache SET available=true WHERE id=$1',[boulder]);
       await owner.query('SET LOCAL ROLE rockdev_operator');
       expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[randomUUID(),contributionFailure.idempotencyKey])).rows[0].recovered).toBe(true);
       await owner.query('RESET ROLE');

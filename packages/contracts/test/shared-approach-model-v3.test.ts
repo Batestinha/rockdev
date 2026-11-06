@@ -5,6 +5,7 @@ import {
   editApproachPathV3,
   editApproachSegmentV3,
   type ApproachRecordV3,
+  RockdevOfflineApproachContextV3Schema,
 } from '../src/index.js';
 
 const id=(value:number)=>`00000000-0000-4000-8000-${String(value).padStart(12,'0')}`;
@@ -40,6 +41,22 @@ const context=(record:ApproachRecordV3)=>record.owners.filter(owner=>!owner.reti
 }));
 
 describe('entry-free shared approach v3',()=>{
+  it('saves original path geometry and association bases without inventing parking connectors',()=>{
+    const approach=fixture(),snapshot={approaches:[approach],
+      parkings:[{parkingId:id(4),name:'Parking',notes:'',location:{type:'Point',coordinates:[-9.0001,38]},
+        provenance:{source:'UNKNOWN'},placeIds:[id(40),id(41),id(42)],aggregateRevision:1,geometryRevision:1}],
+      ownerContext:context(approach),sectorPreferences:[40,41,42].map(n=>({sectorId:id(n),revision:2})),
+      networkReleases:[],currentNetwork:null,snapRadiusMetres:10};
+    const saved=RockdevOfflineApproachContextV3Schema.parse(snapshot);
+    expect(saved.approaches).toEqual(snapshot.approaches);
+    expect(saved.ownerContext).toEqual(snapshot.ownerContext);
+    expect(()=>RockdevOfflineApproachContextV3Schema.parse({...snapshot,parkings:[]})).toThrow();
+    expect(()=>RockdevOfflineApproachContextV3Schema.parse({...snapshot,ownerContext:[]})).toThrow();
+    expect(()=>RockdevOfflineApproachContextV3Schema.parse({...snapshot,sectorPreferences:[]})).toThrow();
+    const future=structuredClone(snapshot);future.approaches[0]!.owners[0]!.preferenceRevision=3;
+    future.ownerContext[0]!.preferenceRevision=3;
+    expect(()=>RockdevOfflineApproachContextV3Schema.parse(future)).toThrow();
+  });
   it('retains human exposure evidence, rejects stale reviews, and does not reconfirm it when notes change',()=>{
     const current=fixture(),pathId=id(20),base={mutationId:id(90),observedAt,selectedSectorIds:[id(40),id(41)],ownerContext:context(current)};
     const reviewed=editApproachPathV3(current,pathId,actor,{...base,exposure:{expectedRevision:1,expectedGeometryRevision:1,value:'HIGH'}}).record;

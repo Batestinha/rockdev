@@ -27,13 +27,17 @@ export const RockdevOfflineApproachContextV3Schema=z.object({
   if(access.currentNetwork){const current=releases.get(access.currentNetwork.releaseId);
     if(!current||current.binding.manifestSha256!==access.currentNetwork.manifestSha256)
       ctx.addIssue({code:'custom',message:'Current authoring network must bind one retained immutable manifest'});}
+  // This is a saved read snapshot of owner evidence, not a new path command.
+  // Source paths can retain a gap to parking, including coordinate rounding.
+  // Never invent a connector or discard the path to satisfy editing rules.
+  // Association preference bases may predate the current Sector preference set.
   for(const approach of access.approaches){const start=approach.parkingId?parking.get(approach.parkingId)?.location.coordinates:undefined;
     for(const owner of approach.owners){const path=approach.paths.find(value=>value.pathId===owner.pathId),context=contexts.get(
         `${approach.approachId}:${owner.sectorId}:${owner.pathId}`);
       if(!path||approach.parkingId&&!start||!context||context.geometryRevision!==path.geometryRevision||context.membershipRevision!==owner.membershipRevision||
-        context.preferenceRevision!==owner.preferenceRevision||preferences.get(owner.sectorId)!==owner.preferenceRevision||
-        start&&JSON.stringify(path.coordinates[0])!==JSON.stringify(start))ctx.addIssue({code:'custom',
-          message:'Saved paths require exact parking starts and every affected Sector/path context'});}
+        context.preferenceRevision!==owner.preferenceRevision||!preferences.has(owner.sectorId)||
+        preferences.get(owner.sectorId)!<owner.preferenceRevision)ctx.addIssue({code:'custom',
+          message:'Saved paths require retained parking and every affected Sector/path context'});}
     for(const segment of approach.segments)for(const section of segment.sections)if(section.mode==='FOLLOW'){
       const release=releases.get(section.network.releaseId);if(!release||release.binding.manifestSha256!==section.network.manifestSha256)
         ctx.addIssue({code:'custom',message:'Saved Follow sections must retain their digest-bound network release'});}}
