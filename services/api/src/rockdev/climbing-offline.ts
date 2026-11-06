@@ -50,6 +50,14 @@ export class ClimbingOffline{
         await client.query(`INSERT INTO rockdev.collaboration_field_revisions(record_kind,record_id,field_key)
           SELECT kind,id,key FROM jsonb_to_recordset($1::jsonb) AS item(kind text,id uuid,key text)
           ORDER BY kind,id,key ON CONFLICT DO NOTHING`,[targets]);
+        // Acquire the locks before reading immutable bases. A joined SELECT FOR
+        // UPDATE can wait for a concurrent workspace, then return its new row
+        // revision with a basis from the older statement snapshot.
+        await client.query(`SELECT current.record_id FROM jsonb_to_recordset($1::jsonb)
+          AS item(kind text,id uuid,key text)
+          JOIN rockdev.collaboration_field_revisions current ON current.record_kind=item.kind
+            AND current.record_id=item.id AND current.field_key=item.key
+          ORDER BY current.record_kind,current.record_id,current.field_key FOR UPDATE OF current`,[targets]);
         const rows=(await client.query<{record_kind:'PLACE'|'PROBLEM';record_id:string;field_key:string;revision:string;
           canonical_id:string|null;canonical_revision:string|null;value:unknown}>(`
           SELECT current.*,basis.canonical_id,basis.canonical_revision,basis.value
@@ -57,7 +65,7 @@ export class ClimbingOffline{
           JOIN rockdev.collaboration_field_revisions current ON current.record_kind=item.kind AND current.record_id=item.id AND current.field_key=item.key
           LEFT JOIN rockdev.climbing_field_bases basis ON basis.record_kind=current.record_kind AND basis.record_id=current.record_id
             AND basis.field_key=current.field_key AND basis.field_revision=current.revision
-          ORDER BY current.record_kind,current.record_id,current.field_key FOR UPDATE OF current`,[targets])).rows;
+          ORDER BY current.record_kind,current.record_id,current.field_key`,[targets])).rows;
         const byKey=new Map(rows.map(row=>[[row.record_kind,row.record_id,row.field_key].join(':'),row]));
         const changed=[];
         for(const {target,record,value} of batch){const row=byKey.get([target.recordKind,target.recordId,target.fieldKey].join(':'))!;
