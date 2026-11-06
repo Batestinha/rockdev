@@ -5,15 +5,17 @@
 Rockdev is the editor of Rockexplorer climbing records. Rockexplorer owns shared
 identity, source claims, corrections, hierarchy, lifecycle, access, characteristics,
 media/topo references and learning eligibility. This repository retains editor
-workflows and specialist scanner, Mergin and Drawpile services. Existing tables
-and endpoints remain migration compatibility until their checked authority
-cutover; do not introduce another shared model here. Platform owns users,
+workflows and specialist scanner, Mergin and Drawpile services. The authority
+cutover is live; former canonical writers are fenced and their tables and
+receipts remain history. Do not introduce another shared model here. Platform owns users,
 credentials, browser sessions and grants.
 
 - Never add IAM, Keycloak, Hub, Gallery/Piwigo, WABP, Rockingest, or canonical Catalog runtime.
 - Never read another repository's database or introduce a shared database credential.
 - Treat Platform user UUIDs as opaque subjects; do not recreate local user/grant tables.
-- Submit reviewed facts and retained Catalog proposals only through the versioned RockDB HTTP boundary. Rockdev owns human review of its working facts; RockDB stores accepted revisions without another source-curation gate.
+- Submit climbing edits through the authenticated Rockexplorer owner boundary.
+  Rockingest owns source-fact review and delivery; RockDB reads canonical owner
+  records. Historical Catalog proposal contracts do not authorize a second writer.
 - Keep the evidence and source provider contracts strict, request-bound, and independently
   authenticated.
 

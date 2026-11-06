@@ -154,7 +154,14 @@ export class RockdevOfflineFieldService {
   ) {}
 
   async nationalWorkspaceManifestV12(actorUserId:string,snapshotClient?:PoolClient):Promise<RockdevOfflineWorkspaceManifestV12>{
-    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV12(actorUserId,snapshotClient));
+    return RockdevOfflineWorkspaceManifestV12Schema.parse(await this.buildWorkspaceV12(actorUserId,snapshotClient));
+  }
+
+  // Compose one snapshot, then validate its requested public version once. Each
+  // version already validates all inherited invariants; parsing every intermediate
+  // version repeatedly cloned the national workspace while holding a connection.
+  private async buildWorkspaceV12(actorUserId:string,snapshotClient?:PoolClient):Promise<RockdevOfflineWorkspaceManifestV12>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.buildWorkspaceV12(actorUserId,snapshotClient));
     await this.requirePermission(actorUserId,"rockdev.view");
     const client=snapshotClient??await this.pool.connect();
     try{
@@ -218,12 +225,12 @@ export class RockdevOfflineFieldService {
           recordKind:"PROBLEM" as const,recordId:problem.problemId,fieldKey,
           revision:revisionByKey.get(`${problem.problemId}:${fieldKey}`)??1,
         })))];
-      const body={...base,schemaVersion:12,contract:ROCKDEV_WORKSPACE_V12_CONTRACT,
-        fieldProblems:parsedProblems,drawingBases,fieldRevisions};
-      const result=RockdevOfflineWorkspaceManifestV12Schema.parse({...body,snapshot:{
+      const body={...base,schemaVersion:12 as const,contract:ROCKDEV_WORKSPACE_V12_CONTRACT,
+        fieldProblems:parsedProblems,drawingBases:RockdevOfflineWorkspaceManifestV12Schema.innerType().shape.drawingBases.parse(drawingBases),fieldRevisions};
+      const result={...body,snapshot:{
         snapshotId:randomUUID(),accountId:actorUserId,
         stateSha256:createHash("sha256").update(canonicalJson(body)).digest("hex"),
-      }});
+      }};
       if(!snapshotClient)await client.query("COMMIT");
       return result;
     }catch(error){if(!snapshotClient)await client.query("ROLLBACK").catch(()=>undefined);throw error;}
@@ -263,7 +270,7 @@ export class RockdevOfflineFieldService {
 
   async nationalWorkspaceManifestV16(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]):Promise<ReturnType<typeof RockdevOfflineWorkspaceManifestV16Schema.parse>>{
     if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV16(actorUserId,approaches,trails,trailIds));
-    const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV15(actorUserId,approaches,trails,trailIds);
+    const {snapshot:_previous,...base}=await this.buildWorkspaceV15(actorUserId,approaches,trails,trailIds);
     const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
@@ -286,24 +293,32 @@ export class RockdevOfflineFieldService {
   }
 
   async nationalWorkspaceManifestV15(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]):Promise<ReturnType<typeof RockdevOfflineWorkspaceManifestV15Schema.parse>>{
-    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV15(actorUserId,approaches,trails,trailIds));
-    const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV14(actorUserId,approaches);
+    return RockdevOfflineWorkspaceManifestV15Schema.parse(await this.buildWorkspaceV15(actorUserId,approaches,trails,trailIds));
+  }
+
+  private async buildWorkspaceV15(actorUserId:string,approaches:RockdevSharedApproachServiceV3,trails:RockdevTrailService,trailIds:string[]):Promise<ReturnType<typeof RockdevOfflineWorkspaceManifestV15Schema.parse>>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.buildWorkspaceV15(actorUserId,approaches,trails,trailIds));
+    const {snapshot:_previous,...base}=await this.buildWorkspaceV14(actorUserId,approaches);
     const savedTrails=await trails.snapshot(trailIds),sections=[...savedTrails.records.flatMap(t=>t.sections??[]),...base.access.approaches.flatMap(a=>a.segments.flatMap(s=>s.sections))],
       ids=[...new Set(sections.flatMap(s=>s.mode==='FREE'&&s.path?[s.path.segmentId]:[]))];
     if(ids.length>256)throw Error('Save fewer paths to retain their complete shared sections offline.');
     const heads=(await this.pool.query<{payload:unknown}>('SELECT payload FROM rockdev.path_network_sections WHERE segment_id=ANY($1::uuid[]) AND superseded_by=\'{}\' ORDER BY segment_id LIMIT 257',[ids])).rows;
     if(Buffer.byteLength(JSON.stringify(heads))>8*1024**2)throw Error('Save fewer paths to retain their complete shared sections offline.');
     const state={...base,schemaVersion:15 as const,contract:'topomare.rockdev.offline.v15' as const,trails:savedTrails,pathNetwork:heads.map(row=>PathNetworkSectionSchema.parse(row.payload))};
-    return RockdevOfflineWorkspaceManifestV15Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
-      stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
+    return {...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
+      stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}};
   }
 
   async nationalWorkspaceManifestV14(actorUserId:string,approaches:RockdevSharedApproachServiceV3):Promise<RockdevOfflineWorkspaceManifestV14>{
-    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.nationalWorkspaceManifestV14(actorUserId,approaches));
+    return RockdevOfflineWorkspaceManifestV14Schema.parse(await this.buildWorkspaceV14(actorUserId,approaches));
+  }
+
+  private async buildWorkspaceV14(actorUserId:string,approaches:RockdevSharedApproachServiceV3):Promise<RockdevOfflineWorkspaceManifestV14>{
+    if(this.climbing&&!this.climbing.current())return this.climbing.run(actorUserId,()=>this.buildWorkspaceV14(actorUserId,approaches));
     await this.requirePermission(actorUserId,'rockdev.view');const client=await this.pool.connect();
     try{
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV12(actorUserId,client);
+      const {snapshot:_previous,...base}=await this.buildWorkspaceV12(actorUserId,client);
       const access=await approaches.offlineContext(actorUserId,base.placeHierarchy.places.filter(place=>place.kind==='SECTOR').map(place=>place.placeId),client);
       const drawings=(await client.query<{id:string;pending:boolean;verification_result:unknown}>(`SELECT document.id,
         EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL)
@@ -322,8 +337,8 @@ export class RockdevOfflineFieldService {
         return {...problem,drawingStatus:status,complete:rockdevProblemComplete(problem.description,status)};
       });
       const state={...base,schemaVersion:14 as const,contract:'topomare.rockdev.offline.v14' as const,fieldProblems,access};
-      const result=RockdevOfflineWorkspaceManifestV14Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
-        stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
+      const result={...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
+        stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}};
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }

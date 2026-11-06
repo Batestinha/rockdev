@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import Fastify from 'fastify';
 import {describe,it,expect,vi} from 'vitest';
@@ -18,7 +18,8 @@ import {FieldEditSchema,fieldPatch} from '@topomare/rockexplorer/climbing/fields
 import {CollaborationService} from '../src/rockdev/collaboration-service.js';
 import {ClimbingOffline} from '../src/rockdev/climbing-offline.js';
 import {RockdevOfflineFieldService} from '../src/rockdev/offline-field-service.js';
-import {RockdevMapCatalogV3Schema} from '@topomare/rockdev-contracts';
+import {RockdevMapCatalogV3Schema,RockdevOfflineWorkspaceManifestV16Schema,canonicalJson} from '@topomare/rockdev-contracts';
+import {RockdevTrailService} from '../src/rockdev/trail-service.js';
 import {nationalMapCatalog} from '../../../scripts/tests/national-map-catalog-fixture.js';
 import {ClimbingCommandBatchSchema,newHumanRecord,orderPhotos,problemLifecycle,type RecordState} from '@topomare/rockexplorer/climbing/record-state';
 import {BoulderPhotoOrderService} from '../src/rockdev/photo-order-service.js';
@@ -159,6 +160,16 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
         const workspace=await offline.nationalWorkspaceManifestV12(actor);
         expect(workspace.placeHierarchy.places.find(item=>item.placeId===place)).toMatchObject({name:'One shared boulder name',source:'ROCKEXPLORER'});
         expect(workspace.fieldProblems.find(problem=>problem.problemId===candidateLine.id)).toMatchObject({name:'Edited once in Rockexplorer',metadataRevision:2});
+        const accessContext={approaches:[],parkings:[],ownerContext:[],sectorPreferences:[],networkReleases:[],currentNetwork:null,snapRadiusMetres:10};
+        const approaches={offlineContext:async()=>accessContext},trails=new RockdevTrailService(pool);
+        const latest=await offline.nationalWorkspaceManifestV16(actor,approaches as never,trails,[]);
+        expect(RockdevOfflineWorkspaceManifestV16Schema.safeParse(latest).success).toBe(true);
+        expect(latest.fieldProblems.find(problem=>problem.problemId===candidateLine.id)).toMatchObject({name:'Edited once in Rockexplorer',metadataRevision:2});
+        const {snapshot,...state}=latest;
+        expect(snapshot.stateSha256).toBe(createHash('sha256').update(canonicalJson(state)).digest('hex'));
+        await expect(offline.nationalWorkspaceManifestV16(actor,{offlineContext:async()=>({...accessContext,
+          currentNetwork:{releaseId:'missing-network',manifestSha256:'a'.repeat(64)}})} as never,trails,[]))
+          .rejects.toThrow(/retained immutable manifest/u);
         const savedField=workspace.fieldRevisions.find(field=>field.recordId===candidateLine.id&&field.fieldKey==='PROBLEM_NAME')!;
         await collaboration.mutateOffline(actor,{mutationId:randomUUID(),recordKind:'PROBLEM',recordId:candidateLine.id,
           fieldKey:'PROBLEM_NAME',expectedFieldRevision:savedField.revision,value:'Edited from the saved owner workspace'},encoded);
