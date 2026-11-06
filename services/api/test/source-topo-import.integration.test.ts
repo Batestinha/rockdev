@@ -14,11 +14,15 @@ import {ClimbingNative} from '../src/rockdev/climbing-native.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("source topo import",()=>{
-  it.each(['boulder_unavailable','media_gateway_unavailable','upload_expired'])('recovers %s with the same owner-only source import and waits for a fresh replica',async(failureCode)=>{
+  it.each(['boulder_unavailable','media_gateway_unavailable','upload_expired'])('recovers %s with the same canonical source import and waits for a fresh replica',async(failureCode)=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const sourceId=randomUUID(),boulder=randomUUID(),problem=randomUUID(),person=randomUUID();
       const image=Buffer.from('owner source photo'),sha=createHash('sha256').update(image).digest('hex');
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'owner-source-topo-fixture',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),person]);
+      const migrated=failureCode==='boulder_unavailable';
+      if(migrated)await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
+        position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Migrated source place','DIRECT',$2,2,
+        ST_SetSRID(ST_Point(-8,41),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[boulder,person]);
       await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
       const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null)=>ClimbingRecordSchema.parse({id,kind,parentId,
         revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
@@ -112,6 +116,13 @@ describe.skipIf(!file)("source topo import",()=>{
         recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
       const step=async()=>{const result=await worker.runOnce();if(result.status!=="SUCCEEDED")throw new Error(JSON.stringify(result));return result;};
       await owner.query('RESET ROLE');
+      await owner.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '2 minutes'");
+      await owner.query('SAVEPOINT stale_owner_dependency');
+      await expect(owner.query('SELECT rockdev.lock_current_media_boulder($1)',[boulder]))
+        .rejects.toMatchObject({code:'55000',message:'Climbing replica is not ready for native work'});
+      await owner.query('ROLLBACK TO SAVEPOINT stale_owner_dependency');
+      await owner.query('UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()');
+      if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=false WHERE id=$1',[boulder]);
       await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
       const obsolete=new DrawpileOutboxWorker({query:(sql:string,args?:unknown[])=>pool.query(sql.replaceAll('JOIN rockdev.media_boulders AS boulder','JOIN rockdev.boulders AS boulder'),args)} as never,
         agent as never,reads,reads,{workerInstanceId:'source-topo-test',recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
@@ -119,6 +130,7 @@ describe.skipIf(!file)("source topo import",()=>{
       if(failed.status!=='FAILED')throw Error('Expected failed command');
       const operation=randomUUID();
       await owner.query('RESET ROLE');
+      if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=true WHERE id=$1',[boulder]);
       await owner.query('SAVEPOINT cannot_reopen');
       await expect(owner.query("UPDATE rockdev.drawpile_command_controls SET terminal=false,terminal_at=NULL WHERE idempotency_key=$1",[failed.idempotencyKey])).rejects.toThrow(/immutable/);
       await owner.query('ROLLBACK TO SAVEPOINT cannot_reopen');
@@ -135,7 +147,7 @@ describe.skipIf(!file)("source topo import",()=>{
       expect(await step()).toMatchObject({commandTopic:'drawpile.route_layer.create'});
       await owner.query('RESET ROLE');
       expect((await owner.query('SELECT state FROM rockdev.drawing_documents')).rows).toEqual([{state:'ACTIVE'}]);
-      expect((await owner.query('SELECT 1 FROM rockdev.boulders WHERE id=$1',[boulder])).rowCount).toBe(0);
+      expect((await owner.query('SELECT 1 FROM rockdev.boulders WHERE id=$1',[boulder])).rowCount).toBe(migrated?1:0);
       let revisionNumber=0;
       const producer={reconcile:vi.fn(async(request:any)=>{
         const {numbering,...identity}=request;
@@ -152,11 +164,15 @@ describe.skipIf(!file)("source topo import",()=>{
       await owner.query('RESET ROLE');
       expect(await revisions.processNext()).toMatchObject({status:'SUCCEEDED'});
       await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
-      await owner.query('RESET ROLE');await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
+      await owner.query('RESET ROLE');
+      if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=false WHERE id=$1',[boulder]);
+      await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
       const contributionFailure=await obsolete.runOnce();
       expect(contributionFailure).toMatchObject({status:'FAILED',commandTopic:'drawpile.topo_contribution.replay',failureCode:'drawing_unavailable'});
       if(contributionFailure.status!=='FAILED')throw Error('Expected rejected contribution');
-      await owner.query('RESET ROLE');await owner.query('SET LOCAL ROLE rockdev_operator');
+      await owner.query('RESET ROLE');
+      if(migrated)await owner.query('UPDATE rockdev.climbing_cache SET available=true WHERE id=$1',[boulder]);
+      await owner.query('SET LOCAL ROLE rockdev_operator');
       expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[randomUUID(),contributionFailure.idempotencyKey])).rows[0].recovered).toBe(true);
       await owner.query('RESET ROLE');
       expect((await owner.query('SELECT state,rejection_code FROM rockdev.topo_line_contributions')).rows).toEqual([{state:'LAYER_PENDING',rejection_code:null}]);
