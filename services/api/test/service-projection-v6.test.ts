@@ -20,6 +20,9 @@ describe("service-authored field-v6 projection",()=>{
     const database=new DatabaseSync(':memory:'),oldId='99999999-9999-4999-8999-999999999999';
     try{
       database.exec(readFileSync(new URL('../../../ops/mergin-project-v5/rockdev-field-v5.sql',import.meta.url),'utf8'));
+      // A previously published stage upgrade leaves SQLite's quoted table
+      // name, while its older geometry constraint still needs the owner upgrade.
+      database.exec('ALTER TABLE development_places RENAME TO quoted_place_fixture; ALTER TABLE quoted_place_fixture RENAME TO development_places;');
       database.exec(`CREATE TABLE rockdev_service_projection_v6(record_kind TEXT NOT NULL,record_id TEXT NOT NULL,
         mutation_id TEXT NOT NULL UNIQUE,aggregate_revision INTEGER NOT NULL,snapshot_sha256 TEXT NOT NULL,
         snapshot_json TEXT NOT NULL,human_actor_user_id TEXT NOT NULL,PRIMARY KEY(record_kind,record_id))`);

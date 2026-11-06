@@ -57,7 +57,7 @@ function permitPotentialContainers(database:DatabaseSync):void{
     "Native place stage constraint differs from reviewed field-v5 schema");
   if(!definition.sql.includes(oldContainerLocationCheck)&&!definition.sql.includes(currentContainerLocationCheck))
     throw new TerminalPublicationError('field_schema_mismatch','Native place location constraint differs');
-  const create=definition.sql.replace(/^CREATE TABLE\s+development_places\s*\(/iu,
+  const create=definition.sql.replace(/^CREATE TABLE\s+(?:development_places|"development_places")\s*\(/iu,
     "CREATE TABLE development_places_rockdev_v6_upgrade (").replace(oldContainerStageCheck,currentContainerStageCheck)
     .replace(oldContainerLocationCheck,currentContainerLocationCheck);
   if(create===definition.sql||!create.startsWith("CREATE TABLE development_places_rockdev_v6_upgrade ("))
@@ -101,7 +101,7 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
       .find(column=>column.name==='human_actor_user_id');
     if(actorColumn?.notnull===1){
       const definition=String(database.prepare("SELECT sql FROM sqlite_master WHERE type='table' AND name='rockdev_service_projection_v6'").get()!.sql);
-      const create=definition.replace(/^CREATE TABLE\s+rockdev_service_projection_v6\s*\(/iu,'CREATE TABLE rockdev_service_projection_v6_owner_upgrade (')
+      const create=definition.replace(/^CREATE TABLE\s+(?:rockdev_service_projection_v6|"rockdev_service_projection_v6")\s*\(/iu,'CREATE TABLE rockdev_service_projection_v6_owner_upgrade (')
         .replace(/human_actor_user_id TEXT NOT NULL/iu,'human_actor_user_id TEXT');
       if(create===definition||!create.startsWith('CREATE TABLE rockdev_service_projection_v6_owner_upgrade ('))
         throw new TerminalPublicationError('field_schema_mismatch','Native owner provenance table differs');
