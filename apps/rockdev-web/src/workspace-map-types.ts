@@ -1,4 +1,5 @@
-import type {RockdevMapCatalog,GeographicSearchEntry,DiscoveryMapMarker,DiscoveryCoverageMode,MapLayerDescriptor,MapLayerState,DiscoveryScanCoverage as DiscoveryCoverage,PrioritySelectedCell,PriorityRulesStatus,ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
+import type {GeographicEntry} from '@topomare/rockexplorer';
+import type {RockdevMapCatalog,DiscoveryMapMarker,DiscoveryCoverageMode,MapLayerDescriptor,MapLayerState,DiscoveryScanCoverage as DiscoveryCoverage,PrioritySelectedCell,PriorityRulesStatus,ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV4,MapNodeV1} from './current-places.js';
 import type {z as ScanningZod} from 'zod';
 import type {MapCamera,MapCameraRequest} from './map-view-policy.js';
@@ -145,7 +146,7 @@ export type WorkspaceMapProps = {
   poiCategories?: readonly string[];
   buildingsEnabled?: boolean;
   hillshadeEnabled?: boolean;
-  geographicSelection?: GeographicSearchEntry;
+  geographicSelection?: GeographicEntry;
   geographicLocateRevision?: number;
   discoveryLocate?: { coordinate: [number, number]; revision: number };
   onBuildingSelect?: (facts: BuildingMapFacts) => void;

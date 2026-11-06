@@ -4,6 +4,16 @@ import {type RockdevSearchResponseV6} from './current-places.js';
 import {type RockdevPlaceV5} from './current-places.js';
 import { offlinePlacePage } from "./hierarchy-model.js";
 import { MAXIMUM_GEOGRAPHIC_PACK_BYTES, storeGeographicSearchRegion } from "./geographic-search-offline.js";
+import {GlobalGeographicResultSchema} from '@topomare/rockdev-contracts';
+import type {GeographicSearchQuery} from '@topomare/rockexplorer';
+
+export async function loadGeographicSearch(query:GeographicSearchQuery,signal:AbortSignal){
+  const parameters=new URLSearchParams();
+  for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,String(value));
+  const response=await apiRequest('/v2/rockdev/geographic-search?'+parameters,{cache:'no-store',redirect:'error',
+    signal:AbortSignal.any([signal,AbortSignal.timeout(30000)])});
+  return GlobalGeographicResultSchema.parse(await readJson(response,4*1024**2));
+}
 
 async function readJson(response: Response, maximum: number): Promise<unknown> {
   if (!response.ok) throw new Error(`Search request failed (${response.status})`);

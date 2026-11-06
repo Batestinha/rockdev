@@ -342,7 +342,7 @@ export class DrawpileOutboxWorker {
         JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
         JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
         JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-        JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+        JOIN rockdev.media_boulders AS boulder ON boulder.id = submission.boulder_id
         WHERE document.id = $1
       `,
       [claimed.aggregate_id],
@@ -460,7 +460,7 @@ export class DrawpileOutboxWorker {
         JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
         JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
         JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-        JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+        JOIN rockdev.media_boulders AS boulder ON boulder.id = submission.boulder_id
         WHERE document.id = $1 AND line.id = $2
       `,
       [claimed.aggregate_id, payload.lineId],
@@ -566,7 +566,7 @@ export class DrawpileOutboxWorker {
         JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
         JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
         JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-        JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+        JOIN rockdev.media_boulders AS boulder ON boulder.id = submission.boulder_id
         WHERE document.id = $1 AND line.id = $2 AND job.id = $3
       `,
       [claimed.aggregate_id, payload.lineId, payload.renameId],
@@ -682,7 +682,7 @@ export class DrawpileOutboxWorker {
       JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
       JOIN rockdev.media_blobs AS blob ON blob.id = document.background_blob_id
       JOIN rockdev.photo_submissions AS submission ON submission.id = photo.submission_id
-      JOIN rockdev.boulders AS boulder ON boulder.id = submission.boulder_id
+      JOIN rockdev.media_boulders AS boulder ON boulder.id = submission.boulder_id
       WHERE contribution.id = $1 AND line.id = $2 AND document.id = $3
     `, [payload.contributionId, payload.lineId, payload.drawingDocumentId]);
     if (result.rowCount !== 1) {

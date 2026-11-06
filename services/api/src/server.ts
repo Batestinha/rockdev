@@ -1,5 +1,6 @@
 import {RockdevMapNodeViewportQuerySchema,RockdevPlaceInventoryQuerySchema} from '@topomare/rockdev-contracts';
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
+import {registerGeographicSearchRoute} from './rockdev/geographic-search-route.js';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
 import {ClimbingBrowse} from './rockdev/climbing-browse.js';
@@ -915,6 +916,7 @@ export function createServer(input: {
     return reply.code(response.status).type('application/octet-stream').send(request.method==='HEAD'?undefined:await input.sharedGeography.bytes(response,16*1024**2));
   }));
   server.get('/v1/rockdev/geography',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{const p=geographyProfile();if(!p)return reply.code(503).send({error:'geography_not_configured'});return publicGeography(p);}));
+  registerGeographicSearchRoute(server,input.sharedGeography,(request,reply,work)=>authorized(request,reply,'rockdev.view',work));
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
     return reply.header('cache-control','private, no-store').send(publicMapCatalog);

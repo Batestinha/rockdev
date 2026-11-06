@@ -16,14 +16,15 @@
     "@topomare/rockdev-map-delivery": "0.1.0",
     "@topomare/rockdev-mergin-attachment-worker": "0.1.0",
     "@topomare/rockdev-pixel-decoder": "0.1.0",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.13.1-f3504a8a87ea44cf.tgz",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.13.3-1e5230d91efd346b.tgz",
     "@xmldom/xmldom": "0.9.12",
     "fastify": "^5.8.5",
     "pg": "^8.22.0",
     "pmtiles": "4.4.0",
     "sharp": "0.35.4",
     "zod": "^3.25.76",
-    "@topomare/geography-client": "file:../../vendor/geography-client-0.1.0-a79702ced8510ebb.tgz"
+    "@topomare/geography-client": "file:../../vendor/geography-client-0.1.0-a79702ced8510ebb.tgz",
+    "@topomare/geography-contracts": "file:../../vendor/geography-contracts-0.1.1-f82fc017edbeaf05.tgz"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

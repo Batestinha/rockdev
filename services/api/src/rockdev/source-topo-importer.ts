@@ -48,8 +48,12 @@ export class SourceTopoImporter{
     // keep the exact upload/line identities and audit the previous failure.
     if(this.photos.climbing)await this.pool.query(`WITH retry AS MATERIALIZED (
       SELECT i.id,i.failure_code,i.completed_at FROM rockdev.source_topo_imports i
-      WHERE i.state='FAILED' AND i.failure_code IN ('boulder_unavailable','media_gateway_unavailable')
+      WHERE i.state='FAILED' AND i.failure_code IN ('boulder_unavailable','media_gateway_unavailable','upload_expired','drawing_unavailable')
         AND i.completed_at<clock_timestamp()-interval '1 minute'
+        AND (i.failure_code<>'drawing_unavailable' OR (
+          EXISTS(SELECT 1 FROM rockdev.drawing_documents d WHERE d.photo_id=i.photo_id AND d.state IN ('PENDING_PROVISION','ACTIVE'))
+          AND NOT EXISTS(SELECT 1 FROM rockdev.source_topo_import_lines l JOIN rockdev.topo_line_contributions c ON c.id=l.contribution_id
+            WHERE l.import_id=i.id AND c.state='REJECTED')))
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
           AND refreshed_at>clock_timestamp()-interval '60 seconds')
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE (c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases))
@@ -212,6 +216,23 @@ export class SourceTopoImporter{
   }
 
   private async uploadPhoto(row:ImportRow):Promise<string|undefined>{
+    // An expired intent is retained evidence. Allocate the next deterministic
+    // attempt only after the photo service has resolved that intent as EXPIRED.
+    // A cancelled, rejected or possibly completed upload is never replaced here.
+    const nextMutation=derivedUuid('source-topo-upload-renew:'+row.upload_mutation_id);
+    const renewed=await this.pool.query(`WITH expired AS MATERIALIZED (
+      SELECT i.id,u.id upload_id,u.mutation_id FROM rockdev.source_topo_imports i
+      JOIN rockdev.photo_upload_intents u ON u.mutation_id=i.upload_mutation_id AND u.uploader_user_id=$3
+      WHERE i.id=$1 AND i.photo_id IS NULL AND i.upload_mutation_id=$2 AND u.state='EXPIRED'
+        AND (i.upload_id IS NULL OR i.upload_id=u.id) FOR UPDATE OF i
+    ), audit AS (
+      INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)
+      SELECT 'source-topo-importer','source_topo_import.upload_renew','source_topo_import',id::text,
+        jsonb_build_object('expiredUploadId',upload_id,'previousMutationId',mutation_id,'nextMutationId',$4::text)
+      FROM expired RETURNING target_id
+    ) UPDATE rockdev.source_topo_imports i SET upload_id=NULL,upload_mutation_id=$4::uuid
+      FROM audit WHERE i.id::text=audit.target_id RETURNING i.id`,[row.id,row.upload_mutation_id,SOURCE_IMPORT_ACTOR,nextMutation]);
+    if(renewed.rowCount)return undefined;
     const request={mutationId:row.upload_mutation_id,fileName:`source-topo-${row.id}.jpg`,byteSize:row.image_bytes.length,
       mimeType:row.image_mime_type as "image/jpeg",sha256:row.image_sha256,width:row.image_width,height:row.image_height,capturedAt:row.created_at.toISOString()};
     let uploadId=row.upload_id;

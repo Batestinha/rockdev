@@ -108,6 +108,7 @@ COPY services/mergin-attachment-worker/package.json services/mergin-attachment-w
 COPY apps/rockdev-web/package.json apps/rockdev-web/package.json
 COPY vendor/rockexplorer vendor/rockexplorer
 COPY vendor/geography-client-*.tgz vendor/
+COPY vendor/geography-contracts-*.tgz vendor/
 RUN npm ci
 COPY packages packages
 COPY services services

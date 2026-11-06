@@ -1,3 +1,5 @@
+import {SearchResults} from '@topomare/rockexplorer';
+import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
 import type {RockdevPlaceKind as CreatablePlaceKind,RockdevPlaceLifecycle as NativeLifecycle} from '@topomare/rockdev-contracts';
 import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
@@ -88,7 +90,7 @@ import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,SEARCH_AREA_RADIUS_DEFAULT_METRES,SEARCH_AREA_RADIUS_MAX_METRES,SEARCH_AREA_RADIUS_MIN_METRES,SearchAreaRadiusMetresSchema,ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from '@topomare/rockdev-contracts';
 import {RockdevPlaceV5Schema} from './current-places.js';
 import {type MapNodeV1} from './current-places.js';
-import type {DiscoveryCandidate,DiscoveryScannerHistory,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryStatus,RockdevCurrentMapCatalog,RockdevBootstrapV5,RockdevPlaceActionCapability,GeographicSearchEntry,CharacteristicFilterQueryV2,RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
+import type {DiscoveryCandidate,DiscoveryScannerHistory,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryStatus,RockdevCurrentMapCatalog,RockdevBootstrapV5,RockdevPlaceActionCapability,CharacteristicFilterQueryV2,RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceLifecycle,RockdevPlaceFeedResponse,RockdevPlaceKind,RockdevPlaceV5,RockdevPlaceV4} from './current-places.js';
 import {useDiscoveryProgress} from './useDiscoveryProgress.js';
 
@@ -531,7 +533,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const recordMapAdmission=useCallback((provider:Map3DProvider,admitted:boolean)=>{
     setMapAdmissions(current=>current[provider]===admitted?current:{...current,[provider]:admitted});
   },[]);
-  const [geographicSelection, setGeographicSelection] = useState<GeographicSearchEntry>();
+  const [geographicSelection, setGeographicSelection] = useState<GeographicEntry>();
   const [geographicLocateRevision, setGeographicLocateRevision] = useState(0);
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
   const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
@@ -772,7 +774,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setScanDetailsOpen(snapshot.scanDetailsOpen);setSelectedScanArea(snapshot.scanArea as DiscoveryCoverageProperties|undefined);
     authoredTrails.setOpen(snapshot.trailsOpen);if(snapshot.pathView)setPathWorkspaceView(snapshot.pathView as 'trails'|'approaches');
     setCreateOpen(snapshot.createOpen);setGeometryOpen(snapshot.geometryOpen);setPositionOpen(snapshot.positionOpen);
-    setGeographicSelection(snapshot.geographic as GeographicSearchEntry|undefined);
+    setGeographicSelection(snapshot.geographic as GeographicEntry|undefined);
     const card=['place','candidate','hits','feature','coordinate','geographic','scan','paths'].includes(panelSurface(snapshot)??'');
     setPanelOpen(true);
     setSheetDetent(compactLayout?snapshot.detent&&snapshot.detent!=='closed'?snapshot.detent as SheetDetent:card?'intermediate':'near-full':'near-full');
@@ -1293,13 +1295,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const coordinate = place.kind === "BOULDER" ? place.location?.coordinates : place.labelPoint?.coordinates;
     return coordinate ? [{ place, distance: coordinateDistanceMetres(coordinate, draftMarker) }] : [];
   }).filter(({ distance }) => distance <= 250).sort((a, b) => a.distance - b.distance)[0] : undefined;
+  const geographicSearchResults=<PlaceSearchResults geographicOnly q={query} kind={undefined} lifecycle={undefined}
+    includeArchived={false} online={offline.online} offlinePlaces={offlinePlaces} refreshVersion={reloadVersion}
+    {...(viewport?{proximity:{longitude:(viewport.west+viewport.east)/2,latitude:(viewport.south+viewport.north)/2}}:{})}
+    onSelectPlace={()=>{}} onSelectGeographic={entry=>{
+      searchLocateRequest.current++;openPanel('geographic:'+entry.name,{next:{geographic:entry}});
+      setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);setMainView('map');setView('MAP');
+    }}/>;
   const hasSearch=!!query.trim()||!!inventoryLifecycle||!!inventoryKind||characteristicFilters.length>0;
   panelSnapshotRef.current={workspace,taskPanel,discoveryView:discoveryNavigation.view,adminSections,coordinate:detailsCoordinate,
     placeId:selectedPlaceId,placeName:selectedPlace?.name,detailsOpen,placeTab,candidateId:selectedDetectorCandidateId,candidate:selectedDetectorCandidate,
     detectorDetailsOpen,mapHits,mapHitDetail,scanDetailsOpen,scanArea:selectedScanArea,trailsOpen:authoredTrails.open,pathView:pathWorkspaceView,
     createOpen,geometryOpen,positionOpen,queueOpen:offlineQueueOpen,geographic:geographicSelection,searching:mainView==='map'&&hasSearch,detent:sheetDetent};
-  const useRecordSearch=characteristicFilters.length>0||['LOW_CLIFF','CLIFF_TO_APRON','PHOTO','PROBLEM','CANDIDATE'].includes(inventoryKind??'')||
-    inventoryLifecycle==='UNREVIEWED'||inventoryLifecycle==='ARCHIVED';
   const connectedDrafts=useMemo(()=>offlineBoulderDrafts.filter(place=>place.kind==="BOULDER"&&place.location&&
     (!viewport||place.location.coordinates[0]>=viewport.west&&place.location.coordinates[0]<=viewport.east&&
       place.location.coordinates[1]>=viewport.south&&place.location.coordinates[1]<=viewport.north)&&
@@ -2111,14 +2118,21 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         list={<>        {mainView==='browse'||browseVisited?<ListSurface hidden={mainView!=='browse'} views={<ExploreQuickViews value={quickView} onChange={chooseQuickView}/>}>
           {mainView==='browse'?<div className="workspace-inline-notices">{globalNotices}</div>:null}
           {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
-          <div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
+          {mainView==='browse'&&query.trim()?<SearchResults recordLabel="Rockdev places" records={<div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
           archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
           refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
           onOpenPlace={selectMapPlace}
           onShowMap={showBrowsePlaceOnMap}
           onOpenCandidate={selectDetectorCandidate}
-          onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/></div></ListSurface>:null}
+          onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/></div>} geography={geographicSearchResults}/>:<div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
+          {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
+          archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
+          refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
+          onOpenPlace={selectMapPlace}
+          onShowMap={showBrowsePlaceOnMap}
+          onOpenCandidate={selectDetectorCandidate}
+          onShowMedia={id=>{selectMapPlace(id);setPlaceTab('media');openPanelFull();}}/></div>}</ListSurface>:null}
 </>}
         map={<>        <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
@@ -2327,7 +2341,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Checkbox checked={mapAppearance.twoD.approaches} onChange={event=>setMapAppearance(current=>({...current,twoD:{...current.twoD,approaches:event.target.checked}}))}>{t('Show approach paths')}</Checkbox>
               <Typography.Text type="secondary">{t('Map choices are remembered on this device.')}</Typography.Text></Space>}/>
           </WorkspacePanel>
-          {mainView==='map'&&hasSearch&&(!query.trim()||useRecordSearch)?<UnifiedSearchResults q={query} {...(inventoryKind?{kind:inventoryKind}:{})}
+          {mainView==='map'&&hasSearch?<SearchResults recordLabel="Rockdev places" geography={query.trim()?geographicSearchResults:null} records={<UnifiedSearchResults q={query} {...(inventoryKind?{kind:inventoryKind}:{})}
             {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})} archive={browseArchive} includeBusted={includeBusted} filters={characteristicFilters}
             online={offline.online} offlinePlaces={offlinePlaces} refreshVersion={reloadVersion} onPlace={showBrowsePlaceOnMap}
             onCandidate={id=>{selectDetectorCandidate(id);
@@ -2340,17 +2354,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               else if(offline.online)void loadDetectorCandidate(id,new AbortController().signal).then(candidate=>locate(candidate.location.coordinates as [number,number]))
                 .catch(error=>{if(request===searchLocateRequest.current)
                   setActionStatus(error instanceof Error?error.message:'Could not locate this candidate');});
-            }}/>:null}
-          {mainView==='map'&&query.trim()&&!useRecordSearch?<PlaceSearchResults q={query}
-            kind={inventoryKind as RockdevPlaceKind|undefined} lifecycle={inventoryLifecycle as RockdevPlaceLifecycle|undefined}
-            includeArchived={includeArchived} includeBusted={includeBusted} online={offline.online} offlinePlaces={offlinePlaces}
-            refreshVersion={reloadVersion} initialScope="ALL"
-            onSelectPlace={(id,entry)=>{searchLocateRequest.current++;selectMapPlace(id);setView('MAP');
-              if(entry.location)setDiscoveryLocate(current=>({coordinate:entry.location!.coordinates as [number,number],revision:(current?.revision??0)+1}));}}
-            onSelectGeographic={entry=>{
-              searchLocateRequest.current++;openPanel('geographic:'+entry.name,{next:{geographic:entry}});
-              setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);setView('MAP');
-            }}/>:null}
+            }}/>}/>:null}
+
 
           {bootstrap?.capabilities.canAdmin&&adminVisited?<div className="workspace-administration" hidden={workspace!=='administration'}>
             <WorkflowHeading title={t('Administration')} description={t('Manage sources, providers and workspace behavior.')}/>
@@ -2427,7 +2432,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             filtered={visibleVectorKinds.length!==mapVectorKinds.length||visibleVectorStages.length!==mapVectorStages.length||detectorMinimumScore>0||detectorExcluded}/>:null}</div>
           {geographicSelection?<WorkspacePanel open title={geographicSelection.name} onClose={closePanel}>
             <Space direction="vertical" size="small" className="site-detail-stack">
-              <Tag>{t(isCoordinateEntry(geographicSelection)?"Coordinates":"Map place · OpenStreetMap")}</Tag>
+              <Tag>{t(isCoordinateEntry(geographicSelection)?"Coordinates":"Map place")}</Tag>
               <Typography.Text type="secondary">{geographicResultContext(geographicSelection,t)}</Typography.Text>
               <Typography.Text>{geographicSelection.location.coordinates[1].toFixed(6)}, {geographicSelection.location.coordinates[0].toFixed(6)}</Typography.Text>
               <Space wrap><Button size="small" icon={<Crosshair size={14}/>} onClick={() => setGeographicLocateRevision(value => value + 1)}>{t("Locate")}</Button></Space>

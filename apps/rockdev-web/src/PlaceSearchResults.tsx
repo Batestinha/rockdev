@@ -8,7 +8,7 @@ import type {RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from './curr
 import { Alert, Button, List, Segmented, Space, Tag, Typography } from "antd";
 import { MapPin, Mountain } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { loadOfflineSearch, loadSearch } from "./search-api.js";
+import { loadGeographicSearch, loadOfflineSearch, loadSearch } from "./search-api.js";
 import { loadGeographicSearchRegions } from "./geographic-search-offline.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
 import {CharacteristicTags} from "@topomare/rockexplorer";
@@ -22,10 +22,10 @@ export function coordinateSearchEntry(entry:GeographicEntry):GeographicSearchEnt
   return {origin:"GEOGRAPHIC",featureId:entry.featureId,name:entry.name,aliases:[],category:entry.category,locality:null,localityRelation:"UNKNOWN",
     territory:"coordinates",location:entry.location,bounds:null,sourceSnapshotId:"coordinates",importance:1};
 }
-export function geographicResultContext(entry: GeographicSearchEntry, t:(english:string)=>string=(value)=>value): string {
+export function geographicResultContext(entry: GeographicEntry, t:(english:string)=>string=(value)=>value): string {
   if(isCoordinateEntry(entry))return t("Typed coordinates · latitude, longitude");
   return [t(entry.category.replaceAll("_", " ").toLowerCase()), entry.locality
-    ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, t(savedGeographyProfile()?.regions.find(r=>r.id===entry.territory)?.label??entry.territory)].filter(Boolean).join(" · ");
+    ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, entry.regionLabel??entry.countryCode??t(savedGeographyProfile()?.regions.find(r=>r.id===entry.territory)?.label??entry.territory??'')].filter(Boolean).join(" · ");
 }
 
 export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includeBusted=false, online, offlinePlaces, refreshVersion,
@@ -37,7 +37,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
   includeBusted?:boolean;
   online:boolean;offlinePlaces:RockdevPlaceV5[]|undefined;refreshVersion:number;characteristicFilters?:PlaceCharacteristicFilter[];
   onSelectPlace: (id: string, entry: RockdevPlaceBrowseEntry) => void;
-  onSelectGeographic?: (entry: GeographicSearchEntry) => void;
+  onSelectGeographic?: (entry: GeographicEntry) => void;
   ancestorPlaceId?: string; description?: string; limit?: number;
   initialScope?:RockdevSearchQueryV6["scope"];proximity?:{longitude:number;latitude:number};
   geographicOnly?:boolean;
@@ -76,12 +76,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
     rockdevCursor, revision, searchProximity?.longitude, searchProximity?.latitude]);
   // Rockdev contributes its authenticated search call and its downloaded regions; the shared hook owns the rest.
   const geographicSource=useMemo<GeographicSearchSource>(()=>({
-    search:async(query,signal)=>{
-      const response=await loadSearch({q:query.q,scope:"GEOGRAPHIC",kind,lifecycle,includeArchived,includeBusted,ancestorPlaceId,limit:query.limit,characteristicFilters,
-        geographicCursor:query.geographicCursor,longitude:query.longitude,latitude:query.latitude},signal);
-      const regions=savedGeographyProfile()?.regions;
-      return {...response.geographic,entries:response.geographic.entries.map(e=>({...e,regionLabel:regions?.find(r=>r.id===e.territory)?.label??e.territory}))};
-    },
+    search:loadGeographicSearch,
     regions:loadGeographicSearchRegions,
   }),[kind,lifecycle,includeArchived,includeBusted,ancestorPlaceId,characteristicFilters]);
   const geography=useGeographicSearch(geographicSource,{q:actualScope==="ROCKDEV"?"":q,offline:!online,refresh:refreshVersion+revision,proximity,limit});
@@ -96,6 +91,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
       <Button disabled={next.disabled} onClick={next.run}
         aria-label={t("Next {group} results",{group:t(group)})}>{t("Next")}</Button></Space>;
   };
+  if(geographicOnly)return <GeographicResults group={geography.group} loading={geography.loading} query={q} onSelect={entry=>onSelectGeographic?.(entry)} onRetry={geography.retry} footer={pagination('geographic')}/>;
   return <section aria-label={t("Place search results")} style={{ marginBottom: 16 }} aria-busy={loading||geography.loading}>
     {canSearchGeography&&!geographicOnly?<Segmented aria-label={t("Search scope")} value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
       options={[{ label: t("All"), value: "ALL" }, { label: t("Rockdev"), value: "ROCKDEV" }, { label: t("Places & POIs"), value: "GEOGRAPHIC" }]}/> : null}
@@ -120,7 +116,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}
-    {actualScope !== "ROCKDEV" ? <GeographicResults group={geography.group} loading={geography.loading} query={q} onSelect={entry=>onSelectGeographic?.(isCoordinateEntry(entry)?coordinateSearchEntry(entry):entry as GeographicSearchEntry)} onRetry={geography.retry} footer={pagination('geographic')}/> : null}
+    {actualScope !== "ROCKDEV" ? <GeographicResults group={geography.group} loading={geography.loading} query={q} onSelect={entry=>onSelectGeographic?.(entry)} onRetry={geography.retry} footer={pagination('geographic')}/> : null}
     </div>
   </section>;
 }

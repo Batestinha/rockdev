@@ -14,7 +14,7 @@ import {ClimbingNative} from '../src/rockdev/climbing-native.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("source topo import",()=>{
-  it.each(['boulder_unavailable','media_gateway_unavailable'])('recovers %s with the same owner-only source import and waits for a fresh replica',async(failureCode)=>{
+  it.each(['boulder_unavailable','media_gateway_unavailable','upload_expired'])('recovers %s with the same owner-only source import and waits for a fresh replica',async(failureCode)=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const sourceId=randomUUID(),boulder=randomUUID(),problem=randomUUID(),person=randomUUID();
       const image=Buffer.from('owner source photo'),sha=createHash('sha256').update(image).digest('hex');
@@ -43,6 +43,14 @@ describe.skipIf(!file)("source topo import",()=>{
         authorizeRead:async()=>({url:'https://media.example/read',expiresAt:new Date(Date.now()+60000).toISOString()})};
       const photos=new RockdevPhotoService(pool,sourceImportAccess({check:async()=>({allowed:false})}) as never,gateway,undefined,
         new ClimbingNative(pool,{} as ClimbingClient,undefined,SOURCE_IMPORT_ACTOR));
+      if(failureCode==='upload_expired'){
+        const item=(await pool.query('SELECT * FROM rockdev.source_topo_imports')).rows[0];
+        const intent=await photos.createUploadIntent(SOURCE_IMPORT_ACTOR,boulder,{mutationId:item.upload_mutation_id,fileName:`source-topo-${item.id}.jpg`,byteSize:image.length,
+          mimeType:'image/jpeg',sha256:sha,width:747,height:528,capturedAt:item.created_at.toISOString()});
+        await owner.query('RESET ROLE');
+        await owner.query("UPDATE rockdev.photo_upload_intents SET state='EXPIRED' WHERE id=$1",[intent.uploadId]);
+        await owner.query('SET LOCAL ROLE rockdev_api');
+      }
       const importer=new SourceTopoImporter(pool,photos,new RockdevTopoWorkflowService(pool,photos,gateway),
         {controlOrigin:'https://media.example',rockdevOrigin:'https://rockdev.example'});
       const upload=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(null,{status:204}));
@@ -63,7 +71,11 @@ describe.skipIf(!file)("source topo import",()=>{
         expect(upload).not.toHaveBeenCalled();
         await owner.query('RESET ROLE');
         await owner.query('UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()');
-        await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();await importer.tick();
+        await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();await importer.tick();await importer.tick();
+        if(failureCode==='upload_expired'){
+          expect((await pool.query("SELECT 1 FROM rockdev.audit_events WHERE action='source_topo_import.upload_renew'")).rowCount).toBe(1);
+          expect((await pool.query("SELECT 1 FROM rockdev.photo_upload_intents WHERE state='EXPIRED'")).rowCount).toBe(1);
+        }
         expect(upload).toHaveBeenCalledTimes(1);
         expect((await pool.query("SELECT detail->>'previousFailureCode' failure FROM rockdev.audit_events WHERE action='source_topo_import.retry'")).rows)
           .toEqual([{failure:failureCode}]);
@@ -73,6 +85,88 @@ describe.skipIf(!file)("source topo import",()=>{
         FROM rockdev.source_topo_import_lines item JOIN rockdev.topo_lines line ON line.id=item.line_id
         JOIN rockdev.source_topo_imports import ON import.id=item.import_id`)).rows)
         .toEqual([{canonical_problem_id:problem,created_by:SOURCE_IMPORT_ACTOR,boulder_id:boulder}]);
+      const sessions=["01j5a7b8c9d0e1f2g3h4jkmnpq","01j5a7b8c9d0e1f2g3h4jkmnpr"],layers=[257,513];let layer=0,provisions=0;
+      const agent={
+        provisionDocument:async(r:any)=>({schemaVersion:1,status:"succeeded",commandTopic:r.commandTopic,idempotencyKey:r.idempotencyKey,
+          payloadSha256:r.payloadSha256,drawingDocumentId:r.drawingDocumentId,sessionAlias:r.bootstrapContract.sessionAlias,
+          drawpileSessionUlid:sessions[provisions++],photoLayerId:1,bootstrapContractSha256:r.bootstrapContractSha256,
+          backgroundBlobSha256:r.bootstrapContract.backgroundBlobSha256,backgroundPixelSha256:r.bootstrapContract.backgroundPixelSha256,
+          adminDescriptionSha256:r.bootstrapContract.adminDescriptionSha256,resetThreshold:0,verification:{serverRelease:"2.3.0",protocolVersion:"25.1",
+            sessionHosted:true,photoLayerName:"PHOTO",photoLayerBottom:true,photoLayerLocked:true,photoLayerWritePolicy:"OPERATOR_ONLY",
+            routeLayerPolicy:"AUTHENTICATED_ROUTE_BRUSH_ONLY",automaticHistoryReset:false}}),
+        createRouteLayer:async(r:any)=>({schemaVersion:1,status:"succeeded",commandTopic:r.commandTopic,idempotencyKey:r.idempotencyKey,
+          payloadSha256:r.payloadSha256,drawingDocumentId:r.drawingDocumentId,drawpileSessionUlid:r.drawpileSessionUlid,
+          lineId:r.lineId,semanticLayerId:r.semanticLayerId,stableCode:r.stableCode,layerName:r.layerName,drawpileLayerId:layers[layer++],
+          verification:{serverRelease:"2.3.0",protocolVersion:"25.1",layerIdUnique:true,photoLayerUnchanged:true,
+            brushPolicy:"AUTHENTICATED_ROUTE_BRUSH_ONLY",structuralWritesOperatorOnly:true,automaticHistoryReset:false}}),
+        replayTopoContribution:vi.fn(async(r:any)=>({schemaVersion:1,status:"succeeded",commandTopic:r.commandTopic,
+          idempotencyKey:r.idempotencyKey,payloadSha256:r.payloadSha256,contributionId:r.contributionId,
+          drawingDocumentId:r.drawingDocumentId,drawpileSessionUlid:r.drawpileSessionUlid,lineId:r.lineId,
+          actorUserId:r.actorUserId,recordingSha256:r.recordingSha256,layerName:r.layerName,drawpileLayerId:r.targetRouteLayerId,
+          replayedMessageCount:72,verification:{serverRelease:"2.3.0",protocolVersion:"25.1",recordingDigestVerified:true,
+            baseSessionAndResetMatched:true,laterLiveHistoryAccepted:true,brushMessagesOnly:true,contributionLayerImmutable:true,
+            durableSynchronized:true}})),
+      };
+      const reads={authorizeRead:async(r:any)=>({...r,url:"https://media.example/read",expiresAt:new Date(Date.now()+120000).toISOString()})};
+      const worker=new DrawpileOutboxWorker(pool as never,agent as never,reads,reads,{workerInstanceId:"source-topo-test",
+        recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
+      const step=async()=>{const result=await worker.runOnce();if(result.status!=="SUCCEEDED")throw new Error(JSON.stringify(result));return result;};
+      await owner.query('RESET ROLE');
+      await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
+      const obsolete=new DrawpileOutboxWorker({query:(sql:string,args?:unknown[])=>pool.query(sql.replaceAll('JOIN rockdev.media_boulders AS boulder','JOIN rockdev.boulders AS boulder'),args)} as never,
+        agent as never,reads,reads,{workerInstanceId:'source-topo-test',recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
+      const failed=await obsolete.runOnce();expect(failed).toMatchObject({status:'FAILED',failureCode:'drawing_unavailable'});
+      if(failed.status!=='FAILED')throw Error('Expected failed command');
+      const operation=randomUUID();
+      await owner.query('RESET ROLE');
+      await owner.query('SAVEPOINT cannot_reopen');
+      await expect(owner.query("UPDATE rockdev.drawpile_command_controls SET terminal=false,terminal_at=NULL WHERE idempotency_key=$1",[failed.idempotencyKey])).rejects.toThrow(/immutable/);
+      await owner.query('ROLLBACK TO SAVEPOINT cannot_reopen');
+      await owner.query('SET LOCAL ROLE rockdev_operator');
+      expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[operation,failed.idempotencyKey])).rows[0].recovered).toBe(true);
+      expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[operation,failed.idempotencyKey])).rows[0].recovered).toBe(false);
+      expect((await pool.query("SELECT previous_control->>'terminal' terminal,previous_execution->>'last_error' failure FROM rockdev.native_owner_command_recoveries")).rows)
+        .toEqual([{terminal:'true',failure:'drawing_unavailable'}]);
+      await owner.query('RESET ROLE');
+      expect((await owner.query("SELECT count(*)::int n FROM rockdev.drawpile_command_events WHERE kind='FAILED' AND terminal")).rows[0].n).toBe(1);
+      await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
+      await owner.query('SELECT pg_sleep(1.1)');
+      expect(await step()).toMatchObject({commandTopic:'drawpile.document.provision'});
+      expect(await step()).toMatchObject({commandTopic:'drawpile.route_layer.create'});
+      await owner.query('RESET ROLE');
+      expect((await owner.query('SELECT state FROM rockdev.drawing_documents')).rows).toEqual([{state:'ACTIVE'}]);
+      expect((await owner.query('SELECT 1 FROM rockdev.boulders WHERE id=$1',[boulder])).rowCount).toBe(0);
+      let revisionNumber=0;
+      const producer={reconcile:vi.fn(async(request:any)=>{
+        const {numbering,...identity}=request;
+        const pngSha=createHash("sha256").update(`fixture revision ${++revisionNumber}`).digest("hex");
+        return DrawingRevisionResultSchema.parse({...identity,cutResetStartId:7,cutHistoryPosition:20+revisionNumber,
+          recordingPrefixSha256:"d".repeat(64),renderedObjectKey:`sha256/${pngSha.slice(0,2)}/${pngSha}`,
+          renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request),exactPrefixVerified:true,
+            ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{})},verifiedAt:new Date().toISOString()});
+      })};
+      const revisions=new DrawingRevisionWorker(pool,producer);
+
+      await owner.query('SET LOCAL ROLE rockdev_api');
+      await importer.tick();
+      await owner.query('RESET ROLE');
+      expect(await revisions.processNext()).toMatchObject({status:'SUCCEEDED'});
+      await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
+      await owner.query('RESET ROLE');await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
+      const contributionFailure=await obsolete.runOnce();
+      expect(contributionFailure).toMatchObject({status:'FAILED',commandTopic:'drawpile.topo_contribution.replay',failureCode:'drawing_unavailable'});
+      if(contributionFailure.status!=='FAILED')throw Error('Expected rejected contribution');
+      await owner.query('RESET ROLE');await owner.query('SET LOCAL ROLE rockdev_operator');
+      expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[randomUUID(),contributionFailure.idempotencyKey])).rows[0].recovered).toBe(true);
+      await owner.query('RESET ROLE');
+      expect((await owner.query('SELECT state,rejection_code FROM rockdev.topo_line_contributions')).rows).toEqual([{state:'LAYER_PENDING',rejection_code:null}]);
+      await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');await owner.query('SELECT pg_sleep(1.1)');
+      expect(await step()).toMatchObject({commandTopic:'drawpile.topo_contribution.replay'});
+      await owner.query('RESET ROLE');await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
+      await owner.query('RESET ROLE');while((await revisions.processNext()).status!=='IDLE');
+      await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
+      expect((await pool.query('SELECT state FROM rockdev.source_topo_imports')).rows).toEqual([{state:'APPLIED'}]);
+
       await owner.query('RESET ROLE');
       await owner.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '2 minutes'");
       await owner.query('SET LOCAL ROLE rockdev_api');
