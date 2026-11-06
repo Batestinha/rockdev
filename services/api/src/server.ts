@@ -1,6 +1,6 @@
 import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
-import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
 import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/shared-geography.js';
 import {geographyProfile} from './rockdev/geography-profile.js';
@@ -389,7 +389,7 @@ export function createServer(input: {
   const mapAppearance=input.sharedGeography?sharedAppearance(input.sharedGeography):new RockdevMapAppearanceService(input.pool);
   const mapPreferences=new MapPreferencesService(input.pool);
   const characteristics = new RockdevCharacteristicService(input.pool,input.access);
-  const collaboration = new CollaborationService(input.pool);
+  const collaboration = new CollaborationService(input.pool,input.sharedClimbing);
   const retiredFieldMutation = async (_request: unknown, reply: FastifyReply) =>
     reply.code(410).send({error:"protocol_retired",minimumWorkspaceVersion:11,minimumSyncVersion:8});
   const retiredWorkspaceRead = async (_request: unknown, reply: FastifyReply) =>
@@ -604,6 +604,7 @@ export function createServer(input: {
     }));
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
+    if(error instanceof ClimbingTransportError)return reply.code(error.status).send({error:error.code});
     if(error instanceof GeographyProviderError)return reply.code(error.statusCode).send({error:error.code,message:"Geographic data is temporarily unavailable. Please try again."});
     if(error instanceof ReviewedFactsError)return reply.code(error.status).send({error:error.code});
     if(error instanceof PublicationError)return reply.code(error.status).send({error:error.code,...error.detail});
@@ -2023,15 +2024,15 @@ export function createServer(input: {
     kind==="PROBLEM"?"rockdev.topo.draw" as const:"rockdev.location.transition" as const;
   server.get("/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey",async(request,reply)=>{
     const target=CollaborationTargetParams.parse(request.params);
-    return authorized(request,reply,"rockdev.view",async()=>{
-      try{return await collaboration.read(target);}catch(error){return domainError(error,reply);}
+    return authorized(request,reply,"rockdev.view",async(_actor,credential)=>{
+      try{return await collaboration.read(target,Buffer.from(JSON.stringify(credential)).toString('base64url'));}catch(error){return domainError(error,reply);}
     });
   });
   server.post("/v11/rockdev/collaboration/:recordKind/:recordId/:fieldKey/lease",async(request,reply)=>{
     const target=CollaborationTargetParams.parse(request.params);
     return authorized(request,reply,collaborationPermission(target.recordKind),async(actor,credential)=>{
       if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
-      try{return await collaboration.acquire(actor.topomareUserId,target,request.body??{});}
+      try{return await collaboration.acquire(actor.topomareUserId,target,request.body??{},Buffer.from(JSON.stringify(credential)).toString('base64url'));}
       catch(error){return domainError(error,reply);}
     });
   });
@@ -2047,7 +2048,7 @@ export function createServer(input: {
     const target=CollaborationTargetParams.parse(request.params);
     return authorized(request,reply,collaborationPermission(target.recordKind),async(actor,credential)=>{
       if(credential.kind!=="BROWSER_SESSION")return reply.code(403).send({error:"browser_session_required"});
-      try{return await collaboration.mutate(actor.topomareUserId,target,request.body);}
+      try{return await collaboration.mutate(actor.topomareUserId,target,request.body,Buffer.from(JSON.stringify(credential)).toString('base64url'));}
       catch(error){return domainError(error,reply);}
     });
   });
@@ -2295,7 +2296,8 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
   server.post("/v8/rockdev/offline/field-batches",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async(actor)=>{
+    authorized(request,reply,"rockdev.view",async(actor,credential)=>{
+      if(credential.kind!=='BROWSER_SESSION')return reply.code(403).send({error:'browser_session_required'});
       const batch=RockdevOfflineSyncBatchV8Schema.parse(request.body);
       const results=[];
       for(const operation of batch.operations){
@@ -2305,7 +2307,7 @@ export function createServer(input: {
         if(!decision.allowed){results.push({mutationId:operation.mutationId,status:"REVOKED" as const,
           draftValue:operation.value,reason:"grant_revoked"});continue;}
         try{
-          const result=await collaboration.mutateOffline(actor.topomareUserId,operation);
+          const result=await collaboration.mutateOffline(actor.topomareUserId,operation,Buffer.from(JSON.stringify(credential)).toString('base64url'));
           results.push({mutationId:operation.mutationId,status:"APPLIED" as const,
             fieldRevision:result.fieldRevision});
         }catch(error){
@@ -2317,7 +2319,12 @@ export function createServer(input: {
               ...(current?.fieldRevision?{fieldRevision:current.fieldRevision}:{}),
               ...(status==="STALE"?{currentValue:current?.value,draftValue:operation.value}:{}),
               reason:error.code});
-          }else throw error;
+          }else if(error instanceof ClimbingTransportError&&[401,403,404].includes(error.status)){
+            results.push({mutationId:operation.mutationId,status:'REVOKED' as const,draftValue:operation.value,reason:error.code});
+          }else if(error instanceof ZodError||error instanceof ClimbingTransportError&&[400,422].includes(error.status)){
+            results.push({mutationId:operation.mutationId,status:'REJECTED' as const,draftValue:operation.value,reason:'invalid_field_value'});
+          }else if(error instanceof ClimbingTransportError)return domainError(error,reply);
+          else throw error;
         }
       }
       return RockdevOfflineSyncResponseV8Schema.parse({schemaVersion:8,contract:ROCKDEV_OFFLINE_SYNC_V8_CONTRACT,

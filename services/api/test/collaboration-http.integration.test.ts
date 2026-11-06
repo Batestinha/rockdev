@@ -5,11 +5,12 @@ import {PlatformRockdevAuthorizationError} from "../src/platform-rockdev-authori
 import {AccessService} from "../src/access-service.js";
 import {RockdevPlaceService} from "../src/rockdev/place-service.js";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
+import {ownerFixture} from './climbing-owner-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 
 describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
-  it("replays live edits, syncs v8 fields, reports stale drafts and stops revoked writes",async()=>{
+  it.each([false,true])("replays live edits, syncs v8 fields, reports stale drafts and stops revoked writes (owner=%s)",async(owned)=>{
     await discoveryDatabaseFixture(file!,async(client,pool)=>{
       const first=randomUUID(),second=randomUUID();
       await client.query(`SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,
@@ -37,7 +38,8 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
         expectedParentAggregateRevision:null,featureKind:'BOULDER',
         location:{type:'Point',coordinates:[-8.5,40]},positionSource:'MANUAL',
       }))).place;
-      const servers=[0,1].map(()=>createServer({pool,access,catalogProposals:{} as never,logger:false,
+      const owner=owned?ownerFixture(place.placeId,'HTTP collaboration'):undefined;
+      const servers=[0,1].map(()=>createServer({pool,access,catalogProposals:{} as never,logger:false,...(owner?{sharedClimbing:owner.client}:{}),
         catalogEvidenceToken:'catalog-evidence-service-token-000001'}));
       const bases=await Promise.all(servers.map(server=>server.listen({host:'127.0.0.1',port:0})));
       const headers=(actor:string,json=false)=>({cookie:`session=${actor}`,origin:'https://rockdev.topomare.de',
@@ -141,6 +143,12 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
         expect(stale.status).toBe(200);
         expect(await stale.json()).toMatchObject({results:[{status:'STALE',fieldRevision:3,
           currentValue:'Saved after reconnect',draftValue:'Disconnected draft'}]});
+        const invalid=await request(bases[0]!,'/v8/rockdev/offline/field-batches',second,'POST',batch([
+          {...offlineName,mutationId:randomUUID(),expectedFieldRevision:3,value:123},offlineName]));
+        expect(invalid.status).toBe(200);
+        expect(await invalid.json()).toMatchObject({results:[
+          {status:'REJECTED',draftValue:123,reason:'invalid_field_value'},
+          {status:'APPLIED',fieldRevision:3}]});
         deniedWrites.add(second);
         const revoked=await request(bases[1]!,'/v8/rockdev/offline/field-batches',second,
           'POST',batch([{...offlineName,mutationId:randomUUID(),
@@ -156,6 +164,20 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
           expectedFieldRevision:nameLease.fieldRevision+1,value:'Revoked edit'});
         expect(denied.status).toBe(403);
         expect(await denied.json()).toEqual({error:'permission_denied',reason:'GRANT_REVOKED'});
+        if(owner){
+          expect(owner.writes).toBe(4);
+          expect(owner.credentials.length).toBeGreaterThan(4);
+          for(const encoded of owner.credentials){
+            const credential=JSON.parse(Buffer.from(encoded,'base64url').toString('utf8'));
+            expect(credential.kind).toBe('BROWSER_SESSION');
+            expect([`session=${first}`,`session=${second}`]).toContain(credential.cookie);
+          }
+          deniedWrites.delete(second);owner.revoke();
+          const ownerDenied=await request(bases[1]!,'/v8/rockdev/offline/field-batches',second,
+            'POST',batch([{...offlineName,mutationId:randomUUID(),expectedFieldRevision:3,value:'Preserve my draft'}]));
+          expect(ownerDenied.status).toBe(200);
+          expect(await ownerDenied.json()).toMatchObject({results:[{status:'REVOKED',draftValue:'Preserve my draft'}]});
+        }
       }finally{streams.forEach(stream=>stream.abort());await Promise.all(servers.map(server=>server.close()));}
     });
   },30_000);

@@ -11,6 +11,7 @@ import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes}
   from "../src/rockdev/service-projection-v6.js";
 import {prepareActiveMerginLedgerFixture,finalizeMerginLedgerFixture}
   from "./mergin-provisioning-ledger-fixture.js";
+import {ownerFixture} from './climbing-owner-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("field collaboration against PostGIS",()=>{
@@ -183,7 +184,7 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
         transitioned.place.aggregateRevision:0);
     });
   },30_000);
-  it("projects the parent Boulder revision in the same transaction as a problem field",async()=>{
+  it.each([false,true])("projects the parent Boulder revision in the same transaction as a problem field (owner=%s)",async(owned)=>{
     await discoveryDatabaseFixture(file!,async(client,pool)=>{
       const actor=randomUUID();
       await client.query(`SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,
@@ -227,9 +228,10 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
       expect((await client.query(`SELECT event_kind FROM rockdev.collaboration_events
         WHERE place_id=$1 AND record_id=$2 AND event_kind='TOPO_STATUS' ORDER BY sequence`,
         [boulder.placeId,problem.lineId])).rows).toEqual([{event_kind:'TOPO_STATUS'},{event_kind:'TOPO_STATUS'}]);
-      const service=new CollaborationService(pool);
+      const owner=owned?ownerFixture(problem.lineId,'Fixture problem',{kind:'PROBLEM',parentId:boulder.placeId,description:'Original'}):undefined;
+      const service=new CollaborationService(pool,owner?.client);
       const target={recordKind:"PROBLEM" as const,recordId:problem.lineId,fieldKey:"DESCRIPTION"};
-      const lease=await service.acquire(actor,target,{});
+      const lease=await service.acquire(actor,target,{},'browser');
       const workflows=new RockdevTopoWorkflowService(pool,photos);
       await expect(workflows.archiveProblem(actor,problem.lineId,{mutationId:randomUUID(),
         reason:"Wait for editor"})).rejects.toMatchObject({code:"field_locked"});
@@ -237,7 +239,7 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
         reason:"Wait for editor"})).rejects.toMatchObject({code:"field_locked"});
       const mutationId=randomUUID();
       await service.mutate(actor,target,{mutationId,leaseId:lease.leaseId,
-        expectedFieldRevision:lease.fieldRevision,value:"Updated description"});
+        expectedFieldRevision:lease.fieldRevision,value:"Updated description"},'browser');
       const parentRevision=(await client.query<{aggregate_revision:string}>(
         "SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1",[boulder.placeId])).rows[0]!.aggregate_revision;
       const retained=(await client.query<{record_kind:string;aggregate_revision:string;origin:string}>(`
@@ -247,6 +249,15 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
       expect((await client.query(`SELECT 1 FROM rockdev.service_projection_ledger_v6
         WHERE mutation_id=$1 AND record_kind='PROBLEM'`,[mutationId])).rowCount).toBe(1);
       await service.release(actor,target,lease.leaseId);
+      if(owner){
+        owner.sourceEdit({grade:{system:'Hueco',value:'V2'}});
+        const grade={...target,fieldKey:'GRADE_VALUE'},focus=await service.acquire(actor,grade,{},'browser');
+        expect(await service.read(grade,'browser')).toMatchObject({value:'V2'});
+        await service.mutate(actor,grade,{mutationId:randomUUID(),leaseId:focus.leaseId,expectedFieldRevision:focus.fieldRevision,value:'V3'},'browser');
+        expect(owner.record.grade).toEqual({system:'Hueco',value:'V3'});
+        expect((await client.query('SELECT grade_system,grade_value FROM rockdev.topo_lines WHERE id=$1',[problem.lineId])).rows[0])
+          .toEqual({grade_system:'Hueco',grade_value:'V3'});
+      }
     });
   },30_000);
 });

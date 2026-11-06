@@ -4,6 +4,8 @@ import { CharacteristicMutationValueSchema, RockdevLineColorSchema, IsoDateTimeS
 import type { PoolClient } from "pg";
 import type { DatabasePool } from "../database.js";
 import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes} from "./service-projection-v6.js";
+import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingEditorFields} from './climbing-editor-fields.js';
 
 const Kind = z.enum(["PLACE", "PROBLEM"]);
 const Key = z.string().regex(/^[A-Z][A-Z0-9_]{0,79}$/u);
@@ -37,7 +39,10 @@ type CommitResponse = {placeId:string;fieldRevision:number;sequence:number;value
   replayed:boolean;projection:"PENDING"};
 
 export class CollaborationService {
-  constructor(private readonly pool: DatabasePool) {}
+  private readonly ownerFields:ClimbingEditorFields|undefined;
+  constructor(private readonly pool: DatabasePool,owner?:ClimbingClient) {
+    this.ownerFields=owner?new ClimbingEditorFields(owner):undefined;
+  }
 
   private validate(targetInput: unknown): FieldTarget {
     const target = Target.parse(targetInput);
@@ -183,7 +188,7 @@ export class CollaborationService {
     [target.recordKind,target.recordId,target.fieldKey])).rows[0]!.revision);
   }
 
-  async acquire(actorId: string, targetInput: unknown, leaseInput: unknown) {
+  async acquire(actorId: string, targetInput: unknown, leaseInput: unknown,credential?:string) {
     const target = this.validate(targetInput), { leaseId } = FieldLeaseSchema.parse(leaseInput);
     const client = await this.pool.connect();
     try {
@@ -219,7 +224,12 @@ export class CollaborationService {
       [target.recordKind,target.recordId,target.fieldKey,located.placeId,id,actorId])).rows[0];
       if (!row) throw new CollaborationError("field_locked","Another editor holds this field");
       if (!old?.active || old.lease_id !== id) await this.event(client,located.placeId,target,"FOCUS",actorId);
-      const fieldRevision = await this.revision(client,target);
+      let fieldRevision = await this.revision(client,target);
+      if(this.ownerFields?.supports(target)){
+        const record=await this.ownerFields.record(target,credential);
+        fieldRevision=(await this.ownerFields.bind(client,target,fieldRevision,
+          await this.currentValue(client,target,located),record)).fieldRevision;
+      }else if(this.ownerFields)await this.ownerFields.authorize(target,credential);
       await client.query("COMMIT");
       return { leaseId:id, expiresAt:row.expires_at.toISOString(), fieldRevision };
     } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
@@ -277,7 +287,7 @@ export class CollaborationService {
       [target.recordId])).rows[0]?.value;
   }
 
-  private async writeValue(client: PoolClient, target: FieldTarget, located: Located, value: unknown, actorId: string) {
+  private async writeValue(client: PoolClient, target: FieldTarget, located: Located, value: unknown, actorId: string,gradeSystem='Font') {
     if(located.undrawn){
       const column=({PROBLEM_NAME:'name',GRADE_VALUE:'grade',DESCRIPTION:'description'} as Record<string,string>)[target.fieldKey]!;
       if(target.fieldKey==='PROBLEM_NAME'&&value===null)throw new CollaborationError('field_invalid','A problem needs a name');
@@ -303,8 +313,8 @@ export class CollaborationService {
       }
     } else if (target.recordKind === "PROBLEM") {
       if(target.fieldKey==="GRADE_VALUE")await client.query(`UPDATE rockdev.topo_lines
-        SET grade_system=CASE WHEN $2::text IS NULL THEN NULL ELSE 'Font' END,
-          grade_value=$2,metadata_revision=metadata_revision+1 WHERE id=$1`,[target.recordId,value]);
+        SET grade_system=CASE WHEN $2::text IS NULL THEN NULL ELSE $3 END,
+          grade_value=$2,metadata_revision=metadata_revision+1 WHERE id=$1`,[target.recordId,value,gradeSystem]);
       else {
         const column=target.fieldKey==="PROBLEM_NAME"?"problem_name":target.fieldKey==="LINE_COLOR"?"line_color":"description";
         await client.query(`UPDATE rockdev.topo_lines SET ${column}=$2,metadata_revision=metadata_revision+1
@@ -393,14 +403,14 @@ export class CollaborationService {
     return {snapshot,projectId,aggregateRevision:Number(record.aggregate_revision??record.metadata_revision)};
   }
 
-  async mutate(actorId: string, targetInput: unknown, mutationInput: unknown) {
-    return this.commit(actorId,targetInput,FieldMutationSchema.parse(mutationInput),false);
+  async mutate(actorId: string, targetInput: unknown, mutationInput: unknown,credential?:string) {
+    return this.commit(actorId,targetInput,FieldMutationSchema.parse(mutationInput),false,credential);
   }
 
-  async mutateOffline(actorId: string, mutationInput: unknown) {
+  async mutateOffline(actorId: string, mutationInput: unknown,credential?:string) {
     const request = OfflineFieldMutationSchema.parse(mutationInput);
     return this.commit(actorId,{recordKind:request.recordKind,recordId:request.recordId,
-      fieldKey:request.fieldKey},request,true);
+      fieldKey:request.fieldKey},request,true,credential);
   }
 
   offlineMutationDigest(mutationInput:unknown):string{
@@ -518,18 +528,28 @@ export class CollaborationService {
   }
 
   private async commit(actorId: string, targetInput: unknown,
-    request: {mutationId:string;leaseId?:string;expectedFieldRevision:number;value?:unknown}, offline:boolean):Promise<CommitResponse> {
+    request: {mutationId:string;leaseId?:string;expectedFieldRevision:number;value?:unknown}, offline:boolean,credential?:string):Promise<CommitResponse> {
     const target = this.validate(targetInput);
-    const {value,digest}=this.normalizedMutation(target,request);
+    const normalized=this.normalizedMutation(target,request);
+    let value=normalized.value;
+    const digest=normalized.digest;
+    const owner=this.ownerFields?.supports(target)?this.ownerFields:undefined;
+    let gradeSystem='Font';
     const client = await this.pool.connect();
     try {
       await client.query("BEGIN");
       await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`collaboration:${actorId}:${request.mutationId}`]);
+      if(this.ownerFields&&!owner)await this.ownerFields.authorize(target,credential);
+      let intent=owner?await owner.intent(client,actorId,request.mutationId):undefined;
+      if(intent&&intent.request_sha256!==digest)throw new CollaborationError('idempotency_conflict','Mutation ID has different content');
       const replay = (await client.query<{ request_sha256:string;response_snapshot:unknown }>(`
         SELECT request_sha256,response_snapshot FROM rockdev.collaboration_mutations
         WHERE actor_user_id=$1 AND mutation_id=$2`,[actorId,request.mutationId])).rows[0];
       if (replay) {
         if (replay.request_sha256 !== digest) throw new CollaborationError("idempotency_conflict","Mutation ID has different content");
+        // Replays still require the original credential and the owner's current
+        // scope/grant checks. An old local receipt is never a new owner command.
+        if(owner){if(intent)await owner.execute(intent,credential);else await owner.record(target,credential);}
         await client.query("COMMIT");
         return { ...replay.response_snapshot as CommitResponse,replayed:true };
       }
@@ -545,22 +565,55 @@ export class CollaborationService {
         expires_at>clock_timestamp() AS active
         FROM rockdev.collaboration_field_leases WHERE record_kind=$1 AND record_id=$2 AND field_key=$3 FOR UPDATE`,
       [target.recordKind,target.recordId,target.fieldKey])).rows[0];
-      if (offline) {
+      if (!intent&&offline) {
         if (lease?.active)
           throw new CollaborationError("field_locked","The field is currently being edited",{
             actorUserId:lease.actor_user_id,expiresAt:lease.expires_at.toISOString()});
-      } else if (!lease?.active || lease.actor_user_id !== actorId || lease.lease_id !== request.leaseId)
+      } else if (!intent&&(!lease?.active || lease.actor_user_id !== actorId || lease.lease_id !== request.leaseId))
           throw new CollaborationError("lease_expired","Focus this field again before saving");
-      const revision = await this.revision(client,target);
-      if (revision !== request.expectedFieldRevision) throw new CollaborationError("field_stale",
+      let revision = await this.revision(client,target);
+      const before = await this.currentValue(client,target,located);
+      let observed=before;
+      if(owner){
+        const basis=await owner.bind(client,target,revision,before,await owner.record(target,credential));
+        revision=basis.fieldRevision;observed=owner.nativeValue(target,basis.value);
+        if(!intent){
+          if(revision!==request.expectedFieldRevision)throw new CollaborationError('field_stale',
+            'This field changed after the draft began',{value:observed});
+          if(canonicalJson(observed)===canonicalJson(value))throw new CollaborationError('no_change','The field already has this value');
+          intent=await owner.prepare(client,target,actorId,request.mutationId,digest,value,basis);
+          // Retain the exact command before crossing the network. A lost reply
+          // can be retried with a fresh credential after the original lease ends.
+          await client.query('COMMIT');await client.query('BEGIN');
+          await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`collaboration:${actorId}:${request.mutationId}`]);
+          await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rockdev:collaboration-structure:${target.recordId}`]);
+          if(located.placeId!==target.recordId)await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rockdev:collaboration-structure:${located.placeId}`]);
+          await this.locate(client,target);
+          // Another retry may have completed while the prepared intent became
+          // durable. Re-enter through the ordinary immutable-receipt check.
+          const completed=(await client.query('SELECT response_snapshot FROM rockdev.collaboration_mutations WHERE actor_user_id=$1 AND mutation_id=$2',[actorId,request.mutationId])).rows[0];
+          if(completed){await owner.execute(intent,credential);await client.query('COMMIT');return {...completed.response_snapshot,replayed:true};}
+        }
+        try{await owner.execute(intent,credential);}catch(error){
+          if(error instanceof ClimbingTransportError&&error.status===409)throw new CollaborationError('field_stale','This field changed after the draft began');
+          throw error;
+        }
+        // Refresh after the accepted command: the local tables are a specialist
+        // projection, including when a source changed the field meanwhile.
+        const current=await owner.record(target,credential);
+        gradeSystem=current.grade?.system??'Font';
+        const bound=await owner.bind(client,target,await this.revision(client,target),
+          await this.currentValue(client,target,located),current);
+        revision=bound.fieldRevision;value=owner.nativeValue(target,bound.value);
+      }
+      if (!owner&&revision !== request.expectedFieldRevision) throw new CollaborationError("field_stale",
         "This field changed after the draft began", { fieldRevision:revision,
           value:await this.currentValue(client,target,located) });
-      const before = await this.currentValue(client,target,located);
-      if (canonicalJson(before) === canonicalJson(value)) throw new CollaborationError("no_change","The field already has this value");
+      if (!owner&&canonicalJson(before) === canonicalJson(value)) throw new CollaborationError("no_change","The field already has this value");
       await client.query("SELECT set_config('rockdev.human_actor_id',$1,true)",[actorId]);
       await client.query("SELECT set_config('rockdev.collaboration_field_mutation','on',true)");
-      await this.writeValue(client,target,located,value,actorId);
-      const after = (await client.query<{ revision:string }>(`
+      await this.writeValue(client,target,located,value,actorId,gradeSystem);
+      const after = owner?{revision:String(revision)}:(await client.query<{ revision:string }>(`
         UPDATE rockdev.collaboration_field_revisions SET revision=revision+1
         WHERE record_kind=$1 AND record_id=$2 AND field_key=$3 RETURNING revision`,
       [target.recordKind,target.recordId,target.fieldKey])).rows[0]!;
@@ -617,7 +670,25 @@ export class CollaborationService {
       }
       await client.query("COMMIT");
       return response;
-    } catch (error) { await client.query("ROLLBACK").catch(() => undefined); throw error; }
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => undefined);
+      if(owner&&error instanceof CollaborationError&&error.code==='field_stale'){
+        // Persist the replacement draft reference separately from the rejected
+        // command; the conflict response must never advertise a rolled-back ID.
+        let current:{fieldRevision:number;value:unknown};
+        try{
+          await client.query('BEGIN');
+          await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rockdev:collaboration-structure:${target.recordId}`]);
+          const located=await this.locate(client,target);
+          const basis=await owner.bind(client,target,await this.revision(client,target),
+            await this.currentValue(client,target,located),await owner.record(target,credential));
+          current={fieldRevision:basis.fieldRevision,value:owner.nativeValue(target,basis.value)};
+          await client.query('COMMIT');
+        }catch(refreshError){await client.query('ROLLBACK').catch(()=>undefined);throw refreshError;}
+        throw new CollaborationError('field_stale',error.message,current);
+      }
+      throw error;
+    }
     finally { client.release(); }
   }
 
@@ -645,10 +716,12 @@ export class CollaborationService {
       revisions:revisions.rows,activity:activity.rows,presence:presence.rows };
   }
 
-  async read(targetInput: unknown) {
+  async read(targetInput: unknown,credential?:string) {
     const target = this.validate(targetInput);
     const client = await this.pool.connect();
     try {
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rockdev:collaboration-structure:${target.recordId}`]);
       const located = await this.locate(client,target);
       const row = (await client.query<{revision:string}>(`
         SELECT revision FROM rockdev.collaboration_field_revisions
@@ -666,9 +739,16 @@ export class CollaborationService {
       [target.recordKind,target.recordId])).rows[0];
       const projectionState=projection&&aggregate&&
         Number(projection.aggregate_revision)===Number(aggregate.revision)?projection.state:"PENDING";
-      return { placeId:located.placeId,fieldRevision:Number(row?.revision ?? 1),
-        value:await this.currentValue(client,target,located),projection:projectionState };
-    } finally { client.release(); }
+      let value=await this.currentValue(client,target,located),fieldRevision=Number(row?.revision??1);
+      if(this.ownerFields?.supports(target)){
+        const basis=await this.ownerFields.bind(client,target,await this.revision(client,target),value,
+          await this.ownerFields.record(target,credential));
+        fieldRevision=basis.fieldRevision;value=this.ownerFields.nativeValue(target,basis.value);
+      }else if(this.ownerFields)await this.ownerFields.authorize(target,credential);
+      await client.query('COMMIT');
+      return { placeId:located.placeId,fieldRevision,value,projection:projectionState };
+    } catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
+    finally { client.release(); }
   }
 
   async events(placeId: string, after: number) {
