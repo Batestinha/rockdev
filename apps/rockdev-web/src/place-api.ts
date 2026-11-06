@@ -1,6 +1,7 @@
+import {GroupingPolicySchema as RockdevGroupingPolicyV1Schema,GroupingPreviewRequestSchema as RockdevGroupingPolicyPreviewRequestV1Schema,GroupingPreviewSchema as RockdevGroupingPolicyPreviewV1Schema,GroupingApplySchema as RockdevGroupingPolicyApplyRequestV1Schema,GroupingReceiptSchema as RockdevGroupingPolicyApplyResponseV1Schema} from '@topomare/rockexplorer/climbing/grouping';
 import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
-import {canonicalJson,UuidSchema,rockdevPlacePageScope,RockdevPlacePageResponseSchema,RockdevMapAppearanceV1Schema,RockdevMapAppearanceUpdateV1Schema,RockdevPlaceInventoryQuerySchema,RockdevPlaceInventoryResponseSchema,RockdevBootstrapV5Schema,RockdevPlaceMerginCommandResponseSchema,RockdevPlaceMerginCommandListQuerySchema,RockdevPlaceMerginCommandListResponseSchema,RockdevBoulderCreateV3RequestSchema,RockdevBoulderPositionRequestSchema,RockdevContainerGeometryPreviewRequestSchema,RockdevFieldProjectionListResponseSchema,RockdevFieldProjectionRetryRequestSchema,RockdevFieldProjectionRetryResponseSchema,RockdevGeometryPreviewConfirmationRequestSchema,RockdevGeometryPreviewV2Schema,RockdevPlaceDeleteRequestSchema,RockdevPlaceDeleteResponseSchema,RockdevPlaceTreeQuerySchema,RockdevPlaceGeometryUpdateRequestSchema,RockdevPlaceMutationResponseSchema,RockdevParentCandidateQuerySchema,RockdevParentCandidatesResponseSchema,RockdevPointPlaceProposalRequestSchema,RockdevSearchAreaRadiusCommitSchema,RockdevSearchAreaRadiusRequestSchema,RockdevPlaceRenameRequestSchema,RockdevPlaceTransitionV2RequestSchema,RockdevPlaceViewportQuerySchema,RockdevRegionCreateV2RequestSchema,RockdevBrowseQuerySchema,RockdevBrowseQueryV2Schema,RockdevBrowsePageV2Schema,RockdevPlaceViewportQueryV7Schema,RockdevGroupingPolicyV1Schema,RockdevGroupingPolicyPreviewRequestV1Schema,RockdevGroupingPolicyPreviewV1Schema,RockdevGroupingPolicyApplyRequestV1Schema,RockdevGroupingPolicyApplyResponseV1Schema,RockdevBrowsePathPageSchema,RockdevBrowseTreeChildrenQuerySchema,RockdevBrowseTreePageSchema} from '@topomare/rockdev-contracts';
-import {RockdevPlaceDetailV6Schema,RockdevPlaceFeedResponseSchema,RockdevMapChildrenQuerySchema,RockdevMapChildrenPageSchema,MapNodeViewportV1Schema} from './current-places.js';
+import {canonicalJson,UuidSchema,rockdevPlacePageScope,RockdevPlacePageResponseSchema,RockdevMapAppearanceV1Schema,RockdevMapAppearanceUpdateV1Schema,RockdevPlaceInventoryQuerySchema,RockdevPlaceInventoryResponseSchema,RockdevBootstrapV5Schema,RockdevPlaceMerginCommandResponseSchema,RockdevPlaceMerginCommandListQuerySchema,RockdevPlaceMerginCommandListResponseSchema,RockdevBoulderPositionRequestSchema,RockdevContainerGeometryPreviewRequestSchema,RockdevFieldProjectionListResponseSchema,RockdevFieldProjectionRetryRequestSchema,RockdevFieldProjectionRetryResponseSchema,RockdevGeometryPreviewConfirmationRequestSchema,RockdevGeometryPreviewV2Schema,RockdevPlaceDeleteRequestSchema,RockdevPlaceDeleteResponseSchema,RockdevPlaceGeometryUpdateRequestSchema,RockdevParentCandidateQuerySchema,RockdevParentCandidatesResponseSchema,RockdevPointPlaceProposalRequestSchema,RockdevSearchAreaRadiusRequestSchema,RockdevPlaceRenameRequestSchema,RockdevPlaceViewportQuerySchema,RockdevRegionCreateV2RequestSchema,RockdevBrowseQuerySchema,RockdevBrowseQueryV2Schema,RockdevBrowsePageV2Schema,RockdevPlaceViewportQueryV7Schema,RockdevBrowsePathPageSchema,RockdevBrowseTreeChildrenQuerySchema,RockdevBrowseTreePageSchema} from '@topomare/rockdev-contracts';
+import {RockdevBoulderCreateV3RequestSchema,RockdevSearchAreaRadiusCommitSchema,RockdevPlaceTreeQuerySchema,RockdevPlaceMutationResponseSchema,RockdevPlaceTransitionV2RequestSchema,RockdevPlaceDetailV6Schema,RockdevPlaceFeedResponseSchema,RockdevMapChildrenQuerySchema,RockdevMapChildrenPageSchema,MapNodeViewportV1Schema} from './current-places.js';
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { z } from "zod";
 import { parseServerContract } from "./server-contract.js";
@@ -221,7 +222,7 @@ export async function createBoulder(input: z.input<typeof RockdevBoulderCreateV3
     "/v4/rockdev/places/boulders", "POST", body,
   );
   const result = RockdevPlaceMutationResponseSchema.parse(await placeResponseJson(response));
-  if(result.place.kind!=="BOULDER"||result.place.parentPlaceId!==body.parentPlaceId||result.place.name!==body.name||
+  if(result.place.kind!=="BOULDER"||(body.parentPlaceId!==null&&result.place.parentPlaceId!==body.parentPlaceId)||result.place.name!==body.name||
     (body.location===undefined&&result.place.location!==null))throw new Error("Boulder acknowledgement does not match the reviewed creation");
   return result;
 }
@@ -229,7 +230,7 @@ export async function createBoulder(input: z.input<typeof RockdevBoulderCreateV3
 export async function positionBoulder(
   placeId: string, input: z.input<typeof RockdevBoulderPositionRequestSchema>,
 ) {
-  UuidSchema.parse(placeId);
+  RecordIdSchema.parse(placeId);
   const request = RockdevBoulderPositionRequestSchema.parse(input);
   const response = await jsonMutation(`/v4/rockdev/places/${encodeURIComponent(placeId)}/position`,
     "POST", request);
@@ -246,7 +247,7 @@ export async function positionBoulder(
 export async function updatePlaceGeometry(
   placeId: string, input: z.input<typeof RockdevPlaceGeometryUpdateRequestSchema>,
 ) {
-  UuidSchema.parse(placeId);
+  RecordIdSchema.parse(placeId);
   const body = RockdevPlaceGeometryUpdateRequestSchema.parse(input);
   const response = await jsonMutation(`/v4/rockdev/places/${encodeURIComponent(placeId)}/geometry`,
     "PATCH", body);
@@ -259,7 +260,7 @@ export async function updatePlaceGeometry(
 export async function updateSearchAreaRadius(
   placeId: string, input: z.input<typeof RockdevSearchAreaRadiusRequestSchema>,
 ) {
-  UuidSchema.parse(placeId);
+  RecordIdSchema.parse(placeId);
   const body = RockdevSearchAreaRadiusCommitSchema.parse({
     ...RockdevSearchAreaRadiusRequestSchema.parse(input),
     operation: "SEARCH_AREA_RADIUS",
@@ -296,7 +297,7 @@ export async function deletePlace(
 ) {
   const response = await jsonMutation(`/v4/rockdev/places/${encodeURIComponent(placeId)}`,
     "DELETE", RockdevPlaceDeleteRequestSchema.parse(input));
-  return RockdevPlaceDeleteResponseSchema.parse(await placeResponseJson(response,64*1_048_576));
+  return z.union([RockdevPlaceMutationResponseSchema,RockdevPlaceDeleteResponseSchema]).parse(await placeResponseJson(response,64*1_048_576));
 }
 
 export async function loadFieldProjections(placeId: string, signal?: AbortSignal) {
@@ -335,7 +336,7 @@ export async function loadPlaceDetail(placeId: string, signal?: AbortSignal) {
 export async function loadPlaceCommands(
   placeId: string, input: z.input<typeof RockdevPlaceMerginCommandListQuerySchema> = {}, signal?: AbortSignal,
 ) {
-  UuidSchema.parse(placeId);
+  RecordIdSchema.parse(placeId);
   const query = RockdevPlaceMerginCommandListQuerySchema.parse(input);
   const parameters = new URLSearchParams({ limit: String(query.limit) });
   if (query.cursor) parameters.set("cursor", query.cursor);

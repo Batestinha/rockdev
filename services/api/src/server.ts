@@ -5,6 +5,7 @@ import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
 import {ClimbingBrowse} from './rockdev/climbing-browse.js';
 import {ClimbingPlaces} from './rockdev/climbing-places.js';
 import {RecordIdSchema as ClimbingRecordIdSchema} from '@topomare/rockexplorer/climbing/model';
+import {GroupingPreviewRequestSchema,GroupingApplySchema} from '@topomare/rockexplorer/climbing/grouping';
 import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/shared-geography.js';
 import {geographyProfile} from './rockdev/geography-profile.js';
 import {publicGeography} from '@topomare/rockdev-contracts';
@@ -369,6 +370,7 @@ export function createServer(input: {
   });
   if (input.observeRoute) server.addHook("onRoute", input.observeRoute);
   server.addHook('preSerialization',async(request,reply,payload)=>{
+    if(input.sharedClimbing)return payload;
     const language=request.headers['x-rockdev-name-language'];
     if(request.method!=='GET'||reply.statusCode>=400||(language!=='en'&&language!=='pt')||
       !/^\/v\d+\/rockdev\/(?:places(?:\/(?:viewport|children|search|parent-candidates|inventory|[a-f0-9-]{36}))?|map-nodes\/viewport|browse(?:\/(?:paths|tree-children))?|search)(?:\?|$)/u.test(request.url))return payload;
@@ -1415,15 +1417,17 @@ export function createServer(input: {
     try{return await mapAppearance.update(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
   }));
   server.get('/v1/rockdev/grouping-policy',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
-    try{return await groupingPolicy.read();}catch(error){return domainError(error,reply);}
+    try{return input.sharedClimbing?await input.sharedClimbing.groupingPolicy(climbingCredential(request)):await groupingPolicy.read();}catch(error){return domainError(error,reply);}
   }));
   server.post('/v1/rockdev/grouping-policy/preview',async(request,reply)=>authorized(request,reply,'rockdev.admin',async actor=>{
     if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
-    try{return await groupingPolicy.preview(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
+    try{return input.sharedClimbing?await input.sharedClimbing.previewGrouping(climbingCredential(request),GroupingPreviewRequestSchema.parse(request.body)):
+      await groupingPolicy.preview(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
   }));
   server.post('/v1/rockdev/grouping-policy',async(request,reply)=>authorized(request,reply,'rockdev.admin',async actor=>{
     if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
-    try{return await groupingPolicy.apply(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
+    try{return input.sharedClimbing?await input.sharedClimbing.applyGrouping(climbingCredential(request),GroupingApplySchema.parse(request.body)):
+      await groupingPolicy.apply(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
   }));
   server.post('/v4/rockdev/places/grouping',async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     try{return await places.reconfigureGroups(actor.topomareUserId,request.body);}catch(error){return domainError(error,reply);}
@@ -1649,6 +1653,7 @@ export function createServer(input: {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
+        if(climbingPlaces)return await climbingPlaces.create(climbingCredential(request),actor.topomareUserId,request.body,true);
         const proposal=RockdevPointPlaceProposalRequestSchema.parse(request.body);
         const result = await places.createPointProposal(actor.topomareUserId,proposal);
         return reply.code(result.replayed ? 200 : 201).send(result);
@@ -1667,7 +1672,10 @@ export function createServer(input: {
         const record = request.body;
         if (record !== null && typeof record === "object" && "operation" in record &&
           (record as {operation?: unknown}).operation === "SEARCH_AREA_RADIUS") {
-          const body = RockdevSearchAreaRadiusCommitSchema.parse(record);
+          const body = (climbingPlaces?RockdevSearchAreaRadiusCommitSchema.extend({placeId:ClimbingRecordIdSchema}):RockdevSearchAreaRadiusCommitSchema).parse(record);
+          if(climbingPlaces)return await climbingPlaces.radius(climbingCredential(request),body.placeId,{
+            mutationId:body.mutationId,expectedAggregateRevision:body.expectedAggregateRevision,
+            expectedGeometryRevision:body.expectedGeometryRevision,radiusMetres:body.radiusMetres});
           const result = await places.updateSearchAreaRadius(actor.topomareUserId, body.placeId, {
             mutationId: body.mutationId,
             expectedAggregateRevision: body.expectedAggregateRevision,
@@ -1704,6 +1712,11 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
+      if(climbingPlaces){try{
+        const {parentPlaceId}=z.object({parentPlaceId:ClimbingRecordIdSchema}).strict().parse(request.params);
+        if((request.body as {parentPlaceId?:unknown})?.parentPlaceId!==parentPlaceId)return reply.code(400).send({error:'parent_place_id_mismatch'});
+        return await climbingPlaces.create(climbingCredential(request),actor.topomareUserId,request.body);
+      }catch(error){return domainError(error,reply);}}
       const params = ParentPlaceParamsSchema.parse(request.params) as { parentPlaceId: string };
       const body = RockdevBoulderCreateV3RequestSchema.parse(request.body);
       if (body.parentPlaceId !== params.parentPlaceId) {
@@ -1720,6 +1733,8 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
+      if(climbingPlaces){try{return await climbingPlaces.position(climbingCredential(request),
+        z.object({placeId:ClimbingRecordIdSchema}).strict().parse(request.params).placeId,request.body);}catch(error){return domainError(error,reply);}}
       const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
       try {
         const result = await places.positionBoulder(
@@ -1736,6 +1751,8 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
+      if(climbingPlaces){try{return await climbingPlaces.radius(climbingCredential(request),
+        z.object({placeId:ClimbingRecordIdSchema}).strict().parse(request.params).placeId,request.body);}catch(error){return domainError(error,reply);}}
       const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
       try {
         const result = await places.updateSearchAreaRadius(
@@ -1752,6 +1769,8 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
+      if(climbingPlaces){try{return await climbingPlaces.geometry(climbingCredential(request),
+        z.object({placeId:ClimbingRecordIdSchema}).strict().parse(request.params).placeId,request.body);}catch(error){return domainError(error,reply);}}
       const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
       try {
         const result = await places.updateGeometry(
@@ -1768,6 +1787,8 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
+      if(climbingPlaces){try{return await climbingPlaces.stage(climbingCredential(request),
+        z.object({placeId:ClimbingRecordIdSchema}).strict().parse(request.params).placeId,request.body);}catch(error){return domainError(error,reply);}}
       const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
       try {
         const result = await places.transition(
@@ -1786,6 +1807,8 @@ export function createServer(input: {
       if (!input.featureFlags?.spatialEpoch) {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
+      if(climbingPlaces){try{return await climbingPlaces.archive(climbingCredential(request),
+        z.object({placeId:ClimbingRecordIdSchema}).strict().parse(request.params).placeId,request.body);}catch(error){return domainError(error,reply);}}
       const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
       try {
         return await places.delete(
@@ -1878,6 +1901,7 @@ export function createServer(input: {
     authorized(request,reply,"rockdev.boulder.add",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try {
+        if(climbingPlaces)return await climbingPlaces.create(climbingCredential(request),actor.topomareUserId,request.body);
         const result=await places.createBoulder(actor.topomareUserId,RockdevBoulderCreateV3RequestSchema.parse(request.body));
         return reply.code(result.replayed?200:201).send(result);
       } catch(error){return domainError(error,reply);}

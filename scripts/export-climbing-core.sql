@@ -27,4 +27,5 @@ SELECT jsonb_build_object('type','drawingRevisions','data',to_jsonb(t)) FROM roc
 SELECT jsonb_build_object('type','photoOrders','data',to_jsonb(t)) FROM rockdev.boulder_photo_orders t ORDER BY boulder_id;
 SELECT jsonb_build_object('type','problemNumbers','data',to_jsonb(t)) FROM rockdev.current_problem_numbers t ORDER BY problem_id;
 SELECT jsonb_build_object('type','readiness','data',to_jsonb(t)) FROM rockdev.place_publication_readiness t ORDER BY place_id;
+SELECT jsonb_build_object('type','groupingPolicies','data',to_jsonb(t)) FROM rockdev.geographic_grouping_policy_revisions t ORDER BY revision;
 COMMIT;

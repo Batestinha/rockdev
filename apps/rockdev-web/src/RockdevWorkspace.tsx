@@ -2644,7 +2644,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   !offline.canCapture('rockdev.boulder.add')||Boolean(selectedPlace.location&&!offline.canCapture('rockdev.curate'))}]:[]),
               {key:'osm',label:t('Add to OpenStreetMap'),icon:<MapIcon size={15}/>,disabled:!offline.online||!canEditTrails||selectedPlace.kind==='BOULDER'&&!selectedPlace.location},
               {type:'divider'},
-              {key:'delete',label:t('Delete mistaken place'),icon:<Trash2 size={15}/>,danger:true,
+              {key:'delete',label:t(selectedPlace.source==='ROCKEXPLORER'?'Archive place':'Delete mistaken place'),icon:<Trash2 size={15}/>,danger:true,
                 disabled:!offline.online||selectedPlace.management.deletion.status!=='ALLOWED'},
             ],onClick:({key})=>{
               if(key==='rename')openRenamePlace(selectedPlace);
@@ -2784,17 +2784,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </Modal>
 
       <Modal
-        title={t("Delete mistaken place?")}
+        title={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive place?":"Delete mistaken place?")}
         open={deletePlaceRecord !== undefined}
-        okText={t("Delete permanently")}
+        okText={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive place":"Delete permanently")}
         okButtonProps={{ danger: true }}
         confirmLoading={placeCorrectionBusy}
         onOk={() => void submitPlaceDelete()}
         onCancel={() => { setDeletePlaceRecord(undefined); setDeleteMutationId(undefined); }}
         destroyOnHidden
       >
-        <Alert type="warning" showIcon message={t("Confirm permanent deletion")}
-          description={t("This marks {value1} as a permanent user-confirmed mistake. Audit, action, snapshot, and outbox evidence is retained.", {value1: deletePlaceRecord?.name ?? "the place"})} />
+        <Alert type="warning" showIcon message={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Confirm archive":"Confirm permanent deletion")}
+          description={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive {value1} and retain its records and history.":"This marks {value1} as a permanent user-confirmed mistake. Audit, action, snapshot, and outbox evidence is retained.", {value1: deletePlaceRecord?.name ?? "the place"})} />
       </Modal>
 
       <Modal

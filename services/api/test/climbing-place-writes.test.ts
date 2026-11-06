@@ -1,0 +1,67 @@
+import {describe,it,expect,vi} from 'vitest';
+import {randomUUID} from 'node:crypto';
+import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingEditorPlacesIndex} from '@topomare/rockexplorer/climbing/editor-places';
+import {ClimbingCommandBatchSchema} from '@topomare/rockexplorer/climbing/record-state';
+import {ClimbingPlaces} from '../src/rockdev/climbing-places.js';
+import {AccessService} from '../src/access-service.js';
+import {createServer} from '../src/server.js';
+
+function fixture(){
+  let current:ClimbingRecord=ClimbingRecordSchema.parse({id:'canonical:physical',revision:8,kind:'BOULDER',name:'Boulder',description:'',parentId:null,
+    stage:'POTENTIAL_UNVISITED',visibility:'PRIVATE',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+  let lost=false,allowed=true;const receipts=new Map<string,ClimbingRecord>();
+  const transport=vi.fn<typeof fetch>(async(url,init)=>{
+    if(!allowed)return Response.json({},{status:403});
+    if(init?.method==='POST'){
+      const batch=ClimbingCommandBatchSchema.parse(JSON.parse(String(init.body))),previous=receipts.get(batch.mutationId);
+      if(previous)return Response.json({records:[previous],sequence:'12',replayed:true});
+      const command=batch.commands[0]!;
+      if(command.operation==='POSITION')current={...current,revision:9,spatial:{...current.spatial,point:command.position}};
+      if(command.operation==='STAGE')current={...current,revision:9,stage:command.stage};
+      receipts.set(batch.mutationId,current);
+      if(lost){lost=false;throw new TypeError('Reply lost after commit');}
+      return Response.json({records:[current],sequence:'12',replayed:false});
+    }
+    return Response.json(new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([{record:current,updatedAt:new Date().toISOString()}],new Map(),'12'))
+      .detail(new URL(String(url)).searchParams.get('id')!));
+  });
+  const client=new ClimbingClient('https://owner.test','a'.repeat(43),transport);
+  return {client,service:new ClimbingPlaces(client),transport,loseReply(){lost=true;},revoke(){allowed=false;}};
+}
+describe('existing place writes transport owner commands',()=>{
+  it('retries the exact saved position after a lost acknowledgement without reading and rebasing it',async()=>{
+    const owner=fixture(),request={mutationId:randomUUID(),expectedAggregateRevision:8,expectedGeometryRevision:4,positionSource:'GPS' as const,
+      location:{type:'Point' as const,coordinates:[-8,40] as [number,number]},accuracyMetres:80,observedAt:'2026-11-06T08:00:00Z'};
+    owner.loseReply();await expect(owner.service.position('credential','canonical:physical',request)).rejects.toMatchObject({status:503});
+    const replay=await owner.service.position('credential','canonical:physical',request);
+    expect(replay).toMatchObject({replayed:true,place:{placeId:'canonical:physical',aggregateRevision:9}});
+    const writes=owner.transport.mock.calls.filter(([,init])=>init?.method==='POST');
+    expect(writes[0]![1]?.body).toBe(writes[1]![1]?.body);
+    expect(JSON.parse(String(writes[0]![1]?.body)).commands[0]).toMatchObject({operation:'POSITION',expectedRevision:8,horizontalUncertaintyMetres:80,method:'GPS'});
+  });
+  it('routes the existing position and stage URLs with opaque IDs and original authorization, without native SQL',async()=>{
+    const owner=fixture(),query=vi.fn(()=>{throw Error('Native write attempted');}),actor={topomareUserId:randomUUID(),displayName:'Test',credentialKind:'BEARER' as const,
+      providerDecisionId:randomUUID(),providerDecisionSha256:'a'.repeat(64)};
+    const server=createServer({pool:{query} as never,access:new AccessService({authorize:vi.fn(async()=>actor)}),sharedClimbing:owner.client,
+      featureFlags:{spatialEpoch:true} as never,catalogProposals:{} as never,catalogEvidenceToken:'fixture-only',logger:false});
+    try{
+      const headers={authorization:'Bearer original-human'};
+      const positioned=await server.inject({method:'POST',url:'/v4/rockdev/places/canonical%3Aphysical/position',headers,payload:{
+        mutationId:randomUUID(),expectedAggregateRevision:8,expectedGeometryRevision:8,positionSource:'MANUAL',location:{type:'Point',coordinates:[-8,40]}}});
+      expect(positioned.statusCode).toBe(200);expect(positioned.json().place.record.id).toBe('canonical:physical');
+      const stage=await server.inject({method:'POST',url:'/v4/rockdev/places/canonical%3Aphysical/transitions',headers,payload:{
+        mutationId:randomUUID(),expectedAggregateRevision:9,lifecycle:'SCOUTED'}});
+      expect(stage.statusCode).toBe(200);expect(stage.json().place.lifecycle).toBe('SCOUTED');
+      for(const [,init] of owner.transport.mock.calls)expect(JSON.parse(Buffer.from(new Headers(init?.headers)
+        .get('x-topomare-climbing-credential')!,'base64url').toString())).toEqual({kind:'BEARER',authorization:'Bearer original-human'});
+      owner.revoke();
+      expect((await server.inject({method:'DELETE',url:'/v4/rockdev/places/canonical%3Aphysical',headers,
+        payload:{mutationId:randomUUID(),expectedAggregateRevision:9}})).statusCode).toBe(403);
+      expect(query).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
+});

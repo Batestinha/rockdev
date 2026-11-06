@@ -1,11 +1,14 @@
 import {z} from 'zod';
 import {ClimbingEditorPlaceSchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,
-  ClimbingEditorAncestorSchema,ClimbingEditorPlaceKindSchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
+  ClimbingEditorAncestorSchema,ClimbingEditorPlaceKindSchema,ClimbingEditorPlaceMutationSchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
 import {DevelopmentStageSchema,RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
 import {RockdevPlaceV4Schema as HistoricalV4,RockdevPlaceV5Schema as HistoricalV5,
   RockdevPlaceDetailV6Schema as HistoricalDetail,RockdevPlaceFeedResponseSchema as HistoricalFeed,
   MapNodeViewportV1Schema as HistoricalViewport,RockdevMapChildrenPageSchema as HistoricalChildren,
   RockdevMapChildrenQuerySchema as HistoricalChildrenQuery,RockdevPlaceActionCapabilitiesSchema,
+  RockdevPlaceMutationResponseSchema as HistoricalMutation,RockdevPlaceTransitionV2RequestSchema as HistoricalTransition,
+  RockdevBoulderCreateV3RequestSchema as HistoricalCreate,RockdevSearchAreaRadiusCommitSchema as HistoricalRadius,
+  RockdevPlaceTreeQuerySchema as HistoricalTree,
   type RockdevPlaceV4 as SavedV4,type RockdevPlaceV5 as SavedV5} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceBrowseEntry as SavedEntry,RockdevPlacePageResponse as SavedPage,
   RockdevPlaceInventoryItem as SavedInventory,RockdevSearchResponseV6 as SavedSearch} from '@topomare/rockdev-contracts';
@@ -16,6 +19,16 @@ export type RockdevPlaceV4=SavedV4|ClimbingEditorPlace;
 export type RockdevPlaceV5=SavedV5|ClimbingEditorPlace;
 export const RockdevPlaceV4Schema=z.union([ClimbingEditorPlaceSchema,HistoricalV4]);
 export const RockdevPlaceV5Schema=z.union([ClimbingEditorPlaceSchema,HistoricalV5]);
+export type RockdevPlaceMutationResponse={place:RockdevPlaceV5;replayed:boolean;sequence?:string};
+export const RockdevPlaceMutationResponseSchema:z.ZodType<RockdevPlaceMutationResponse,z.ZodTypeDef,unknown>=z.union([ClimbingEditorPlaceMutationSchema,HistoricalMutation]);
+export const RockdevPlaceTransitionV2RequestSchema=HistoricalTransition.extend({lifecycle:DevelopmentStageSchema});
+export const RockdevBoulderCreateV3RequestSchema=HistoricalCreate.innerType().extend({parentPlaceId:RecordIdSchema.nullable().default(null)})
+  .superRefine((value,ctx)=>{
+    if((value.parentPlaceId===null)!==(value.expectedParentAggregateRevision===null))ctx.addIssue({code:'custom',message:'A parent requires its revision'});
+    if((value.location===undefined)!==(value.positionSource===undefined))ctx.addIssue({code:'custom',message:'A position requires its measurement method'});
+  });
+export const RockdevSearchAreaRadiusCommitSchema=HistoricalRadius.extend({placeId:RecordIdSchema});
+export const RockdevPlaceTreeQuerySchema=HistoricalTree.extend({rootPlaceId:RecordIdSchema.optional()});
 export const RockdevPlaceKindSchema=ClimbingEditorPlaceKindSchema;
 export type RockdevPlaceKind=z.infer<typeof RockdevPlaceKindSchema>;
 export const RockdevPlaceLifecycleSchema=DevelopmentStageSchema;
