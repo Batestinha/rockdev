@@ -4,6 +4,7 @@ import {ClimbingReplicaSchema,type ClimbingReplica} from '@topomare/rockexplorer
 import {areaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest} from './discovery-support.js';
+import {writeCorePointEvidence} from './discovery-core-learning.js';
 
 /** The cursor and every derived learning input commit together. A retry cannot
  * make an earlier record revision current, or retain an archived area's label. */
@@ -16,7 +17,13 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
       ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,available=excluded.available,aliases=excluded.aliases,
         record=excluded.record,updated_at=clock_timestamp() WHERE rockdev.climbing_cache.revision<excluded.revision RETURNING id`,
       [entry.id,entry.revision,entry.available,entry.aliases,JSON.stringify(entry.record)]);
-    if(!result.rowCount)continue;
+    if(!result.rowCount){
+      const current=(await c.query('SELECT revision,record,available,aliases FROM rockdev.climbing_cache WHERE id=$1',[entry.id])).rows[0];
+      if(Number(current?.revision)!==entry.revision)continue;
+      if(discoveryDigest(current.record)!==discoveryDigest(entry.record)||current.available!==entry.available||
+        discoveryDigest([...current.aliases].sort())!==discoveryDigest([...entry.aliases].sort()))throw Error('A climbing revision changed its contents');
+    }
+    await writeCorePointEvidence(c,entry.record,entry.available);
     if(!['BOULDER','LOW_CLIFF','AREA','SECTOR'].includes(entry.record.kind)){
       await c.query(`UPDATE rockdev.discovery_area_learning_evidence SET active=false,updated_at=clock_timestamp()
         WHERE owner='ROCKEXPLORER' AND place_id=$1 AND active`,[entry.id]);continue;

@@ -12,6 +12,7 @@ import {prepareNativeScanner} from './native-scanner-fixture.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {applyClimbingReplica} from '../src/rockdev/climbing-cache.js';
 import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
+import {corePointInputs} from '../src/rockdev/discovery-core-learning.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE,sha='a'.repeat(64);
 async function setup(c:PoolClient){
@@ -30,9 +31,9 @@ async function setup(c:PoolClient){
       withdrawn:false,presence:'PRESENT',position:point,horizontalUncertaintyMetres:radius,citationId:'guidebook:page:1'}]});
   return {placeId,actor,object,point,support};
 }
-async function scan(c:PoolClient,point:unknown){
-  const job=randomUUID(),candidate=randomUUID(),object=randomUUID();
-  await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
+async function scan(c:PoolClient,point:unknown,existingJob?:string){
+  const job=existingJob??randomUUID(),candidate=randomUUID(),object=randomUUID();
+  if(!existingJob)await c.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
     VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,discoveryDigest(job),
     {configuration:{engine:'POINT_CLOUD_V1'},terrain:{source:{sourceId:'area-fixture',nativeCrs:'EPSG:3763',format:'LAS_LAZ'},cell:{bounds:[-85248,-165376,-84736,-164864]}}}]);
   const payload={score:.5,measurementStatus:{contract:'topomare.rockdev.point-measurement-status.v2'},
@@ -46,6 +47,44 @@ async function scan(c:PoolClient,point:unknown){
   return {job,candidate};
 }
 describe.skipIf(!file)('independent approximate locations in point-cloud learning',()=>{
+  it('learns precise owner evidence once, excludes ambiguous matches, and invalidates withdrawn inputs',async()=>discoveryDatabaseFixture(file!,async c=>{
+    const f=await setup(c),s=await scan(c,f.point),id='canonical-object:'+randomUUID();
+    const record=ClimbingRecordSchema.parse({id,revision:1,kind:'BOULDER',parentId:'retained-sector',name:'Established object',description:'',visibility:'MEMBERS',
+      stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:f.point,footprint:null,precision:'PRECISE',horizontalUncertaintyMetres:1,evidenceIds:['precise-source']},
+      sources:[],characteristics:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
+      establishment:[{id:'precise-source',revision:1,origin:'SOURCE',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,
+        presence:'PRESENT',position:f.point,horizontalUncertaintyMetres:1,citationId:'guidebook:survey:1'}]});
+    const page={consumer:'rockdev-cache' as const,through:'1',hasMore:false,entries:[{id,revision:1,available:true,aliases:[id,f.placeId],record}]};
+    await c.query('UPDATE rockdev.climbing_cache_state SET configured=true');
+    await c.query('SET LOCAL ROLE rockdev_api');await applyClimbingReplica(c,'0',page);
+    let inputs=await corePointInputs(c,'BOULDER',pointFeedbackPartition);
+    expect(inputs.examples).toHaveLength(1);expect(inputs.unmatched).toEqual([]);
+    expect(inputs.examples[0]).toMatchObject({physical_place_id:id,candidate_id:s.candidate,coreEvidence:{placeId:id,evidenceId:'precise-source'}});
+    expect(inputs.examples[0]).not.toHaveProperty('observation_id');
+    const model='c'.repeat(64),snapshot='d'.repeat(64),evidence=inputs.examples[0]!.coreEvidence;
+    await c.query(`INSERT INTO rockdev.discovery_point_rank_models(sha256,kind,snapshot_sha256,snapshot,model)
+      VALUES($1,'BOULDER',$2,'{}',$3)`,[model,snapshot,{featureSchema:'point-measurements-v2',weights:[1,...Array(10).fill(0)]}]);
+    await c.query(`INSERT INTO rockdev.discovery_point_core_dependencies(model_sha256,place_id,evidence_sha256,candidate_id,scan_job_id)
+      VALUES($1,$2,$3,$4,$5)`,[model,id,evidence.evidenceSha256,s.candidate,s.job]);
+    await c.query(`INSERT INTO rockdev.discovery_point_rank_active(kind,model_sha256) VALUES('BOULDER',$1)`,[model]);
+    const ranked=async()=>Number((await c.query('SELECT rockdev.discovery_point_rank(payload,kind,score) score FROM rockdev.discovery_candidates WHERE id=$1',[s.candidate])).rows[0].score);
+    expect(await ranked()).toBeGreaterThan(.5);
+    await c.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '61 seconds'");
+    expect(await ranked()).toBe(.5);expect((await corePointInputs(c,'BOULDER',pointFeedbackPartition)).examples).toEqual([]);
+    await c.query('UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()');
+    await c.query('UPDATE rockdev.climbing_cache_state SET configured=false');
+    expect((await c.query("SELECT invalidated FROM rockdev.discovery_point_rank_active WHERE kind='BOULDER'")).rows[0].invalidated).toBe(true);
+    await c.query('UPDATE rockdev.climbing_cache_state SET configured=true');
+    await c.query("UPDATE rockdev.discovery_point_rank_active SET invalidated=false WHERE kind='BOULDER'");
+    await c.query('RESET ROLE');await scan(c,f.point,s.job);await c.query('SET LOCAL ROLE rockdev_api');
+    inputs=await corePointInputs(c,'BOULDER',pointFeedbackPartition);
+    expect(inputs.examples).toEqual([]);expect(inputs.unmatched[0]).toMatchObject({placeId:id,status:'AMBIGUOUS_MATCH'});
+    expect((await c.query('SELECT invalidated FROM rockdev.discovery_point_rank_active WHERE kind=$1',['BOULDER'])).rows[0].invalidated).toBe(true);
+    await c.query("UPDATE rockdev.discovery_point_rank_active SET invalidated=false WHERE kind='BOULDER'");
+    await applyClimbingReplica(c,'1',{...page,through:'2',entries:[{...page.entries[0]!,revision:2,available:false,record:{...record,revision:2}}]});
+    expect((await c.query('SELECT invalidated FROM rockdev.discovery_point_rank_active WHERE kind=$1',['BOULDER'])).rows[0].invalidated).toBe(true);
+    expect(await ranked()).toBe(.5);expect((await corePointInputs(c,'BOULDER',pointFeedbackPartition)).examples).toEqual([]);
+  }));
   it('uses canonical area evidence without inventing a boulder and retires it with its owner',async()=>discoveryDatabaseFixture(file!,async c=>{
     const f=await setup(c),s=await scan(c,f.point);
     const polygon=(await c.query('SELECT ST_AsGeoJSON(ST_Buffer(ST_GeomFromGeoJSON($1)::geography,100)::geometry,15)::jsonb polygon',[JSON.stringify(f.point)])).rows[0].polygon;

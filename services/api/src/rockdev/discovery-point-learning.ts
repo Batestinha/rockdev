@@ -6,13 +6,17 @@ import {discoveryDigest} from './discovery-support.js';
 import {stageLearningSql} from '@topomare/rockexplorer/climbing/learning';
 import {weakAreaGradient,areaTrainingBags,type WeakAreaBag} from '@topomare/rockexplorer/climbing/weak-area-learning';
 import {pointAreaBags} from './discovery-area-learning.js';
+import {corePointInputs} from './discovery-core-learning.js';
 
 const kinds=['BOULDER','LOW_CLIFF'] as const;
-const Example=z.object({id:z.string().uuid(),object_id:z.string().uuid(),observation_id:z.string().uuid(),
-  physical_place_id:z.string().uuid().optional(),
+const Example=z.object({id:z.string().uuid(),object_id:z.string().uuid(),observation_id:z.string().uuid().optional(),
+  physical_place_id:z.string().min(1).optional(),
+  coreEvidence:z.object({placeId:z.string().min(1),recordRevision:z.number().int().nonnegative(),evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
+    evidenceId:z.string().min(1),evidenceRevision:z.number().int().nonnegative(),scanJobId:z.string().uuid()}).strict().optional(),
   candidate_id:z.string().uuid(),feature_schema:z.enum(['point-measurements-v1','point-measurements-v2']),source_sha256:z.string().regex(/^[a-f0-9]{64}$/u),kind:z.enum(kinds),presence:z.boolean(),
   spatial_group:z.string(),partition:z.enum(['TRAIN','VALIDATION','TEST','BUFFER']),
-  features:z.array(z.number().finite().min(0).max(1)).length(10),baseline_score:z.number().min(0).max(1)}).strict();
+  features:z.array(z.number().finite().min(0).max(1)).length(10),baseline_score:z.number().min(0).max(1)}).strict()
+  .refine(row=>Boolean(row.observation_id)!==Boolean(row.coreEvidence),'An example needs exactly one retained evidence authority');
 type Example=z.infer<typeof Example>;
 const Model=z.object({contract:z.literal('topomare.rockdev.point-community-ranker.v1'),
   featureSchema:z.literal('point-measurements-v2'),weights:z.array(z.number().finite()).length(11),
@@ -99,15 +103,26 @@ async function examples(db:DiscoveryDatabase,kind:typeof kinds[number]) {
   // sample's observation; repeated visits never increase that object's weight.
   const rows=await db.query(`SELECT id,object_id,observation_id,candidate_id,feature_schema,source_sha256,kind,presence,
     spatial_group,partition,features,baseline_score,physical_place_id FROM (
-      SELECT DISTINCT ON(coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)) e.*,
-        coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id) physical_place_id FROM rockdev.discovery_point_examples e
+      SELECT DISTINCT ON(coalesce(core.id,coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text)) e.*,
+        coalesce(core.id,coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text) physical_place_id FROM rockdev.discovery_point_examples e
       JOIN rockdev.discovery_objects physical ON physical.id=e.object_id
       LEFT JOIN rockdev.discovery_reviewed_objects link ON link.object_id=e.object_id
       LEFT JOIN rockdev.discovery_boulder_links boulder_link ON boulder_link.object_id=e.object_id
       JOIN rockdev.discovery_effective_observations o ON o.id=e.observation_id
+      CROSS JOIN rockdev.climbing_cache_state state
+      LEFT JOIN rockdev.climbing_cache core ON coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text=ANY(core.aliases)
       WHERE e.kind=$1 AND e.feature_schema='point-measurements-v2' AND ${stageLearningSql('o')} AND NOT rockdev.discovery_object_is_product_quarantined(e.object_id)
-      ORDER BY coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id),e.created_at DESC,e.id DESC) current ORDER BY object_id LIMIT 4096`,[kind]);
-  return rows.rows.map(row=>Example.parse(row));
+        AND (NOT state.configured OR rockdev.core_learning_ready() AND
+          (o.method NOT IN('PLACE_STAGE','CATALOG_SOURCE') OR o.presence='ABSENT' AND core.record->>'stage'='BUSTED')
+          AND (core.id IS NULL OR core.available AND core.record->>'stage'=CASE WHEN e.presence THEN 'DEVELOPMENT_ADVANCED' ELSE 'BUSTED' END))
+      ORDER BY coalesce(core.id,coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text),e.created_at DESC,e.id DESC) current ORDER BY object_id LIMIT 4096`,[kind]);
+  const core=await corePointInputs(db,kind,pointFeedbackPartition),byObject=new Map<string,Example>();
+  for(const row of [...rows.rows,...core.examples]){const value=Example.parse(row);byObject.set(value.object_id,value);}
+  const byPlace=new Map<string,Example>();for(const row of byObject.values())byPlace.set(row.physical_place_id??row.object_id,row);
+  return {rows:[...byPlace.values()].sort((a,b)=>a.object_id.localeCompare(b.object_id)).slice(0,4096),unmatched:core.unmatched};
+}
+function learningSnapshot(rows:Example[],areaBags:WeakAreaBag[],unmatched:Awaited<ReturnType<typeof corePointInputs>>['unmatched']){
+  return {objectExamples:rows,areaBags,...(unmatched.length?{unmatchedCorePlaces:unmatched}:{})};
 }
 function counts(rows:Example[]) {return {positives:rows.filter(e=>e.presence).length,negatives:rows.filter(e=>!e.presence).length,
   areas:new Set(rows.map(e=>e.spatial_group)).size};}
@@ -144,15 +159,15 @@ export async function pointLearningStatus(db:DiscoveryDatabase) {
   const retained=Number((await db.query('SELECT count(DISTINCT place_id) n FROM rockdev.discovery_area_learning_current')).rows[0].n);
   const areaEvidence={retainedPlaces:retained,coveredPlaces:0,trainingPlaces:0,emptyPlaces:0};
   for(const kind of kinds) {
-    const rows=await examples(db,kind),areaBags=await pointAreaBags(db,kind,pointFeedbackPartition,rows.map(e=>e.physical_place_id??e.object_id)),subset=rows.filter(e=>e.partition==='TRAIN'),n=counts(subset);all.push(...subset);
+    const {rows,unmatched}=await examples(db,kind),areaBags=await pointAreaBags(db,kind,pointFeedbackPartition,rows.map(e=>e.physical_place_id??e.object_id)),subset=rows.filter(e=>e.partition==='TRAIN'),n=counts(subset);all.push(...subset);
     areaEvidence.coveredPlaces+=areaBags.length;areaEvidence.trainingPlaces+=areaTrainingBags(areaBags).length;
     areaEvidence.emptyPlaces+=areaBags.filter(bag=>bag.candidates.length===0).length;
     classes.push({kind,positives:n.positives,negatives:n.negatives,trainingAreas:n.areas,ready:enough(subset)});
     const model=(await db.query<{snapshot_sha256:string;created_at:Date}>('SELECT snapshot_sha256,created_at FROM rockdev.discovery_point_rank_models WHERE kind=$1 ORDER BY created_at DESC,sha256 LIMIT 1',[kind])).rows[0];
-    if(enough(subset)&&(!model||model.snapshot_sha256!==discoveryDigest({objectExamples:rows,areaBags})))changed+=rows.length+areaBags.length;
+    if(enough(subset)&&(!model||model.snapshot_sha256!==discoveryDigest(learningSnapshot(rows,areaBags,unmatched))))changed+=rows.length+areaBags.length+unmatched.length;
     if(model&&(!last||model.created_at.toISOString()>last))last=model.created_at.toISOString();
   }
-  const active=(await db.query<{model_sha256:string}>('SELECT model_sha256 FROM rockdev.discovery_point_rank_active WHERE NOT invalidated ORDER BY kind')).rows;
+  const active=(await db.query<{model_sha256:string}>('SELECT model_sha256 FROM rockdev.discovery_point_rank_active WHERE NOT invalidated AND rockdev.core_learning_ready() ORDER BY kind')).rows;
   return {modality:'LIDAR' as const,learningMode:'POINT_COMMUNITY' as const,paused:control.paused,positives:all.filter(e=>e.presence).length,negatives:all.filter(e=>!e.presence).length,
     trainingAreas:new Set(all.map(e=>e.spatial_group)).size,changedExamples:changed,ready:classes.some(c=>c.ready),classes,areaEvidence,
     activeModel:active.length?discoveryDigest(active.map(a=>a.model_sha256)):null,lastTrainingAt:last,pendingJobs:0,
@@ -162,7 +177,7 @@ export async function pointLearningStatus(db:DiscoveryDatabase) {
 export async function pointLearningEvidence(db:DiscoveryDatabase) {
   const result=[];
   for(const kind of kinds) {
-    const rows=await examples(db,kind);
+    const {rows}=await examples(db,kind);
     const partitions=Object.fromEntries((['TRAIN','VALIDATION','TEST'] as const).map(part=>{
       const n=counts(rows.filter(e=>e.partition===part));return [part,{positiveObjects:n.positives,negativeObjects:n.negatives,geographicAreas:n.areas}];}));
     result.push({kind,partitions,ready:enough(rows.filter(e=>e.partition==='TRAIN'))});
@@ -179,8 +194,8 @@ export async function trainPointCommunity(c:PoolClient) {
   await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:point-community-learning',0))");
   if(!await pointLearningPending(c))return;
   for(const kind of kinds) {
-    const rows=await examples(c,kind),areaBags=await pointAreaBags(c,kind,pointFeedbackPartition,rows.map(e=>e.physical_place_id??e.object_id)),training=rows.filter(e=>e.partition==='TRAIN');if(!enough(training))continue;
-    const snapshot={objectExamples:rows,areaBags},snapshotSha=discoveryDigest(snapshot);
+    const {rows,unmatched}=await examples(c,kind),areaBags=await pointAreaBags(c,kind,pointFeedbackPartition,rows.map(e=>e.physical_place_id??e.object_id)),training=rows.filter(e=>e.partition==='TRAIN');if(!enough(training))continue;
+    const snapshot=learningSnapshot(rows,areaBags,unmatched),snapshotSha=discoveryDigest(snapshot);
     if((await c.query('SELECT 1 FROM rockdev.discovery_point_rank_models WHERE kind=$1 AND snapshot_sha256=$2',[kind,snapshotSha])).rowCount)continue;
     const weights=train(training,areaBags),metrics:Record<string,{positives:number;negatives:number;areas:number;auc:number|null;baselineAuc:number|null}>={},reasons=[];
     const prior=(await c.query<{model:unknown}>(`SELECT m.model FROM rockdev.discovery_point_rank_active a
@@ -198,7 +213,11 @@ export async function trainPointCommunity(c:PoolClient) {
     const sha=discoveryDigest({kind,snapshotSha,model});
     await c.query('INSERT INTO rockdev.discovery_point_rank_models(sha256,kind,snapshot_sha256,snapshot,model) VALUES($1,$2,$3,$4,$5)',[sha,kind,snapshotSha,JSON.stringify(snapshot),JSON.stringify(model)]);
     await c.query(`INSERT INTO rockdev.discovery_point_rank_dependencies(model_sha256,object_id,observation_id)
-      SELECT $1,x.object_id,x.observation_id FROM jsonb_to_recordset($2) x(object_id uuid,observation_id uuid)`,[sha,JSON.stringify(rows)]);
+      SELECT $1,x.object_id,x.observation_id FROM jsonb_to_recordset($2) x(object_id uuid,observation_id uuid)`,[sha,JSON.stringify(rows.filter(row=>row.observation_id))]);
+    await c.query(`INSERT INTO rockdev.discovery_point_core_dependencies(model_sha256,place_id,evidence_sha256,candidate_id,scan_job_id)
+      SELECT $1,x.place_id,x.evidence_sha256,x.candidate_id,x.scan_job_id FROM jsonb_to_recordset($2)
+        x(place_id text,evidence_sha256 text,candidate_id uuid,scan_job_id uuid)`,[sha,JSON.stringify(rows.flatMap(row=>row.coreEvidence?[{
+          place_id:row.coreEvidence.placeId,evidence_sha256:row.coreEvidence.evidenceSha256,candidate_id:row.candidate_id,scan_job_id:row.coreEvidence.scanJobId}]:[]))]);
     await c.query(`INSERT INTO rockdev.discovery_point_area_dependencies(model_sha256,place_id,evidence_key,evidence_sha256,scan_job_ids)
       SELECT $1,x."placeId",x."evidenceKey",x."evidenceSha256",x."scanJobIds" FROM jsonb_to_recordset($2)
         x("placeId" text,"evidenceKey" text,"evidenceSha256" text,"scanJobIds" uuid[])`,[sha,JSON.stringify(areaBags)]);
