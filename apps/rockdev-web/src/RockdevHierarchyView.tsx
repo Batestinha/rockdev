@@ -47,7 +47,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
   const tree=useMemo<TreeDataNode[]>(()=>{
     const seen=new Set<string>();
     const nodes=(parent:string,depth=0):TreeDataNode[]=>{
-      if(depth>32)return[];const branch=branches.get(parent);
+      if(depth>34)return[];const branch=branches.get(parent);
       const result:TreeDataNode[]=(branch?.places??[]).flatMap(place=>{
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>

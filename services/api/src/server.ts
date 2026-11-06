@@ -1,4 +1,4 @@
-import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
+import {RockdevMapNodeViewportQuerySchema,RockdevPlaceInventoryQuerySchema} from '@topomare/rockdev-contracts';
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
@@ -411,6 +411,14 @@ export function createServer(input: {
     return Buffer.from(JSON.stringify(credential)).toString('base64url');
   };
   const climbingBrowse=input.sharedClimbing?new ClimbingBrowse(input.sharedClimbing,browseV2):undefined;
+  const climbingInventory=(request:FastifyRequest)=>{
+    const query=RockdevPlaceInventoryQuerySchema.extend({cursor:z.string().max(512).optional(),
+      kind:z.string().optional(),lifecycle:z.string().optional()}).parse(request.query);
+    return climbingBrowse!.page(climbingCredential(request),{mode:'FLAT',records:query.lifecycle==='UNREVIEWED'?'CANDIDATES':query.includeCandidates?'ALL':'PLACES',
+      q:query.q,limit:Math.min(100,query.limit),archive:query.includeArchived?'ALL':'ACTIVE',includeBusted:true,
+      ...(query.cursor?{cursor:query.cursor}:{}),...(query.kind?{kind:query.kind==='SCOUTING_AREA'?'CLIFF_TO_APRON':query.kind==='CLIMBING_FEATURE'?'BOULDER':query.kind}:{}),
+      ...(query.lifecycle?{stage:query.lifecycle}:{}),characteristicFilters:query.characteristicFilters},true);
+  };
   const accessRoutes = new RockdevAccessRouteService(input.pool);
   const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data',input.sharedGeography);
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
@@ -617,13 +625,18 @@ export function createServer(input: {
     }
   };
 
-  if(input.sharedClimbing)registerClimbingEditorRoutes(server,input.sharedClimbing,(request,reply,work)=>
-    authorized(request,reply,'rockdev.view',async(_actor,credential)=>{
-      if(credential.kind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_credential_required'});
-      return work(Buffer.from(JSON.stringify(credential)).toString('base64url'));
-    }));
+  if(input.sharedClimbing)registerClimbingEditorRoutes(server,input.sharedClimbing,async(request,reply,work)=>{
+    // These commands are authorized by the owner against Platform with the
+    // original credential, method and exact body. They do not need a duplicate
+    // native-route catalogue entry or an application-side permission decision.
+    reply.header('cache-control','no-store');
+    try{return await work(climbingCredential(request));}
+    catch(error){return domainError(error,reply);}
+  });
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
+    if(input.sharedClimbing&&error instanceof Error&&'code' in error&&error.code==='55000')
+      return reply.code(503).header('retry-after','30').send({error:'climbing_workflow_pending',message:'This editor workflow is being connected to the shared climbing records. Please retry shortly.'});
     if(error instanceof ClimbingTransportError)return reply.code(error.status).send({error:error.code});
     if(error instanceof GeographyProviderError)return reply.code(error.statusCode).send({error:error.code,message:"Geographic data is temporarily unavailable. Please try again."});
     if(error instanceof ReviewedFactsError)return reply.code(error.status).send({error:error.code});
@@ -1438,6 +1451,7 @@ export function createServer(input: {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
+        if(climbingPlaces)return await climbingPlaces.page(climbingCredential(request),'TREE',request.query);
         const query = RockdevPlaceTreeQuerySchema.parse(request.query);
         return await places.treeV4(
           actor.topomareUserId,
@@ -1470,14 +1484,14 @@ export function createServer(input: {
   server.get(`/v4/rockdev/places/inventory`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-      try{return await places.inventory(actor.topomareUserId,request.query);}
+      try{if(climbingBrowse)return await climbingInventory(request);return await places.inventory(actor.topomareUserId,request.query);}
       catch(error){return domainError(error,reply);}
     }));
   server.get(`/v5/rockdev/places/inventory`,async(request,reply)=>
     authorized(request,reply,"rockdev.view",async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
       try{
-        return await places.inventory(actor.topomareUserId,request.query,true);}
+        if(climbingBrowse)return await climbingInventory(request);return await places.inventory(actor.topomareUserId,request.query,true);}
       catch(error){return domainError(error,reply);}
     }));
   server.post('/v4/rockdev/actors/labels',{bodyLimit:8192},async(request,reply)=>
@@ -1493,7 +1507,7 @@ export function createServer(input: {
     server.get(`/v4/rockdev/places/${name}`, async (request, reply) =>
       authorized(request,reply,"rockdev.view",async actor=>{
         if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({error:"spatial_epoch_disabled"});
-        try { return await places.browse(actor.topomareUserId,mode,request.query); }
+        try {if(climbingPlaces)return await climbingPlaces.list(climbingCredential(request),mode==='CHILDREN'?'CHILDREN':'INVENTORY',request.query);return await places.browse(actor.topomareUserId,mode,request.query); }
         catch(error) { return domainError(error,reply); }
       }));
   }
@@ -1501,7 +1515,7 @@ export function createServer(input: {
     server.get(`/v5/rockdev/places/${name}`,async(request,reply)=>
       authorized(request,reply,"rockdev.view",async actor=>{
         if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:"spatial_epoch_disabled"});
-        try{return await places.browseV3(actor.topomareUserId,mode,request.query);}
+        try{if(climbingPlaces)return await climbingPlaces.list(climbingCredential(request),mode==='CHILDREN'?'CHILDREN':'INVENTORY',request.query);return await places.browseV3(actor.topomareUserId,mode,request.query);}
         catch(error){return domainError(error,reply);}
       }));
   }
@@ -1512,6 +1526,7 @@ export function createServer(input: {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
+        if(climbingPlaces)return await climbingPlaces.page(climbingCredential(request),'VIEWPORT',request.query);
         return await places.viewportV4(
           actor.topomareUserId,
           RockdevPlaceViewportQuerySchema.parse(request.query),
@@ -1580,6 +1595,7 @@ export function createServer(input: {
         return reply.code(503).send({ error: "spatial_epoch_disabled" });
       }
       try {
+        if(input.sharedClimbing)return await input.sharedClimbing.parentCandidates(climbingCredential(request),request.query);
         return await places.parentCandidates(
           actor.topomareUserId,
           RockdevParentCandidateQuerySchema.parse(request.query),
@@ -1592,6 +1608,7 @@ export function createServer(input: {
       reply.header("cache-control", "no-store");
       if (!input.featureFlags?.spatialEpoch) return reply.code(503).send({ error: "spatial_epoch_disabled" });
       try {
+        if(climbingPlaces)return await climbingPlaces.detail(climbingCredential(request),z.object({placeId:ClimbingRecordIdSchema}).strict().parse(request.params).placeId);
         const params = PlaceParamsSchema.parse(request.params) as { placeId: string };
         return await places.detailV4(actor.topomareUserId, params.placeId);
       } catch (error) { return domainError(error, reply); }
@@ -2290,6 +2307,10 @@ export function createServer(input: {
     conflicts:Number((await input.pool.query('SELECT count(*) n FROM rockdev.catalog_import_conflicts c WHERE NOT EXISTS(SELECT 1 FROM rockdev.catalog_import_resolutions r WHERE r.conflict_id=c.id)')).rows[0].n),
   })));
   server.get('/v1/rockdev/records/:recordId/source',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
+    if(input.sharedClimbing){try{
+      const {recordId}=z.object({recordId:ClimbingRecordIdSchema}).strict().parse(request.params);
+      return {source:await input.sharedClimbing.sourceReview(climbingCredential(request),recordId)};
+    }catch(error){return domainError(error,reply);}}
     const {recordId}=z.object({recordId:UuidSchema}).strict().parse(request.params);
     return {source:await input.catalogSourceImports?.source(recordId)??null};
   }));

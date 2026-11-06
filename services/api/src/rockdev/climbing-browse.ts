@@ -15,22 +15,22 @@ const hash=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).d
  * remaining native branch contains only unreviewed scanner candidates. */
 export class ClimbingBrowse{
   constructor(private readonly owner:ClimbingClient,private readonly native:RockdevBrowseV2Service){}
-  async page(credential:string,raw:unknown){
+  async page(credential:string,raw:unknown,placesOnly=false){
     const query=RockdevBrowseQueryV2Schema.parse(raw),{cursor,...scope}=query;
     if(query.records==='CANDIDATES'||query.parentNodeId==='branch:candidates')
       return this.native.page({...query,records:'CANDIDATES'});
     const response=(nodes:RockdevBrowseNodeV2[],nextCursor:string|null)=>RockdevBrowsePageV2Schema.parse({
       schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',mode:query.mode,nodes,nextCursor,filterCatalogVersion:1});
     if(query.records==='PLACES'){
-      const page=await this.owner.editorBrowse(credential,query);return response(page.nodes,page.nextCursor);
+      const page=await this.owner.editorBrowse(credential,{...query,...(placesOnly?{placesOnly:true,landmarks:'INCLUDE'}:{})});return response(page.nodes,page.nextCursor);
     }
     let saved:z.infer<typeof Saved>|undefined;
     if(cursor){try{
       if(!cursor.startsWith('shared.'))throw Error();
       saved=Saved.parse(JSON.parse(inflateRawSync(Buffer.from(cursor.slice(7),'base64url'),{maxOutputLength:4096}).toString('utf8')));
-      if(saved.scope!==hash(scope))throw Error();
+      if(saved.scope!==hash([scope,placesOnly]))throw Error();
     }catch{throw new RockdevBrowseError('invalid_cursor','Browse cursor does not belong to these filters');}}
-    const ownerQuery={...scope,records:'PLACES' as const,...(saved?{cursor:saved.owner}:{})},
+    const ownerQuery={...scope,records:'PLACES' as const,...(placesOnly?{placesOnly:true as const,landmarks:'INCLUDE' as const}:{}),...(saved?{cursor:saved.owner}:{})},
       candidateQuery={...scope,records:'CANDIDATES' as const,...(saved?.candidate?
         {cursor:this.native.cursorAfter({...scope,records:'CANDIDATES'},saved.candidate)}:{})};
     const core=await this.owner.editorBrowse(credential,ownerQuery);
@@ -40,7 +40,7 @@ export class ClimbingBrowse{
       .sort((a,b)=>compareEditorBrowseNodes(a.node,b.node,query.sort)).slice(0,query.limit);
     const ownerCount=combined.filter(row=>row.owner).length,candidateRows=combined.filter(row=>!row.owner);
     const more=ownerCount<core.nodes.length||core.nextCursor!==null||candidateRows.length<candidates.nodes.length||candidates.nextCursor!==null;
-    const next=more?'shared.'+deflateRawSync(Buffer.from(JSON.stringify(Saved.parse({version:1,scope:hash(scope),epoch:core.revision,
+    const next=more?'shared.'+deflateRawSync(Buffer.from(JSON.stringify(Saved.parse({version:1,scope:hash([scope,placesOnly]),epoch:core.revision,
       owner:ownerCount?core.continuations[ownerCount-1]:core.startCursor,
       candidate:candidateRows.length?candidateRows.at(-1)!.node.nodeId:saved?.candidate??null})))).toString('base64url'):null;
     return response(combined.map(row=>row.node),next);

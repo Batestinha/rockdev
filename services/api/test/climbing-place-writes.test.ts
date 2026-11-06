@@ -33,6 +33,22 @@ function fixture(){
   return {client,service:new ClimbingPlaces(client),transport,loseReply(){lost=true;},revoke(){allowed=false;}};
 }
 describe('existing place writes transport owner commands',()=>{
+  it('lets the owner authorize its direct bridge and forwards a denial without consulting native route grants',async()=>{
+    const transport=vi.fn<typeof fetch>().mockResolvedValue(Response.json({},{status:403})),authorize=vi.fn(()=>{throw Error('Duplicate native authorization');}),
+      query=vi.fn(()=>{throw Error('Native record lookup');});
+    const server=createServer({pool:{query} as never,access:new AccessService({authorize}),
+      sharedClimbing:new ClimbingClient('https://owner.test','a'.repeat(43),transport),catalogProposals:{} as never,catalogEvidenceToken:'fixture-only',logger:false});
+    try{
+      const url='/v1/rockdev/climbing/records/canonical%3Aphysical';
+      expect((await server.inject({method:'GET',url})).statusCode).toBe(401);expect(transport).not.toHaveBeenCalled();
+      const payload={mutationId:randomUUID(),expectedRevision:8,patch:{},reset:['name']};
+      expect((await server.inject({method:'PATCH',url,headers:{authorization:'Bearer original-human'},payload})).statusCode).toBe(403);
+      expect(JSON.parse(String(transport.mock.calls[0]![1]!.body))).toEqual(payload);
+      expect(JSON.parse(Buffer.from(new Headers(transport.mock.calls[0]![1]!.headers).get('x-topomare-climbing-credential')!,'base64url').toString()))
+        .toEqual({kind:'BEARER',authorization:'Bearer original-human'});
+      expect(authorize).not.toHaveBeenCalled();expect(query).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('retries the exact saved position after a lost acknowledgement without reading and rebasing it',async()=>{
     const owner=fixture(),request={mutationId:randomUUID(),expectedAggregateRevision:8,expectedGeometryRevision:4,positionSource:'GPS' as const,
       location:{type:'Point' as const,coordinates:[-8,40] as [number,number]},accuracyMetres:80,observedAt:'2026-11-06T08:00:00Z'};

@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {ClimbingEditorPlaceSchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,
-  ClimbingEditorAncestorSchema,ClimbingEditorPlaceKindSchema,ClimbingEditorPlaceMutationSchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
+  ClimbingEditorAncestorSchema,ClimbingEditorPlaceKindSchema,ClimbingEditorPlaceMutationSchema,ClimbingEditorPlaceListSchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
+import {ParentCandidatesQuerySchema,ParentCandidatesSchema} from '@topomare/rockexplorer/climbing/parent-candidates';
 import {DevelopmentStageSchema,RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
 import {RockdevPlaceV4Schema as HistoricalV4,RockdevPlaceV5Schema as HistoricalV5,
   RockdevPlaceDetailV6Schema as HistoricalDetail,RockdevPlaceFeedResponseSchema as HistoricalFeed,
@@ -8,7 +9,9 @@ import {RockdevPlaceV4Schema as HistoricalV4,RockdevPlaceV5Schema as HistoricalV
   RockdevMapChildrenQuerySchema as HistoricalChildrenQuery,RockdevPlaceActionCapabilitiesSchema,
   RockdevPlaceMutationResponseSchema as HistoricalMutation,RockdevPlaceTransitionV2RequestSchema as HistoricalTransition,
   RockdevBoulderCreateV3RequestSchema as HistoricalCreate,RockdevSearchAreaRadiusCommitSchema as HistoricalRadius,
-  RockdevPlaceTreeQuerySchema as HistoricalTree,
+  RockdevPlaceTreeQuerySchema as HistoricalTree,RockdevParentCandidatesResponseSchema as HistoricalParents,
+  RockdevPlacePageResponseSchema as HistoricalPage,RockdevPlaceChildrenQuerySchema as HistoricalChildrenPage,
+  RockdevPlaceSearchQuerySchema as HistoricalSearchPage,
   type RockdevPlaceV4 as SavedV4,type RockdevPlaceV5 as SavedV5} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceBrowseEntry as SavedEntry,RockdevPlacePageResponse as SavedPage,
   RockdevPlaceInventoryItem as SavedInventory,RockdevSearchResponseV6 as SavedSearch} from '@topomare/rockdev-contracts';
@@ -29,6 +32,22 @@ export const RockdevBoulderCreateV3RequestSchema=HistoricalCreate.innerType().ex
   });
 export const RockdevSearchAreaRadiusCommitSchema=HistoricalRadius.extend({placeId:RecordIdSchema});
 export const RockdevPlaceTreeQuerySchema=HistoricalTree.extend({rootPlaceId:RecordIdSchema.optional()});
+export const RockdevParentCandidateQuerySchema=ParentCandidatesQuerySchema;
+export const RockdevParentCandidatesResponseSchema=z.union([ParentCandidatesSchema,HistoricalParents]);
+export type RockdevParentCandidatesResponse=z.infer<typeof RockdevParentCandidatesResponseSchema>;
+export const RockdevPlacePageResponseSchema=z.union([ClimbingEditorPlaceListSchema,HistoricalPage]);
+export const RockdevPlaceChildrenQuerySchema=HistoricalChildrenPage.extend({parentPlaceId:RecordIdSchema.optional(),cursor:z.string().max(512).optional()});
+const SearchPage=HistoricalSearchPage.extend({ancestorPlaceId:RecordIdSchema.optional(),cursor:z.string().max(512).optional(),
+  kind:ClimbingEditorPlaceKindSchema.optional(),lifecycle:DevelopmentStageSchema.optional()});
+export function currentPlacePageScope(mode:'CHILDREN'|'SEARCH',raw:unknown){
+  if(mode==='CHILDREN'){
+    const q=RockdevPlaceChildrenQuerySchema.parse(raw);
+    return {mode,parentPlaceId:q.parentPlaceId??null,ancestorPlaceId:null,q:'',kind:null,lifecycle:null,
+      includeArchived:q.includeArchived,cursor:q.cursor??null,limit:q.limit,...(q.includeBusted!==undefined?{includeBusted:q.includeBusted}:{})};
+  }
+  const q=SearchPage.parse(raw);return {mode,parentPlaceId:null,ancestorPlaceId:q.ancestorPlaceId??null,q:q.q,kind:q.kind??null,lifecycle:q.lifecycle??null,
+    includeArchived:q.includeArchived,cursor:q.cursor??null,limit:q.limit,...(q.includeBusted!==undefined?{includeBusted:q.includeBusted}:{})};
+}
 export const RockdevPlaceKindSchema=ClimbingEditorPlaceKindSchema;
 export type RockdevPlaceKind=z.infer<typeof RockdevPlaceKindSchema>;
 export const RockdevPlaceLifecycleSchema=DevelopmentStageSchema;
@@ -50,7 +69,8 @@ export type {MapNodeV1} from '@topomare/rockexplorer/map/hierarchy';
 type Trail={placeId:string;name:string;kind:Exclude<RockdevPlaceKind,'BOULDER'>}[];
 export type RockdevPlaceBrowseEntry=Omit<SavedEntry,'source'|'kind'|'lifecycle'|'breadcrumbs'>&{
   source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail};
-export type RockdevPlacePageResponse=Omit<SavedPage,'places'>&{places:RockdevPlaceBrowseEntry[]};
+export type RockdevPlacePageResponse=SavedPage|(Omit<SavedPage,'places'|'scope'>&{scope:ReturnType<typeof currentPlacePageScope>;places:RockdevPlaceBrowseEntry[]})|
+  z.infer<typeof ClimbingEditorPlaceListSchema>;
 export type RockdevPlaceInventoryItem=Extract<SavedInventory,{recordType:'CANDIDATE'}>|
   Omit<Extract<SavedInventory,{recordType:'PLACE'}>,'source'|'kind'|'lifecycle'|'breadcrumbs'>&{
     source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail};

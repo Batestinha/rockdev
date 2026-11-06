@@ -65,15 +65,18 @@ export class ClimbingPlaces{
       position:body.location??null,horizontalUncertaintyMetres:null,method:'positionSource' in body?body.positionSource??'MANUAL':'MANUAL',observedAt:null,
       radiusMetres:'radiusMetres' in body?body.radiusMetres:null})]});
   }
-  page(credential:string,view:ClimbingEditorPlacesQuery['view'],raw:unknown){
-    const input=z.record(z.unknown()).parse(raw),{parentPlaceId,rootPlaceId,includeArchived,includeBusted,...query}=input;
+  private query(view:ClimbingEditorPlacesQuery['view'],raw:unknown){
+    const input=z.record(z.unknown()).parse(raw),{parentPlaceId,rootPlaceId,ancestorPlaceId,lifecycle,includeArchived,includeBusted,...query}=input;
     const boolean=z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]);
-    return this.owner.editorPlaces(credential,ClimbingEditorPlacesQuerySchema.parse({...query,view,
+    return ClimbingEditorPlacesQuerySchema.parse({...query,view,
       ...(parentPlaceId!==undefined?{parent:RecordIdSchema.parse(parentPlaceId)}:{}),
-      ...(rootPlaceId!==undefined?{root:RecordIdSchema.parse(rootPlaceId)}:{}),
+      ...(rootPlaceId!==undefined||ancestorPlaceId!==undefined?{root:RecordIdSchema.parse(rootPlaceId??ancestorPlaceId)}:{}),
+      ...(lifecycle!==undefined?{stage:DevelopmentStageSchema.parse(lifecycle)}:{}),
       ...(includeArchived!==undefined&&query.archive===undefined?{archive:boolean.parse(includeArchived)?'ALL':'ACTIVE'}:{}),
-      ...(includeBusted!==undefined?{includeBusted:boolean.parse(includeBusted)}:{})}));
+      ...(includeBusted!==undefined?{includeBusted:boolean.parse(includeBusted)}:{})});
   }
+  page(credential:string,view:ClimbingEditorPlacesQuery['view'],raw:unknown){return this.owner.editorPlaces(credential,this.query(view,raw));}
+  list(credential:string,view:ClimbingEditorPlacesQuery['view'],raw:unknown){return this.owner.editorPlaceList(credential,this.query(view,raw));}
   async detail(credential:string,id:string){
     const result=await this.owner.editorPlace(credential,RecordIdSchema.parse(id)),physical=result.place.kind==='BOULDER';
     // These are transport capabilities, not grants. The owner checks the exact

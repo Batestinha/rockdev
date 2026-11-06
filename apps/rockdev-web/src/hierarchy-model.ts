@@ -1,5 +1,5 @@
-import {rockdevPlacePageScope,normalizeSearchText,geographicTextScore,shouldIncludeBusted} from '@topomare/rockdev-contracts';
-import {type RockdevPlaceBrowseEntry,type RockdevPlacePageResponse} from './current-places.js';
+import {normalizeSearchText,geographicTextScore,shouldIncludeBusted} from '@topomare/rockdev-contracts';
+import {currentPlacePageScope,type RockdevPlaceBrowseEntry,type RockdevPlacePageResponse} from './current-places.js';
 import {type RockdevPlaceV4} from './current-places.js';
 export const placeSearchText=normalizeSearchText;
 
@@ -14,20 +14,20 @@ export function visibleOfflinePlaces(places:RockdevPlaceV4[],includeArchived:boo
 }
 
 export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH",raw:unknown):RockdevPlacePageResponse {
-  const scope=rockdevPlacePageScope(mode,raw),byId=new Map(places.map(place=>[place.placeId,place]));
+  const scope=currentPlacePageScope(mode,raw),byId=new Map(places.map(place=>[place.placeId,place]));
   const eligible=visibleOfflinePlaces(places,scope.includeArchived);
   if(scope.parentPlaceId){const parent=eligible.find(place=>place.placeId===scope.parentPlaceId);if(!parent||parent.kind==="BOULDER")throw new Error("This parent is unavailable in the offline workspace");}
   if(scope.ancestorPlaceId&&!eligible.some(place=>place.placeId===scope.ancestorPlaceId&&place.kind!=="BOULDER"))throw new Error("This ancestor is unavailable in the offline workspace");
   const inScope=(place:RockdevPlaceV4)=>{
     if(!scope.ancestorPlaceId)return true;
     let item:RockdevPlaceV4|undefined=place;
-    for(let depth=0;item&&depth<=32;depth+=1){if(item.placeId===scope.ancestorPlaceId)return true;item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
+    for(let depth=0;item&&depth<=34;depth+=1){if(item.placeId===scope.ancestorPlaceId)return true;item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;}
     return false;
   };
   const visible=eligible.filter(place=>{
     if(shouldIncludeBusted(scope.includeBusted,scope.lifecycle))return true;
     let item:RockdevPlaceV4|undefined=place;
-    for(let depth=0;item&&depth<=32;depth++){
+    for(let depth=0;item&&depth<=34;depth++){
       if(item.lifecycle==="BUSTED")return false;
       item=item.parentPlaceId?byId.get(item.parentPlaceId):undefined;
     }
@@ -41,7 +41,7 @@ export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH
   const selected=matched.slice(start,start+scope.limit);
   const entries:RockdevPlaceBrowseEntry[]=selected.map(place=>{
     const breadcrumbs:RockdevPlaceBrowseEntry["breadcrumbs"]=[];const seen=new Set<string>();let parent=place.parentPlaceId?byId.get(place.parentPlaceId):undefined;
-    while(parent&&parent.kind!=="BOULDER"&&parent.kind!=="SEARCH_AREA"&&!seen.has(parent.placeId)&&breadcrumbs.length<32){seen.add(parent.placeId);
+    while(parent&&parent.kind!=="BOULDER"&&!seen.has(parent.placeId)&&breadcrumbs.length<34){seen.add(parent.placeId);
       breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind});parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
     return {placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,parentPlaceId:place.parentPlaceId,depth:place.depth,
       ...(place.kind==="BOULDER"?{featureKind:place.featureKind}:{}),lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,

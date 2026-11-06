@@ -1,7 +1,7 @@
 import {GroupingPolicySchema as RockdevGroupingPolicyV1Schema,GroupingPreviewRequestSchema as RockdevGroupingPolicyPreviewRequestV1Schema,GroupingPreviewSchema as RockdevGroupingPolicyPreviewV1Schema,GroupingApplySchema as RockdevGroupingPolicyApplyRequestV1Schema,GroupingReceiptSchema as RockdevGroupingPolicyApplyResponseV1Schema} from '@topomare/rockexplorer/climbing/grouping';
 import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
-import {canonicalJson,UuidSchema,rockdevPlacePageScope,RockdevPlacePageResponseSchema,RockdevMapAppearanceV1Schema,RockdevMapAppearanceUpdateV1Schema,RockdevPlaceInventoryQuerySchema,RockdevPlaceInventoryResponseSchema,RockdevBootstrapV5Schema,RockdevPlaceMerginCommandResponseSchema,RockdevPlaceMerginCommandListQuerySchema,RockdevPlaceMerginCommandListResponseSchema,RockdevBoulderPositionRequestSchema,RockdevContainerGeometryPreviewRequestSchema,RockdevFieldProjectionListResponseSchema,RockdevFieldProjectionRetryRequestSchema,RockdevFieldProjectionRetryResponseSchema,RockdevGeometryPreviewConfirmationRequestSchema,RockdevGeometryPreviewV2Schema,RockdevPlaceDeleteRequestSchema,RockdevPlaceDeleteResponseSchema,RockdevPlaceGeometryUpdateRequestSchema,RockdevParentCandidateQuerySchema,RockdevParentCandidatesResponseSchema,RockdevPointPlaceProposalRequestSchema,RockdevSearchAreaRadiusRequestSchema,RockdevPlaceRenameRequestSchema,RockdevPlaceViewportQuerySchema,RockdevRegionCreateV2RequestSchema,RockdevBrowseQuerySchema,RockdevBrowseQueryV2Schema,RockdevBrowsePageV2Schema,RockdevPlaceViewportQueryV7Schema,RockdevBrowsePathPageSchema,RockdevBrowseTreeChildrenQuerySchema,RockdevBrowseTreePageSchema} from '@topomare/rockdev-contracts';
-import {RockdevBoulderCreateV3RequestSchema,RockdevSearchAreaRadiusCommitSchema,RockdevPlaceTreeQuerySchema,RockdevPlaceMutationResponseSchema,RockdevPlaceTransitionV2RequestSchema,RockdevPlaceDetailV6Schema,RockdevPlaceFeedResponseSchema,RockdevMapChildrenQuerySchema,RockdevMapChildrenPageSchema,MapNodeViewportV1Schema} from './current-places.js';
+import {canonicalJson,UuidSchema,rockdevPlacePageScope,RockdevMapAppearanceV1Schema,RockdevMapAppearanceUpdateV1Schema,RockdevPlaceInventoryQuerySchema,RockdevPlaceInventoryResponseSchema,RockdevBootstrapV5Schema,RockdevPlaceMerginCommandResponseSchema,RockdevPlaceMerginCommandListQuerySchema,RockdevPlaceMerginCommandListResponseSchema,RockdevBoulderPositionRequestSchema,RockdevContainerGeometryPreviewRequestSchema,RockdevFieldProjectionListResponseSchema,RockdevFieldProjectionRetryRequestSchema,RockdevFieldProjectionRetryResponseSchema,RockdevGeometryPreviewConfirmationRequestSchema,RockdevGeometryPreviewV2Schema,RockdevPlaceDeleteRequestSchema,RockdevPlaceDeleteResponseSchema,RockdevPlaceGeometryUpdateRequestSchema,RockdevPointPlaceProposalRequestSchema,RockdevSearchAreaRadiusRequestSchema,RockdevPlaceRenameRequestSchema,RockdevPlaceViewportQuerySchema,RockdevRegionCreateV2RequestSchema,RockdevBrowseQuerySchema,RockdevBrowseQueryV2Schema,RockdevBrowsePageV2Schema,RockdevPlaceViewportQueryV7Schema,RockdevBrowsePathPageSchema,RockdevBrowseTreeChildrenQuerySchema,RockdevBrowseTreePageSchema} from '@topomare/rockdev-contracts';
+import {RockdevParentCandidateQuerySchema,RockdevParentCandidatesResponseSchema,RockdevPlacePageResponseSchema,currentPlacePageScope,RockdevBoulderCreateV3RequestSchema,RockdevSearchAreaRadiusCommitSchema,RockdevPlaceTreeQuerySchema,RockdevPlaceMutationResponseSchema,RockdevPlaceTransitionV2RequestSchema,RockdevPlaceDetailV6Schema,RockdevPlaceFeedResponseSchema,RockdevMapChildrenQuerySchema,RockdevMapChildrenPageSchema,MapNodeViewportV1Schema} from './current-places.js';
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import { z } from "zod";
 import { parseServerContract } from "./server-contract.js";
@@ -36,13 +36,13 @@ async function placeResponseJson(response:Response,limit=4_194_304):Promise<unkn
 }
 
 export async function loadPlaceChildren(input:unknown,signal?:AbortSignal) {
-  const scope=rockdevPlacePageScope("CHILDREN",input),parameters=new URLSearchParams({includeArchived:String(scope.includeArchived),limit:String(scope.limit)});
+  const scope=currentPlacePageScope("CHILDREN",input),parameters=new URLSearchParams({includeArchived:String(scope.includeArchived),limit:String(scope.limit)});
   if(scope.cursor)parameters.set("cursor",scope.cursor);
   if(scope.parentPlaceId)parameters.set("parentPlaceId",scope.parentPlaceId);
   if(scope.ancestorPlaceId)parameters.set("ancestorPlaceId",scope.ancestorPlaceId);
   const response=await request(`/v4/rockdev/places/children?${parameters}`,signal?{signal}:{});
   const result=RockdevPlacePageResponseSchema.parse(await placeResponseJson(response));
-  if(canonicalJson(result.scope)!==canonicalJson(scope))throw new Error("The place page belongs to a different view");
+  if("scope" in result&&canonicalJson(result.scope)!==canonicalJson(rockdevPlacePageScope("CHILDREN",input)))throw new Error("The place page belongs to a different view");
   return result;
 }
 
@@ -52,7 +52,7 @@ export async function loadPlaceInventory(input:unknown,signal?:AbortSignal) {
   for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
     key==="characteristicFilters"?JSON.stringify(value):String(value));
   const response=await request(`/v5/rockdev/places/inventory?${parameters}`,signal?{signal}:{});
-  return RockdevPlaceInventoryResponseSchema.parse(await placeResponseJson(response,16*1_048_576));
+  return z.union([RockdevBrowsePageV2Schema,RockdevPlaceInventoryResponseSchema]).parse(await placeResponseJson(response,16*1_048_576));
 }
 
 export async function loadBrowsePaths(input:unknown,signal?:AbortSignal) {

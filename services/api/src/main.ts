@@ -120,7 +120,7 @@ const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.jso
   ? await loadRockdevMapCatalog(config.mapCatalogFile)
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
-const catalogSourceImports=config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
+const catalogSourceImports=!config.sharedClimbing&&config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
 const server = createServer({
   ...(config.sharedClimbing?{sharedClimbing:new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.token)}:{}),
   ...(sharedGeography?{sharedGeography}:{}),
@@ -171,11 +171,11 @@ const stopSourceTopoImports=sourceTopoPhotos&&config.mediaGateway?startSourceTop
   config.projectionToken?new SourceTopoFeed(pool,config.rockdb.origin,config.projectionToken):undefined,
   error=>server.log.error({err:error},'Source topo import retained for the next pass')):async()=>{};
 const stopCatalogSourceImports=catalogSourceImports?startCatalogSourceImports(catalogSourceImports,error=>server.log.error({err:error},'Catalog source import retained for retry')):async()=>undefined;
-const stopCatalogProjection=config.projectionToken?startCatalogProjection(new CatalogProjectionProducer(pool,config.rockdb.origin,config.projectionToken),error=>server.log.error({err:error},'Automatic RockDB projection retained for retry')):async()=>undefined;
+const stopCatalogProjection=!config.sharedClimbing&&config.projectionToken?startCatalogProjection(new CatalogProjectionProducer(pool,config.rockdb.origin,config.projectionToken),error=>server.log.error({err:error},'Automatic RockDB projection retained for retry')):async()=>undefined;
 const stopReviewedFactsWorker=startReviewedFactsWorker(new ReviewedFactsService(pool,reviewedFactBoundary),error=>server.log.error({err:error},'Reviewed fact delivery retained for retry'));
 const stopScanningMaintenance=startScanningMaintenance(pool,error=>server.log.error({err:error},'Scanning maintenance failed; pending work retained'));
 const stopScanningSourceMaintenance=startScanningSourceMaintenance(pool,error=>server.log.error({err:error},'Scanning source refresh scheduling failed; active snapshot retained'));
-const stopManagedCatalogWorker=startManagedCatalogWorker(
+const stopManagedCatalogWorker=config.sharedClimbing?async()=>{}:startManagedCatalogWorker(
   new RockdevManagedCatalogService(pool,managedCatalog),
   error=>server.log.error({err:error},'Managed RockDB publication failed; pending work retained'),
 );

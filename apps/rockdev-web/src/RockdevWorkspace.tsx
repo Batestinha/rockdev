@@ -1,3 +1,4 @@
+import type {RockdevParentCandidatesResponse} from './current-places.js';
 import type {RockdevPlaceKind as CreatablePlaceKind,RockdevPlaceLifecycle as NativeLifecycle} from '@topomare/rockdev-contracts';
 import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {approachConnectorRanges} from '@topomare/rockdev-contracts';
@@ -87,7 +88,7 @@ import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,SEARCH_AREA_RADIUS_DEFAULT_METRES,SEARCH_AREA_RADIUS_MAX_METRES,SEARCH_AREA_RADIUS_MIN_METRES,SearchAreaRadiusMetresSchema,ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from '@topomare/rockdev-contracts';
 import {RockdevPlaceV5Schema} from './current-places.js';
 import {type MapNodeV1} from './current-places.js';
-import type {DiscoveryCandidate,DiscoveryScannerHistory,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryStatus,RockdevCurrentMapCatalog,RockdevBootstrapV5,RockdevPlaceActionCapability,RockdevParentCandidatesResponse,GeographicSearchEntry,CharacteristicFilterQueryV2,RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
+import type {DiscoveryCandidate,DiscoveryScannerHistory,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryStatus,RockdevCurrentMapCatalog,RockdevBootstrapV5,RockdevPlaceActionCapability,GeographicSearchEntry,CharacteristicFilterQueryV2,RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceLifecycle,RockdevPlaceFeedResponse,RockdevPlaceKind,RockdevPlaceV5,RockdevPlaceV4} from './current-places.js';
 import {useDiscoveryProgress} from './useDiscoveryProgress.js';
 
@@ -2512,7 +2513,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                         value: candidate.placeId,
                         label: isUnlocatedCreation?candidate.breadcrumbs.map(part=>part.name).join(" › "):`${candidate.breadcrumbs.map((part) => part.name).join(" › ")} · ${
                           candidate.containmentStatus === "COVERS"
-                            ? "covers point" : `${Math.round(candidate.distanceMetres)} m outside`
+                            ? t("covers point") : candidate.distanceMetres===null?t("Position unknown"):`${Math.round(candidate.distanceMetres)} m outside`
                         }`,
                       })) ?? []}
                     />
