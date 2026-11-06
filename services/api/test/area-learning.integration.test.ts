@@ -10,6 +10,8 @@ import {applyUseFeedback} from '../src/rockdev/discovery-use-feedback.js';
 import {DiscoveryLearningService} from '../src/rockdev/discovery-learning-service.js';
 import {prepareNativeScanner} from './native-scanner-fixture.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
+import {applyClimbingReplica} from '../src/rockdev/climbing-cache.js';
+import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE,sha='a'.repeat(64);
 async function setup(c:PoolClient){
@@ -44,6 +46,31 @@ async function scan(c:PoolClient,point:unknown){
   return {job,candidate};
 }
 describe.skipIf(!file)('independent approximate locations in point-cloud learning',()=>{
+  it('uses canonical area evidence without inventing a boulder and retires it with its owner',async()=>discoveryDatabaseFixture(file!,async c=>{
+    const f=await setup(c),s=await scan(c,f.point);
+    const polygon=(await c.query('SELECT ST_AsGeoJSON(ST_Buffer(ST_GeomFromGeoJSON($1)::geography,100)::geometry,15)::jsonb polygon',[JSON.stringify(f.point)])).rows[0].polygon;
+    const record=ClimbingRecordSchema.parse({id:'source-area:canonical',revision:1,kind:'AREA',parentId:null,name:'Bouldering area',description:'',
+      visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:['stated-area']},
+      sources:[],characteristics:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
+      establishment:[{id:'stated-area',revision:1,origin:'SOURCE',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,
+        presence:'PRESENT',position:null,horizontalUncertaintyMetres:null,containingArea:polygon,boulderingPresence:'AT_LEAST_ONE',citationId:'guidebook:page:5'}]});
+    const page={consumer:'rockdev-cache' as const,through:'1',hasMore:false,entries:[{id:record.id,revision:1,available:true,aliases:['saved-area'],record}]};
+    await c.query('UPDATE rockdev.climbing_cache_state SET configured=true');
+    await c.query(`INSERT INTO rockdev.discovery_scan_resolutions(resolution_key,generation,kind,job_id,native_crs,cell_x,cell_y,core,assessed,excluded,mask_sha256,provenance)
+      SELECT $1,1,'SCAN',$2,3763,-167,-323,area,area,ST_GeomFromText('POLYGON EMPTY',4326),$3,'{}'
+      FROM (SELECT ST_Buffer(ST_GeomFromGeoJSON($4)::geography,250)::geometry area) shape`,[randomUUID(),s.job,sha,JSON.stringify(f.point)]);
+    await c.query('SET LOCAL ROLE rockdev_api');
+    await applyClimbingReplica(c,'0',page);
+    expect((await pointAreaBags(c,'BOULDER',pointFeedbackPartition)).map(b=>({id:b.placeId,kind:b.kind,n:b.candidates.length})))
+      .toEqual([{id:record.id,kind:'AREA',n:1}]);
+    expect(await pointAreaBags(c,'LOW_CLIFF',pointFeedbackPartition)).toEqual([]);
+    await applyClimbingReplica(c,'1',{...page,through:'2',entries:[{...page.entries[0]!,revision:2,available:false,record:{...record,revision:2}}]});
+    expect(await pointAreaBags(c,'BOULDER',pointFeedbackPartition)).toEqual([]);
+    await applyClimbingReplica(c,'2',{...page,through:'3'});
+    expect((await c.query('SELECT revision,available FROM rockdev.climbing_cache WHERE id=$1',[record.id])).rows[0]).toMatchObject({revision:'2',available:false});
+    expect(await pointAreaBags(c,'BOULDER',pointFeedbackPartition)).toEqual([]);
+    expect((await c.query('SELECT count(*)::int n FROM rockdev.boulders')).rows[0].n).toBe(1);
+  }));
   it('preserves geographic validation and model invalidation in the complete ranker workflow',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     await prepareNativeScanner(c,pool);
     const {pointCommunityChecks}=await import('../../../scripts/tests/point-community-fixture.mjs');

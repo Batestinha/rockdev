@@ -1,5 +1,7 @@
 import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
 import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/shared-geography.js';
 import {geographyProfile} from './rockdev/geography-profile.js';
 import {publicGeography} from '@topomare/rockdev-contracts';
@@ -332,6 +334,7 @@ export function createServer(input: {
   };
   mapCatalog?: RockdevNationalMapCatalog;
   sharedGeography?:GeographyClient;
+  sharedClimbing?:ClimbingClient;
   navigationOrigin?:string;
   outdoorMapEnabled?:boolean;
   offlineNavigationEnabled?:boolean;
@@ -593,6 +596,12 @@ export function createServer(input: {
       return reply.code(error.code === "provider_unavailable" ? 503 : 502).send({ error: error.code });
     }
   };
+
+  if(input.sharedClimbing)registerClimbingEditorRoutes(server,input.sharedClimbing,(request,reply,work)=>
+    authorized(request,reply,'rockdev.view',async(_actor,credential)=>{
+      if(credential.kind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_credential_required'});
+      return work(Buffer.from(JSON.stringify(credential)).toString('base64url'));
+    }));
 
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(error instanceof GeographyProviderError)return reply.code(error.statusCode).send({error:error.code,message:"Geographic data is temporarily unavailable. Please try again."});

@@ -11,23 +11,26 @@ export const reviewedFactDigest=(v:unknown)=>createHash('sha256').update(canonic
 export class ReviewedFactsError extends Error {constructor(readonly code:string,readonly status=409){super(code);}}
 type RelatedFact={key:string;subjectId:string;subjectKind:string;field:string;value:unknown};
 type PlaceSnapshot={id:string;kind:string;parentId:string|null;name:string;revision:number;geometryRevision:number;
-  location:unknown;extent:unknown;positionSource:string|null;scannerDerived:boolean;sourceInputs?:ReviewedFactRevisionV1["derivation"]["inputs"];characteristics:unknown[];related:RelatedFact[];retired:boolean};
+  location:unknown;extent:unknown;positionSource:string|null;horizontalUncertaintyMetres?:number|null;stage?:string;
+  scannerDerived:boolean;sourceInputs?:ReviewedFactRevisionV1["derivation"]["inputs"];characteristics:unknown[];related:RelatedFact[];retired:boolean};
 const fail=(code:string,status=409):never=>{throw new ReviewedFactsError(code,status);};
 function spatial(place:PlaceSnapshot):SourceSpatialObservationV1|null{
   if(!place.location)return null;
   return SourceSpatialObservationV1Schema.parse({schemaVersion:1,contract:'source.spatial-observation.v1',
     subject:{sourceSubjectId:place.id,kind:place.kind,parentSourceSubjectId:place.parentId},
-    role:place.kind==='boulder'?'subject_position':'area_reference',
+    role:['boulder','low_cliff'].includes(place.kind)?'subject_position':place.kind==='parking'?'parking':'area_reference',
     raw:{basis:'source_geometry',coordinateText:null,geometryText:JSON.stringify(place.location),precisionText:null,
-      uncertaintyText:null,extentText:place.extent?JSON.stringify(place.extent):null,relativeLocation:null,
+      uncertaintyText:place.horizontalUncertaintyMetres==null?null:`Recorded horizontal uncertainty: ${place.horizontalUncertaintyMetres} metres`,extentText:place.extent?JSON.stringify(place.extent):null,relativeLocation:null,
       crs:'EPSG:4326',datum:'WGS84',axisOrder:'longitude_latitude'},
-    normalized:{crs:'EPSG:4326',geometry:place.location},sourcePrecision:null,positionalUncertainty:null,extent:place.extent,
+    normalized:{crs:'EPSG:4326',geometry:place.location},sourcePrecision:null,
+    positionalUncertainty:place.horizontalUncertaintyMetres==null?null:{horizontalMetres:place.horizontalUncertaintyMetres,confidenceLevel:null,method:'Retained field position measurement'},extent:place.extent,
     normalization:{recipeVersion:'rockdev-reviewed-place-v1',software:'rockdev',softwareVersion:'1',operation:'Identity transform from stored EPSG:4326 geometry',grids:[],warnings:[]},
     unknownReasons:{crs:null,datum:null,axisOrder:null,normalization:null,sourcePrecision:'Stored coordinate digits do not establish measurement precision',
-      positionalUncertainty:'No measured horizontal uncertainty recorded',extent:place.extent?null:'No human-curated field extent; automatic outlines are not field boundaries'}});
+      positionalUncertainty:place.horizontalUncertaintyMetres==null?'No measured horizontal uncertainty recorded':null,extent:place.extent?null:'No human-curated field extent; automatic outlines are not field boundaries'}});
 }
 export function placeFactValues(place:PlaceSnapshot):Map<string,unknown>{
   const values=new Map<string,unknown>([['name',place.name],['climbing_discipline',{disciplines:['bouldering']}] ]);
+  if(place.stage)values.set('development_stage',place.stage);
   if(place.parentId)values.set('subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:place.parentId});
   const location=spatial(place);if(location)values.set('spatial_observation',location);
   for(const item of place.characteristics){const c=item as {key:string};values.set(`characteristic:${c.key}`,item);}
@@ -38,11 +41,15 @@ export class ReviewedFactsService {
   private async place(client:PoolClient,id:string):Promise<PlaceSnapshot>{
     const result=(await client.query(`SELECT id,lower(kind::text) AS kind,parent_id,name,aggregate_revision,geometry_revision,
       ST_AsGeoJSON(label_point)::jsonb AS location,CASE WHEN footprint_mode='CURATED' THEN ST_AsGeoJSON(footprint)::jsonb END AS extent,
-      'AREA_REFERENCE'::text AS position_source,false AS scanner_derived,(tombstoned_at IS NOT NULL OR lifecycle::text IN ('BUSTED','ARCHIVED')) AS retired
+      'AREA_REFERENCE'::text AS position_source,false AS scanner_derived,(tombstoned_at IS NOT NULL OR lifecycle::text IN ('BUSTED','ARCHIVED')) AS retired,
+      lifecycle::text AS stage,NULL::double precision AS horizontal_uncertainty_metres
       FROM rockdev.development_place_containers WHERE id=$1 AND NOT rockdev.product_place_is_quarantined(id,NULL)
-      UNION ALL SELECT id,'boulder',parent_place_id,name,aggregate_revision,geometry_revision,ST_AsGeoJSON(location)::jsonb,NULL,
+      UNION ALL SELECT id,lower(feature_kind::text),parent_place_id,name,aggregate_revision,geometry_revision,ST_AsGeoJSON(location)::jsonb,NULL,
       position_source::text,(originating_candidate_id IS NOT NULL OR position_source='DETECTOR' OR creation_origin='DETECTOR' OR EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=b.id)),
-      (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED') IN ('BUSTED','ARCHIVED')) FROM rockdev.boulders b
+      (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED') IN ('BUSTED','ARCHIVED')),
+      coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED'),
+      (SELECT e.horizontal_uncertainty_metres FROM rockdev.physical_place_position_evidence e
+        WHERE e.place_id=b.id AND e.geometry_revision=b.geometry_revision AND ST_Equals(e.location,b.location)) FROM rockdev.boulders b
       WHERE id=$1 AND place_epoch=2 AND NOT rockdev.product_place_is_quarantined(NULL,id)`,[id])).rows[0];
     if(!result)fail('place_not_found',404);
     const characteristics=(await client.query(`SELECT key,value_schema_version AS "valueSchemaVersion",payload,source,
@@ -50,7 +57,7 @@ export class ReviewedFactsService {
       WHERE (container_place_id=$1 OR boulder_id=$1) AND status='ACTIVE' ORDER BY key LIMIT 100`,[id])).rows
       .map(c=>({...c,observedAt:new Date(c.observedAt).toISOString()}));
     const related:RelatedFact[]=[];
-    if(result.kind==='boulder'){
+    if(['boulder','low_cliff'].includes(result.kind)){
       const lines=(await client.query(`SELECT line.id,line.drawing_document_id,line.problem_name,line.stable_code,line.grade_system,line.grade_value,line.description,
         line.metadata_revision,line.lifecycle_revision FROM rockdev.topo_lines line
         JOIN rockdev.drawing_documents doc ON doc.id=line.drawing_document_id JOIN rockdev.protected_photos photo ON photo.id=doc.photo_id
@@ -82,8 +89,8 @@ export class ReviewedFactsService {
         related.push({key:`parking:${parking.id}`,subjectId:parking.id,subjectKind:'parking',field:'access_context',value:{name:parking.name,
           notes:parking.notes,provenance:parking.provenance,placeSourceId:id,revision:Number(parking.aggregate_revision)}});
         const observed=spatial({id:parking.id,kind:'parking',parentId:id,name:parking.name,revision:Number(parking.aggregate_revision),geometryRevision:1,
-          location:parking.location,extent:null,positionSource:'RECORDED_ACCESS',scannerDerived:false,characteristics:[],related:[],retired:false})!;
-        related.push({key:`parking-position:${parking.id}`,subjectId:parking.id,subjectKind:'parking',field:'spatial_observation',value:{...observed,role:'parking'}});
+          location:parking.location,extent:null,positionSource:'RECORDED_ACCESS',scannerDerived:false,characteristics:[],related:[],retired:false});
+        if(observed)related.push({key:`parking-position:${parking.id}`,subjectId:parking.id,subjectKind:'parking',field:'spatial_observation',value:observed});
       }
     }
     const revision=Number(result.aggregate_revision),geometryRevision=Number(result.geometry_revision);
@@ -95,6 +102,7 @@ export class ReviewedFactsService {
     if(source.length>100)fail('source_lineage_limit_exceeded');
     const sourceInputs=source.filter(r=>r.revision_id).map(r=>({sourceSystem:'CLIMBING_INGEST' as const,sourceId:r.source_id,observationId:r.observation_id,revisionId:r.revision_id}));
     return {sourceInputs,id,kind:result.kind==='search_area'?'place':result.kind,parentId:result.parent_id,name:result.name,revision,geometryRevision,location:result.location,
+      stage:result.stage,horizontalUncertaintyMetres:result.horizontal_uncertainty_metres??null,
       extent:result.kind==='search_area'?null:result.extent??null,positionSource:result.position_source,scannerDerived:result.scanner_derived===true||result.kind==='search_area'||source.some(r=>r.scanner_derived),characteristics,related,retired:result.retired};
   }
   private draft(row:{id:string;place_id:string;place_revision:string|number;snapshot_sha256:string;payload_sha256:string;payload:unknown;prepared_at:Date|string}){return ReviewedPlaceDraftV1Schema.parse({schemaVersion:1,contract:'rockdev.reviewed-place-draft.v1',

@@ -15,7 +15,7 @@ export async function writeAreaLearningEvidence(c:PoolClient,placeId:string,evid
       AND (place.location IS NULL OR ST_Covers(shape.geometry,place.location)) active,shape.geometry
       FROM rockdev.boulders place CROSS JOIN shape WHERE place.id=$1)
     INSERT INTO rockdev.discovery_area_learning_evidence(place_id,evidence_key,evidence_sha256,kind,active,region,support)
-    SELECT id,$2,$3,feature_kind,coalesce(active,false),geometry,$6 FROM input
+    SELECT id::text,$2,$3,feature_kind,coalesce(active,false),geometry,$6 FROM input
     ON CONFLICT(place_id,evidence_key) DO UPDATE SET evidence_sha256=excluded.evidence_sha256,kind=excluded.kind,
       active=excluded.active,region=excluded.region,support=excluded.support,updated_at=clock_timestamp()`,
     [placeId,evidenceKey,sha,region?JSON.stringify(region):null,support.eligible,JSON.stringify(support)]);
@@ -28,11 +28,8 @@ type Partition=(x:number,y:number)=>{group:string;partition:'TRAIN'|'VALIDATION'
 export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLIFF',partition:Partition,precisePlaceIds:string[]=[]):Promise<WeakAreaBag[]>{
   const rows=(await db.query(`WITH evidence AS (
     SELECT DISTINCT ON(e.place_id) e.*,ST_Transform(e.region,3763) projected
-    FROM rockdev.discovery_area_learning_evidence e JOIN rockdev.boulders place ON place.id=e.place_id
-    WHERE e.active AND e.kind=$1 AND NOT e.place_id=ANY($2::uuid[]) AND place.feature_kind=$1 AND place.standalone_lifecycle='DEVELOPMENT_ADVANCED'
-      AND place.tombstoned_at IS NULL AND place.archived_at IS NULL
-      AND NOT rockdev.product_place_is_quarantined(NULL,place.id)
-      AND (place.location IS NULL OR ST_Covers(e.region,place.location))
+    FROM rockdev.discovery_area_learning_current e
+    WHERE (e.kind=$1 OR $1='BOULDER' AND e.kind IN('SECTOR','AREA')) AND NOT e.place_id=ANY($2::text[])
     ORDER BY e.place_id,ST_Area(e.region::geography),e.evidence_key LIMIT 64)
     SELECT e.place_id,e.evidence_key,e.evidence_sha256,e.kind,e.support#>>'{confidenceLevel}' confidence,
       ST_XMin(e.projected) west,ST_YMin(e.projected) south,ST_XMax(e.projected) east,ST_YMax(e.projected) north,

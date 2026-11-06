@@ -141,9 +141,7 @@ function train(rows:Example[],areaBags:WeakAreaBag[]=[]) {
 export async function pointLearningStatus(db:DiscoveryDatabase) {
   const control=(await db.query<{paused:boolean}>('SELECT paused FROM rockdev.discovery_learning_control WHERE modality=\'LIDAR\'')).rows[0]!;
   const classes=[],all:Example[]=[];let changed=0,last:string|null=null;
-  const retained=Number((await db.query(`SELECT count(DISTINCT evidence.place_id) n FROM rockdev.discovery_area_learning_evidence evidence
-    JOIN rockdev.boulders place ON place.id=evidence.place_id WHERE evidence.active AND place.standalone_lifecycle='DEVELOPMENT_ADVANCED'
-      AND place.archived_at IS NULL AND place.tombstoned_at IS NULL AND NOT rockdev.product_place_is_quarantined(NULL,place.id)`)).rows[0].n);
+  const retained=Number((await db.query('SELECT count(DISTINCT place_id) n FROM rockdev.discovery_area_learning_current')).rows[0].n);
   const areaEvidence={retainedPlaces:retained,coveredPlaces:0,trainingPlaces:0,emptyPlaces:0};
   for(const kind of kinds) {
     const rows=await examples(db,kind),areaBags=await pointAreaBags(db,kind,pointFeedbackPartition,rows.map(e=>e.physical_place_id??e.object_id)),subset=rows.filter(e=>e.partition==='TRAIN'),n=counts(subset);all.push(...subset);
@@ -203,7 +201,7 @@ export async function trainPointCommunity(c:PoolClient) {
       SELECT $1,x.object_id,x.observation_id FROM jsonb_to_recordset($2) x(object_id uuid,observation_id uuid)`,[sha,JSON.stringify(rows)]);
     await c.query(`INSERT INTO rockdev.discovery_point_area_dependencies(model_sha256,place_id,evidence_key,evidence_sha256,scan_job_ids)
       SELECT $1,x."placeId",x."evidenceKey",x."evidenceSha256",x."scanJobIds" FROM jsonb_to_recordset($2)
-        x("placeId" uuid,"evidenceKey" text,"evidenceSha256" text,"scanJobIds" uuid[])`,[sha,JSON.stringify(areaBags)]);
+        x("placeId" text,"evidenceKey" text,"evidenceSha256" text,"scanJobIds" uuid[])`,[sha,JSON.stringify(areaBags)]);
     if(model.accepted)await c.query(`INSERT INTO rockdev.discovery_point_rank_active(kind,model_sha256) VALUES($1,$2)
       ON CONFLICT(kind) DO UPDATE SET model_sha256=excluded.model_sha256,invalidated=false,activated_at=clock_timestamp()`,[kind,sha]);
   }

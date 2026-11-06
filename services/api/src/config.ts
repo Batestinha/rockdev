@@ -80,6 +80,9 @@ const EnvironmentSchema = z
     ROCKDEV_NAVIGATION_ORIGIN:z.string().url().refine(value=>{const url=new URL(value);return ['http:','https:'].includes(url.protocol)&&!url.username&&!url.password&&url.pathname==='/'&&!url.search&&!url.hash;}).optional(),
     ROCKEXPLORER_PROVIDER_ORIGIN:RockdbServiceOriginSchema.optional(),
     ROCKEXPLORER_PROVIDER_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKEXPLORER_CLIMBING_ORIGIN:RockdbServiceOriginSchema.optional(),
+    ROCKEXPLORER_CLIMBING_TOKEN_FILE:z.string().min(1).optional(),
+    ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE:z.string().min(1).optional(),
     ROCKDEV_GEOGRAPHY_PROFILE_FILE:z.string().min(1).optional(),
     ROCKDEV_MAP_CATALOG_FILE: z.string().min(1).optional(),
     ROCKDEV_MAP_CACHE_ROOT: z.string().refine(value=>isAbsolute(value)&&value!=="/", "map cache must use a scoped absolute path").optional(),
@@ -102,6 +105,7 @@ const EnvironmentSchema = z
   .strict();
 
 export interface ApiConfig {
+  sharedClimbing?:{origin:string;token:string;cacheToken:string};
   databaseUrl: string;
   httpHost: string;
   httpPort: number;
@@ -278,6 +282,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     ROCKDEV_NAVIGATION_ORIGIN:environment.ROCKDEV_NAVIGATION_ORIGIN,
     ROCKEXPLORER_PROVIDER_ORIGIN:environment.ROCKEXPLORER_PROVIDER_ORIGIN,
     ROCKEXPLORER_PROVIDER_TOKEN_FILE:environment.ROCKEXPLORER_PROVIDER_TOKEN_FILE,
+    ROCKEXPLORER_CLIMBING_ORIGIN:environment.ROCKEXPLORER_CLIMBING_ORIGIN,
+    ROCKEXPLORER_CLIMBING_TOKEN_FILE:environment.ROCKEXPLORER_CLIMBING_TOKEN_FILE,
+    ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE:environment.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE,
     ROCKDEV_GEOGRAPHY_PROFILE_FILE:environment.ROCKDEV_GEOGRAPHY_PROFILE_FILE,
     ROCKDEV_MAP_CATALOG_FILE: environment.ROCKDEV_MAP_CATALOG_FILE,
     ROCKDEV_MAP_CACHE_ROOT: environment.ROCKDEV_MAP_CACHE_ROOT,
@@ -350,6 +357,9 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
     throw new Error("RockDev map data file must be an absolute path");
   }
   if(Boolean(parsed.ROCKEXPLORER_PROVIDER_ORIGIN)!==Boolean(parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE))throw Error("Shared geography requires its own origin and private credential");
+  if(Boolean(parsed.ROCKEXPLORER_CLIMBING_ORIGIN)!==Boolean(parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE))throw Error('Shared climbing requires its own origin and credential');
+  if(Boolean(parsed.ROCKEXPLORER_CLIMBING_ORIGIN)!==Boolean(parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE))throw Error('Shared climbing requires its separate read-only cache credential');
+  if(parsed.ROCKEXPLORER_CLIMBING_ORIGIN&&new URL(parsed.ROCKEXPLORER_CLIMBING_ORIGIN).protocol!=='https:')throw Error('Shared climbing requires HTTPS');
   if(parsed.ROCKEXPLORER_PROVIDER_ORIGIN&&new URL(parsed.ROCKEXPLORER_PROVIDER_ORIGIN).protocol!=="https:")throw Error("Shared geography requires HTTPS");
   const [databaseUrl, platformClientSecret, evidenceToken] = await Promise.all([
     readSecret(parsed.ROCKDEV_DATABASE_URL_FILE, "database URL").then((value) => DatabaseUrlSchema.parse(value)),
@@ -403,7 +413,11 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
       ))
     : undefined;
   const geographyToken=parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE?await readSecret(parsed.ROCKEXPLORER_PROVIDER_TOKEN_FILE,"Rockexplorer geography"):undefined;
+  const climbingToken=parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE?z.string().regex(/^[A-Za-z0-9_-]{43}$/u).parse(await readSecret(parsed.ROCKEXPLORER_CLIMBING_TOKEN_FILE,'Rockexplorer climbing')):undefined;
+  const climbingCacheToken=parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE?z.string().regex(/^[A-Za-z0-9_-]{43}$/u).parse(await readSecret(parsed.ROCKEXPLORER_CLIMBING_CACHE_TOKEN_FILE,'Rockexplorer climbing cache')):undefined;
   const boundedCredentials = [
+    ...(climbingToken?[climbingToken]:[]),
+    ...(climbingCacheToken?[climbingCacheToken]:[]),
     ...(geographyToken?[geographyToken]:[]),
     platformClientSecret,
     evidenceToken,
@@ -420,6 +434,7 @@ export async function loadConfig(environment: NodeJS.ProcessEnv = process.env): 
   return {
     databaseUrl,
     ...(parsed.ROCKEXPLORER_PROVIDER_ORIGIN?{sharedGeography:{origin:parsed.ROCKEXPLORER_PROVIDER_ORIGIN,token:geographyToken!}}:{}),
+    ...(parsed.ROCKEXPLORER_CLIMBING_ORIGIN?{sharedClimbing:{origin:parsed.ROCKEXPLORER_CLIMBING_ORIGIN,token:climbingToken!,cacheToken:climbingCacheToken!}}:{}),
     httpHost: parsed.ROCKDEV_HTTP_HOST,
     httpPort: parsed.ROCKDEV_HTTP_PORT,
     outdoorMapEnabled:parsed.ROCKDEV_OUTDOOR_MAP_ENABLED,

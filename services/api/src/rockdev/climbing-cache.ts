@@ -1,0 +1,55 @@
+import type {PoolClient} from 'pg';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingReplicaSchema,type ClimbingReplica} from '@topomare/rockexplorer/climbing/replica';
+import {areaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
+import type {DatabasePool} from '../database.js';
+import {discoveryDigest} from './discovery-support.js';
+
+/** The cursor and every derived learning input commit together. A retry cannot
+ * make an earlier record revision current, or retain an archived area's label. */
+export async function applyClimbingReplica(c:PoolClient,after:string,raw:ClimbingReplica){
+  const page=ClimbingReplicaSchema.parse(raw);
+  if(page.consumer!=='rockdev-cache'||BigInt(page.through)<BigInt(after)||page.hasMore&&page.through===after)
+    throw Error('Invalid climbing cache page');
+  for(const entry of page.entries){
+    const result=await c.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,$2,$3,$4,$5)
+      ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,available=excluded.available,aliases=excluded.aliases,
+        record=excluded.record,updated_at=clock_timestamp() WHERE rockdev.climbing_cache.revision<excluded.revision RETURNING id`,
+      [entry.id,entry.revision,entry.available,entry.aliases,JSON.stringify(entry.record)]);
+    if(!result.rowCount)continue;
+    if(!['BOULDER','LOW_CLIFF','AREA','SECTOR'].includes(entry.record.kind)){
+      await c.query(`UPDATE rockdev.discovery_area_learning_evidence SET active=false,updated_at=clock_timestamp()
+        WHERE owner='ROCKEXPLORER' AND place_id=$1 AND active`,[entry.id]);continue;
+    }
+    const support=areaLearningSupport(entry.record),region=support.eligible?support.region:null;
+    await c.query(`INSERT INTO rockdev.discovery_area_learning_evidence(place_id,evidence_key,evidence_sha256,kind,active,region,support,owner)
+      SELECT $1,'climbing-owner',$2,$3,$4,CASE WHEN $5::jsonb IS NULL THEN NULL
+        WHEN $5->>'type'='STATED_AREA' THEN ST_SetSRID(ST_GeomFromGeoJSON($5->'polygon'),4326)
+        ELSE ST_Buffer(ST_SetSRID(ST_GeomFromGeoJSON($5->'point'),4326)::geography,($5->>'radiusMetres')::float)::geometry END,$6,'ROCKEXPLORER'
+      ON CONFLICT(place_id,evidence_key) DO UPDATE SET evidence_sha256=excluded.evidence_sha256,kind=excluded.kind,
+        active=excluded.active,region=excluded.region,support=excluded.support,updated_at=clock_timestamp()`,
+      [entry.id,discoveryDigest({support,available:entry.available}),entry.record.kind,entry.available&&support.eligible,
+        region?JSON.stringify(region):null,JSON.stringify(support)]);
+  }
+  const updated=await c.query(`UPDATE rockdev.climbing_cache_state SET through=$2,ready=NOT $3,
+    refreshed_at=CASE WHEN NOT $3 THEN clock_timestamp() ELSE refreshed_at END WHERE singleton AND through=$1`,[after,page.through,page.hasMore]);
+  if(updated.rowCount!==1)throw Error('Climbing cache cursor changed');
+}
+
+export class ClimbingCache{
+  constructor(private readonly pool:DatabasePool,private readonly client:ClimbingClient){}
+  async poll(){const c=await this.pool.connect();try{
+    await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
+    if(!(await c.query("SELECT pg_try_advisory_xact_lock(hashtextextended('rockdev:climbing-cache',0)) locked")).rows[0].locked){await c.query('ROLLBACK');return false;}
+    const state=(await c.query('SELECT through::text FROM rockdev.climbing_cache_state WHERE singleton FOR UPDATE')).rows[0];
+    await c.query('UPDATE rockdev.climbing_cache_state SET configured=true WHERE singleton');
+    const page=await this.client.replica('rockdev-cache',{after:state.through,limit:100});
+    await applyClimbingReplica(c,state.through,page);await c.query('COMMIT');return page.hasMore;
+  }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
+}
+export function startClimbingCache(service:ClimbingCache,onError:(error:unknown)=>void){
+  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
+  const run=async()=>{let more=false;try{more=await service.poll();}catch(error){onError(error);}
+    if(!stopped){timer=setTimeout(()=>{pending=run();},more?100:5000);timer.unref();}};
+  pending=run();return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+}
