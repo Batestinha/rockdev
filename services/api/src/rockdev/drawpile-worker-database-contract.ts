@@ -4,6 +4,7 @@ import { z } from "zod";
 const EXPECTED_ROLE = "rockdev_drawpile_worker";
 const EXPECTED_TABLE_PRIVILEGES = [
   "rockdev.boulders:SELECT",
+  "rockdev.media_boulders:SELECT",
   "rockdev.drawing_documents:SELECT",
   "rockdev.media_blobs:SELECT",
   "rockdev.offline_sync_objects:SELECT",
@@ -18,6 +19,7 @@ const EXPECTED_FUNCTIONS = [
   "rockdev.active_boulder_photo_count(uuid)",
   "rockdev.refresh_boulder_photo_stage(uuid,text,uuid)",
   "rockdev.lock_current_media_boulder(uuid)",
+  "rockdev.media_boulder(uuid)",
   "rockdev.claim_next_drawpile_command(text,integer,integer,integer,integer)",
   "rockdev.claim_next_drawpile_contribution_command(text,integer,integer,integer,integer)",
   "rockdev.complete_drawpile_document_provision(bigint,text,text,integer,text,uuid,text,bigint,jsonb)",
@@ -179,6 +181,7 @@ export async function assertDrawpileWorkerDatabaseContract(pool: Pool): Promise<
         AND (
           namespace.nspname || '.' || relation.relname NOT IN (
             'rockdev.boulders',
+            'rockdev.media_boulders',
             'rockdev.drawing_documents',
             'rockdev.media_blobs',
             'rockdev.offline_sync_objects',
