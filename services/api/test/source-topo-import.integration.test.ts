@@ -23,6 +23,8 @@ describe.skipIf(!file)("source topo import",()=>{
       if(migrated)await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Migrated source place','DIRECT',$2,2,
         ST_SetSRID(ST_Point(-8,41),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[boulder,person]);
+      if(migrated)await owner.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by)
+        VALUES($1,$2,'Retained source problem','',NULL,$3)`,[problem,boulder,person]);
       await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
       const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null)=>ClimbingRecordSchema.parse({id,kind,parentId,
         revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
@@ -40,7 +42,7 @@ describe.skipIf(!file)("source topo import",()=>{
       const feed=new SourceTopoFeed(pool,'https://fixture.invalid','fixture');
       await feed.admit();await feed.admit();
       expect((await pool.query('SELECT source_problem_id FROM rockdev.source_topo_import_lines')).rows).toEqual([{source_problem_id:problem}]);
-      expect((await pool.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1',[problem])).rowCount).toBe(0);
+      expect((await pool.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1',[problem])).rowCount).toBe(migrated?1:0);
       const gateway:RockdevMediaGateway={authorizeUpload:async()=>({uploadUrl:'https://media.example/upload',uploadMethod:'PUT',requiredHeaders:{}}),
         finalizeUpload:async()=>({objectKey:'sha256/'+sha.slice(0,2)+'/'+sha,sha256:sha,byteSize:image.length,mimeType:'image/jpeg',
           width:747,height:528,canonicalPixelSha256:'b'.repeat(64),pixelDecoderSha256:'c'.repeat(64),verifiedAt:new Date().toISOString()}),
@@ -148,6 +150,12 @@ describe.skipIf(!file)("source topo import",()=>{
       await owner.query('RESET ROLE');
       expect((await owner.query('SELECT state FROM rockdev.drawing_documents')).rows).toEqual([{state:'ACTIVE'}]);
       expect((await owner.query('SELECT 1 FROM rockdev.boulders WHERE id=$1',[boulder])).rowCount).toBe(migrated?1:0);
+      if(migrated){
+        expect((await owner.query('SELECT drawing_document_id FROM rockdev.undrawn_problems WHERE id=$1',[problem])).rows)
+          .toEqual([{drawing_document_id:null}]);
+        expect((await owner.query('SELECT problem_id FROM rockdev.current_problem_numbers WHERE problem_id=$1',[problem])).rows)
+          .toEqual([{problem_id:problem}]);
+      }
       let revisionNumber=0;
       const producer={reconcile:vi.fn(async(request:any)=>{
         const {numbering,...identity}=request;
