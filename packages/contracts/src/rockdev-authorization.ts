@@ -98,7 +98,7 @@ export const PlatformRockdevAuthorizationRequestV1Schema = z
     contract: z.literal(PLATFORM_ROCKDEV_AUTHORIZATION_CONTRACT),
     requestId: UuidSchema,
     method: z.enum(["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"]),
-    path: z.string().startsWith("/").max(2_048),
+    path: z.string().startsWith("/").max(16_384),
     credential: PlatformRockdevRequestCredentialV1Schema,
     permissionKey: RockdevPermissionKeySchema,
     sourceApproval: PlatformRockdevSourceApprovalBindingV1Schema.optional(),

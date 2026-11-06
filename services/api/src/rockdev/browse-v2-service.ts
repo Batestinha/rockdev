@@ -55,6 +55,11 @@ const sameKeyValueMatch=`NOT EXISTS(SELECT 1 FROM jsonb_array_elements($7::jsonb
 /** Versioned read model; the old browse endpoints remain available for existing clients. */
 export class RockdevBrowseV2Service{
   constructor(private readonly pool:DatabasePool){}
+  cursorAfter(raw:unknown,nodeId:string){
+    const query=RockdevBrowseQueryV2Schema.parse(raw);
+    if(!/^candidate:[a-f0-9-]{36}$/u.test(nodeId))throw new RockdevBrowseError('invalid_cursor','Not a scanner candidate');
+    return Buffer.from(JSON.stringify({after:nodeId,hash:scopeHash(query)}),'utf8').toString('base64url');
+  }
 
   async matchingMapBrowseIds(input:Omit<RockdevBrowseQueryV2,"mode"|"limit"|"sort"|"cursor">,
     viewportPlaceIds:readonly string[]):Promise<{ids:Set<string>;truncated:boolean}>{

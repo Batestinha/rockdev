@@ -9,7 +9,7 @@ import {catalogTopoPresentation,hasVisibleTopoInk} from './catalog-topo-presenta
 
 const uuid=z.string().uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/u);
 type NativeMedia={place_id:string;photo_id:string;revision_id:string|null;object_key:string;sha256:string;byte_size:string;
-  mime_type:string;revision_number:number;verification_result:unknown};
+  mime_type:string;revision_number:number;verification_result:unknown;captured_at:Date};
 /** Rockdev proves specialist bytes and their native association. The climbing
  * owner alone decides where and to whom the reference is published. */
 export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool:DatabasePool;media?:RockdevMediaGateway},
@@ -19,14 +19,14 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
     uuid.parse(asset);if(version)uuid.parse(version);
     const result=version?await input.pool.query(`SELECT s.boulder_id place_id,d.photo_id,r.id revision_id,
       r.rendered_object_key object_key,r.rendered_png_sha256 sha256,r.rendered_png_byte_size byte_size,
-      'image/png' mime_type,r.revision_number,r.verification_result
+      'image/png' mime_type,r.revision_number,r.verification_result,s.captured_at
       FROM rockdev.drawing_documents d JOIN rockdev.drawing_revisions r ON r.drawing_document_id=d.id
       JOIN rockdev.protected_photos p ON p.id=d.photo_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
       WHERE d.id=$1 AND r.id=$2 AND r.verified AND p.deleted_at IS NULL AND
       (NOT $3::boolean OR (p.publication_state='ACTIVE' AND s.archived_at IS NULL AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
         AND EXISTS(SELECT 1 FROM rockdev.presented_drawing_revisions shown WHERE shown.drawing_document_id=d.id AND shown.revision_id=r.id)))`,[asset,version,current]):
       await input.pool.query(`SELECT s.boulder_id place_id,p.id photo_id,NULL::uuid revision_id,b.object_key,b.sha256,b.byte_size,b.mime_type,
-        1 revision_number,NULL::jsonb verification_result FROM rockdev.protected_photos p
+        1 revision_number,NULL::jsonb verification_result,s.captured_at FROM rockdev.protected_photos p
         JOIN rockdev.media_blobs b ON b.id=p.blob_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
         WHERE p.id=$1 AND p.deleted_at IS NULL AND b.purged_at IS NULL
         AND (NOT $2::boolean OR (p.publication_state='ACTIVE' AND s.archived_at IS NULL))`,[asset,current]);
@@ -42,6 +42,7 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
     const now=Date.now(),proof={requestId:body.requestId,placeId:row.place_id,
       media:{id:body.assetId,assetId:body.assetId,versionId:body.versionId,provider:'ROCKDEV',kind:body.versionId?'TOPO':'PHOTO',
         revision:Number(row.revision_number),status:'READY',sha256:row.sha256,byteSize:Number(row.byte_size),mimeType:row.mime_type,
+        capturedAt:row.captured_at.toISOString(),
         problemIds:presentation?.routes.map(route=>route.problemId)??[],...(presentation?{presentation}:{})},
       issuedAt:new Date(now).toISOString(),expiresAt:new Date(now+60000).toISOString()};
     return reply.header('cache-control','no-store').send(MediaProofSchema.parse({...proof,

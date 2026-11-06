@@ -2,6 +2,7 @@ import {RockdevMapNodeViewportQuerySchema} from '@topomare/rockdev-contracts';
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
+import {ClimbingBrowse} from './rockdev/climbing-browse.js';
 import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/shared-geography.js';
 import {geographyProfile} from './rockdev/geography-profile.js';
 import {publicGeography} from '@topomare/rockdev-contracts';
@@ -357,6 +358,7 @@ export function createServer(input: {
     if(olderPathWrite(request.method,path)||legacyPathTransport(path)&&needsPathEditorUpgrade(request.body)||sharedPathTransportNeedsUpgrade(path,request.body))return reply.code(426).send(pathUpgradeResponse);
   });
   server.addHook('preSerialization',async(request,reply,payload)=>{
+    if(input.sharedClimbing)return payload;
     const path=request.url.split('?')[0]!;
     if(reply.statusCode<400&&(legacyPathTransport(path)&&needsPathEditorUpgrade(payload)||sharedPathTransportNeedsUpgrade(path,payload))){
       reply.code(426);return pathUpgradeResponse;
@@ -397,6 +399,7 @@ export function createServer(input: {
       minimumSyncVersion:8,assignmentDraftsCleared:true});
   const browse = new RockdevBrowseService(input.pool);
   const browseV2 = new RockdevBrowseV2Service(input.pool);
+  const climbingBrowse=input.sharedClimbing?new ClimbingBrowse(input.sharedClimbing,browseV2):undefined;
   const accessRoutes = new RockdevAccessRouteService(input.pool);
   const approachNetwork=new ApproachNetworkService(input.pool,input.nationalMap?.archiveRoot??'/map-data',input.sharedGeography);
   const sharedApproaches=new RockdevSharedApproachService(input.pool,approachNetwork);
@@ -490,13 +493,19 @@ export function createServer(input: {
       catch(error){return domainError(error,reply);}
     }));
   server.get("/v7/rockdev/browse",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async()=>{
-      try{return await browseV2.page(RockdevBrowseQueryV2Schema.parse(request.query));}
+    authorized(request,reply,"rockdev.view",async(_actor,credential)=>{
+      try{if(climbingBrowse){
+        if(credential.kind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_credential_required'});
+        return await climbingBrowse.page(Buffer.from(JSON.stringify(credential)).toString('base64url'),request.query);
+      }return await browseV2.page(RockdevBrowseQueryV2Schema.parse(request.query));}
       catch(error){return domainError(error,reply);}
     }));
   server.get("/v7/rockdev/search",async(request,reply)=>
-    authorized(request,reply,"rockdev.view",async()=>{
-      try{return await browseV2.page(RockdevBrowseQueryV2Schema.parse(request.query));}
+    authorized(request,reply,"rockdev.view",async(_actor,credential)=>{
+      try{if(climbingBrowse){
+        if(credential.kind==='MACHINE_DELEGATION')return reply.code(403).send({error:'human_credential_required'});
+        return await climbingBrowse.page(Buffer.from(JSON.stringify(credential)).toString('base64url'),request.query);
+      }return await browseV2.page(RockdevBrowseQueryV2Schema.parse(request.query));}
       catch(error){return domainError(error,reply);}
     }));
 

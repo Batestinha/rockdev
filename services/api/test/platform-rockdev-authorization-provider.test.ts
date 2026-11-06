@@ -108,7 +108,14 @@ describe("Platform Rockdev authorization provider", () => {
       method: 'HEAD', path: '/v1/rockdev/geography/archives/protomaps-world.pmtiles',
       permissionKey: 'rockdev.view',
     })).resolves.toMatchObject({ credentialKind: 'BROWSER_SESSION' });
-    expect(fetchImplementation).toHaveBeenCalledTimes(3);
+    const filteredPath = '/v7/rockdev/browse?q=' + encodeURIComponent('岩'.repeat(250));
+    expect(filteredPath.length).toBeGreaterThan(2048);
+    await expect(provider.authorize({
+      credential: { kind: 'BROWSER_SESSION', cookie: 'session=test', host: 'rockdev.topomare.test' },
+      method: 'GET', path: filteredPath, permissionKey: 'rockdev.view',
+    })).resolves.toMatchObject({ credentialKind: 'BROWSER_SESSION' });
+    expect(JSON.parse(String(fetchImplementation.mock.calls.at(-1)?.[1]?.body)).path).toBe(filteredPath);
+    expect(fetchImplementation).toHaveBeenCalledTimes(4);
   });
 
   it.each([
