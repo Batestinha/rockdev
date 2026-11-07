@@ -111,6 +111,7 @@ services:
       retries: 30
     restart: on-failure
     mem_limit: 2g
+    cpus: 2.0
     cap_drop: [ALL]
     cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
     security_opt: ["no-new-privileges:true"]
@@ -725,6 +726,7 @@ services:
 
   mergin-server:
     <<: *mergin-backend
+    cpus: 1.0
     command: [server]
     networks: [mergin-backend, mergin-http]
     depends_on:
@@ -770,6 +772,7 @@ services:
 
   mergin-celery-worker:
     <<: *mergin-backend
+    cpus: 0.15
     command: [celery-worker]
     depends_on:
       mergin-database: { condition: service_healthy }
@@ -860,6 +863,7 @@ services:
     image: ${ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE:?set a digest-pinned publisher image}
     command: [node, services/api/dist/rockdev/mergin-service-projection-main.js]
     mem_limit: 512m
+    cpus: 0.25
     tmpfs: ["/tmp:rw,noexec,nosuid,nodev,size=128m,mode=1777"]
     environment:
       ROCKDEV_MERGIN_OFFLINE_DATABASE_URL_FILE: /run/secrets/database-url
