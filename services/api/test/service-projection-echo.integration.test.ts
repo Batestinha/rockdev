@@ -183,17 +183,19 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       })).place;
       const collaboration=new CollaborationService(pool);
       const target={recordKind:"PLACE" as const,recordId:place.placeId,fieldKey:"NAME"};
-      const mutations:string[]=[];
+      const mutations:string[]=[],lease=await collaboration.acquire(actor,target,{});
       for(const value of ["Second name","Third name"]){
-        const lease=await collaboration.acquire(actor,target,{}),mutationId=randomUUID();
+        const mutationId=randomUUID();
         await collaboration.mutate(actor,target,{mutationId,leaseId:lease.leaseId,
-          expectedFieldRevision:lease.fieldRevision,value});
+          expectedFieldRevision:(await collaboration.read(target)).fieldRevision,value});
         mutations.push(mutationId);
       }
       const states=async()=>(await owner.query<{mutation_id:string;state:string;failure_code:string|null}>(
         `SELECT mutation_id,state,failure_code FROM rockdev.service_projection_ledger_v6
          WHERE record_id=$1 ORDER BY enqueue_order`,[place.placeId])).rows;
       expect((await states()).map(row=>row.state)).toEqual(["PENDING","PENDING"]);
+      // The creation's structural marker would otherwise enqueue a third, newer snapshot.
+      await owner.query('UPDATE rockdev.service_projection_dirty_v6 SET processed_at=clock_timestamp() WHERE processed_at IS NULL');
       const author=`tm-${actor.replaceAll("-","")}`;
       const publish=vi.fn(async()=>({projectVersion:3,author}));
       const publisher=new MerginServiceProjectionPublisher(pool as never,
