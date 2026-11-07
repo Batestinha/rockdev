@@ -65,3 +65,13 @@ An active verified photo, rather than a problem, starts early development. The
 stage-based RockDB publication decision records its own immutable evidence and
 uses the existing outbox. Photo admission and publication do not modify LiDAR
 training evidence or the boulder's native identity.
+
+Retained Drawpile sessions keep session and recording files open while sleeping.
+Production therefore supplies a 65,536 file-descriptor limit. A verified transport
+outage can leave provisioning commands at their frozen retry limit. The operator
+may grant exactly one additional attempt using `grant-native-provision-retries.mjs`,
+with a retained evidence digest and reason. Migration 378 preserves the original
+policy, counters, failures and document snapshot in an immutable journal. Only an
+exhausted `agent_unavailable` provision with available canonical media is eligible;
+the original command identity and native idempotency receipt remain authoritative.
+Another failure is terminal, and a second grant for that command is forbidden.

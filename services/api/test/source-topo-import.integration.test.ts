@@ -5,6 +5,7 @@ import {DrawingRevisionResultSchema} from "@topomare/rockdev-contracts";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 import {RockdevPhotoService,type RockdevMediaGateway} from "../src/rockdev/photo-service.js";
 import {RockdevTopoWorkflowService} from "../src/rockdev/topo-workflow-service.js";
+import {DrawpileCommandAgentUnavailableError} from "../src/rockdev/drawpile-command-agent.js";
 import {DrawpileOutboxWorker} from "../src/rockdev/drawpile-outbox-worker.js";
 import {DrawingRevisionWorker} from "../src/rockdev/drawing-revision-worker.js";
 import {SOURCE_IMPORT_ACTOR,SourceTopoFeed,SourceTopoImporter,sourceImportAccess} from "../src/rockdev/source-topo-importer.js";
@@ -14,7 +15,8 @@ import {ClimbingNative} from '../src/rockdev/climbing-native.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)("source topo import",()=>{
-  it.each(['boulder_unavailable','media_gateway_unavailable','upload_expired'])('recovers %s with the same canonical source import and waits for a fresh replica',async(failureCode)=>{
+  it.each(['boulder_unavailable','media_gateway_unavailable','upload_expired','transport_recovery','transport_exhausted'])('recovers %s with the same canonical source import and waits for a fresh replica',async(scenario)=>{
+    const transport=scenario.startsWith('transport_'),failureCode=transport?'media_gateway_unavailable':scenario;
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const sourceId=randomUUID(),boulder=randomUUID(),problem=randomUUID(),person=randomUUID();
       const image=Buffer.from('owner source photo'),sha=createHash('sha256').update(image).digest('hex');
@@ -144,7 +146,11 @@ describe.skipIf(!file)("source topo import",()=>{
       const obsolete=new DrawpileOutboxWorker({query:(sql:string,args?:unknown[])=>pool.query(sql.replaceAll('JOIN rockdev.media_boulders AS boulder','JOIN rockdev.boulders AS boulder'),args)} as never,
         retainedAgent as never,reads,reads,{workerInstanceId:'source-topo-test',recoveryAfterSeconds:30,maxAttempts:3,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
       hideAfterNative=afterNative;
-      const failed=await (afterNative?worker:obsolete).runOnce();expect(failed).toMatchObject({status:'FAILED',failureCode:'drawing_unavailable'});
+      const unavailable=new DrawpileOutboxWorker(pool as never,{...retainedAgent,
+        provisionDocument:async()=>{throw new DrawpileCommandAgentUnavailableError();}} as never,reads,reads,
+        {workerInstanceId:'source-topo-outage',recoveryAfterSeconds:30,maxAttempts:1,retryBaseSeconds:1,retryMaxSeconds:10,minimumReadAuthorizationLifetimeMs:5000});
+      const failed=await (transport?unavailable:afterNative?worker:obsolete).runOnce();
+      expect(failed).toMatchObject({status:'FAILED',failureCode:transport?'agent_unavailable':'drawing_unavailable'});
       hideAfterNative=false;
       if(failed.status!=='FAILED')throw Error('Expected failed command');
       const operation=randomUUID();
@@ -153,18 +159,56 @@ describe.skipIf(!file)("source topo import",()=>{
       await owner.query('SAVEPOINT cannot_reopen');
       await expect(owner.query("UPDATE rockdev.drawpile_command_controls SET terminal=false,terminal_at=NULL WHERE idempotency_key=$1",[failed.idempotencyKey])).rejects.toThrow(/immutable/);
       await owner.query('ROLLBACK TO SAVEPOINT cannot_reopen');
-      await owner.query('SET LOCAL ROLE rockdev_operator');
-      expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[operation,failed.idempotencyKey])).rows[0].recovered).toBe(true);
-      expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[operation,failed.idempotencyKey])).rows[0].recovered).toBe(false);
-      expect((await pool.query("SELECT previous_control->>'terminal' terminal,previous_execution->>'last_error' failure FROM rockdev.native_owner_command_recoveries")).rows)
-        .toEqual([{terminal:'true',failure:'drawing_unavailable'}]);
-      if(afterNative)expect((await pool.query("SELECT previous_execution->'result_payload' result FROM rockdev.native_owner_command_recoveries")).rows[0].result)
-        .toEqual(nativeResults.get(failed.idempotencyKey));
+      if(transport){
+        const grantArgs=[operation,failed.idempotencyKey,'f'.repeat(64),'Verified Drawpile transport restored after file descriptor exhaustion'];
+        await owner.query('SET LOCAL ROLE rockdev_api');await owner.query('SAVEPOINT no_api_grant');
+        await expect(pool.query('SELECT rockdev.grant_native_provision_retry($1,$2,$3,$4)',grantArgs)).rejects.toMatchObject({code:'42501'});
+        await owner.query('ROLLBACK TO SAVEPOINT no_api_grant');await owner.query('RESET ROLE');
+        await owner.query('SET LOCAL ROLE rockdev_operator');
+        expect((await pool.query('SELECT rockdev.grant_native_provision_retry($1,$2,$3,$4) recovered',grantArgs)).rows[0].recovered).toBe(true);
+        expect((await pool.query('SELECT rockdev.grant_native_provision_retry($1,$2,$3,$4) recovered',grantArgs)).rows[0].recovered).toBe(false);
+        expect((await pool.query("SELECT maximum_attempt,previous_execution->>'attempts' attempts,previous_control->>'max_attempts' frozen FROM rockdev.native_provision_retry_grants")).rows)
+          .toEqual([{maximum_attempt:2,attempts:'1',frozen:'1'}]);
+        await owner.query('RESET ROLE');
+        await owner.query('SAVEPOINT immutable_grant');
+        await expect(owner.query('UPDATE rockdev.native_provision_retry_grants SET maximum_attempt=3')).rejects.toThrow(/immutable/);
+        await owner.query('ROLLBACK TO SAVEPOINT immutable_grant');
+        await owner.query('SAVEPOINT frozen_policy');
+        await expect(owner.query('UPDATE rockdev.drawpile_command_controls SET max_attempts=2')).rejects.toThrow(/immutable/);
+        await owner.query('ROLLBACK TO SAVEPOINT frozen_policy');
+        if(scenario==='transport_exhausted'){
+          await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');await owner.query('SELECT pg_sleep(1.1)');
+          expect(await unavailable.runOnce()).toMatchObject({status:'FAILED',failureCode:'agent_unavailable',attempt:2});
+          await owner.query('RESET ROLE');
+          expect((await owner.query('SELECT max_attempts,current_attempt,terminal FROM rockdev.drawpile_command_controls')).rows)
+            .toEqual([{max_attempts:1,current_attempt:2,terminal:true}]);
+          await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
+          expect((await pool.query("SELECT * FROM rockdev.claim_next_drawpile_command('source-topo-outage',30,20,1,10)")).rows)
+            .not.toEqual(expect.arrayContaining([expect.objectContaining({idempotency_key:failed.idempotencyKey})]));
+          await owner.query('RESET ROLE');
+          await owner.query('SET LOCAL ROLE rockdev_operator');await owner.query('SAVEPOINT no_second_grant');
+          await expect(pool.query('SELECT rockdev.grant_native_provision_retry($1,$2,$3,$4)',[randomUUID(),...grantArgs.slice(1)]))
+            .rejects.toThrow(/not an exhausted transport failure/);
+          await owner.query('ROLLBACK TO SAVEPOINT no_second_grant');return;
+        }
+      }else{
+        await owner.query('SET LOCAL ROLE rockdev_operator');
+        expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[operation,failed.idempotencyKey])).rows[0].recovered).toBe(true);
+        expect((await pool.query('SELECT rockdev.recover_native_owner_command($1,$2) recovered',[operation,failed.idempotencyKey])).rows[0].recovered).toBe(false);
+        expect((await pool.query("SELECT previous_control->>'terminal' terminal,previous_execution->>'last_error' failure FROM rockdev.native_owner_command_recoveries")).rows)
+          .toEqual([{terminal:'true',failure:'drawing_unavailable'}]);
+        if(afterNative)expect((await pool.query("SELECT previous_execution->'result_payload' result FROM rockdev.native_owner_command_recoveries")).rows[0].result)
+          .toEqual(nativeResults.get(failed.idempotencyKey));
+      }
       await owner.query('RESET ROLE');
       expect((await owner.query("SELECT count(*)::int n FROM rockdev.drawpile_command_events WHERE kind=$1 AND terminal",[afterNative?'ORPHANED':'FAILED'])).rows[0].n).toBe(1);
       await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
       await owner.query('SELECT pg_sleep(1.1)');
-      expect(await step()).toMatchObject({commandTopic:'drawpile.document.provision'});
+      expect(await step()).toMatchObject({commandTopic:'drawpile.document.provision',...(transport?{attempt:2}:{})});
+      if(transport){await owner.query('RESET ROLE');
+        expect((await owner.query('SELECT max_attempts,current_attempt,terminal FROM rockdev.drawpile_command_controls')).rows)
+          .toEqual([{max_attempts:1,current_attempt:2,terminal:true}]);
+        await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');}
       expect(await step()).toMatchObject({commandTopic:'drawpile.route_layer.create'});
       await owner.query('RESET ROLE');
       expect((await owner.query('SELECT state FROM rockdev.drawing_documents')).rows).toEqual([{state:'ACTIVE'}]);
