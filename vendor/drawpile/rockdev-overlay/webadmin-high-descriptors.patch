@@ -1,0 +1,99 @@
+diff --git a/src/thinsrv/webadmin/qmhttp.cpp b/src/thinsrv/webadmin/qmhttp.cpp
+--- a/src/thinsrv/webadmin/qmhttp.cpp
++++ b/src/thinsrv/webadmin/qmhttp.cpp
+@@ -325,7 +325,7 @@
+ 	Q_ASSERT(!_d->mhd);
+ 	qInfo("Starting microhttpd on port %d", port);
+ 
+-	_d->mhd = MHD_start_daemon(MHD_USE_DEBUG | MHD_USE_SELECT_INTERNALLY, port,
++	_d->mhd = MHD_start_daemon(MHD_USE_DEBUG | MHD_USE_SELECT_INTERNALLY | MHD_USE_POLL, port,
+ 			&access_policy, _d,
+ 			&request_handler, _d,
+ 			MHD_OPTION_NOTIFY_COMPLETED, request_completed, 0,
+@@ -342,7 +342,7 @@
+ 	Q_ASSERT(!_d->mhd);
+ 	qInfo("Starting microhttpd on pre-opened socket");
+ 
+-	_d->mhd = MHD_start_daemon(MHD_USE_DEBUG | MHD_USE_SELECT_INTERNALLY, 0,
++	_d->mhd = MHD_start_daemon(MHD_USE_DEBUG | MHD_USE_SELECT_INTERNALLY | MHD_USE_POLL, 0,
+ 			&access_policy, _d,
+ 			&request_handler, _d,
+ 			MHD_OPTION_NOTIFY_COMPLETED, request_completed, 0,
+diff --git a/src/thinsrv/tests/CMakeLists.txt b/src/thinsrv/tests/CMakeLists.txt
+--- a/src/thinsrv/tests/CMakeLists.txt
++++ b/src/thinsrv/tests/CMakeLists.txt
+@@ -5,3 +5,11 @@
+ 	LIBS ${srvlib} ${QT_PACKAGE_NAME}::Network ${QT_PACKAGE_NAME}::Test
+ 	TESTS serverconfig templates dblog
+ )
++
++# Retained session files may push administration sockets above FD_SETSIZE.
++if(UNIX AND TARGET libmicrohttpd::libmicrohttpd)
++ add_unit_tests(thinsrv
++  LIBS ${srvlib} ${QT_PACKAGE_NAME}::Network ${QT_PACKAGE_NAME}::Test
++  TESTS webadmin_highfd
++ )
++endif()
+diff --git a/src/thinsrv/tests/webadmin_highfd.cpp b/src/thinsrv/tests/webadmin_highfd.cpp
+new file mode 100644
+--- /dev/null
++++ b/src/thinsrv/tests/webadmin_highfd.cpp
+@@ -0,0 +1,58 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#include "thinsrv/webadmin/qmhttp.h"
++#include <QtTest/QtTest>
++#include <fcntl.h>
++#include <sys/resource.h>
++#include <sys/socket.h>
++#include <netinet/in.h>
++#include <unistd.h>
++#include <vector>
++
++class TestWebadminHighFd final : public QObject {
++ Q_OBJECT
++ std::vector<int> files;
++ struct rlimit originalLimit {};
++ bool limitSaved = false;
++private slots:
++ void init() {
++  QVERIFY(getrlimit(RLIMIT_NOFILE, &originalLimit) == 0);
++  limitSaved = true;
++  QVERIFY(originalLimit.rlim_max >= 2048);
++  struct rlimit raised = originalLimit;
++  if(raised.rlim_cur < 2048) raised.rlim_cur = 2048;
++  QVERIFY(setrlimit(RLIMIT_NOFILE, &raised) == 0);
++  while(files.empty() || files.back() < 1100) {
++   int fd = open("/dev/null", O_RDONLY | O_CLOEXEC);
++   QVERIFY(fd >= 0);
++   files.push_back(fd);
++  }
++ }
++ void cleanup() {
++  for(int fd : files) close(fd);
++  files.clear();
++  if(limitSaved) setrlimit(RLIMIT_NOFILE, &originalLimit);
++ }
++ void allocatedSocketAboveSelectLimit() {
++  MicroHttpd server;
++  QVERIFY(server.listen(0));
++  server.stop();
++ }
++ void suppliedSocketAboveSelectLimit() {
++  int fd = socket(AF_INET, SOCK_STREAM, 0);
++  QVERIFY(fd > 1024);
++  struct sockaddr_in address {};
++  address.sin_family = AF_INET;
++  address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++  if(bind(fd, reinterpret_cast<sockaddr *>(&address), sizeof(address)) != 0 || ::listen(fd, 8) != 0) {
++   close(fd);
++   QFAIL("Could not prepare the loopback test socket");
++  }
++  MicroHttpd server;
++  bool started = server.listenFd(fd);
++  if(!started) close(fd);
++  QVERIFY(started);
++  server.stop();
++ }
++};
++QTEST_GUILESS_MAIN(TestWebadminHighFd)
++#include "webadmin_highfd.moc"

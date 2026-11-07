@@ -67,7 +67,11 @@ uses the existing outbox. Photo admission and publication do not modify LiDAR
 training evidence or the boulder's native identity.
 
 Retained Drawpile sessions keep session and recording files open while sleeping.
-Production therefore supplies a 65,536 file-descriptor limit. A verified transport
+Production therefore supplies a 65,536 file-descriptor limit. Its administration
+server uses `poll()` so socket numbers above 1,023 also work; both allocated and
+inherited listening sockets are tested after opening 1,100 files. See the
+[libmicrohttpd polling flags](https://www.gnu.org/software/libmicrohttpd/manual/html_node/microhttpd_002dconst.html).
+A verified transport
 outage can leave provisioning commands at their frozen retry limit. The operator
 may grant exactly one additional attempt using `grant-native-provision-retries.mjs`,
 with a retained evidence digest and reason. Migration 378 preserves the original

@@ -38,6 +38,7 @@ COPY vendor/drawpile/rockdev-overlay/stable-route-numbers.patch /tmp/rockdev-sta
 COPY vendor/drawpile/rockdev-overlay/spatial-route-numbers.patch /tmp/rockdev-spatial-route-numbers.patch
 COPY vendor/drawpile/rockdev-overlay/boulder-route-numbers.patch /tmp/rockdev-boulder-route-numbers.patch
 COPY vendor/drawpile/rockdev-overlay/source-import-route-ink.patch /tmp/rockdev-source-import-route-ink.patch
+COPY vendor/drawpile/rockdev-overlay/webadmin-high-descriptors.patch /tmp/rockdev-webadmin-high-descriptors.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -94,6 +95,9 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-boulder-route-numbers.patch \
     && git apply --check /tmp/rockdev-source-import-route-ink.patch \
     && git apply /tmp/rockdev-source-import-route-ink.patch \
+    && git apply --check /tmp/rockdev-webadmin-high-descriptors.patch \
+    && git apply /tmp/rockdev-webadmin-high-descriptors.patch \
+    && rm /tmp/rockdev-webadmin-high-descriptors.patch \
     && rm /tmp/rockdev-source-import-route-ink.patch \
     && rm /tmp/rockdev-spatial-route-numbers.patch \
     && rm /tmp/rockdev-stable-route-numbers.patch \
@@ -119,10 +123,10 @@ RUN --network=none cmake --preset linux-release-qt5-server-make \
       -DTESTS=ON \
     && cmake --build build \
       --target drawpile-srv dpmsg_acl_test test_server_filedhistory \
-        test_shared_authtoken test_server_topomareeditorpolicy \
+        test_shared_authtoken test_server_topomareeditorpolicy test_thinsrv_webadmin_highfd \
       --parallel 2 \
     && ctest --test-dir build --output-on-failure \
-      -R '^(dpmsg_acl_test|server_filedhistory|shared_authtoken|server_topomareeditorpolicy)$' \
+      -R '^(dpmsg_acl_test|server_filedhistory|shared_authtoken|server_topomareeditorpolicy|thinsrv_webadmin_highfd)$' \
     && install -D -m 0755 build/bin/drawpile-srv /out/drawpile-srv
 
 FROM integrated-source AS native-build

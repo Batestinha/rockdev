@@ -92,6 +92,10 @@
     {
       "path": "source-import-route-ink.patch",
       "sha256": "5fb252fd62732a13ea39f4efc7cb6e286d617f0b5b81fe250a3017bfcc5c2275"
+    },
+    {
+      "path": "webadmin-high-descriptors.patch",
+      "sha256": "35281965f9ab18910327819749aa48a22430f6950479e0acea46d4b20a71a086"
     }
   ],
   "ownership": "ROCKDEV",
@@ -121,6 +125,7 @@
     "scoped-eraser-sizes-footprint-and-clear",
     "spatial-route-numbers",
     "boulder-wide-route-numbers",
-    "source-import-route-ink"
+    "source-import-route-ink",
+    "webadmin-high-file-descriptors"
   ]
 }

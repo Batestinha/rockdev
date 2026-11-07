@@ -20,6 +20,7 @@ COPY vendor/drawpile/rockdev-overlay/native-cli-argv.patch /tmp/rockdev-native-c
 COPY vendor/drawpile/rockdev-overlay/scoped-move-policy-checkpoint.patch /tmp/rockdev-scoped-move-policy-checkpoint.patch
 COPY vendor/drawpile/rockdev-overlay/contribution-acl-replay.patch /tmp/rockdev-contribution-acl-replay.patch
 COPY vendor/drawpile/rockdev-overlay/source-import-route-ink.patch /tmp/rockdev-source-import-route-ink.patch
+COPY vendor/drawpile/rockdev-overlay/webadmin-high-descriptors.patch /tmp/rockdev-webadmin-high-descriptors.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -36,6 +37,9 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-contribution-acl-replay.patch \
     && git apply --check /tmp/rockdev-source-import-route-ink.patch \
     && git apply /tmp/rockdev-source-import-route-ink.patch \
+    && git apply --check /tmp/rockdev-webadmin-high-descriptors.patch \
+    && git apply /tmp/rockdev-webadmin-high-descriptors.patch \
+    && rm /tmp/rockdev-webadmin-high-descriptors.patch \
     && rm /tmp/rockdev-integration.patch /tmp/rockdev-contribution-replay.patch \
       /tmp/rockdev-revision-checkpoint.patch /tmp/rockdev-scoped-editor.patch \
       /tmp/rockdev-native-cli-argv.patch /tmp/rockdev-scoped-move-policy-checkpoint.patch \
