@@ -1,5 +1,6 @@
 import { readStablePrivateFileWithIdentity, decodePrivateUtf8 } from "./private-files.js";
 import { z } from "zod";
+import { MAXIMUM_RETAINED_SESSIONS } from "./session-capacity.js";
 
 const Uuid = z.string().uuid();
 const Binding = z.object({
@@ -12,7 +13,7 @@ const Binding = z.object({
 const Sessions = z.object({ sessions: z.array(z.object({
   id: z.string().min(1).max(255),
   userCount: z.number().int().nonnegative(),
-}).passthrough()).max(1_000) }).passthrough();
+}).passthrough()).max(MAXIMUM_RETAINED_SESSIONS) }).passthrough();
 const Session = z.object({ users: z.array(z.object({
   online: z.boolean().optional(),
   state: z.string().optional(),

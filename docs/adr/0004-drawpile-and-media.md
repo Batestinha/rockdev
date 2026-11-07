@@ -71,11 +71,20 @@ Production therefore supplies a 65,536 file-descriptor limit. Its administration
 server uses `poll()` so socket numbers above 1,023 also work; both allocated and
 inherited listening sockets are tested after opening 1,100 files. See the
 [libmicrohttpd polling flags](https://www.gnu.org/software/libmicrohttpd/manual/html_node/microhttpd_002dconst.html).
-A verified transport
-outage can leave provisioning commands at their frozen retry limit. The operator
-may grant exactly one additional attempt using `grant-native-provision-retries.mjs`,
-with a retained evidence digest and reason. Migration 378 preserves the original
-policy, counters, failures and document snapshot in an immutable journal. Only an
-exhausted `agent_unavailable` provision with available canonical media is eligible;
-the original command identity and native idempotency receipt remain authoritative.
-Another failure is terminal, and a second grant for that command is forbidden.
+The command agent raises saved-session capacity to at least 1,024 on startup;
+configuration supports up to 4,096 retained sessions. Editor activity accepts that
+same bound and reads details only for connected sessions. No saved drawing is
+removed to make room.
+
+A verified outage can leave provisioning commands at their frozen retry limit.
+The operator may grant one additional attempt per verified repair using
+`grant-native-provision-retries.mjs`, with a retained evidence digest and reason.
+Migrations 378–379 preserve the original policy, counters, failures and document
+snapshots in an immutable journal. Only an exhausted `agent_unavailable` provision
+with available canonical media is eligible. Each distinct repair requires fresh
+evidence; duplicate evidence and grants while a retry is pending are rejected.
+The newly authorized attempt is immediately eligible; ordinary retries retain
+their frozen backoff.
+Another failure is terminal until another explicit grant, and the total remains
+bounded at 20 attempts. The original command identity and native idempotency
+receipt remain authoritative.

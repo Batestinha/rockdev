@@ -1,5 +1,5 @@
-import { describe, expect, it, vi } from "vitest";
-import { chmod, mkdtemp, writeFile } from "node:fs/promises";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EditorActivityReporter, loadEditorActivityConfig } from "../src/editor-activity.js";
@@ -13,8 +13,11 @@ const binding = {
 };
 
 describe("authoritative Drawpile editor activity", () => {
+  const roots: string[] = [];
+  afterEach(async () => { for (const root of roots.splice(0)) await rm(root, {recursive:true}); });
   it("accepts only the private container origins used by the deployment", async () => {
     const root = await mkdtemp(join(tmpdir(), "rockdev-editor-activity-"));
+    roots.push(root);
     const adminCredential = join(root, "admin");
     const activityToken = join(root, "activity");
     await writeFile(adminCredential, `observer:${"a".repeat(32)}\n`, { mode: 0o600 });
@@ -82,5 +85,25 @@ describe("authoritative Drawpile editor activity", () => {
     connected = true;
     await expect(reporter.tick()).rejects.toThrow(/snapshot/u);
     expect(reports).toHaveLength(3);
+  });
+
+  it("tracks a live editor among thousands of retained idle sessions", async () => {
+    const reports: unknown[] = [];
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      const value = String(url);
+      if (value.endsWith("/api/sessions/?v=2")) return Response.json({sessions:
+        Array.from({length:4_096}, (_, i) => ({id:String(i), userCount:i===4_095?1:0}))});
+      if (value.includes("/api/sessions/")) {
+        expect(value).toBe("http://drawpile-server:27780/api/sessions/4095/");
+        return Response.json({users:[{online:true,state:"session",topomareEditor:binding}]});
+      }
+      reports.push(JSON.parse(String(init?.body)));
+      return Response.json({connected:1,released:0});
+    });
+    const reporter = new EditorActivityReporter({adminOrigin:"http://drawpile-server:27780",
+      apiOrigin:"https://api.test",adminAuthorization:"Basic fixture",activityToken:"x".repeat(32),timeoutMs:2_500},fetcher);
+    await reporter.tick();
+    expect(reports).toEqual([[{...binding,sequence:1}]]);
+    expect(fetcher).toHaveBeenCalledTimes(3);
   });
 });

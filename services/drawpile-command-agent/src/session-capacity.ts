@@ -1,7 +1,8 @@
 import { z } from "zod";
 import type { EditorActivityConfig } from "./editor-activity.js";
 
-export const DrawpileSessionCapacitySchema = z.coerce.number().int().min(25).max(256).default(128);
+export const MAXIMUM_RETAINED_SESSIONS = 4_096;
+export const DrawpileSessionCapacitySchema = z.coerce.number().int().min(25).max(MAXIMUM_RETAINED_SESSIONS).default(1_024);
 const Policy = z.object({ sessionCountLimit: z.number().int().min(1).max(65_535) }).passthrough();
 
 class RetryableSessionCapacityError extends Error {}

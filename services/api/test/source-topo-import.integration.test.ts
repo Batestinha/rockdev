@@ -183,13 +183,23 @@ describe.skipIf(!file)("source topo import",()=>{
           expect((await owner.query('SELECT max_attempts,current_attempt,terminal FROM rockdev.drawpile_command_controls')).rows)
             .toEqual([{max_attempts:1,current_attempt:2,terminal:true}]);
           await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
+          await owner.query('SAVEPOINT automatic_retry_forbidden');
           expect((await pool.query("SELECT * FROM rockdev.claim_next_drawpile_command('source-topo-outage',30,20,1,10)")).rows)
             .not.toEqual(expect.arrayContaining([expect.objectContaining({idempotency_key:failed.idempotencyKey})]));
+          await owner.query('ROLLBACK TO SAVEPOINT automatic_retry_forbidden');
           await owner.query('RESET ROLE');
           await owner.query('SET LOCAL ROLE rockdev_operator');await owner.query('SAVEPOINT no_second_grant');
           await expect(pool.query('SELECT rockdev.grant_native_provision_retry($1,$2,$3,$4)',[randomUUID(),...grantArgs.slice(1)]))
             .rejects.toThrow(/not an exhausted transport failure/);
-          await owner.query('ROLLBACK TO SAVEPOINT no_second_grant');return;
+          await owner.query('ROLLBACK TO SAVEPOINT no_second_grant');
+          const secondArgs=[randomUUID(),failed.idempotencyKey,'e'.repeat(64),'Verified saved-session capacity repair with preserved original failure history'];
+          expect((await pool.query('SELECT rockdev.grant_native_provision_retry($1,$2,$3,$4) recovered',secondArgs)).rows[0].recovered).toBe(true);
+          expect((await pool.query('SELECT maximum_attempt FROM rockdev.native_provision_retry_grants ORDER BY maximum_attempt')).rows)
+            .toEqual([{maximum_attempt:2},{maximum_attempt:3}]);
+          await owner.query('SAVEPOINT no_inflight_grant');
+          await expect(pool.query('SELECT rockdev.grant_native_provision_retry($1,$2,$3,$4)',[randomUUID(),failed.idempotencyKey,'d'.repeat(64),secondArgs[3]]))
+            .rejects.toThrow(/not an exhausted transport failure/);
+          await owner.query('ROLLBACK TO SAVEPOINT no_inflight_grant');
         }
       }else{
         await owner.query('SET LOCAL ROLE rockdev_operator');
@@ -201,13 +211,13 @@ describe.skipIf(!file)("source topo import",()=>{
           .toEqual(nativeResults.get(failed.idempotencyKey));
       }
       await owner.query('RESET ROLE');
-      expect((await owner.query("SELECT count(*)::int n FROM rockdev.drawpile_command_events WHERE kind=$1 AND terminal",[afterNative?'ORPHANED':'FAILED'])).rows[0].n).toBe(1);
+      expect((await owner.query("SELECT count(*)::int n FROM rockdev.drawpile_command_events WHERE kind=$1 AND terminal",[afterNative?'ORPHANED':'FAILED'])).rows[0].n).toBe(scenario==='transport_exhausted'?2:1);
       await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');
-      await owner.query('SELECT pg_sleep(1.1)');
-      expect(await step()).toMatchObject({commandTopic:'drawpile.document.provision',...(transport?{attempt:2}:{})});
+      if(!transport)await owner.query('SELECT pg_sleep(1.1)');
+      expect(await step()).toMatchObject({commandTopic:'drawpile.document.provision',...(transport?{attempt:scenario==='transport_exhausted'?3:2}:{})});
       if(transport){await owner.query('RESET ROLE');
         expect((await owner.query('SELECT max_attempts,current_attempt,terminal FROM rockdev.drawpile_command_controls')).rows)
-          .toEqual([{max_attempts:1,current_attempt:2,terminal:true}]);
+          .toEqual([{max_attempts:1,current_attempt:scenario==='transport_exhausted'?3:2,terminal:true}]);
         await owner.query('SET LOCAL ROLE rockdev_drawpile_worker');}
       expect(await step()).toMatchObject({commandTopic:'drawpile.route_layer.create'});
       await owner.query('RESET ROLE');
