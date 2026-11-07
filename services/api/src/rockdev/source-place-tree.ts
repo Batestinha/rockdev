@@ -4,7 +4,9 @@ import {catalogRecordId} from './catalog-import-model.js';
 /** RockDB builds the one tree of places from sources and every application reads it. Rockdev places its
  * records on that tree and works out nothing itself; what a person changed here stays on top of it. */
 export interface SourcePlaceRow {id:string;sourceId:string;subjectId:string;kind:string;stage?:string|null;auto?:boolean;name:string;parentId:string|null;
-  position:unknown|null;footprint:unknown|null;boulderCount:number;subjects:{sourceId:string;subjectId:string}[]}
+  position:unknown|null;footprint:unknown|null;boulderCount:number;subjects:{sourceId:string;subjectId:string}[];
+  /** The position is only the arrangement of a guide's sketch around an anchor. */
+  sketch?:boolean}
 export interface SourcePlaces {digest:string;places:SourcePlaceRow[]}
 
 export async function fetchSourcePlaces(origin:string,token:string):Promise<SourcePlaces>{
@@ -15,7 +17,7 @@ export async function fetchSourcePlaces(origin:string,token:string):Promise<Sour
   return body;
 }
 
-const LOADED=`WITH places AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS item(id text,kind text,name text,"parentId" text,position jsonb,footprint jsonb,subjects jsonb)),
+const LOADED=`WITH places AS (SELECT * FROM jsonb_to_recordset($1::jsonb) AS item(id text,kind text,name text,"parentId" text,position jsonb,footprint jsonb,subjects jsonb,sketch boolean)),
   records AS (SELECT place.id place,min(ordinal) first,(array_agg(coalesce(alias.record_id,binding.record_id) ORDER BY ordinal) FILTER(WHERE coalesce(alias.record_id,binding.record_id) IS NOT NULL))[1] record
     FROM places place CROSS JOIN LATERAL jsonb_array_elements(place.subjects) WITH ORDINALITY subject(value,ordinal)
     LEFT JOIN rockdev.catalog_area_aliases alias ON alias.source_id=(subject.value->>'sourceId')::uuid AND alias.source_subject_id=subject.value->>'subjectId'
@@ -93,7 +95,7 @@ async function retireCreated(client:PoolClient,places:readonly SourcePlaceRow[])
 /** Puts every record where the tree says. Returns how many changed; an unchanged tree writes nothing. */
 export async function applySourcePlaces(client:PoolClient,tree:SourcePlaces):Promise<number>{
   await uniteSubjects(client,tree.places);
-  const json=JSON.stringify(tree.places.map(({id,kind,name,parentId,position,footprint,subjects})=>({id,kind,name,parentId,position,footprint,subjects})));
+  const json=JSON.stringify(tree.places.map(({id,kind,name,parentId,position,footprint,subjects,sketch})=>({id,kind,name,parentId,position,footprint,subjects,sketch:sketch===true})));
   let changed=0;
   // From the top, because a place's depth follows its parent's.
   for(const kind of ['region','area','sector']){
@@ -112,12 +114,14 @@ export async function applySourcePlaces(client:PoolClient,tree:SourcePlaces):Pro
           ELSE coalesce(wanted.point,target.label_point) END,
         footprint=CASE WHEN wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) THEN wanted.shape ELSE target.footprint END,
         footprint_mode=CASE WHEN wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) THEN 'AUTOMATIC'::rockdev.place_footprint_mode ELSE target.footprint_mode END,
+        position_sketch=wanted.sketch,
         aggregate_revision=target.aggregate_revision+1,geometry_revision=target.geometry_revision+1
       FROM wanted WHERE target.id=wanted.record AND target.tombstoned_at IS NULL AND target.last_human_editor_id IS NULL AND (
         target.name IS DISTINCT FROM wanted.name
         OR (wanted.parent_record IS NOT NULL AND target.parent_id IS DISTINCT FROM wanted.parent_record AND NOT EXISTS(SELECT 1 FROM rockdev.development_place_containers current WHERE current.id=target.parent_id AND current.last_human_editor_id IS NOT NULL))
         OR (wanted.point IS NOT NULL AND (target.label_point IS NULL OR NOT ST_OrderingEquals(target.label_point,wanted.point)) AND (wanted.shape IS NULL OR NOT ST_IsValid(wanted.shape) OR ST_Covers(wanted.shape,wanted.point)))
-        OR (wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) AND (target.footprint IS NULL OR NOT ST_OrderingEquals(target.footprint,wanted.shape))))
+        OR (wanted.shape IS NOT NULL AND ST_IsValid(wanted.shape) AND (target.footprint IS NULL OR NOT ST_OrderingEquals(target.footprint,wanted.shape)))
+        OR target.position_sketch IS DISTINCT FROM wanted.sketch)
       RETURNING target.id`,[json,kind])).rows;
     changed+=rows.length;
     for(const row of rows)await client.query(`INSERT INTO rockdev.place_geometry_revisions(id,place_id,geometry_revision,label_point,footprint,footprint_mode,basis,basis_sha256,actor_service)
@@ -126,17 +130,19 @@ export async function applySourcePlaces(client:PoolClient,tree:SourcePlaces):Pro
   }
   // A boulder takes its name, position and sector from the tree; what a person changed stays.
   const boulders=await client.query(`${LOADED},
-    wanted AS (SELECT place.name,own.record,up.record parent_record,container.kind parent_kind,
+    wanted AS (SELECT place.name,own.record,up.record parent_record,container.kind parent_kind,place.sketch,
         CASE WHEN place.position IS NULL THEN NULL ELSE ST_SetSRID(ST_GeomFromGeoJSON(place.position::text),4326) END point
       FROM places place JOIN records own ON own.place=place.id LEFT JOIN records up ON up.place=place."parentId"
       LEFT JOIN rockdev.development_place_containers container ON container.id=up.record WHERE place.kind='boulder')
     UPDATE rockdev.boulders boulder SET name=wanted.name,location=coalesce(wanted.point,boulder.location),
+      position_sketch=CASE WHEN wanted.point IS NOT NULL THEN wanted.sketch ELSE boulder.position_sketch END,
       position_source=CASE WHEN wanted.point IS NOT NULL AND (boulder.location IS NULL OR NOT ST_OrderingEquals(boulder.location,wanted.point)) THEN 'CATALOG' ELSE boulder.position_source END,
       parent_place_id=CASE WHEN wanted.parent_kind='SECTOR' THEN wanted.parent_record ELSE boulder.parent_place_id END,
       aggregate_revision=boulder.aggregate_revision+1,geometry_revision=boulder.geometry_revision+1
     FROM wanted WHERE boulder.id=wanted.record AND boulder.last_human_editor_id IS NULL AND boulder.tombstoned_at IS NULL AND boulder.archived_at IS NULL AND (
       boulder.name IS DISTINCT FROM wanted.name
       OR (wanted.point IS NOT NULL AND (boulder.location IS NULL OR NOT ST_OrderingEquals(boulder.location,wanted.point)))
+      OR (wanted.point IS NOT NULL AND boulder.position_sketch IS DISTINCT FROM wanted.sketch)
       OR (wanted.parent_kind='SECTOR' AND boulder.parent_place_id IS DISTINCT FROM wanted.parent_record))`,[json]);
   // A drawn line belongs to its photo, and a problem a person edited stays theirs.
   const problems=await client.query(`${LOADED},

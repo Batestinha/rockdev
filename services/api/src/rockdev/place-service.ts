@@ -76,6 +76,7 @@ interface ContainerRow {
   label_point: string;
   footprint: string;
   footprint_mode: "AUTOMATIC" | "CURATED" | "PROVISIONAL";
+  position_sketch?: boolean;
   aggregate_revision: string;
   geometry_revision: string;
   source_kind: "DIRECT" | "MERGIN" | "CATALOG";
@@ -110,6 +111,7 @@ interface BoulderRow {
   parent_lifecycle: RockdevPlaceV5["lifecycle"];
   location: string | null;
   position_source: "MANUAL" | "GPS" | "MERGIN" | "DETECTOR" | "CATALOG" | null;
+  position_sketch?: boolean;
   aggregate_revision: string;
   geometry_revision: string;
   creation_origin: "DIRECT" | "MERGIN" | "DETECTOR" | "CATALOG";
@@ -2215,7 +2217,7 @@ export class RockdevPlaceService {
   private containerSelect(): string {
     return `SELECT place.eligible_leaf_count,place.advanced_leaf_count,place.grouping_mode,EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=place.id) has_discovery_evidence, place.id, place.kind, place.parent_id, place.depth, place.name,
       place.lifecycle, ST_AsGeoJSON(place.label_point)::text AS label_point,
-      ST_AsGeoJSON(place.footprint)::text AS footprint, place.footprint_mode,
+      ST_AsGeoJSON(place.footprint)::text AS footprint, place.footprint_mode, place.position_sketch,
       place.aggregate_revision, place.geometry_revision, place.source_kind,
       place.created_by, place.created_at, place.updated_at, place.tombstoned_at,
       (EXISTS (SELECT 1 FROM rockdev.development_place_containers child
@@ -2263,7 +2265,7 @@ export class RockdevPlaceService {
       UNION SELECT id FROM rockdev.discovery_objects WHERE boulder_id=boulder.id)) has_discovery_evidence, boulder.id, boulder.parent_place_id, coalesce(parent.depth,-1) AS parent_depth,
       boulder.name, boulder.notes, boulder.feature_kind, boulder.standalone_lifecycle AS parent_lifecycle,
       CASE WHEN boulder.location IS NULL THEN NULL ELSE ST_AsGeoJSON(boulder.location)::text END AS location,
-      boulder.position_source, boulder.aggregate_revision, boulder.geometry_revision,
+      boulder.position_source, boulder.position_sketch, boulder.aggregate_revision, boulder.geometry_revision,
       boulder.creation_origin, boulder.source_kind, boulder.originating_candidate_id, boulder.created_by,
       boulder.created_at, boulder.updated_at, boulder.archived_at, boulder.tombstoned_at,
       EXISTS (SELECT 1 FROM rockdev.photo_submissions submission
@@ -2297,7 +2299,7 @@ export class RockdevPlaceService {
     return `id, parent_place_id, ${parentDepth}::smallint AS parent_depth, name, notes, feature_kind,
       '${lifecycle}'::rockdev.place_lifecycle AS parent_lifecycle,
       CASE WHEN location IS NULL THEN NULL ELSE ST_AsGeoJSON(location)::text END AS location,
-      position_source, aggregate_revision, geometry_revision, creation_origin, source_kind,
+      position_source, position_sketch, aggregate_revision, geometry_revision, creation_origin, source_kind,
       originating_candidate_id, created_by, created_at, updated_at, archived_at,
       tombstoned_at,
       coalesce((SELECT jsonb_agg(jsonb_build_object(
@@ -2453,6 +2455,7 @@ export class RockdevPlaceService {
       footprint,
       footprintMode: row.footprint_mode,
       geometryRevision: Number(row.geometry_revision),
+      ...(row.position_sketch===true?{sketch:true}:{}),
       characteristics: CharacteristicReadValueSchema.array().max(32).parse(row.characteristics??[]),
       revealChildrenAtZoom: this.revealZoom(row.footprint),
       ...(row.footprint_mode === "PROVISIONAL"
@@ -2480,6 +2483,7 @@ export class RockdevPlaceService {
       location: row.location ? JSON.parse(row.location) : null,
       geometryRevision: Number(row.geometry_revision),
       positionSource: row.position_source,
+      ...(row.position_sketch===true?{sketch:true}:{}),
       characteristics: CharacteristicReadValueSchema.array().max(32).parse(row.characteristics??[]),
       originatingCandidateId: row.originating_candidate_id,
     };

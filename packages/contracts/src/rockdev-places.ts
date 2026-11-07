@@ -244,6 +244,8 @@ export const RockdevPlaceV5Schema = z.union([
     footprint:RockdevGeoJsonPolygonSchema.nullable(),
     characteristics: z.array(CharacteristicReadValueSchema).max(32),
     prospect: SearchAreaProspectSchema.optional(),
+    /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
+    sketch: z.boolean().optional(),
   }).superRefine((place, context) => {
     if (place.prospect && place.kind !== "SEARCH_AREA") context.addIssue({code:"custom", message:"only search areas describe a prospect"});
     if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
@@ -255,6 +257,8 @@ export const RockdevPlaceV5Schema = z.union([
   }),
   RockdevPlaceV4Schema.options[1].innerType().extend({
     characteristics: z.array(CharacteristicReadValueSchema).max(32),
+    /** The position is only the arrangement of a guide's sketch around an anchor: drawn so, not surveyed. */
+    sketch: z.boolean().optional(),
   }).superRefine((place, context) => {
     if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
     if ((place.location === null) !== (place.positionSource === null)) context.addIssue({code:"custom", message:"location and position source must be supplied together"});
