@@ -190,6 +190,15 @@ export class MerginServiceProjectionPublisher {
       await client.query(`UPDATE rockdev.service_projection_ledger_v6 SET state='PENDING',
         lease_owner=NULL,lease_expires_at=NULL,next_attempt_at=clock_timestamp()
         WHERE state='PUBLISHING' AND lease_expires_at<clock_timestamp()`);
+      // Every snapshot is the record's complete state at that mutation, so an
+      // unpublished snapshot followed by a later one of the same record for
+      // the same project has nothing left to say: publish the latest only.
+      await client.query(`UPDATE rockdev.service_projection_ledger_v6 old SET state='SUPERSEDED',
+        lease_owner=NULL,lease_expires_at=NULL,failure_code='superseded_by_later_snapshot'
+        WHERE old.state='PENDING' AND EXISTS(SELECT 1 FROM rockdev.service_projection_ledger_v6 later
+          WHERE later.record_kind=old.record_kind AND later.record_id=old.record_id
+            AND later.target_project_id IS NOT DISTINCT FROM old.target_project_id
+            AND later.state='PENDING' AND later.enqueue_order>old.enqueue_order)`);
       const result=await client.query<{mutation_id:string;target_project_id:string;actor_user_id:string|null;
         snapshot:unknown;snapshot_sha256:string;attempt_count:number;project_path:string;upstream_project_id:string}>(`
         SELECT ledger.mutation_id,coalesce(ledger.target_project_id,route.project_id) AS target_project_id,

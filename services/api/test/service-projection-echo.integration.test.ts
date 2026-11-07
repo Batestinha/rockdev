@@ -151,4 +151,67 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       await owner.query('RESET ROLE');
     });
   },30_000);
+  it("publishes only the latest pending snapshot of a record and marks the earlier ones superseded",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const actor=randomUUID(),project="rockdev-field-v5",upstream=randomUUID();
+      await owner.query(`SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,
+        'isolated-service-supersession',$2::uuid) WHERE NOT EXISTS
+        (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)`,['a'.repeat(64),actor]);
+      await owner.query("SET LOCAL ROLE rockdev_operator");
+      const provisioning=await prepareActiveMerginLedgerFixture(pool,{providerNamespace:"mergin-primary",
+        workspaceName:"topomare",actorUserId:actor,
+        accounts:[{userId:actor,upstreamUserId:101,credentialSecretRef:`secret://fixture/${actor}`}],
+        projects:[{projectId:project,upstreamProjectId:upstream,projectPath:`topomare/${project}`,
+          fieldSchemaVersion:project,creatorUpstreamUserId:101,
+          memberships:[{userId:actor,upstreamUserId:101,role:"writer"}]}]});
+      await owner.query("SELECT rockdev.apply_mergin_account_projection($1,'mergin-primary',101,$2,$1,$3)",
+        [actor,`secret://fixture/${actor}`,provisioning.accountCreateOperations.get(actor)]);
+      await owner.query("SELECT rockdev.register_mergin_project($1,'mergin-primary',$2,$3,$1,$4,$5,false)",
+        [project,upstream,`topomare/${project}`,actor,provisioning.projectCreateOperations.get(project)]);
+      await owner.query("SELECT rockdev.apply_mergin_project_membership($1,$2,101,'writer',$2,$3)",
+        [project,actor,provisioning.membershipGrantOperations.get(`${project}:${actor}`)]);
+      await owner.query("SELECT rockdev.activate_mergin_project($1,$2)",[project,actor]);
+      await finalizeMerginLedgerFixture(pool,provisioning.runId,actor);
+      await owner.query("SELECT rockdev.record_field_project_route($1,$2,$2,true,$3,'Isolated supersession')",
+        [randomUUID(),project,actor]);
+      await owner.query("RESET ROLE");
+      const access={currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})} as never;
+      const place=(await new RockdevPlaceService(pool,access).createBoulder(actor,{
+        mutationId:randomUUID(),name:"First name",parentPlaceId:null,
+        expectedParentAggregateRevision:null,featureKind:"BOULDER",
+        location:{type:"Point",coordinates:[-8.5,40]},positionSource:"MANUAL",
+      })).place;
+      const collaboration=new CollaborationService(pool);
+      const target={recordKind:"PLACE" as const,recordId:place.placeId,fieldKey:"NAME"};
+      const mutations:string[]=[];
+      for(const value of ["Second name","Third name"]){
+        const lease=await collaboration.acquire(actor,target,{}),mutationId=randomUUID();
+        await collaboration.mutate(actor,target,{mutationId,leaseId:lease.leaseId,
+          expectedFieldRevision:lease.fieldRevision,value});
+        mutations.push(mutationId);
+      }
+      const states=async()=>(await owner.query<{mutation_id:string;state:string;failure_code:string|null}>(
+        `SELECT mutation_id,state,failure_code FROM rockdev.service_projection_ledger_v6
+         WHERE record_id=$1 ORDER BY enqueue_order`,[place.placeId])).rows;
+      expect((await states()).map(row=>row.state)).toEqual(["PENDING","PENDING"]);
+      const author=`tm-${actor.replaceAll("-","")}`;
+      const publish=vi.fn(async()=>({projectVersion:3,author}));
+      const publisher=new MerginServiceProjectionPublisher(pool as never,
+        {lease:async()=>({login:author,password:'fixture-secret',expiresAt:new Date(Date.now()+60_000).toISOString()})} as never,
+        {publishServiceProjection:publish} as never,"fixture-publisher");
+      await owner.query("SET LOCAL ROLE rockdev_mergin_worker");
+      expect(await publisher.runOnce()).toMatchObject({status:"VERIFIED",mutationId:mutations[1],projectVersion:3});
+      await owner.query("RESET ROLE");
+      expect(publish).toHaveBeenCalledTimes(1);
+      expect(await states()).toEqual([
+        {mutation_id:mutations[0],state:"SUPERSEDED",failure_code:"superseded_by_later_snapshot"},
+        {mutation_id:mutations[1],state:"VERIFIED",failure_code:null},
+      ]);
+      // A superseded row no longer blocks the record's chain, and nothing is left to claim.
+      await owner.query("SET LOCAL ROLE rockdev_mergin_worker");
+      expect(await publisher.runOnce()).toMatchObject({status:"IDLE"});
+      await owner.query("RESET ROLE");
+    });
+  });
+
 });
