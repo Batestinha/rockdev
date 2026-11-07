@@ -40,6 +40,8 @@ type LeaseRow = { lease_id: string; actor_user_id: string; expires_at: Date; act
 type CommitResponse = {placeId:string;fieldRevision:number;sequence:number;value:unknown;
   replayed:boolean;projection:"PENDING"};
 
+const PROJECTED_KINDS=new Set(['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','LOW_CLIFF','PROBLEM']);
+
 export class CollaborationService {
   private readonly ownerFields:ClimbingEditorFields|undefined;
   constructor(private readonly pool: DatabasePool,owner?:ClimbingClient) {
@@ -548,6 +550,13 @@ export class CollaborationService {
       const undrawn=dirty.record_kind==='PROBLEM'&&Boolean((await client.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1 AND drawing_document_id IS NULL',[dirty.record_id])).rowCount);
       const ownerConfigured=await climbingCacheConfigured(client);
       let located:Located=ownerConfigured?await this.locateProjection(client,target):{placeId:dirty.place_id,subject,...(undrawn?{undrawn:true}:{})};
+      if(located.ownerRecord&&!PROJECTED_KINDS.has(located.ownerRecord.kind)){
+        // The field package holds regions, areas, sectors, search areas, rocks and problems.
+        // A landmark or parking the owner keeps is listed, not published.
+        await client.query(`UPDATE rockdev.service_projection_dirty_v6 SET processed_at=clock_timestamp()
+          WHERE record_kind=$1 AND record_id=$2`,[dirty.record_kind,dirty.record_id]);
+        await client.query("COMMIT");return true;
+      }
       if(dirty.record_kind==='PROBLEM'&&located.ownerRecord&&!located.ownerRecord.parentId){
         // The field package only holds a problem on a boulder. Without one the
         // problem leaves the boulder it was last published on, or needs nothing.

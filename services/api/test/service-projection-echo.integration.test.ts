@@ -231,6 +231,18 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       await owner.query('RESET ROLE');
       expect((await owner.query('SELECT processed_at FROM rockdev.service_projection_dirty_v6 WHERE record_id=$1',[orphan])).rows[0].processed_at).not.toBeNull();
       expect((await owner.query('SELECT count(*)::int n FROM rockdev.service_projection_ledger_v6 WHERE record_id=$1',[orphan])).rows[0].n).toBe(0);
+      // A landmark the owner keeps (kind PLACE) is listed, not published: its marker is consumed without a snapshot.
+      const landmark=randomUUID();
+      const landmarkRecord=ClimbingRecordSchema.parse({...record,id:landmark,kind:'PLACE',name:'Hotel da Penha',parentId:null});
+      await owner.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record,owner_provenance) VALUES($1,1,true,$2,$3,$4)`,
+        [landmark,[landmark],JSON.stringify(landmarkRecord),JSON.stringify({...change,mutationId:randomUUID()})]);
+      await owner.query(`INSERT INTO rockdev.service_projection_dirty_v6(record_kind,record_id,place_id,actor_user_id,aggregate_revision)
+        VALUES('PLACE',$1,$1,$2,1) ON CONFLICT(record_kind,record_id) DO UPDATE SET processed_at=NULL`,[landmark,actor]);
+      await owner.query('SET LOCAL ROLE rockdev_mergin_worker');
+      expect(await collaboration.enqueueNextStructuralProjection()).toBe(true);
+      await owner.query('RESET ROLE');
+      expect((await owner.query('SELECT processed_at FROM rockdev.service_projection_dirty_v6 WHERE record_id=$1',[landmark])).rows[0].processed_at).not.toBeNull();
+      expect((await owner.query('SELECT count(*)::int n FROM rockdev.service_projection_ledger_v6 WHERE record_id=$1',[landmark])).rows[0].n).toBe(0);
     });
   });
 
