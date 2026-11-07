@@ -213,6 +213,24 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       await owner.query("SET LOCAL ROLE rockdev_mergin_worker");
       expect(await publisher.runOnce()).toMatchObject({status:"IDLE"});
       await owner.query("RESET ROLE");
+      // An owner problem without a boulder cannot enter the field package: its
+      // marker is consumed without a snapshot instead of failing every cycle.
+      const orphan=randomUUID(),change={sequence:'101',actor:'service:rockingest',decisionId:'isolated-orphan',
+        mutationId:randomUUID(),occurredAt:new Date().toISOString()};
+      const record=ClimbingRecordSchema.parse({id:orphan,revision:1,kind:'PROBLEM',name:'Problem without a boulder',description:'',parentId:null,
+        visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+        sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+      await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+      await owner.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record,owner_provenance) VALUES($1,1,true,$2,$3,$4)`,
+        [orphan,[orphan],JSON.stringify(record),JSON.stringify(change)]);
+      // The marker predates the loss of the parent, as after an owner repair.
+      await owner.query(`INSERT INTO rockdev.service_projection_dirty_v6(record_kind,record_id,place_id,actor_user_id,aggregate_revision)
+        VALUES('PROBLEM',$1,$1,$2,1) ON CONFLICT(record_kind,record_id) DO UPDATE SET processed_at=NULL`,[orphan,actor]);
+      await owner.query('SET LOCAL ROLE rockdev_mergin_worker');
+      expect(await collaboration.enqueueNextStructuralProjection()).toBe(true);
+      await owner.query('RESET ROLE');
+      expect((await owner.query('SELECT processed_at FROM rockdev.service_projection_dirty_v6 WHERE record_id=$1',[orphan])).rows[0].processed_at).not.toBeNull();
+      expect((await owner.query('SELECT count(*)::int n FROM rockdev.service_projection_ledger_v6 WHERE record_id=$1',[orphan])).rows[0].n).toBe(0);
     });
   });
 

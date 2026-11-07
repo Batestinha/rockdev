@@ -547,7 +547,20 @@ export class CollaborationService {
       [dirty.record_id])).rows[0]?.container?"CONTAINER_PLACE":"BOULDER";
       const undrawn=dirty.record_kind==='PROBLEM'&&Boolean((await client.query('SELECT 1 FROM rockdev.undrawn_problems WHERE id=$1 AND drawing_document_id IS NULL',[dirty.record_id])).rowCount);
       const ownerConfigured=await climbingCacheConfigured(client);
-      const located:Located=ownerConfigured?await this.locateProjection(client,target):{placeId:dirty.place_id,subject,...(undrawn?{undrawn:true}:{})};
+      let located:Located=ownerConfigured?await this.locateProjection(client,target):{placeId:dirty.place_id,subject,...(undrawn?{undrawn:true}:{})};
+      if(dirty.record_kind==='PROBLEM'&&located.ownerRecord&&!located.ownerRecord.parentId){
+        // The field package only holds a problem on a boulder. Without one the
+        // problem leaves the boulder it was last published on, or needs nothing.
+        const previous=(await client.query<{place_id:string}>(`SELECT place_id FROM rockdev.service_projection_ledger_v6
+          WHERE record_kind='PROBLEM' AND record_id=$1 AND state='VERIFIED' ORDER BY enqueue_order DESC LIMIT 1`,
+        [dirty.record_id])).rows[0];
+        if(!previous){
+          await client.query(`UPDATE rockdev.service_projection_dirty_v6 SET processed_at=clock_timestamp()
+            WHERE record_kind=$1 AND record_id=$2`,[dirty.record_kind,dirty.record_id]);
+          await client.query("COMMIT");return true;
+        }
+        located={...located,placeId:previous.place_id,ownerRecord:{...located.ownerRecord,parentId:previous.place_id,stage:'ARCHIVED'}};
+      }
       const mutationId=randomUUID();
       const {snapshot,aggregateRevision}=await this.projectionSnapshot(client,target,located,
         dirty.actor_user_id,mutationId,1);
