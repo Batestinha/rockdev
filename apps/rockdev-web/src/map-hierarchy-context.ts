@@ -7,7 +7,7 @@ import {hierarchyContext as sharedHierarchyContext,containerFootprintGeoJson} fr
 export {containerFootprintGeoJson};
 export type MapContainerFootprint={place:ContainerPlace;active:boolean;interactive:boolean;faded?:boolean};
 export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:string|undefined,eligibleIds:ReadonlySet<string>,zoom=0,viewport?:import('@topomare/rockexplorer/map/hierarchy').MapNodeViewportBoundsV1){
-  return sharedHierarchyContext(places,selectedId,eligibleIds,zoom,viewport) as {expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[];accessSectorIds:string[]};
+  return sharedHierarchyContext(places,selectedId,eligibleIds,zoom,viewport) as {expansion:MapHierarchyExpansion|undefined;footprints:MapContainerFootprint[];accessSectorIds:string[];parkingPlaceIds:string[]};
 }
 
 /** Apply exactly the same filters to loaded context and the ordinary feed.

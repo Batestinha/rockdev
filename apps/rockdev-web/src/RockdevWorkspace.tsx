@@ -1,4 +1,5 @@
-import {SearchResults} from '@topomare/rockexplorer';
+import {AccessCard,UnmappedAccessCards,SearchResults} from '@topomare/rockexplorer';
+import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
 import type {RockdevPlaceKind as CreatablePlaceKind,RockdevPlaceLifecycle as NativeLifecycle} from '@topomare/rockdev-contracts';
@@ -1150,7 +1151,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
   useEffect(()=>{
     if(!selectedPlace)return;
-    if(placeTab==='access'&&selectedPlace.kind!=='SECTOR'||placeTab==='media'&&selectedPlace.kind!=='SECTOR'&&selectedPlace.kind!=='BOULDER')
+    if(placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selectedPlace.kind)||placeTab==='media'&&selectedPlace.kind!=='SECTOR'&&selectedPlace.kind!=='BOULDER')
       setPlaceTab('overview');
   },[placeTab,selectedPlace?.kind,selectedPlace?.placeId]);
   const selectedFootprint=selectedPlace&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
@@ -1342,25 +1343,30 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [accessFitRevision,setAccessFitRevision]=useState(0);
   const accessRevision=useMemo(()=>({online:offline.online,snapshot:offline.snapshot,queue:offline.queue,actor:offline.actorId,reloadVersion}),
     [offline.online,offline.snapshot,offline.queue,offline.actorId,reloadVersion]);
-  const mapAccess=useContainerAccess(mainView==='map'?mapContainerContext.accessSectorIds:[],async(sectorId,signal):Promise<RockdevAccessPlaceResponseV3>=>{
+  const accessPlaceIds=[...(mainView==='map'?mapContainerContext.parkingPlaceIds:[]),
+    ...(placeTab==='access'&&selectedPlace&&['REGION','AREA','SECTOR'].includes(selectedPlace.kind)?[selectedPlace.placeId]:[])];
+  const mapAccess=useContainerAccess(accessPlaceIds,async(sectorId,signal):Promise<RockdevAccessPlaceResponseV3>=>{
     if(offline.online)return loadSharedPlaceAccess(sectorId,signal);
     const workspace=offline.snapshot?.workspace;
-    if(workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15)throw Error('Saved access is unavailable');
+    if(workspace?.schemaVersion!==14&&workspace?.schemaVersion!==15&&workspace?.schemaVersion!==16)throw Error('Saved access is unavailable');
+    const placeKind=workspace.placeHierarchy.places.find(p=>p.placeId===sectorId)?.kind==='SECTOR'?'SECTOR':workspace.placeHierarchy.places.find(p=>p.placeId===sectorId)?.kind==='REGION'?'REGION':'AREA';
     const access=approachJournalDraftsV3(workspace.access,offline.queue,offline.actorId).access,
       approaches=access.approaches.filter(approach=>!approach.retiredAt&&approach.owners.some(owner=>owner.sectorId===sectorId&&!owner.retiredAt)),
       approachIds=new Set(approaches.map(approach=>approach.approachId)),parkingIds=new Set(approaches.map(approach=>approach.parkingId));
-    return {schemaVersion:3,contract:ROCKDEV_ACCESS_V3_CONTRACT,placeId:sectorId,placeKind:'SECTOR',
+    return {schemaVersion:3,contract:ROCKDEV_ACCESS_V3_CONTRACT,placeId:sectorId,placeKind,
       parkings:access.parkings.filter(parking=>!parking.tombstonedAt&&(parking.placeIds.includes(sectorId)||parkingIds.has(parking.parkingId))),
-      approaches,ownerContext:access.ownerContext.filter(context=>approachIds.has(context.approachId)),network:access.currentNetwork,
-      snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1};
+      approaches,unmapped:access.unmapped?unmappedAccessForPlaces(access.unmapped,new Set([sectorId])):undefined,
+      ownerContext:access.ownerContext.filter(context=>approachIds.has(context.approachId)),network:access.currentNetwork,
+      snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:placeKind==='SECTOR'?access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1:null};
   },accessRevision);
   const selectedSectorAccess=mapAccess.values.find(access=>access.placeId===selectedPlace?.placeId);
   const setSelectedSectorAccess=useCallback((access:RockdevAccessPlaceResponseV3)=>mapAccess.update(access.placeId,access),[mapAccess.update]);
   useEffect(()=>setAccessPathChoices([]),[selectedPlace?.placeId]);
   const openAccessCard=useCallback((id:string,sectorId?:string)=>{
-    setAccessPathChoices([]);const sector=contextPlaces.find(place=>place.placeId===(sectorId??selectedPlace?.placeId)&&place.kind==='SECTOR');
-    if(sector)openSectorPaths.current(sector,id);
-  },[contextPlaces,selectedPlace?.placeId]);
+    setAccessPathChoices([]);const sector=contextPlaces.find(place=>place.placeId===(sectorId??selectedPlace?.placeId));
+    if(sector?.kind==='SECTOR')openSectorPaths.current(sector,id);
+    else if(sector){selectMapPlace(sector.placeId);setPlaceTab('access');}
+  },[contextPlaces,selectedPlace?.placeId,selectMapPlace]);
   const preferenceInputs=useMemo(()=>mapAccess.values.flatMap(access=>access.approaches.filter(approach=>!approach.retiredAt).flatMap(approach=>approach.owners.filter(owner=>owner.sectorId===access.placeId&&!owner.retiredAt).flatMap(owner=>{
     const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);
     return path?[{sectorId:access.placeId,approach,path:sectorPresentedPath(path,access.placeId),ranked:owner.preferenceTier!==null}]:[];}))),[mapAccess.values]);
@@ -1371,8 +1377,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(!mapAccess.values.length)return;
     const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>(),parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
-      for(const parking of access.parkings)if(!parking.tombstonedAt){
-        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,coordinate:parking.location.coordinates});parkingOwners.set(parking.parkingId,sectorId);
+      for(const parking of access.parkings)if(!parking.tombstonedAt&&parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id))){
+        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,coordinate:parking.location.coordinates});
+        parkingOwners.set(parking.parkingId,parking.placeIds.find(id=>mapContainerContext.accessSectorIds.includes(id))??
+          parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
       for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>value.sectorId===sectorId&&!value.retiredAt)){
         const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
@@ -1392,7 +1400,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
-  },[parkingVisible,automaticPreference,mapAccess.values,openAccessCard,t]);
+  },[parkingVisible,automaticPreference,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,t]);
   const searchAreaDraft=useMemo(()=>{
     if(createOpen&&!createdInline&&!queuedInline&&createKind==="SEARCH_AREA"){
       const radius=SearchAreaRadiusMetresSchema.safeParse(createRadius);
@@ -2238,6 +2246,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     setMeasuring(false);setInspectingPoint(value=>!value);
                   }}/>} legend={<MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
                   onKinds:setVisibleVectorKinds,onStages:changeVisibleVectorStages,
+                  parkingToggle:{checked:parkingVisible,onChange:changeParkingVisible},
+                  approachesToggle:{checked:presentation.overlays.approaches===true,onChange:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
+                    ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}})},
                   trailsToggle:{checked:osm.layers.trails,onChange:trails=>osm.setLayers(current=>({...current,trails}))},
                   roadsToggle:{checked:osm.layers.roads,onChange:roads=>osm.setLayers(current=>({...current,roads}))},
                   approaches:presentation.overlays.approaches===true,osmTrails:osm.layers.trails&&osmTrails.length>0&&(viewport?.zoom??0)>=10,
@@ -2694,6 +2705,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             ) : null}
             </>:null}
             {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open approaches in Paths')}</Button>:null}
+            {placeTab==='access'&&selectedPlace.kind!=='SECTOR'&&selectedSectorAccess?<>
+              {selectedSectorAccess.parkings.map(parking=><AccessCard key={parking.parkingId} kind="parking" name={parking.name}
+                {...(navigationAvailable?{onRoute:()=>route.routeTo(parking.location.coordinates)}:{})}><p>{parking.notes}</p></AccessCard>)}
+              {selectedSectorAccess.unmapped?<UnmappedAccessCards access={selectedSectorAccess.unmapped}/>:null}
+            </>:null}
             {placeTab==='sync'?<>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}

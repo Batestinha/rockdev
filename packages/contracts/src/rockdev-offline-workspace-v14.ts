@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {UnmappedAccessSchema} from '@topomare/rockexplorer/climbing/access-notes';
 import {UuidSchema} from './common.js';
 import {ApproachNetworkBindingSchema,ApproachNetworkManifestSchema} from './approach-network.js';
 import {ApproachOwnerContextV3Schema,ApproachRecordV3Schema} from './rockdev-access-v3.js';
@@ -8,6 +9,7 @@ import {RockdevOfflineFieldProblemV13Schema} from './rockdev-offline-workspace-v
 
 export const ROCKDEV_WORKSPACE_V14_CONTRACT='topomare.rockdev.offline.v14' as const;
 export const RockdevOfflineApproachContextV3Schema=z.object({
+  unmapped:UnmappedAccessSchema.optional(),
   approaches:z.array(ApproachRecordV3Schema).max(10_000),parkings:z.array(RockdevParkingRecordSchema).max(10_000),
   ownerContext:z.array(ApproachOwnerContextV3Schema).max(50_000),
   sectorPreferences:z.array(z.object({sectorId:UuidSchema,revision:z.number().int().positive().safe()}).strict()).max(50_000),
@@ -19,6 +21,7 @@ export const RockdevOfflineApproachContextV3Schema=z.object({
     !unique(access.ownerContext.map(owner=>`${owner.approachId}:${owner.sectorId}:${owner.pathId}`))||
     !unique(access.sectorPreferences.map(preference=>preference.sectorId))||!unique(access.networkReleases.map(release=>release.binding.releaseId)))
     ctx.addIssue({code:'custom',message:'Saved access components and association contexts must be unique'});
+  const unlocatedParking=new Set(access.unmapped?.parkings.map(p=>p.id)??[]);
   const parking=new Map(access.parkings.map(value=>[value.parkingId,value])),contexts=new Map(access.ownerContext.map(value=>[
     `${value.approachId}:${value.sectorId}:${value.pathId}`,value])),preferences=new Map(access.sectorPreferences.map(value=>[value.sectorId,value.revision]));
   const releases=new Map(access.networkReleases.map(value=>[value.binding.releaseId,value]));
@@ -34,7 +37,7 @@ export const RockdevOfflineApproachContextV3Schema=z.object({
   for(const approach of access.approaches){const start=approach.parkingId?parking.get(approach.parkingId)?.location.coordinates:undefined;
     for(const owner of approach.owners){const path=approach.paths.find(value=>value.pathId===owner.pathId),context=contexts.get(
         `${approach.approachId}:${owner.sectorId}:${owner.pathId}`);
-      if(!path||approach.parkingId&&!start||!context||context.geometryRevision!==path.geometryRevision||context.membershipRevision!==owner.membershipRevision||
+      if(!path||approach.parkingId&&!start&&!unlocatedParking.has(approach.parkingId)||!context||context.geometryRevision!==path.geometryRevision||context.membershipRevision!==owner.membershipRevision||
         context.preferenceRevision!==owner.preferenceRevision||!preferences.has(owner.sectorId)||
         preferences.get(owner.sectorId)!<owner.preferenceRevision)ctx.addIssue({code:'custom',
           message:'Saved paths require retained parking and every affected Sector/path context'});}

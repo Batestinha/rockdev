@@ -1,5 +1,6 @@
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {AccessCommandSchema,type AccessCommand} from '@topomare/rockexplorer/climbing/access-command';
+import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import {projectAccess,accessOwnerContext} from '@topomare/rockexplorer/climbing/access-projection';
 import {climbingActorCredential} from './climbing-actor.js';
 import {ApproachQueryV3Schema,RockdevAccessPlaceResponseV3Schema,RockdevParkingContextV3Schema,RockdevOfflineApproachContextV3Schema,
@@ -32,7 +33,7 @@ export class ClimbingAccess{
     const approaches=place.kind==='SECTOR'?access.approaches.filter(a=>a.owners.some(owner=>owner.sectorId===id&&
       a.paths.some(path=>path.pathId===owner.pathId&&matchesApproachPathFiltersV3(path,input.characteristicFilters)))):[];
     return RockdevAccessPlaceResponseV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.access.v3',placeId:id,placeKind:place.kind,
-      parkings:access.parkings.filter(p=>p.placeIds.some(id=>sectors.has(id))),approaches,ownerContext:accessOwnerContext(approaches),historicalRoutes:[],
+      parkings:access.parkings.filter(p=>p.placeIds.some(owner=>owner===id||sectors.has(owner))),unmapped:unmappedAccessForPlaces(access.unmapped,new Set([id,...sectors])),approaches,ownerContext:accessOwnerContext(approaches),historicalRoutes:[],
       network:await this.network.current(),snapRadiusMetres:await this.radius(actor),preferenceRevision:place.kind==='SECTOR'?
         place.record.access?.preferenceRevision??Math.max(1,...approaches.flatMap(a=>a.owners.filter(o=>o.sectorId===id).map(o=>o.preferenceRevision))):null});
   }
@@ -44,8 +45,11 @@ export class ClimbingAccess{
       parkingRevision:parking.aggregateRevision,ownerContext,sectorNames:workspace.places.filter(p=>ids.has(p.placeId)).map(p=>({sectorId:p.placeId,name:p.name}))});
   }
   async offlineContext(actor:string,sectorIds:string[],db:PoolClient){
-    const workspace=await this.workspace(actor),access=this.project(workspace),ids=new Set(sectorIds),
-      approaches=access.approaches.filter(a=>a.owners.some(o=>ids.has(o.sectorId))),parkings=access.parkings.filter(p=>p.placeIds.some(id=>ids.has(id)));
+    const workspace=await this.workspace(actor),access=this.project(workspace),ids=new Set(sectorIds);
+    const places=new Map(workspace.places.map(p=>[p.placeId,p.record]));
+    for(const sectorId of sectorIds){let parent=places.get(sectorId)?.parentId;const seen=new Set<string>();
+      while(parent&&!seen.has(parent)){seen.add(parent);ids.add(parent);parent=places.get(parent)?.parentId;}}
+    const approaches=access.approaches.filter(a=>a.owners.some(o=>ids.has(o.sectorId))),parkings=access.parkings.filter(p=>p.placeIds.some(id=>ids.has(id)));
     const currentNetwork=await this.network.current(db),bindings=new Map<string,{releaseId:string;manifestSha256:string}>();
     if(currentNetwork)bindings.set(currentNetwork.releaseId,currentNetwork);
     for(const a of approaches)for(const segment of a.segments)for(const section of segment.sections)if(section.mode==='FOLLOW'){
@@ -54,7 +58,7 @@ export class ClimbingAccess{
     }
     const networkReleases=[];
     for(const binding of bindings.values())networkReleases.push({binding,manifest:(await this.network.manifest(binding.releaseId,binding.manifestSha256,db)).manifest});
-    return RockdevOfflineApproachContextV3Schema.parse({approaches,parkings,ownerContext:accessOwnerContext(approaches),networkReleases,currentNetwork,
+    return RockdevOfflineApproachContextV3Schema.parse({approaches,parkings,unmapped:unmappedAccessForPlaces(access.unmapped,ids),ownerContext:accessOwnerContext(approaches),networkReleases,currentNetwork,
       snapRadiusMetres:await this.radius(actor,db),sectorPreferences:sectorIds.map(sectorId=>({sectorId,
         revision:workspace.places.find(p=>p.placeId===sectorId)?.record.access?.preferenceRevision??
           Math.max(1,...approaches.flatMap(a=>a.owners.filter(o=>o.sectorId===sectorId).map(o=>o.preferenceRevision)))}))});

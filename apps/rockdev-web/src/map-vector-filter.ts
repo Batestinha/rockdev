@@ -16,16 +16,14 @@ export const mapVectorKinds = [
   "SECTOR",
   "AREA",
   "REGION",
-  "PLACE",
 ] as const satisfies readonly (PlaceArtworkKey | "SECTOR" | "AREA" | "REGION" | "PLACE")[];
-export type MapVectorKind = (typeof mapVectorKinds)[number];
+export type MapVectorKind = (typeof mapVectorKinds)[number] | 'PLACE';
 
 export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
   {id:'BOULDER',label:'Boulder',kinds:['BOULDER']},
   {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
   {id:'AREA',label:'Area',kinds:['AREA']},
   {id:'REGION',label:'Region',kinds:['REGION']},
-  {id:'PLACE',label:'Place',kinds:['PLACE']},
   {id:'MACHINE_BOULDER',label:'Boulder',kinds:['MACHINE_BOULDER']},
   {id:'COMPLEX_CLUSTER',label:'Rock cluster',kinds:['COMPLEX_CLUSTER']},
   {id:'EXPOSED_BEDROCK',label:'Exposed Bedrock',kinds:['EXPOSED_BEDROCK']},
@@ -34,7 +32,7 @@ export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:r
 ];
 export const mapVectorSections:readonly {title:string;description:string;kinds:readonly MapVectorKind[]}[]=[
   {title:'Places in development',description:'Boulders being explored and developed, and the sectors, areas and regions that organise them.',
-    kinds:['BOULDER','SECTOR','AREA','REGION','PLACE']},
+    kinds:['BOULDER','SECTOR','AREA','REGION']},
   {title:'Opportunities',description:'Possible boulders and places to search, marked by people or suggested by machine sources.',
     kinds:['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','UNCLASSIFIED','MANUAL_SEARCH_AREA']},
 ];

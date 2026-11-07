@@ -41,6 +41,14 @@ const context=(record:ApproachRecordV3)=>record.owners.filter(owner=>!owner.reti
 }));
 
 describe('entry-free shared approach v3',()=>{
+  it('retains imported directions and unlocated parking in saved access',()=>{
+    const unmapped={parkings:[{id:id(4),name:'Source parking',notes:'Beside the gate',sources:[],placeIds:[id(40)]}],
+      approaches:[{id:id(99),name:'Source approach',notes:'Follow the wall',sources:[],sectorId:id(40),parkingId:id(4),
+        estimate:{minutes:5,metres:300,lineOrigin:null}}]};
+    const snapshot={approaches:[],parkings:[],unmapped,ownerContext:[],sectorPreferences:[{sectorId:id(40),revision:1}],
+      networkReleases:[],currentNetwork:null,snapRadiusMetres:10};
+    expect(RockdevOfflineApproachContextV3Schema.parse(snapshot).unmapped).toEqual(unmapped);
+  });
   it('saves original path geometry and association bases without inventing parking connectors',()=>{
     const approach=fixture(),snapshot={approaches:[approach],
       parkings:[{parkingId:id(4),name:'Parking',notes:'',location:{type:'Point',coordinates:[-9.0001,38]},

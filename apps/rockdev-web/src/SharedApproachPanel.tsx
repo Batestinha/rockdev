@@ -1,4 +1,5 @@
-import {AccessCard} from '@topomare/rockexplorer';
+import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
+import {UnmappedAccessCards,AccessCard} from '@topomare/rockexplorer';
 import {requestWorkspaceOpen} from './workspace-open.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
@@ -97,6 +98,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     pathFilters[key]?.length?[{key,acceptedStars:pathFilters[key]!}]:[]);
   const visible=alternatives.filter(item=>matchesApproachPathFiltersV3(item.path,filters));
   const parkings=(access?.parkings??server?.parkings??[]).filter(parking=>!parking.tombstonedAt),contexts=access?.ownerContext??server?.ownerContext??[];
+  const unmapped=unmappedAccessForPlaces(access?.unmapped??server?.unmapped??{parkings:[],approaches:[]},new Set([place.placeId]));
   const preferenceRevision=access?.sectorPreferences.find(preference=>preference.sectorId===place.placeId)?.revision??server?.preferenceRevision??undefined;
   const network=online&&server?server.network:saved?.access.currentNetwork??null,mapCatalog=catalog??saved?.mapCatalog??undefined;
   const editable=online?canEdit:offline.canCapture('rockdev.curate'),alive=useRef(true),reloadGeneration=useRef(0),
@@ -233,13 +235,14 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {ranked.length>1&&preferredRoutes.length?<div className="approach-route-group"><Typography.Text strong className="approach-route-group__title">{t('Recommended')}</Typography.Text>{preferredRoutes.map(renderApproach)}</div>:null}
       {ranked.length>1&&otherRoutes.length?<div className="approach-route-group"><Typography.Text strong className="approach-route-group__title">{t(preferredRoutes.length?'Other routes':'Routes')}</Typography.Text>{otherRoutes.map(renderApproach)}</div>:null}
       {ranked.length===1?ranked.map(renderApproach):null}
-      {!loading&&!alternatives.length?<Typography.Text type="secondary">{t('No approaches saved for this Sector.')}</Typography.Text>:null}
+      {!loading&&!alternatives.length&&!unmapped.approaches.length?<Typography.Text type="secondary">{t('No approaches saved for this Sector.')}</Typography.Text>:null}
       {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
       {otherParkings.length?<details className="approach-other-parking"><summary>{t('Other parking ({count})',{count:otherParkings.length})}</summary>
         {otherParkings.map(parking=><AccessCard id={`access-parking-${parking.parkingId}`} key={parking.parkingId} name={parking.name} kind="parking"
           {...(onRoute?{onRoute:()=>onRoute(parking.location.coordinates)}:{})} actions={parkingActions(parking)}>{parkingInfo(parking)}</AccessCard>)}</details>:null}
       {alternatives.length>1?<details><summary>{t('Filter routes')}</summary><div className="approach-filter-grid">{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>
         <span>{key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}</span><Select mode="multiple" style={{width:'100%'}} placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</div></details>:null}
+      <UnmappedAccessCards access={unmapped}/>
     </WorkflowSection>
     {server?.historicalRoutes?<HistoricalApproaches records={server.historicalRoutes} online={online} canEdit={canEdit}
       {...(mapCatalog?{catalog:mapCatalog}:{})} onChanged={()=>{void reload();onChanged();}}/>:null}

@@ -16,7 +16,7 @@ export interface MapKeyContent {
   approaches:boolean;osmTrails:boolean;rockdevTrails:boolean;roads:boolean;viaFerratas:boolean;officialRoutes:boolean;
   outdoor:boolean;pois:boolean;rasters:readonly MapLayerDescriptor[];scanCoverage:boolean;scanCellSize?:number|undefined;
   onKinds?:((kinds:MapVectorKind[])=>void)|undefined;onStages?:((stages:MapVectorStage[])=>void)|undefined;
-  trailsToggle?:LegendToggle|undefined;roadsToggle?:LegendToggle|undefined;
+  trailsToggle?:LegendToggle|undefined;roadsToggle?:LegendToggle|undefined;parkingToggle?:LegendToggle|undefined;approachesToggle?:LegendToggle|undefined;
 }
 export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:boolean;onOpenChange:(open:boolean)=>void}){
   const {t,dateLocale}=useLanguage();
@@ -29,7 +29,7 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
       :<span className="legend-row" key={stage}>{symbol}<span>{t(item.label)}</span></span>;};
   return <ExplorerLegend open={open} onOpenChange={onOpenChange} content={{...content,
     groups:[
-      ...(content.places?[{key:'development',title:'Places in development',toggle:kindToggle('Places in development'),body:<><MapObjectRows title="Places in development" sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/><ContainerBehaviorKey/></>}]:[]),
+      ...(content.places?[{key:'development',title:'Places in development',toggle:kindToggle('Places in development'),body:<><MapObjectRows title="Places in development" sources={content.sources} kinds={content.kinds} onKinds={content.onKinds} parkingToggle={content.parkingToggle} approachesToggle={content.approachesToggle}/><ContainerBehaviorKey/></>}]:[]),
       ...(content.candidates?[{key:'opportunities',title:'Opportunities',toggle:kindToggle('Opportunities'),body:<><MapObjectRows title="Opportunities" sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
         <Typography.Paragraph type="secondary">{t('Magnifying glasses mark opportunities. Nearby opportunities share a numbered cluster; zoom in to see individual markers.')}</Typography.Paragraph>
         <CandidateEvidenceKey/><SearchAreasKey/></>}]:[]),

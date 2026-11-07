@@ -1,4 +1,10 @@
 export const portuguesePaths: Record<string,string> = {
+  "Sector access": "Acessos ao setor",
+  "Route not mapped": "Percurso não mapeado",
+  "Location not mapped": "Localização não mapeada",
+  "Source estimate": "Estimativa da fonte",
+  "See parking details": "Ver detalhes do estacionamento",
+
   "Shared OSM account": "Conta OSM partilhada",
   "The shared OSM account is unavailable. Contact the RockDev administrator.": "A conta OSM partilhada está indisponível. Contacte o administrador do RockDev.",
   "OSM publishing is disabled. Reviews can be prepared and retained.": "A publicação no OSM está desativada. As revisões podem ser preparadas e guardadas.",
