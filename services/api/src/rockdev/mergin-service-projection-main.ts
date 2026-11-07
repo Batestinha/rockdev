@@ -23,15 +23,18 @@ const stop=()=>{stopping=true;wake?.();};
 process.once("SIGINT",stop);process.once("SIGTERM",stop);
 try{
   while(!stopping){
+    // Every Mergin version costs the server and its worker a CPU burst, so a
+    // backlog drains at the publish cadence instead of back to back (2026-11-07).
+    let delayMs=config.pollIntervalMs;
     try{
       const result=await publisher.runOnce();
       await writeFile(readiness,`${Date.now()}\n`,{mode:0o600});
       if(result.status!=="IDLE")process.stdout.write(`${JSON.stringify({event:"rockdev.service_projection.v6",...result})}\n`);
-      if(result.status==="VERIFIED"||result.status==="ECHO_VERIFIED")continue;
+      if(result.status==="VERIFIED"||result.status==="ECHO_VERIFIED")delayMs=config.publishIntervalMs;
     }catch(error){process.stderr.write(`${JSON.stringify({event:"rockdev.service_projection.cycle_failed",
       errorKind:error instanceof Error?error.constructor.name:"UnexpectedError"})}\n`);}
     if(stopping)break;
-    await new Promise<void>(resolve=>{const timer=setTimeout(resolve,config.pollIntervalMs);
+    await new Promise<void>(resolve=>{const timer=setTimeout(resolve,delayMs);
       wake=()=>{clearTimeout(timer);resolve();};});wake=undefined;
   }
 }finally{await rm(readiness,{force:true}).catch(()=>undefined);await pool.end();}

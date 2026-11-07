@@ -13,6 +13,8 @@ const EnvironmentSchema = z.object({
   ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE: z.string().min(1).refine(isAbsolute),
   ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS: z.coerce.number().int()
     .min(1_000).max(300_000).default(5_000),
+  ROCKDEV_MERGIN_OFFLINE_PUBLISH_INTERVAL_MS: z.coerce.number().int()
+    .min(1_000).max(600_000).default(60_000),
   ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS: z.coerce.number().int()
     .min(30).max(3_600).default(300),
   ROCKDEV_MERGIN_OFFLINE_REQUEST_TIMEOUT_MS: z.coerce.number().int()
@@ -29,6 +31,7 @@ export interface MerginOfflinePublisherConfig {
   platformClientId: string;
   platformClientSecretFile: string;
   pollIntervalMs: number;
+  publishIntervalMs: number;
   recoverySeconds: number;
   requestTimeoutMs: number;
   workerInstanceId: string;
@@ -51,6 +54,8 @@ export async function loadMerginOfflinePublisherConfig(
       environment.ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE,
     ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS:
       environment.ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS,
+    ROCKDEV_MERGIN_OFFLINE_PUBLISH_INTERVAL_MS:
+      environment.ROCKDEV_MERGIN_OFFLINE_PUBLISH_INTERVAL_MS,
     ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS:
       environment.ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS,
     ROCKDEV_MERGIN_OFFLINE_REQUEST_TIMEOUT_MS:
@@ -80,6 +85,7 @@ export async function loadMerginOfflinePublisherConfig(
     platformClientId: parsed.ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_ID,
     platformClientSecretFile: parsed.ROCKDEV_MERGIN_OFFLINE_PLATFORM_CLIENT_SECRET_FILE,
     pollIntervalMs: parsed.ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS,
+    publishIntervalMs: parsed.ROCKDEV_MERGIN_OFFLINE_PUBLISH_INTERVAL_MS,
     recoverySeconds: parsed.ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS,
     requestTimeoutMs: parsed.ROCKDEV_MERGIN_OFFLINE_REQUEST_TIMEOUT_MS,
     workerInstanceId: parsed.ROCKDEV_MERGIN_OFFLINE_WORKER_INSTANCE_ID,
