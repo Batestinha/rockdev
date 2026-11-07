@@ -158,7 +158,7 @@ export function PlaceMap({
   online=true,
   imageryRefresh=0,detectorCandidates=EMPTY_MAP_ITEMS,showDetectorCandidates=false,selectedDetectorCandidateId,
   markerPlacementEnabled=false,draftMarker,
-  geometryDraft,geometryFrame,approachDraft,accessOverlay,accessFitRevision=0,
+  geometryDraft,geometryFrame,approachDraft,sketchDraft,accessOverlay,accessFitRevision=0,
   onDetectorCandidateSelect,onCandidateGroupSelect,candidateGroupExplore,onDraftMarkerChange,onMapContextMenu,
   onTrailSegment,onTerrainMeasurement,onViewportChange,
   namesEnabled=true,roadsEnabled=false,
@@ -193,6 +193,8 @@ export function PlaceMap({
   const loaded=useRef(false);
   const profileStart=useRef<[number,number]|undefined>(undefined);
   const approachDrag=useRef(approachDraft?.onDrag);approachDrag.current=approachDraft?.onDrag;
+  const sketchDrag=useRef(sketchDraft?.onDrag);sketchDrag.current=sketchDraft?.onDrag;
+  const sketchHandle=useRef<{marker:Marker;dragging:boolean}|undefined>(undefined);
   const activeTerrainSource=useRef<TerrainDemSource|undefined>(undefined);
   const annotations={namesEnabled,roadsEnabled,trailsEnabled,viaFerratasEnabled,poisEnabled,poiCategories,buildingsEnabled};
   const latest=useRef({annotations,hillshadeEnabled,terrainEnabled,baseSourceId,overlaySourceIds,hierarchyPlaces,selectedPlaceId,detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates,
@@ -215,7 +217,7 @@ export function PlaceMap({
   const onMapPoint=(coordinate:[number,number],detail:MapClickDetail):boolean=>{
     const instance=map.current,p=latest.current;if(!instance)return false;
     hitDispatch.cancel();
-    if(detail.originalEvent.target instanceof Element&&detail.originalEvent.target.closest('[data-approach-vertex]'))return true;
+    if(detail.originalEvent.target instanceof Element&&detail.originalEvent.target.closest('[data-approach-vertex],[data-sketch-handle]'))return true;
     if(p.inspectCoordinate){p.onInspectCoordinate?.(coordinate,{...pickInput.current,ctrlKey:detail.originalEvent.ctrlKey,metaKey:detail.originalEvent.metaKey});return true;}
     if(p.selectingScanCells)return true;
     if(p.markerPlacementEnabled){p.onDraftMarkerChange?.(coordinate);return true;}
@@ -416,6 +418,45 @@ export function PlaceMap({
     }
     return()=>{for(const handle of handles)handle.remove();};
   },[approachDraft,mapRevision]);
+
+  // Sketch cluster correction: the transformed boulders are a plain preview layer; one draggable handle at the
+  // centroid translates the whole cluster. The handle survives preview updates so a drag in progress is never cut.
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current)return;
+    let source=instance.getSource('rockdev-sketch-draft') as GeoJSONSource|undefined;
+    if(!source&&sketchDraft){
+      instance.addSource('rockdev-sketch-draft',{type:'geojson',data:sketchDraft.data});
+      instance.addLayer({id:'rockdev-sketch-shift',type:'line',source:'rockdev-sketch-draft',filter:['==',['get','kind'],'shift'],
+        paint:{'line-color':'#8c8c8c','line-width':1.5,'line-dasharray':[2,2]}});
+      instance.addLayer({id:'rockdev-sketch-hull',type:'line',source:'rockdev-sketch-draft',filter:['==',['get','kind'],'hull'],
+        paint:{'line-color':'#d46b08','line-width':1.5,'line-dasharray':[3,2],'line-opacity':.8}});
+      instance.addLayer({id:'rockdev-sketch-origin',type:'circle',source:'rockdev-sketch-draft',filter:['==',['get','kind'],'origin'],
+        paint:{'circle-radius':4,'circle-color':'#ffffff','circle-opacity':.6,'circle-stroke-color':'#8c8c8c','circle-stroke-width':1.5}});
+      instance.addLayer({id:'rockdev-sketch-preview',type:'circle',source:'rockdev-sketch-draft',filter:['==',['get','kind'],'preview'],
+        paint:{'circle-radius':7,'circle-color':'#d46b08','circle-stroke-color':'#fff','circle-stroke-width':2}});
+      instance.addLayer({id:'rockdev-sketch-labels',type:'symbol',source:'rockdev-sketch-draft',filter:['==',['get','kind'],'preview'],
+        layout:{'text-field':['get','name'],'text-font':[MAP_FONT],'text-size':12,'text-anchor':'top','text-offset':[0,.9],'text-max-width':10,'text-optional':true},
+        paint:{'text-color':'#102a43','text-halo-color':'#ffffff','text-halo-width':1.5}});
+      source=instance.getSource('rockdev-sketch-draft') as GeoJSONSource;
+    }
+    setMapSourceData(source,sketchDraft?.data??EMPTY_FEATURES);
+  },[sketchDraft,mapRevision]);
+  useEffect(()=>{
+    const instance=map.current;if(!instance||!loaded.current||!sketchDraft)return;
+    const button=document.createElement('button');button.type='button';button.dataset.sketchHandle='true';button.className='approach-map-vertex sketch-cluster-handle';
+    button.title=sketchDraft.label;button.setAttribute('aria-label',sketchDraft.label);button.textContent='✥';
+    const marker=new maplibregl.Marker({element:button,draggable:true}).setLngLat(sketchDraft.handle).addTo(instance);
+    const handle={marker,dragging:false};sketchHandle.current=handle;
+    marker.on('dragstart',()=>{handle.dragging=true;});
+    marker.on('drag',()=>{const p=marker.getLngLat();sketchDrag.current?.([p.lng,p.lat]);});
+    marker.on('dragend',()=>{handle.dragging=false;const p=marker.getLngLat();sketchDrag.current?.([p.lng,p.lat]);});
+    button.addEventListener('keydown',event=>{if(!['ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(event.key))return;
+      event.preventDefault();event.stopPropagation();const p=marker.getLngLat(),step=(event.shiftKey?10:1)/111320;
+      sketchDrag.current?.([p.lng+(event.key==='ArrowRight'?step/Math.cos(p.lat*Math.PI/180):event.key==='ArrowLeft'?-step/Math.cos(p.lat*Math.PI/180):0),
+        p.lat+(event.key==='ArrowUp'?step:event.key==='ArrowDown'?-step:0)]);});
+    return()=>{marker.remove();if(sketchHandle.current===handle)sketchHandle.current=undefined;};
+  },[Boolean(sketchDraft),sketchDraft?.label,mapRevision]);
+  useEffect(()=>{const handle=sketchHandle.current;if(handle&&sketchDraft&&!handle.dragging)handle.marker.setLngLat(sketchDraft.handle);},[sketchDraft?.handle]);
 
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current)return;

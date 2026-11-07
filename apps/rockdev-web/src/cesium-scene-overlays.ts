@@ -121,13 +121,13 @@ export class CesiumSceneOverlays {
       return ctx.getImageData(0,0,80,80);
     });
   }
-  private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement|string,size=36,label=false,labelText=title){
+  private marker(source:CustomDataSource,id:string,coordinate:Point,title:string,image:HTMLCanvasElement|string,size=36,label=false,labelText=title,verticalOrigin=VerticalOrigin.CENTER){
     return source.entities.add({id,name:title,...this.anchors.at(coordinate,source===this.osm?'osm':source===this.thematic?'thematic':undefined),
-      billboard:{image,width:size,height:size,verticalOrigin:VerticalOrigin.CENTER,
+      billboard:{image,width:size,height:size,verticalOrigin,
         heightReference:HeightReference.NONE,disableDepthTestDistance:Number.POSITIVE_INFINITY},
       ...(label?{label:{text:labelText,font:CESIUM_LABEL_FONT,style:LabelStyle.FILL_AND_OUTLINE,
         fillColor:Color.fromCssColorString('#172b36'),outlineColor:Color.WHITE,outlineWidth:3,
-        heightReference:HeightReference.NONE,pixelOffset:new Cartesian2(0,size/2+7),
+        heightReference:HeightReference.NONE,pixelOffset:new Cartesian2(0,(verticalOrigin===VerticalOrigin.BOTTOM?0:size/2)+7),
         verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
         disableDepthTestDistance:Number.POSITIVE_INFINITY}}:{})});
   }
@@ -274,7 +274,8 @@ export class CesiumSceneOverlays {
           if(!props.approachDraft)this.actions.set(labelKey,this.actions.get(key)!);
         }
         for(const parking of overlay.parkings){
-          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.glyph('P','#1f2937',false,'#ffffff'),32,true); // Same dark P as the 2D and Google parking markers.
+          // The shared parking pin, the artwork the legend shows; it stands on its tip.
+          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.image('parking:'+artworkRevision(),()=>markerImage('PARKING','SCOUTED')),36,true,parking.name,VerticalOrigin.BOTTOM);
           if(!props.approachDraft)this.actions.set(key,{priority:160,hits:()=>hits.filter(hit=>hit.key==='parking:'+parking.parkingId),run:()=>overlay.onParking(parking.parkingId)});
         }
       }

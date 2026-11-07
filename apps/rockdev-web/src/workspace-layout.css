@@ -944,6 +944,7 @@ nav[aria-label="Workspaces"] .ant-tabs-nav { margin-bottom: 6px; }
 .approach-map-group { display: flex; flex-direction: column; gap: 8px; }
 .approach-map-vertex { width: 22px; height: 22px; border-radius: 50%; border: 2px solid #fff; color: #fff; background: #276c48; cursor: grab; }
 .approach-map-vertex:focus-visible { outline: 3px solid #e6a43b; outline-offset: 2px; }
+.sketch-cluster-handle { width: 30px; height: 30px; background: #d46b08; font: 700 18px/1 sans-serif; box-shadow: 0 2px 7px #0008; cursor: move; }
 .trail-map-point { min-width: 28px; width: auto; height: 28px; padding: 0 4px; font: 600 12px/1 sans-serif; border: 2px solid #15803d; background: #fff; color: #14532d; }
 .trail-map-point.is-selected { background: #facc15; border-color: #14532d; box-shadow: 0 0 0 2px #fff; }
 .approach-parking-marker { width: 30px; height: 30px; border: 2px solid #fff; border-radius: 50%; background: #1f2937; color: #fff; font-weight: 800; box-shadow: 0 2px 7px #0008; cursor: pointer; display: grid; place-items: center; }

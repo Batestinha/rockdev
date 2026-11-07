@@ -122,6 +122,7 @@ import {
   Menu,
   ExternalLink,
   Crosshair,
+  Move,
   Info,
   GitFork,
   Map as MapIcon,
@@ -169,6 +170,7 @@ import {CollaborativePlaceName} from "./CollaborativePlaceName.js";
 import { RockdevFieldProjectionPanel } from "./RockdevFieldProjectionPanel.js";
 import { RockdevPlaceCommandsPanel } from "./RockdevPlaceCommandsPanel.js";
 import { BoulderPositionEditor, type PositionDraft } from "./BoulderPositionEditor.js";
+import {SketchClusterEditor,isSketchBoulder,type SketchBoulder,type SketchClusterIntent} from './SketchClusterEditor.js';
 import { ContainerGeometryEditor, type ContainerGeometryIntent, type GeometryDraft } from "./ContainerGeometryEditor.js";
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
 import {clipSegmentAtArrival,sectorArrival} from './approach-sector-clip.js';
@@ -398,6 +400,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [positionTarget,setPositionTarget]=useState<Extract<RockdevPlaceV5,{kind:"BOULDER"}>>();
   const [positionOpen,setPositionOpen]=useState(false);
   const [positionMap,setPositionMap]=useState<WorkspaceMapEditing>();
+  const [sketchCluster,setSketchCluster]=useState<SketchClusterIntent>();
+  // The sketch correction lives only while the position surface is open; leaving it by any route discards the preview.
+  useEffect(()=>{if(!positionOpen)setSketchCluster(undefined);},[positionOpen]);
   const [geometryMap,setGeometryMap]=useState<WorkspaceMapEditing>();
   const [accessMap,setAccessMap]=useState<WorkspaceMapEditing>();
   const [trailMap,setTrailMap]=useState<WorkspaceMapEditing>();
@@ -931,7 +936,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         'The selected provider is unavailable or has no verified budget. Choose Automatic or another provider in Administration → Providers and diagnostics.'):'Checking 3D budgets…');
   const effectiveViewMode = !offline.online||navigation.state.phase!=='IDLE' ? 'DGT_2D' : viewMode;
   const googleFeatureFallback=googleUnsupportedReason({
-    ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),selectingScanCells});
+    ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{}),selectingScanCells});
   useEffect(()=>{if(viewMode==='GOOGLE_3D'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');}},[viewMode,googleFeatureFallback]);
   // Editing uses either renderer; all draft state remains in the workspace.
   useEffect(()=>{if(accessMap){setMainView('map');setCanvasTool('BROWSE');setTerrainTool('NONE');
@@ -1418,6 +1423,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedAncestry=useMemo(()=>selectedAncestorChain.length&&selectedAncestorChain.at(-1)?.placeId===selectedPlace?.parentPlaceId?
     selectedAncestorChain:placeAncestry(selectedPlace,contextPlaces),[selectedAncestorChain,selectedPlace,contextPlaces]);
   const visibleSelectedChildren=useMemo(()=>mapHierarchyPlaces.filter(place=>place.parentPlaceId===selectedPlaceId),[mapHierarchyPlaces,selectedPlaceId]);
+  // A container with sketch-placed Boulders, or one of those Boulders, offers the whole cluster for correction.
+  // Online, the editor loads the full sibling list itself, so a lone selected sketch Boulder is enough to start.
+  const selectedSketchCluster=useMemo<SketchClusterIntent|undefined>(()=>{
+    if(!selectedPlace)return undefined;
+    const parentPlaceId=selectedPlace.kind==='BOULDER'?selectedPlace.parentPlaceId:selectedPlace.placeId;
+    if(!parentPlaceId)return undefined;
+    const boulders=contextPlaces.filter((place):place is SketchBoulder=>isSketchBoulder(place)&&place.parentPlaceId===parentPlaceId);
+    if(boulders.length<2&&!(offline.online&&isSketchBoulder(selectedPlace)))return undefined;
+    return {parentPlaceId,parentName:contextPlaces.find(place=>place.placeId===parentPlaceId)?.name,boulders};
+  },[selectedPlace,contextPlaces,offline.online]);
   // Desktop Escape climbs one level (selecting and framing the parent container), then closes at the top.
   // Phones use Escape for the sheet; fields, menus and dialogs keep their own Escape.
   useEffect(()=>{
@@ -2216,6 +2231,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   onCandidateGroupSelect={selectCandidateGroup}
                   {...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{})}
                   {...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{})}
+                  {...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{})}
                   {...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{})}
                   {...(accessOverlay?{accessOverlay,accessFitRevision}:{})}
                   {...(editorMap?.geometryFrame?{geometryFrame:editorMap.geometryFrame}:{})}
@@ -2244,7 +2260,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     setCanvasTool('BROWSE');setTerrainTool('NONE');setPickingObjects(false);
                     if(tool==='measure'){setInspectingPoint(false);if(measuring)setMeasuring(false);else{setDistancePoints([]);setMeasuring(true);}return;}
                     setMeasuring(false);setInspectingPoint(value=>!value);
-                  }}/>} legend={<MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,
+                  }}/>} legend={<MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,containerColors:containerAppearance.colors,
                   onKinds:setVisibleVectorKinds,onStages:changeVisibleVectorStages,
                   parkingToggle:{checked:parkingVisible,onChange:changeParkingVisible},
                   approachesToggle:{checked:presentation.overlays.approaches===true,onChange:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
@@ -2659,6 +2675,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               ...(selectedPlace.kind==='BOULDER'?[{key:'position',label:t(selectedPlace.location?'Adjust Boulder position':'Position Boulder'),icon:<Crosshair size={15}/>,
                 disabled:offline.online?(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate))):
                   !offline.canCapture('rockdev.boulder.add')||Boolean(selectedPlace.location&&!offline.canCapture('rockdev.curate'))}]:[]),
+              ...(selectedSketchCluster?[{key:'sketch',label:t('Correct sketch placement'),icon:<Move size={15}/>,
+                disabled:offline.online?!bootstrap?.capabilities.canCurate:!offline.canCapture('rockdev.curate')}]:[]),
               {key:'osm',label:t('Add to OpenStreetMap'),icon:<MapIcon size={15}/>,disabled:!offline.online||!canEditTrails||selectedPlace.kind==='BOULDER'&&!selectedPlace.location},
               {type:'divider'},
               {key:'delete',label:t(selectedPlace.source==='ROCKEXPLORER'?'Archive place':'Delete mistaken place'),icon:<Trash2 size={15}/>,danger:true,
@@ -2667,6 +2685,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               if(key==='rename')openRenamePlace(selectedPlace);
               if(key==='stage')openTransition(selectedPlace);
               if(key==='position'&&selectedPlace.kind==='BOULDER'){if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}
+              if(key==='sketch'&&selectedSketchCluster){setSketchCluster(selectedSketchCluster);setViewMode('DGT_2D');showPositionDraft();}
               if(key==='delete'){setDeletePlaceRecord(selectedPlace);setDeleteMutationId(crypto.randomUUID());}
               if(key==='osm'){const point=selectedPlace.kind==='BOULDER'?selectedPlace.location?.coordinates:selectedPlace.labelPoint?.coordinates;
                 requestWorkspaceOpen({panel:'osm',osmPoint:{...(point?{coordinate:[point[0],point[1]] as [number,number]}:{}),name:selectedPlace.name,subject:{kind:'PLACE',id:selectedPlace.placeId},
@@ -2738,7 +2757,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ) : null}
       </WorkspacePanel>
 
-      {positionTarget?<BoulderPositionEditor key={positionTarget.placeId} initialDraft={restoredPosition} onDraft={setPositionDraft} place={positionTarget} open={positionOpen&&!offlinePanelOpen} mapMarker={draftMarker} onMapChange={setPositionMap}
+      {sketchCluster?<SketchClusterEditor key={sketchCluster.parentPlaceId} cluster={sketchCluster} open={positionOpen&&!offlinePanelOpen} onMapChange={setPositionMap}
+        onClose={()=>{setSketchCluster(undefined);closePanel();}} onDone={notice=>{
+          setSketchCluster(undefined);finishEditor();
+          if(notice){setActionStatus(notice);refreshPlaces();}
+        }}/>:positionTarget?<BoulderPositionEditor key={positionTarget.placeId} initialDraft={restoredPosition} onDraft={setPositionDraft} place={positionTarget} open={positionOpen&&!offlinePanelOpen} mapMarker={draftMarker} onMapChange={setPositionMap}
         onClose={closePanel} onDone={notice=>{
           setPositionTarget(undefined);finishEditor();
           if(notice){setActionStatus(notice);refreshPlaces();}

@@ -124,6 +124,7 @@ export type WorkspaceMapProps = {
   geometryDraft?: PlaceGeometryDraft;
   trailDraft?:import('./map-line-draft.js').MapLineDraft;
   approachDraft?:WorkspaceApproachDraft;
+  sketchDraft?:import('./workspace-map-editing.js').SketchClusterDraft;
   accessOverlay?:WorkspaceAccessOverlay;accessFitRevision?:number;
   geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};
   onSelect: (placeId: string) => void;

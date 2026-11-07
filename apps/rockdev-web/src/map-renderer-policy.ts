@@ -22,8 +22,8 @@ export function choosePreferred3DProvider(configuration:Map3DConfiguration|undef
   if(preference==='automatic')return choose3DProvider(configuration,admitted,previous,exclude);
   return preference!==exclude&&(admitted[preference]||canStart3D(configuration,preference))?preference:undefined;
 }
-export function googleUnsupportedReason(props:Pick<WorkspaceMapProps,'rasterStates'|'geometryDraft'|'approachDraft'|'trailDraft'|'selectingScanCells'>):string|undefined {
+export function googleUnsupportedReason(props:Pick<WorkspaceMapProps,'rasterStates'|'geometryDraft'|'approachDraft'|'trailDraft'|'sketchDraft'|'selectingScanCells'>):string|undefined {
   if(props.rasterStates?.some(state=>state.visible&&state.opacity>0))return 'Google 3D cannot drape DGT or geology raster layers. This layer opens in MapLibre; the 3D map stays loaded.';
-  if(props.geometryDraft||props.approachDraft||props.trailDraft)return 'Terrain-aware vertex dragging is unavailable in Google 3D. Continue editing in MapLibre; your draft and 3D map are retained.';
+  if(props.geometryDraft||props.approachDraft||props.trailDraft||props.sketchDraft)return 'Terrain-aware vertex dragging is unavailable in Google 3D. Continue editing in MapLibre; your draft and 3D map are retained.';
   if(props.selectingScanCells)return 'Drag-box selection is unavailable in Google 3D. Continue in MapLibre; the 3D map stays loaded.';
 }

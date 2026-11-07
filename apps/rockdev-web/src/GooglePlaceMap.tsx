@@ -549,7 +549,7 @@ export function GooglePlaceMap(props: Props) {
       if(element)created.push(element);
       created.push(createGoogleAccessLabel(sdk,line,props.approachDraft?undefined:overlay.onPaths,
         props.onMapHits?event=>dispatchGoogleHits(event,hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),line.coordinates[Math.floor(line.coordinates.length/2)]):undefined));}
-    for(const parking of overlay.parkings){const element=createGoogleParkingMarker(sdk,parking);
+    for(const parking of overlay.parkings){const element=createGoogleParkingMarker(sdk,parking,props.frameWindow??window);
       if(!props.approachDraft)element.addEventListener('gmp-click',event=>{event.stopPropagation();
         if(latest.current.onMapHits)dispatchGoogleHits(event,hits.filter(hit=>hit.key==='parking:'+parking.parkingId),parking.coordinate);
         else overlay.onParking(parking.parkingId);});created.push(element);}
