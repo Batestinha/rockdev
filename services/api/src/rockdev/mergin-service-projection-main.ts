@@ -18,15 +18,25 @@ const leases=new HttpPlatformMerginServiceWriterProvider(config.platformOrigin,(
 const publisher=new MerginServiceProjectionPublisher(pool,leases,
   new MerginCeOfflinePublisherTransport(config.merginOrigin,config.requestTimeoutMs),
   config.workerInstanceId,config.recoverySeconds);
-let stopping=false,wake:(()=>void)|undefined;
+let stopping=false,wake:(()=>void)|undefined,cycleStartedAt=Date.now();
 const stop=()=>{stopping=true;wake?.();};
 process.once("SIGINT",stop);process.once("SIGTERM",stop);
+// Readiness says the loop is alive. A cycle legitimately blocks for minutes while it
+// waits out the recovery lease of a publication a restart interrupted, so the marker is
+// refreshed on a heartbeat during a cycle, and only a cycle stuck beyond the recovery
+// window plus a publication lets it go stale (2026-11-07).
+const CYCLE_STALL_MS=(config.recoverySeconds+300)*1000;
+const beat=async()=>{if(stopping||Date.now()-cycleStartedAt>CYCLE_STALL_MS)return;
+  await writeFile(readiness,`${Date.now()}\n`,{mode:0o600}).catch(()=>undefined);};
+const heartbeat=setInterval(()=>{void beat();},15_000);heartbeat.unref();
 try{
   while(!stopping){
     // Every Mergin version costs the server and its worker a CPU burst, so a
     // backlog drains at the publish cadence instead of back to back (2026-11-07).
     let delayMs=config.pollIntervalMs;
     try{
+      cycleStartedAt=Date.now();
+      await beat();
       const result=await publisher.runOnce();
       await writeFile(readiness,`${Date.now()}\n`,{mode:0o600});
       if(result.status!=="IDLE")process.stdout.write(`${JSON.stringify({event:"rockdev.service_projection.v6",...result})}\n`);
