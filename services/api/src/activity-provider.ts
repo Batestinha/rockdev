@@ -109,4 +109,41 @@ scan_jobs AS MATERIALIZED(
  UNION ALL SELECT 'export','exports',to_jsonb(j)||jsonb_build_object('executor','rockdev-export','actor_user_id',j.requested_by,'title','Drawing export · '||left(j.drawing_document_id::text,8),'path','/') FROM rockdev.drawing_export_jobs j
 ) SELECT * FROM raw_tasks`;
 
-export const readRockdevActivity=(pool:Pool,query:ActivityQuery)=>readSqlActivity(pool,'rockdev',ROCKDEV_ACTIVITY_SQL,query);
+// The projection walks every scan request, job and acquisition (~0.3 s), and each Hub
+// refresh asks for several views of it at once: ~3 runs of ~1 s every 15 s, a quarter of
+// a database core with one user (2026-11-08). List and summary views now share one run of
+// the projection for up to SHARED_PROJECTION_MS; an exact task lookup always reads live.
+export const SHARED_PROJECTION_MS=10_000;
+const SHARED_ROWS_SQL=`SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'activity',activity,'j',j)),'[]'::jsonb) AS rows
+ FROM (${ROCKDEV_ACTIVITY_SQL.replaceAll('$2','NULL::text').replaceAll('$6','$1::timestamptz')}) projection`;
+export const SHARED_ACTIVITY_SQL=`SELECT r.kind,r.activity,r.j FROM jsonb_to_recordset($11::jsonb) AS r(kind text,activity text,j jsonb)`;
+type Shared={at:number;horizon:number;rows:Promise<string>};
+let shared:Shared|undefined;
+export function resetSharedActivity(){shared=undefined;}
+async function sharedRows(pool:Pool,horizon:number,now:number){
+  // A projection taken with an older history horizon holds every row a newer one would.
+  if(shared&&now-shared.at<SHARED_PROJECTION_MS&&shared.horizon<=horizon)return shared.rows;
+  const at=now,start=now-86_400_000,since=Math.min(horizon,start);
+  const rows=(async()=>{
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN READ ONLY');
+      await client.query("SET LOCAL statement_timeout='3000ms'");
+      await client.query('SET LOCAL jit=off');
+      const result=await client.query(SHARED_ROWS_SQL,[new Date(since).toISOString()]);
+      return JSON.stringify(result.rows[0].rows);
+    }finally{
+      try{await client.query('ROLLBACK');}finally{client.release();}
+    }
+  })();
+  const entry={at,horizon:since,rows};
+  shared=entry;
+  rows.catch(()=>{if(shared===entry)shared=undefined;});
+  return rows;
+}
+export const readRockdevActivity=async(pool:Pool,query:ActivityQuery,now=Date.now())=>{
+  if(query.id)return readSqlActivity(pool,'rockdev',ROCKDEV_ACTIVITY_SQL,query);
+  const horizon=query.since?Date.parse(query.since):now-86_400_000;
+  const rows=await sharedRows(pool,horizon,now);
+  return readSqlActivity(pool,'rockdev',SHARED_ACTIVITY_SQL,query,[rows]);
+};
