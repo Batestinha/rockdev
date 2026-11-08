@@ -1497,7 +1497,7 @@ export const portugueseInterface: Record<string,string> = {
   "Offline storage could not be prepared. Retry in Offline & Sync.": "Não foi possível preparar o armazenamento offline. Tente novamente em Offline e sincronização.",
   "Offline storage is unavailable": "O armazenamento offline não está disponível",
   "The offline workspace on this device is damaged": "O espaço de trabalho offline neste dispositivo está danificado",
-  "Placed from the guide's sketch, not surveyed: the arrangement is as drawn, but the ground position may be off.": "Colocado a partir do esboço do guia, sem levantamento: a disposição é a desenhada, mas a posição no terreno pode estar errada.",
+  "Drawn from the guide's sketch: the arrangement is as drawn, but the real position is not known.": "Desenhado a partir do esboço do guia: a disposição é a desenhada, mas a posição real não é conhecida.",
   "Correct sketch placement": "Corrigir colocação do esboço",
   "Sketch cluster placed by hand": "Conjunto do esboço colocado à mão",
   "Drag to move the sketch cluster": "Arraste para mover o conjunto do esboço",

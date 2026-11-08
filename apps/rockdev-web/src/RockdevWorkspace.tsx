@@ -2705,7 +2705,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   canEdit={bootstrap?.capabilities.canCreate===true} onPreview={setSearchRadiusPreview}
                   onSaved={place=>{setSelectedPlaceRecord(place);setSearchRadiusPreview(undefined);
                     setActionStatus("Search area radius updated.");refreshPlaces();}}/>:null}
-                {selectedPlace.sketch?<Alert type="warning" showIcon message={t("Placed from the guide's sketch, not surveyed: the arrangement is as drawn, but the ground position may be off.")}/>:null}
+                {selectedPlace.sketch?<Alert type="warning" showIcon message={t("Drawn from the guide's sketch: the arrangement is as drawn, but the real position is not known.")}/>:null}
                 <Typography.Text type="secondary">{t('Updated')} {new Date(selectedPlace.updatedAt).toLocaleString(dateLocale)}</Typography.Text>
                 {selectedPlace.kind==='BOULDER'&&selectedPlace.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap',marginBottom:0}}>{selectedPlace.notes}</Typography.Paragraph>:null}
                 {selectedPlace.kind!=='BOULDER'&&selectedPlace.groupCounts?<Typography.Text>{t('{value1} of {value2} eligible objects advanced',
