@@ -10,6 +10,7 @@ export async function readSqlActivity(
   source: ActivitySource,
   projection: string,
   query: ActivityQuery,
+  extraParameters: unknown[] = [],
 ) {
   // Keep JSON projections behind planning fences: inlining every field of each
   // union branch repeatedly can exhaust planner memory before the timeout fires.
@@ -75,6 +76,7 @@ export async function readSqlActivity(
       query.after,
       query.limit + 1,
       JSON.stringify(query.admissionBlocks),
+      ...extraParameters,
     ]);
     const row = result.rows[0];
     // PostgreSQL timestamptz JSON uses a space separator; the wire always uses ISO timestamps.
