@@ -19,6 +19,7 @@ import { createPortal } from "react-dom";
 import {TopoPreview} from "./TopoPreview.js";
 import {useDrawpileWorkflow} from './DrawpileWorkflowContext.js';
 import { BoulderPhotoUploads } from "./BoulderPhotoUploads.js";
+import {BoulderUndrawnProblems} from "./BoulderUndrawnProblems.js";
 import {PhotoSourcePicker} from './PhotoSourcePicker.js';
 import { useUploadedPhotoRevision } from "./PhotoUploads.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
@@ -390,6 +391,7 @@ export function RockdevMediaPanel({
           content: <Space direction="vertical" size="middle" className="site-detail-stack">
             {boulder.notes ? <Typography.Paragraph>{boulder.notes}</Typography.Paragraph> : null}
             {boulder.characteristics.length ? <CharacteristicTags values={boulder.characteristics as CharacteristicReadValue[]} /> : null}
+            <BoulderUndrawnProblems boulderId={boulder.id} refresh={media}/>
             <BoulderPhotoUploads boulderId={boulder.id} canAdd={media.capabilities.canAddPhoto}
               available={media.acceptsNewBoulderMedia} photos={[]} />
             {media.capabilities.canDrawTopo&&boulder.photos.length>1?<PhotoOrderEditor boulderId={boulder.id} disabled={busy} onChanged={reload}/>:null}

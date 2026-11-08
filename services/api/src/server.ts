@@ -11,7 +11,7 @@ import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/s
 import {geographyProfile} from './rockdev/geography-profile.js';
 import {publicGeography} from '@topomare/rockdev-contracts';
 import {CatalogImportConflictError,type CatalogSourceImporter} from './rockdev/catalog-source-importer.js';
-import {undrawnProblems} from './rockdev/undrawn-problems.js';
+import {ownerUndrawnProblems,undrawnProblems} from './rockdev/undrawn-problems.js';
 import {osmPublicPayload} from './rockdev/osm-public-payload.js';
 import {registerExplorerProvider} from './rockdev/explorer-provider.js';
 import {legacyPathTransport,needsPathEditorUpgrade,sharedPathTransportNeedsUpgrade,olderPathWrite,pathUpgradeResponse} from './rockdev/path-protocol.js';
@@ -2337,7 +2337,9 @@ export function createServer(input: {
   }));
   server.get('/v1/rockdev/problems/without-drawing',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.query);
-    return {problems:(await undrawnProblems(input.pool,[placeId])).filter(p=>!p.archived)};
+    // With the shared climbing owner, its problems are the ones Rockdev develops; the legacy table holds older local ones.
+    const problems=[...(input.sharedClimbing?await ownerUndrawnProblems(input.pool,[placeId]):[]),...await undrawnProblems(input.pool,[placeId])];
+    return {problems:problems.filter(p=>!p.archived)};
   }));
   server.post('/v1/rockdev/problems/:problemId/attach-photo',async(request,reply)=>authorized(request,reply,'rockdev.topo.draw',async actor=>{
     const {problemId}=z.object({problemId:UuidSchema}).strict().parse(request.params);
@@ -2346,7 +2348,7 @@ export function createServer(input: {
   }));
   server.get('/v1/rockdev/problems/:problemId/metadata',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     const {problemId}=z.object({problemId:UuidSchema}).strict().parse(request.params);
-    const problem=(await undrawnProblems(input.pool,undefined,problemId))[0];
+    const problem=(input.sharedClimbing?(await ownerUndrawnProblems(input.pool,undefined,problemId))[0]:undefined)??(await undrawnProblems(input.pool,undefined,problemId))[0];
     return problem??reply.code(404).send({error:'record_not_found'});
   }));
   server.post('/v18/rockdev/offline/workspace',{bodyLimit:32768},async(request,reply)=>authorized(request,reply,'rockdev.view',async actor=>{
