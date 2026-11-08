@@ -73,14 +73,30 @@ export async function maintainScanningQueue(pool:DatabasePool){
     return {retired,paused};
   });
   if(lifecycle.paused)return {busy:lifecycle.retired>0,paused:true};
+  // Preparation commits on its own. Each prepared cell reconciles candidate coverage, which is slow where
+  // the earlier scanner left many candidates; a page that times out is retried smaller next pass, and
+  // never stops progress or the registration of cells that are already ready (2026-11-08: one slow
+  // selection stalled every scan, the LiDAR canaries included).
+  let prepared=0,preparationError:unknown;
+  try{
+    prepared=await discoveryTransaction(pool,async c=>{
+      if(!(await c.query<{locked:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('scanning-maintenance',0)) locked")).rows[0]!.locked)return 0;
+      await c.query("SET LOCAL statement_timeout='10s'");await c.query('SET LOCAL jit=off');
+      return prepareScanningSelectionBatch(c,preparationPage.size);
+    });
+    preparationPage.size=Math.min(PREPARATION_PAGE,preparationPage.size*2);
+  }catch(error){preparationPage.size=Math.max(1,Math.floor(preparationPage.size/2));preparationError=error;}
   const scheduled=await discoveryTransaction(pool,async c=>{
     if(!(await c.query<{locked:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('scanning-maintenance',0)) locked")).rows[0]!.locked)return false;
     await c.query("SET LOCAL statement_timeout='10s'");await c.query('SET LOCAL jit=off');
-    const prepared=await prepareScanningSelectionBatch(c),result=await reconcileScanningProgress(c);
-    return prepared>0||result.reconciled>0||result.completed>0;
+    const result=await reconcileScanningProgress(c);
+    return result.reconciled>0||result.completed>0;
   });
-  return {busy:lifecycle.retired>0||scheduled,paused:false};
+  return {busy:lifecycle.retired>0||prepared>0||scheduled,paused:false,...(preparationError?{preparationError}:{})};
 }
+/** Cells prepared per transaction: halved after a timeout, doubled back after a success. */
+export const PREPARATION_PAGE=64;
+export const preparationPage={size:PREPARATION_PAGE};
 
 export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown)=>void){
   const service=new DiscoveryService(pool);let stopped=false;let failures=0;let timer:ReturnType<typeof setTimeout>|undefined;let pending:Promise<void>|undefined;
@@ -89,6 +105,7 @@ export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown
     try{
       const queue=await maintainScanningQueue(pool);busy=queue.busy;
       if(queue.paused){failures=0;return;}
+      if(queue.preparationError)report(queue.preparationError);
       let compiling:string|undefined;
       try{
         const compiled=await discoveryTransaction(pool,async c=>{
