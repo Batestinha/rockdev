@@ -17,7 +17,8 @@ export function catalogTopoPresentation(drawing:{id:string;photo_id:string;revis
   return {schemaVersion:1 as const,photoId:drawing.photo_id,documentId:drawing.id,revisionId:drawing.revision_id,sha256:drawing.sha256,
     routes:parsed.data.routes.map(route=>{const line=byId.get(route.lineId);return {
       problemId:route.lineId,number:route.number,color:route.labelColor,labelDrawn:route.labelDrawn,
-      name:line?(line.problem_name?.trim()||`Problem ${route.number}`):null,
+      ...(route.label!==undefined?{label:route.label}:{}),
+      name:line?(line.problem_name?.trim()||`Problem ${route.label??route.number}`):null,
       grade:line?.grade_value?[line.grade_system,line.grade_value].filter(Boolean).join(' '):null,
     };})};
 }

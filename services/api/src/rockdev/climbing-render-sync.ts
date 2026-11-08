@@ -41,7 +41,7 @@ export class ClimbingRenderSync{
       const inputs:NativeTopoPhoto[]=photos.map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
         lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
           stableCode:line.stable_code,revision:Number(line.metadata_revision)}))}));
-      const manifest=topoNumberingPlan(place,inputs,problems);
+      const manifest=withPrintedLabels(topoNumberingPlan(place,inputs,problems));
       await c.query('INSERT INTO rockdev.climbing_render_states(place_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
       const state=(await c.query('SELECT revision::text,manifest FROM rockdev.climbing_render_states WHERE place_id=$1 FOR UPDATE',[id])).rows[0];
       if(canonicalValue(manifest)!==canonicalValue(state.manifest)){
@@ -57,6 +57,18 @@ export class ClimbingRenderSync{
       await c.query('SELECT rockdev.promote_climbing_render($1)',[id]);await c.query('COMMIT');
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
+}
+const DRAWABLE_LABEL=/^[0-9]{1,4}'{0,2}$/u;
+type Plan=ReturnType<typeof topoNumberingPlan>;
+/** The owner's printed labels, by line on each photo, when the renderer can draw every one of them.
+ * One label it cannot draw keeps the whole boulder on counted numbers, as the owner does for a missing one. */
+export function withPrintedLabels(plan:Plan){
+  const {labels:byProblem,...rest}=plan as Plan&{labels?:Record<string,string>};
+  if(!byProblem)return rest;
+  const labels=Object.fromEntries(Object.entries(byProblem).map(([id,label])=>[id,label.trim().replace(/[\u2019\u2032]/gu,"'")]));
+  if(Object.values(labels).some(label=>!DRAWABLE_LABEL.test(label))||new Set(Object.values(labels)).size!==Object.keys(labels).length)return rest;
+  return {...rest,labels,photos:rest.photos.map(photo=>photo.problemIds.length&&photo.ownerProblemIds.every(id=>labels[id]!==undefined)?
+    {...photo,labels:Object.fromEntries(photo.problemIds.map((lineId,index)=>[lineId,labels[photo.ownerProblemIds[index]!]!]))}:photo)};
 }
 export function startClimbingRenderSync(service:ClimbingRenderSync,onError:(error:unknown)=>void){
   let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;

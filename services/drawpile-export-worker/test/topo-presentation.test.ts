@@ -63,6 +63,11 @@ describe('contributor-selected topo presentation',()=>{
     expect(routeLabelsSvg([{number:16,anchor:[1000,2000],color:[255,230,0]}],4000,3000).toString())
       .toContain('scale(1)');
   });
+  it('draws a guide\'s printed label instead of the number, and refuses one it has no strokes for',()=>{
+    const svg=routeLabelsSvg([{number:3,text:"2'",anchor:[160,400],color:[255,230,0]}],640,480).toString();
+    expect(svg).toContain("<title>Problem 2'</title>");expect(svg).toContain('M22 4 L14 32');
+    expect(()=>routeLabelsSvg([{number:3,text:'A',anchor:[160,400],color:[255,230,0]}],640,480)).toThrow(/printed label/u);
+  });
   it('renders distinct, readable numerals without fonts at normal thumbnail size',async()=>{
     const fingerprints=new Set<string>();
     for(let number=1;number<=10;number++){

@@ -70,7 +70,13 @@ export function paintRoute(output:Uint8Array,mask:Uint8Array,width:number,height
   for(let pixel=0;pixel<mask.length;pixel++)if(mask[pixel]!>0)blend(pixel,perPixel?[color[pixel*4]!,color[pixel*4+1]!,color[pixel*4+2]!]:color,mask[pixel]!);
 }
 
-export type RouteLabel={number:number;anchor:[number,number];color:Rgb;ink?:readonly (readonly [number,number])[]};
+/** `text` is a guide's printed label ("2'") drawn instead of the number. */
+export type RouteLabel={number:number;text?:string|undefined;anchor:[number,number];color:Rgb;ink?:readonly (readonly [number,number])[]};
+const labelText=(label:RouteLabel)=>{
+  if(label.text===undefined)return String(label.number);
+  if(!/^[0-9]{1,4}'{0,2}$/u.test(label.text))throw new Error('Invalid printed label');
+  return label.text;
+};
 /** A bounded sample of real ink; never retain another full-resolution mask per route. */
 export function sampleRouteInk(mask:Uint8Array,width:number,height:number):Array<[number,number]>{
   const samples:Array<[number,number]>=[];let stride=1,seen=0;
@@ -92,7 +98,7 @@ export function placeRouteLabels(labels:readonly RouteLabel[],width:number,heigh
     Math.hypot(Math.max(box[0]-x,0,x-box[2]),Math.max(box[1]-y,0,y-box[3]))),Infinity);
   return labels.map(label=>{
     if(!Number.isSafeInteger(label.number)||label.number<1)throw new Error('Invalid route number');
-    const value=String(label.number),boxWidth=size*(value.length*0.72+0.12),boxHeight=size*1.12;
+    const value=labelText(label),boxWidth=size*(value.length*0.72+0.12),boxHeight=size*1.12;
     const own=label.ink?.length?label.ink:[label.anchor];
     // Nearby routes dominate placement. Bound dense topos independently of image size.
     const other=labels.filter(peer=>peer!==label).map(peer=>({peer,distance:gap([label.anchor[0],label.anchor[1],label.anchor[0],label.anchor[1]],peer.ink??[peer.anchor])}))
@@ -128,12 +134,13 @@ const NUMERAL_PATHS:Readonly<Record<string,string>>={
   '7':'M6 6 H54 L20 94',
   '8':'M30 6 C2 6 3 43 30 49 C2 55 0 94 30 94 C60 94 58 55 30 49 C57 43 58 6 30 6 Z',
   '9':'M10 87 C37 103 53 81 53 42 C53 15 44 6 29 6 C14 6 7 16 7 31 C7 51 36 61 52 43',
+  "'":'M22 4 L14 32',
 };
 export function routeLabelsSvg(labels:readonly RouteLabel[],width:number,height:number):Buffer{
   // Keep the label in photo coordinates so every preview displays the same
   // placement. Presentation v2 uses one third of the previous dimensions.
   const text=placeRouteLabels(labels,width,height).map(label=>{
-    const {x,y,size}=label,value=String(label.number);
+    const {x,y,size}=label,value=labelText(label);
     const fill=`rgb(${label.color.join(',')})`;
     const stroke=luminance(label.color)>0.45?'#000':'#fff';
     const digits=[...value].map((digit,index)=>{

@@ -197,6 +197,8 @@ export class RockdevTopoWorkflowService {
     const boulderNumbers=lineIds.length?(await this.pool.query<{problem_id:string;number:number}>(
       'SELECT problem_id,number FROM rockdev.current_problem_numbers WHERE problem_id=ANY($1::uuid[])',[lineIds])).rows:[];
     const displayedNumbers=new Map(boulderNumbers.map(row=>[row.problem_id,row.number]));
+    const displayedLabels=new Map((lineIds.length?(await this.pool.query<{problem_id:string;label:string}>(
+      'SELECT problem_id,label FROM rockdev.current_problem_labels WHERE problem_id=ANY($1::uuid[])',[lineIds])).rows:[]).map(row=>[row.problem_id,row.label]));
     const catalogState = (row: DrawingPresentationRow | undefined) => row?.catalog_state === "PAUSED_CONFLICT"
       ? "ATTENTION_REQUIRED" as const
       : row?.catalog_state === "DISCONNECTED" ? "DISCONNECTED" as const
@@ -287,7 +289,7 @@ export class RockdevTopoWorkflowService {
                         stableCode: line.stableCode,
                         problemName: line.problemName,
                         lineColor: state?.line_color ?? "#ff00e3",
-                        ...(version===5?{number:numbers.get(line.id)}:{}),
+                        ...(version===5?{number:numbers.get(line.id),...(displayedLabels.has(line.id)?{label:displayedLabels.get(line.id)!}:{})}:{}),
                         presentationName: rockdevProblemPresentationName(line.problemName, line.stableCode,version===5?numbers.get(line.id):undefined),
                         ...(line.gradeSystem ? { gradeSystem: line.gradeSystem } : {}),
                         ...(line.gradeValue ? { gradeValue: line.gradeValue } : {}),

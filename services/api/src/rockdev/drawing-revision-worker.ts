@@ -309,9 +309,9 @@ export class DrawingRevisionWorker {
         recordingSha256:contribution.recording_sha256,drawpileLayerId:safeInteger(contribution.drawpile_layer_id,"contribution layer"),
         layerName:drawpileContributionLayerName(contribution.stable_code,contribution.actor_user_id,contribution.id),
         replayPolicy:"ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1" as const}));
-      const numbering=(await client.query(`SELECT boulder_id,revision,number_offset FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1`,[drawing.id])).rows[0];
+      const numbering=(await client.query(`SELECT boulder_id,revision,number_offset,labels FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1`,[drawing.id])).rows[0];
       const request = DrawingRevisionRequestSchema.parse({ schemaVersion: 1,
-        ...(numbering?{numbering:{boulderId:numbering.boulder_id,revision:Number(numbering.revision),offset:numbering.number_offset}}:{}),
+        ...(numbering?{numbering:numberingContext(numbering)}:{}),
         idempotencyKey: payload.idempotencyKey,drawingDocumentId: drawing.id,
         drawpileSessionUlid: drawing.drawpile_session_ulid.toLocaleLowerCase(),
         requestedAt: outbox.created_at.toISOString(),activeLines,retainedLines,
@@ -408,8 +408,8 @@ export class DrawingRevisionWorker {
       drawpileLayerId: line.drawpile_layer_id ?? "",metadataRevision: safeInteger(line.metadata_revision,
         "problem metadata revision"),lineColor:line.line_color,active: line.archived_at === null,
     }));
-    const currentNumbering=(await client.query('SELECT boulder_id,revision,number_offset FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1',[request.drawingDocumentId])).rows[0];
-    const numberingChanged=currentNumbering&&canonicalJson({boulderId:currentNumbering.boulder_id,revision:Number(currentNumbering.revision),offset:currentNumbering.number_offset})!==canonicalJson(request.numbering??null);
+    const currentNumbering=(await client.query('SELECT boulder_id,revision,number_offset,labels FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1',[request.drawingDocumentId])).rows[0];
+    const numberingChanged=currentNumbering&&canonicalJson(numberingContext(currentNumbering))!==canonicalJson(request.numbering??null);
     if (canonicalJson(currentRetained) !== canonicalJson(request.retainedLines)||numberingChanged) {
       const followupDigest = createHash("sha256").update(canonicalJson(currentRetained)).digest("hex");
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
@@ -459,4 +459,10 @@ export function startDrawingRevisionWorker(
     if (timer) clearTimeout(timer);
     await inFlight;
   };
+}
+
+/** The boulder numbering a drawing is rendered with; printed labels only when the owner planned them for this photo. */
+export function numberingContext(row:{boulder_id:string;revision:string|number;number_offset:number;labels?:Record<string,string>|null}){
+  return {boulderId:row.boulder_id,revision:Number(row.revision),offset:row.number_offset,
+    ...(row.labels&&Object.keys(row.labels).length?{labels:row.labels}:{})};
 }

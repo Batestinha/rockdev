@@ -1,5 +1,5 @@
 import { z } from "zod";
-import {BoulderNumberingContextSchema} from './boulder-numbering.js';
+import {BoulderNumberingContextSchema,PrintedRouteLabelSchema} from './boulder-numbering.js';
 import {RockdevLineColorSchema} from "./rockdev-topo-colors.js";
 import { IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSchema, DrawpileStableCodeSchema,
@@ -7,7 +7,9 @@ import { DrawpileLayerIdSchema, DrawpileLayerNameSchema, DrawpileSessionUlidSche
 
 /** Signed render evidence: numbers and colours must come from the PNG renderer. */
 const RenderedRouteSchema=z.object({lineId:UuidSchema,number:z.number().int().positive(),
-  labelColor:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean()}).strict();
+  labelColor:z.string().regex(/^#[a-f0-9]{6}$/i),labelDrawn:z.boolean(),
+  /** What the image shows instead of the number: the guide's printed label. */
+  label:PrintedRouteLabelSchema.optional()}).strict();
 const presentationFields={palette:z.array(z.string().regex(/^#[a-f0-9]{6}$/i)).max(64),defaultColor:z.literal('#ff00e3')};
 export const DrawingRenderedPresentationSchema=z.discriminatedUnion('schemaVersion',[
   z.object({schemaVersion:z.literal(3),policy:z.literal('PROBLEM_COLOR_NUMBERED_ROUTES_V1'),...presentationFields,
@@ -24,6 +26,8 @@ export const DrawingRenderedPresentationSchema=z.discriminatedUnion('schemaVersi
     const offset=value.schemaVersion===5?value.numbering.offset:0;
     for(const [index,route] of sorted.entries()){const x=route.startPosition?.[0]??Infinity;
       if(route.number!==offset+index+1||x<last||route.labelDrawn!==(route.startPosition!==null))ctx.addIssue({code:'custom',message:'Route numbers must follow visible starts from left to right'});last=x;}}
+  const labels=value.schemaVersion===5?value.numbering.labels:undefined;
+  if(value.routes.some(route=>route.label!==(labels?.[route.lineId])))ctx.addIssue({code:'custom',message:'Printed labels must be exactly the numbering\'s'});
 });
 
 export type DrawingRenderedPresentation = z.infer<typeof DrawingRenderedPresentationSchema>;

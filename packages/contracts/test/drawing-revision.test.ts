@@ -73,3 +73,20 @@ it('binds spatial numbers to the photo offset and rejects missing or reordered n
   {...proof,routes:proof.routes.map((r,i)=>({...r,number:14-i}))},
  ])expect(DrawingRenderedPresentationSchema.safeParse(invalid).success).toBe(false);
 });
+
+it('draws a guide\'s printed labels only exactly as the numbering states them',()=>{
+ const first=active.problemId,second=request.retainedLines[1]!.problemId;
+ const numbering={boulderId:request.drawingDocumentId,revision:2,offset:0,labels:{[first]:'1',[second]:"2'"}};
+ const proof={schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',numbering,palette:['#ff00e3'],defaultColor:'#ff00e3',routes:[
+  {lineId:first,number:1,labelColor:'#ff00e3',labelDrawn:true,startPosition:[10,90],label:'1'},
+  {lineId:second,number:2,labelColor:'#ff00e3',labelDrawn:true,startPosition:[20,90],label:"2'"}]};
+ expect(DrawingRenderedPresentationSchema.parse(proof)).toEqual(proof);
+ for(const invalid of [
+  {...proof,routes:proof.routes.map(({label:_label,...route})=>route)},
+  {...proof,routes:proof.routes.map(route=>({...route,label:'9'}))},
+  {...proof,numbering:{...numbering,labels:{[first]:'1',[second]:'1'}}},
+  {...proof,numbering:{...numbering,labels:{[first]:'A<',[second]:'2'}}},
+ ])expect(DrawingRenderedPresentationSchema.safeParse(invalid).success).toBe(false);
+ // Without printed labels nothing may claim one.
+ expect(DrawingRenderedPresentationSchema.safeParse({...proof,numbering:{...numbering,labels:undefined}}).success).toBe(false);
+});

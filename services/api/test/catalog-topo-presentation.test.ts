@@ -23,4 +23,13 @@ describe('catalog topo presentation',()=>{
   it('retains a historical rendered line identity when current metadata is unavailable',()=>{
     expect(catalogTopoPresentation({...drawing,verification_result:{presentation:proof}},[])).toMatchObject({routes:[{problemId:id,number:7,name:null,grade:null}]});
   });
+  it('carries the guide\'s printed label the image shows, and names an unnamed problem by it',()=>{
+    const labelled={schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',palette:['#ff00e3'],defaultColor:'#ff00e3',
+      numbering:{boulderId:id,revision:1,offset:2,labels:{[id]:"2'"}},
+      routes:[{lineId:id,number:3,labelColor:'#ff00e3',labelDrawn:true,startPosition:[1,1],label:"2'"}]};
+    expect(catalogTopoPresentation({...drawing,verification_result:{presentation:labelled}},[
+      {id,problem_name:null,stable_code:'R000002',grade_system:null,grade_value:null}]))
+      .toMatchObject({routes:[{problemId:id,number:3,label:"2'",name:"Problem 2'"}]});
+    expect(catalogTopoPresentation({...drawing,verification_result:{presentation:proof}},[])!.routes[0]).not.toHaveProperty('label');
+  });
 });

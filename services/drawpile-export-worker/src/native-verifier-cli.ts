@@ -877,8 +877,12 @@ async function renderActiveComposite(
       } finally { mask.fill(0); ink.fill(0); }
     }
     const ordered=activeRouteNumbers(prepared,envelope.activeLineIds).map(route=>({...route,number:route.number+(envelope.numbering?.offset??0)}));
-    const labels:RouteLabel[]=ordered.flatMap(({line,number})=>line.start?[{number,anchor:line.start,color:line.color,ink:line.ink}]:[]);
-    const routes=ordered.map(({line,number})=>({lineId:line.lineId,number,labelColor:line.labelColor,labelDrawn:Boolean(line.start),startPosition:line.start??null}));
+    // A guide's printed label replaces the counted number in the image; the number keeps the route's order.
+    const printed=envelope.numbering?.labels;
+    if(printed&&ordered.some(({line})=>printed[line.lineId]===undefined))throw new Error("Printed labels must cover every active route");
+    const labels:RouteLabel[]=ordered.flatMap(({line,number})=>line.start?[{number,text:printed?.[line.lineId],anchor:line.start,color:line.color,ink:line.ink}]:[]);
+    const routes=ordered.map(({line,number})=>({lineId:line.lineId,number,labelColor:line.labelColor,labelDrawn:Boolean(line.start),startPosition:line.start??null,
+      ...(printed?{label:printed[line.lineId]!}:{})}));
     const svg=routeLabelsSvg(labels,width,height);
     await sharp(output,{raw:{width,height,channels:4},limitInputPixels:MAXIMUM_CANVAS_PIXELS})
       .composite([{input:svg,blend:"over"}])
