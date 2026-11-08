@@ -1,4 +1,5 @@
 import {ScannerDetectorsPanel} from './ScannerDetectorsPanel.js';
+import {LidarPipelineHealthPanel} from './LidarPipelineHealthPanel.js';
 import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
 import {Alert,Button,Card,Collapse,Input,Space,Table,Tag,Typography} from "antd";
@@ -26,6 +27,7 @@ export function NationalDetectorAdminPanel({online=true}:{online?:boolean}) {
   return <Card title={t("Discovery pipelines and qualification")} extra={<Button onClick={()=>setRevision(n=>n+1)}>{t("Refresh")}</Button>} style={{marginBottom:16}}>
     <Space direction="vertical" style={{width:"100%"}} size="middle">
       <Typography.Paragraph>{t("LiDAR detectors are qualified and enabled here. espeleoPT and OpenStreetMap are imported pipelines. Their records show the published fields and the attribution required by that source.")}</Typography.Paragraph>
+      <LidarPipelineHealthPanel online={online}/>
       <ScannerDetectorsPanel online={online} canAdmin/>
       {error?<Alert type="warning" message={tm(error)}/>:null}
       {status?<DiscoveryStatusSummary status={status} {...(evidence?{evidence}:{})}/>:null}

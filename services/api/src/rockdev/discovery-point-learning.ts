@@ -112,6 +112,7 @@ async function examples(db:DiscoveryDatabase,kind:typeof kinds[number]) {
       CROSS JOIN rockdev.climbing_cache_state state
       LEFT JOIN rockdev.climbing_cache core ON coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text=ANY(core.aliases)
       WHERE e.kind=$1 AND e.feature_schema='point-measurements-v2' AND ${stageLearningSql('o')} AND NOT rockdev.discovery_object_is_product_quarantined(e.object_id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidates canary WHERE canary.id=e.candidate_id AND rockdev.discovery_in_canary_cell(canary.location))
         AND (NOT state.configured OR rockdev.core_learning_ready() AND
           (o.method NOT IN('PLACE_STAGE','CATALOG_SOURCE') OR o.presence='ABSENT' AND core.record->>'stage'='BUSTED')
           AND (core.id IS NULL OR core.available AND core.record->>'stage'=CASE WHEN e.presence THEN 'DEVELOPMENT_ADVANCED' ELSE 'BUSTED' END))

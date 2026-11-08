@@ -30,6 +30,7 @@ export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLI
     SELECT DISTINCT ON(e.place_id) e.*,ST_Transform(e.region,3763) projected
     FROM rockdev.discovery_area_learning_current e
     WHERE (e.kind=$1 OR $1='BOULDER' AND e.kind IN('SECTOR','AREA')) AND NOT e.place_id=ANY($2::text[])
+      AND NOT rockdev.discovery_in_canary_cell(ST_PointOnSurface(e.region))
     ORDER BY e.place_id,ST_Area(e.region::geography),e.evidence_key LIMIT 64)
     SELECT e.place_id,e.evidence_key,e.evidence_sha256,e.kind,e.support#>>'{confidenceLevel}' confidence,
       ST_XMin(e.projected) west,ST_YMin(e.projected) south,ST_XMax(e.projected) east,ST_YMax(e.projected) north,

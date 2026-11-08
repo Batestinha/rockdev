@@ -60,7 +60,9 @@ export const defaultMapVectorStages:readonly MapVectorStage[]=mapVectorStages.fi
 
 export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
   if (place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" || place.kind === "PLACE") return place.kind;
-  return placeArtwork({kind:place.kind,prospect:placeProspect(place)}) ?? "BOULDER";
+  const artwork=placeArtwork({kind:place.kind,prospect:placeProspect(place)});
+  // Whereabouts artwork needs the sketch flag, which this filter never passes; a stray one filters as a search area.
+  return artwork==="GUIDE_WHEREABOUTS"?"MANUAL_SEARCH_AREA":artwork ?? "BOULDER";
 }
 
 /** Busted places stay off the map unless their stage is selected. Search areas

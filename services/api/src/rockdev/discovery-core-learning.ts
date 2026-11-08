@@ -53,7 +53,8 @@ export async function corePointInputs(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_C
         AND NOT rockdev.discovery_object_is_product_quarantined(candidate.object_id)
         AND NOT rockdev.discovery_candidate_is_superseded(candidate.id)
       ORDER BY candidate.object_id,candidate.created_at DESC,candidate.id DESC LIMIT 65) candidate) candidates
-    WHERE evidence.kind=$1 ORDER BY evidence.place_id LIMIT 4096`,[kind])).rows;
+    -- Canary cells judge the scanner; a ranker that learnt them would make that check meaningless.
+    WHERE evidence.kind=$1 AND NOT rockdev.discovery_in_canary_cell(evidence.location) ORDER BY evidence.place_id LIMIT 4096`,[kind])).rows;
   const examples=[],unmatched=[];
   for(const row of rows){
     const group=partition(Number(row.x),Number(row.y)),items=row.items as {id:string;object_id:string;job_id:string;source_sha256:string;

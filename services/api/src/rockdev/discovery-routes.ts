@@ -9,6 +9,7 @@ import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from '
 import {CadastralContextService} from './cadastral-context-service.js';
 import {LegacyCadastralContextService} from './legacy-cadastral-context-service.js';
 import {scanningPlanStatus,scanningPreviewCells} from './scanning-plan-service.js';
+import {lidarPipelineHealth,setCanaryCells,scanCanaryCells} from './discovery-lidar-health.js';
 import {skipScanningCells,scanningNotifications,readScanningNotifications} from './scanning-progress-service.js';
 import {priorityRulesStatus,previewPriorityRules,applyPriorityRules,advancePriorityEvaluation,priorityRegions,importPriorityRegion} from './discovery-priority-service.js';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -239,6 +240,11 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     reply.header('cache-control','private, no-store');
     return query.detail==='scanner-revisions'?service.scannerHistory():query.detail?service.learning.evidence():service.status();
   });
+  route('get','/v5/rockdev/detector/lidar-health','rockdev.admin',async(_request,reply)=>{
+    reply.header('cache-control','private, no-store');return lidarPipelineHealth(pool);
+  });
+  route('post','/v5/rockdev/detector/canaries','rockdev.admin',async(request,_reply,actor)=>setCanaryCells(pool,actor.topomareUserId,request.body));
+  route('post','/v5/rockdev/detector/canaries/scan','rockdev.admin',async(_request,_reply,actor)=>scanCanaryCells(pool,actor.topomareUserId));
   route("get","/v1/rockdev/detector/learning-evidence","rockdev.view",async(_request,reply)=>
     reply.header("cache-control","private, no-store").send(await service.learning.evidence()));
   route('get','/v5/rockdev/detector/feedback','rockdev.admin',async()=>discoveryFeedbackSettings(pool));
