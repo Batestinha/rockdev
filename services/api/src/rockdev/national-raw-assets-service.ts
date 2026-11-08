@@ -6,6 +6,7 @@ import type {PoolClient} from "pg";
 import type {DatabasePool} from "../database.js";
 import {DiscoveryError,discoveryDigest} from "./discovery-support.js";
 import {dgtPolicyForImage} from "./dgt-release-policy-service.js";
+import {geodataBytesRequired,geodataStorageSettings,readVolumeSpace} from "./geodata-storage-floor.js";
 // Include every source sharing the physical checksum. Completed evidence does not pin
 // reacquirable bytes; unfinished acquisitions, scans and registration do. Build
 // acquisition pins once, using the job/ordinal index instead of scanning all
@@ -124,7 +125,13 @@ export class NationalRawAssetsService {
         WHERE j.id=$1 AND i.ordinal=$2`,[request.jobId,request.itemOrdinal])).rows[0];
       if(!item)throw new DiscoveryError('raw_inventory_missing','Storage reservations require a frozen inventory item');
       const accounted=Number((await c.query<{n:string}>('SELECT rockdev.managed_geodata_accounted_bytes() n')).rows[0]!.n);
-      const incoming=item.reserved?0:Number(item.estimated_bytes),required=Math.max(0,accounted+incoming-512*1024**3);
+      const incoming=item.reserved?0:Number(item.estimated_bytes);
+      // An item already reserved was admitted under the floor and keeps its place; a new one must leave the
+      // floor intact after itself and every reservation still being written.
+      const pending=incoming?Number((await c.query<{n:string}>('SELECT coalesce(sum(byte_size),0) n FROM rockdev.dgt_staging_reservations')).rows[0]!.n):0;
+      const settings=geodataStorageSettings();
+      const required=geodataBytesRequired({accountedBytes:accounted,incomingBytes:incoming,pendingBytes:pending,
+        space:incoming?await readVolumeSpace(settings.path):null,settings});
       if(!required)await c.query('INSERT INTO rockdev.dgt_staging_reservations(job_id,item_ordinal,byte_size) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',
         [request.jobId,request.itemOrdinal,item.estimated_bytes]);
       return RawStorageResponseSchema.parse({contract:request.contract,admitted:!required,accountedBytes:accounted+(!required?incoming:0),requiredBytes:Math.min(64*1024**3,required)});
