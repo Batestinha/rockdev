@@ -177,15 +177,22 @@ export async function setCanaryCells(pool:DatabasePool,actor:string,raw:unknown)
   });
 }
 
-/** Queue every canary cell as one maintenance selection, through the ordinary selection commands. */
+/** Queue every canary cell through the ordinary selection commands: cells scanned before as a maintenance
+ * (rescan) selection, never-scanned cells as a fresh one, since a maintenance selection only accepts known cells. */
 export async function scanCanaryCells(pool:DatabasePool,actor:string){
-  const cells=(await pool.query<{x:number;y:number}>('SELECT cell_x x,cell_y y FROM rockdev.discovery_canary_cells ORDER BY cell_x,cell_y')).rows.map(r=>({x:Number(r.x),y:Number(r.y)}));
-  if(!cells.length)discoveryFail('lidar_canaries_empty','Choose canary cells before scanning them');
-  const selectionId=randomUUID();
+  const rows=(await pool.query<{x:number;y:number;known:boolean}>(`SELECT c.cell_x x,c.cell_y y,EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage l
+      WHERE l.cell_x=c.cell_x AND l.cell_y=c.cell_y) known FROM rockdev.discovery_canary_cells c ORDER BY c.cell_x,c.cell_y`)).rows;
+  if(!rows.length)discoveryFail('lidar_canaries_empty','Choose canary cells before scanning them');
   type Mutation={selection:{revision:number}};
-  let result=await commandScanningSelection(pool,actor,{action:'CREATE',requestId:randomUUID(),selectionId,
-    name:`LiDAR canary cells · ${new Date().toISOString().slice(0,10)}`,kind:'MAINTENANCE'}) as Mutation;
-  result=await commandScanningSelection(pool,actor,{action:'REPLACE_CELLS',requestId:randomUUID(),selectionId,expectedRevision:result.selection.revision,cells}) as Mutation;
-  await commandScanningSelection(pool,actor,{action:'QUEUE',requestId:randomUUID(),selectionId,expectedRevision:result.selection.revision});
-  return {selectionId,cells:cells.length};
+  const day=new Date().toISOString().slice(0,10),queued:{selectionId:string;kind:'FRESH'|'MAINTENANCE';cells:number}[]=[];
+  for(const kind of ['MAINTENANCE','FRESH'] as const){
+    const cells=rows.filter(r=>r.known===(kind==='MAINTENANCE')).map(r=>({x:Number(r.x),y:Number(r.y)}));if(!cells.length)continue;
+    const selectionId=randomUUID();
+    let result=await commandScanningSelection(pool,actor,{action:'CREATE',requestId:randomUUID(),selectionId,
+      name:`LiDAR canary cells · ${day}${kind==='FRESH'?' · first scan':''}`,kind}) as Mutation;
+    result=await commandScanningSelection(pool,actor,{action:'REPLACE_CELLS',requestId:randomUUID(),selectionId,expectedRevision:result.selection.revision,cells}) as Mutation;
+    await commandScanningSelection(pool,actor,{action:'QUEUE',requestId:randomUUID(),selectionId,expectedRevision:result.selection.revision});
+    queued.push({selectionId,kind,cells:cells.length});
+  }
+  return {selections:queued,cells:rows.length};
 }
