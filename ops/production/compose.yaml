@@ -1011,6 +1011,9 @@ services:
   drawpile-command-agent:
     <<: *runtime
     image: ${ROCKDEV_DRAWPILE_COMMAND_AGENT_IMAGE:?set a digest-pinned command-agent image}
+    # Checkpoint replays for background redraws yield to everything else; an
+    # editor's own checkpoint still gets idle CPU at once (no cap).
+    cpu_shares: 256
     # The native Drawpile helper replays the whole session to checkpoint a revision. A boulder
     # with several route layers needs ~300 MiB on top of the ~110 MiB agent; at 384m the kernel
     # OOM-killed every checkpoint and topo previews never updated (2026-11-01).
@@ -1214,6 +1217,12 @@ services:
     image: ${ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE:?set a digest-pinned export verifier image}
     entrypoint: ["node", "services/drawpile-export-worker/dist/revision-main.js"]
     mem_limit: 1536m
+    # Revisions are background work: a mass redraw (every topo after a label
+    # change, a guide import) verified exports flat out on every free core and
+    # stalled ingestion and the apps (2026-11-08). Capped and low weight, it
+    # still drains the queue, just never ahead of interactive work.
+    cpus: 0.75
+    cpu_shares: 256
     environment:
       NODE_EXTRA_CA_CERTS: /run/secrets/command-agent-certificate
       ROCKDEV_DRAWPILE_REVISION_HTTP_HOST: 0.0.0.0
