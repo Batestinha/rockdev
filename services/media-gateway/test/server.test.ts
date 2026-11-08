@@ -26,6 +26,16 @@ it("queues protected reads while preserving a one-read capacity", async () => {
   expect(maximumActive).toBe(1);
 });
 
+it("frees a slot an operation holds past its limit, refusing that caller with a retryable 503", async () => {
+  const held: string[] = [];
+  const gate = new CapacityGate(1, "finalize_capacity_exhausted", 0, 20, () => held.push("finalize_hold_limit"));
+  const hung = gate.run(() => new Promise<never>(() => undefined));
+  await expect(gate.run(async () => "blocked")).rejects.toMatchObject({ statusCode: 503 });
+  await expect(hung).rejects.toMatchObject({ statusCode: 503 });
+  expect(held).toEqual(["finalize_hold_limit"]);
+  await expect(gate.run(async () => "next")).resolves.toBe("next");
+});
+
 const temporaryDirectories: string[] = [];
 const serviceToken = "service-token-that-is-at-least-thirty-two-bytes";
 const drawpileReadAuthorizationToken =

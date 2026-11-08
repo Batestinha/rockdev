@@ -144,6 +144,8 @@ function terminalRejectionError(receipt: RejectedUploadRecord): GatewayHttpError
   });
 }
 
+export const FINALIZE_HOLD_LIMIT_MS = 120_000;
+
 export class CapacityGate {
   #active = 0;
   #waiting: Array<(release: () => void) => void> = [];
@@ -152,6 +154,10 @@ export class CapacityGate {
     private readonly capacity: number,
     private readonly rejectionCode: string,
     private readonly maximumWaiting = 0,
+    /** An operation that never settles must not keep its slot forever: after this long the
+     * caller gets a retryable 503 and the slot is free again (0 = no limit). */
+    private readonly holdLimitMs = 0,
+    private readonly onHoldLimit: () => void = () => undefined,
   ) {}
 
   acquire(): () => void {
@@ -183,9 +189,27 @@ export class CapacityGate {
         }
       })
       : this.acquire();
+    if (this.holdLimitMs <= 0) {
+      try {
+        return await operation();
+      } finally {
+        release();
+      }
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const limit = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => {
+        this.onHoldLimit();
+        reject(new GatewayHttpError(503, this.rejectionCode));
+      }, this.holdLimitMs);
+      timer.unref?.();
+    });
+    const running = operation();
+    running.catch(() => undefined);
     try {
-      return await operation();
+      return await Promise.race([running, limit]);
     } finally {
+      if (timer) clearTimeout(timer);
       release();
     }
   }
@@ -222,9 +246,13 @@ export async function createMediaGatewayServer(
     config.maxConcurrentUploads,
     "upload_capacity_exhausted",
   );
+  // A finalize hung on 2026-11-07 and held the only slot for 16 hours, refusing every upload.
   const finalizeCapacity = new CapacityGate(
     config.maxConcurrentFinalizations,
     "finalize_capacity_exhausted",
+    0,
+    FINALIZE_HOLD_LIMIT_MS,
+    () => reportOperationalError("finalize_hold_limit"),
   );
   const readCapacity = new CapacityGate(config.maxConcurrentReads, "read_capacity_exhausted", 16);
   const cleanupCapacity = new CapacityGate(1, "cleanup_capacity_exhausted");
