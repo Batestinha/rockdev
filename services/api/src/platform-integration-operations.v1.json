@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "f656613f035cbc6524e2c803b5708d637aff0614b579256537d9426efb8e00c9",
+  "catalogueSha256": "b2069ad0604798a89e19f9a720afe2727ca88fc5980059b34e256ac9f084d26b",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3494,6 +3494,24 @@
       "id": "rockdev.get.v2.geographic-search",
       "method": "GET",
       "routeTemplate": "/v2/rockdev/geographic-search",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v5.detector.lidar-health",
+      "method": "GET",
+      "routeTemplate": "/v5/rockdev/detector/lidar-health",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v5.detector.canaries",
+      "method": "POST",
+      "routeTemplate": "/v5/rockdev/detector/canaries",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v5.detector.canaries.scan",
+      "method": "POST",
+      "routeTemplate": "/v5/rockdev/detector/canaries/scan",
       "parameterPatterns": {}
     }
   ]
