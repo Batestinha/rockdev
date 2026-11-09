@@ -17,8 +17,13 @@ export interface DrawpileSessionCapacityRetryOptions {
   pause?: (milliseconds: number, signal?: AbortSignal) => Promise<void>;
 }
 
-// Persistent photo sessions retain drawing history after test places or working
-// areas are archived. Keep a bounded capacity and preserve every existing session.
+// One persistent Drawpile session exists per provisioned photo drawing. When a
+// photo or its drawing is archived (replaced version, deleted or cancelled
+// replacement photo, archived topo), Rockdev retires that live session through
+// the server's web-admin API once every revision is delivered
+// (drawpile.document.retire, migration 399). Drawing documents, lines,
+// contributions and revisions stay in the database. Keep a bounded capacity for
+// the sessions of active photos; never delete session files outside the server.
 export async function ensureDrawpileSessionCapacity(
   config: Pick<EditorActivityConfig, "adminOrigin" | "adminAuthorization" | "timeoutMs">,
   requested: number,

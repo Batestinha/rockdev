@@ -112,6 +112,7 @@ describe("Drawpile command-agent HTTP boundary", () => {
             "drawpile.route_layer.rename",
             "drawpile.topo_contribution.replay",
             "drawpile.export.freeze",
+            "drawpile.document.retire",
           ],
           commandMethod: "PUT",
           commandPathTemplate: "/v1/commands/{idempotencyKey}",

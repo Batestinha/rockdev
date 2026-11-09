@@ -20,16 +20,19 @@ import { sha256Hex, type VerifiedCommandIdentity } from "./identity.js";
 import { NativeProvisionRequestSchema } from "./native-contract.js";
 import { ensurePrivateDirectory, preparePrivateStateFile } from "./private-files.js";
 
+const COMMAND_TOPICS = [
+  "drawpile.document.provision",
+  "drawpile.route_layer.create",
+  "drawpile.route_layer.rename",
+  "drawpile.topo_contribution.replay",
+  "drawpile.export.freeze",
+  "drawpile.document.retire",
+] as const;
+
 const StoredRowSchema = z
   .object({
     idempotency_key: z.string(),
-    command_topic: z.enum([
-      "drawpile.document.provision",
-      "drawpile.route_layer.create",
-      "drawpile.route_layer.rename",
-      "drawpile.topo_contribution.replay",
-      "drawpile.export.freeze",
-    ]),
+    command_topic: z.enum(COMMAND_TOPICS),
     payload_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
     identity_sha256: z.string().regex(/^[a-f0-9]{64}$/u),
     identity_json: z.string(),
@@ -47,7 +50,8 @@ export interface StoredCommand {
     | "drawpile.route_layer.create"
     | "drawpile.route_layer.rename"
     | "drawpile.topo_contribution.replay"
-    | "drawpile.export.freeze";
+    | "drawpile.export.freeze"
+    | "drawpile.document.retire";
   payloadSha256: string;
   identitySha256: string;
   identityJson: string;
@@ -122,7 +126,8 @@ export class DurableCommandStore {
               'drawpile.route_layer.create',
               'drawpile.route_layer.rename',
               'drawpile.topo_contribution.replay',
-              'drawpile.export.freeze'
+              'drawpile.export.freeze',
+              'drawpile.document.retire'
             )
           ),
           payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
@@ -172,21 +177,24 @@ export class DurableCommandStore {
       const schema = database.prepare(
         "SELECT sql FROM sqlite_schema WHERE type = 'table' AND name = 'commands'",
       ).get() as { sql?: unknown } | undefined;
+      // Rebuild receipts created before a command kind existed; the CHECK on
+      // command_topic is part of the table definition in SQLite.
       if (typeof schema?.sql !== "string" ||
-          !schema.sql.includes("drawpile.route_layer.rename")) {
+          !COMMAND_TOPICS.every((topic) => (schema.sql as string).includes(`'${topic}'`))) {
         database.exec(`
           BEGIN IMMEDIATE;
           DROP INDEX IF EXISTS commands_provision_evidence;
-          ALTER TABLE commands RENAME TO commands_before_route_rename;
+          ALTER TABLE commands RENAME TO commands_before_topic_upgrade;
           CREATE TABLE commands (
             idempotency_key TEXT PRIMARY KEY,
             command_topic TEXT NOT NULL CHECK (
               command_topic IN (
                 'drawpile.document.provision',
                 'drawpile.route_layer.create',
-              'drawpile.route_layer.rename',
+                'drawpile.route_layer.rename',
                 'drawpile.topo_contribution.replay',
-                'drawpile.export.freeze'
+                'drawpile.export.freeze',
+                'drawpile.document.retire'
               )
             ),
             payload_sha256 TEXT NOT NULL CHECK (length(payload_sha256) = 64),
@@ -208,8 +216,8 @@ export class DurableCommandStore {
                 AND result_sha256 IS NOT NULL AND completed_at IS NOT NULL)
             )
           ) STRICT, WITHOUT ROWID;
-          INSERT INTO commands SELECT * FROM commands_before_route_rename;
-          DROP TABLE commands_before_route_rename;
+          INSERT INTO commands SELECT * FROM commands_before_topic_upgrade;
+          DROP TABLE commands_before_topic_upgrade;
           CREATE INDEX commands_provision_evidence
             ON commands (drawing_document_id, drawpile_session_ulid)
             WHERE command_topic = 'drawpile.document.provision' AND state = 'COMPLETED';
@@ -394,6 +402,34 @@ export class DurableCommandStore {
       adminDescriptionSha256: response.adminDescriptionSha256,
       bootstrapContractSha256: response.bootstrapContractSha256,
     };
+  }
+
+  // A completed retirement receipt means the server no longer hosts this
+  // session. Later native commands for it are refused instead of failing late.
+  isSessionRetired(drawingDocumentId: string, drawpileSessionUlid: string): boolean {
+    return this.#database.prepare(
+      `SELECT 1 FROM commands WHERE command_topic = 'drawpile.document.retire'
+         AND state = 'COMPLETED' AND http_status = 200
+         AND drawing_document_id = ? AND drawpile_session_ulid = ? LIMIT 1`,
+    ).get(drawingDocumentId, drawpileSessionUlid) !== undefined;
+  }
+
+  // A checkpoint cut that is not released still has its sealed recording in
+  // the server's session directory and its revision is not yet delivered.
+  hasUnreleasedRevision(drawingDocumentId: string, drawpileSessionUlid: string): boolean {
+    const rows = this.#database.prepare(
+      "SELECT request_json FROM revision_checkpoints WHERE state <> 'RELEASED'",
+    ).all() as Array<{ request_json?: unknown }>;
+    return rows.some((row) => {
+      if (typeof row.request_json !== "string") return true;
+      try {
+        const request = JSON.parse(row.request_json) as { drawingDocumentId?: unknown; drawpileSessionUlid?: unknown };
+        return request.drawingDocumentId === drawingDocumentId ||
+          request.drawpileSessionUlid === drawpileSessionUlid;
+      } catch {
+        return true;
+      }
+    });
   }
 
   hasRevisionLayerEvidence(request: DrawingRevisionRequest): boolean {

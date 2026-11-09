@@ -16,7 +16,7 @@ export const DrawpileCommandIdempotencyKeySchema = z
   .min(1)
   .max(255)
   .regex(
-    /^drawpile-(?:provision|layer|rename|contribution|export):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
+    /^drawpile-(?:provision|layer|rename|contribution|export|retire):[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/u,
   );
 
 export const DrawpileStableCodeSchema = z.string().min(4).max(24).regex(/^R[0-9]{3,}$/u);
@@ -186,6 +186,41 @@ export const DrawpileTopoContributionOutboxPayloadSchema = z
       });
     }
   });
+
+// A retired photo's live Drawpile session is closed through the server's own
+// web-admin API. Its drawing document, lines, contributions and revisions
+// remain in Rockdev; only the native session (and the files the server keeps
+// for it) goes. One retirement per drawing document.
+export const DrawpileDocumentRetireOutboxPayloadSchema = z
+  .object({
+    drawingDocumentId: UuidSchema,
+    drawpileSessionUlid: DrawpileSessionUlidSchema,
+    idempotencyKey: DrawpileCommandIdempotencyKeySchema,
+  })
+  .strict()
+  .superRefine((value, context) => {
+    if (value.idempotencyKey !== `drawpile-retire:${value.drawingDocumentId}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["idempotencyKey"],
+        message: "retirement idempotency key must be derived from the document ID",
+      });
+    }
+  });
+export type DrawpileDocumentRetireOutboxPayload = z.infer<
+  typeof DrawpileDocumentRetireOutboxPayloadSchema
+>;
+
+export const DrawpileSessionRetirementDeferralSchema = z.enum([
+  "editor_connected",
+  "export_frozen",
+  "revision_checkpoint_unreleased",
+  "server_archive_mode",
+  "session_still_listed",
+]);
+export type DrawpileSessionRetirementDeferral = z.infer<
+  typeof DrawpileSessionRetirementDeferralSchema
+>;
 
 const CommandEnvelopeSchema = z.object({
   schemaVersion: z.literal(1),
@@ -461,6 +496,25 @@ export type DrawpileExportFreezeAgentRequest = z.infer<
   typeof DrawpileExportFreezeAgentRequestSchema
 >;
 
+export const DrawpileDocumentRetireAgentRequestSchema = CommandEnvelopeSchema.extend({
+  commandTopic: z.literal("drawpile.document.retire"),
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+})
+  .strict()
+  .superRefine((value, context) => {
+    if (value.idempotencyKey !== `drawpile-retire:${value.drawingDocumentId}`) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["idempotencyKey"],
+        message: "retirement idempotency key must be derived from the document ID",
+      });
+    }
+  });
+export type DrawpileDocumentRetireAgentRequest = z.infer<
+  typeof DrawpileDocumentRetireAgentRequestSchema
+>;
+
 const CommandSuccessEnvelopeSchema = CommandEnvelopeSchema.extend({
   status: z.literal("succeeded"),
 });
@@ -613,6 +667,30 @@ export type DrawpileExportFreezeAgentResponse = z.infer<
   typeof DrawpileExportFreezeAgentResponseSchema
 >;
 
+export const DrawpileDocumentRetireAgentResponseSchema = CommandSuccessEnvelopeSchema.extend({
+  commandTopic: z.literal("drawpile.document.retire"),
+  drawingDocumentId: UuidSchema,
+  drawpileSessionUlid: DrawpileSessionUlidSchema,
+  sessionAlias: DrawpileSessionAliasSchema,
+  // false when the server no longer listed the session (already terminated).
+  sessionPresent: z.boolean(),
+  verification: z
+    .object({
+      serverRelease: z.literal("2.3.0"),
+      protocolVersion: z.literal("25.1"),
+      // DELETE /api/sessions/{id}/ terminates the session; with archive mode
+      // off the server removes its recording, journal and thumbnail itself.
+      terminationMethod: z.literal("WEB_ADMIN_DELETE_SESSION"),
+      serverArchiveMode: z.literal(false),
+      editorsConnected: z.literal(false),
+      sessionAbsentAfterRetire: z.literal(true),
+    })
+    .strict(),
+}).strict();
+export type DrawpileDocumentRetireAgentResponse = z.infer<
+  typeof DrawpileDocumentRetireAgentResponseSchema
+>;
+
 export const DrawpileCommandAgentRejectionCodeSchema = z.enum([
   "background_unavailable",
   "background_digest_mismatch",
@@ -672,6 +750,11 @@ export const DrawpileCommandAgentRejectionSchema = z.discriminatedUnion("command
   }).strict(),
   CommandEnvelopeSchema.extend({
     status: z.literal("rejected"),
+    commandTopic: z.literal("drawpile.document.retire"),
+    code: z.enum(["document_unavailable", "session_contract_mismatch"]),
+  }).strict(),
+  CommandEnvelopeSchema.extend({
+    status: z.literal("rejected"),
     commandTopic: z.literal("drawpile.export.freeze"),
     code: z.enum([
       "session_contract_mismatch",
@@ -694,6 +777,7 @@ export const DrawpileCommandAgentContractSchema = z
       z.literal("drawpile.route_layer.rename"),
       z.literal("drawpile.topo_contribution.replay"),
       z.literal("drawpile.export.freeze"),
+      z.literal("drawpile.document.retire"),
     ]),
     commandMethod: z.literal("PUT"),
     commandPathTemplate: z.literal("/v1/commands/{idempotencyKey}"),

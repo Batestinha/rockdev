@@ -3,6 +3,8 @@ import {
   DrawpileCommandAgentRejectionSchema,
   DrawpileDocumentProvisionAgentRequestSchema,
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileDocumentRetireAgentRequestSchema,
+  DrawpileDocumentRetireAgentResponseSchema,
   DrawpileExportFreezeAgentRequestSchema,
   DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentRequestSchema,
@@ -17,6 +19,10 @@ import {
   type DrawpileCommandAgentRejectionCode,
   type DrawpileDocumentProvisionAgentRequest,
   type DrawpileDocumentProvisionAgentResponse,
+  type DrawpileDocumentRetireAgentRequest,
+  type DrawpileDocumentRetireAgentResponse,
+  type DrawpileSessionRetirementDeferral,
+  DrawpileSessionRetirementDeferralSchema,
   type DrawpileExportFreezeAgentRequest,
   type DrawpileExportFreezeAgentResponse,
   type DrawpileRouteLayerAgentRequest,
@@ -131,6 +137,9 @@ export interface DrawpileCommandAgent {
   freezeExport(
     request: DrawpileExportFreezeAgentRequest,
   ): Promise<DrawpileExportFreezeAgentResponse>;
+  retireDocument?(
+    request: DrawpileDocumentRetireAgentRequest,
+  ): Promise<DrawpileDocumentRetireAgentResponse>;
 }
 
 export interface RecordingReadAuthorization {
@@ -164,6 +173,12 @@ export class DrawpileCommandAgentContractError extends Error {
 export class DrawpileCommandAgentRejectedError extends Error {
   constructor(readonly code: DrawpileCommandAgentRejectionCode) {
     super("Drawpile command agent rejected the command");
+  }
+}
+
+export class DrawpileCommandAgentDeferredError extends Error {
+  constructor(readonly reason: DrawpileSessionRetirementDeferral) {
+    super("Drawpile command agent deferred the command");
   }
 }
 
@@ -353,8 +368,31 @@ export class HttpDrawpileCommandAgent implements DrawpileCommandAgent {
     }
   }
 
+  async retireDocument(
+    input: DrawpileDocumentRetireAgentRequest,
+  ): Promise<DrawpileDocumentRetireAgentResponse> {
+    const request = DrawpileDocumentRetireAgentRequestSchema.parse(input);
+    const result = await this.execute(request);
+    try {
+      const response = DrawpileDocumentRetireAgentResponseSchema.parse(result);
+      if (
+        response.idempotencyKey !== request.idempotencyKey ||
+        response.payloadSha256 !== request.payloadSha256 ||
+        response.drawingDocumentId !== request.drawingDocumentId ||
+        response.drawpileSessionUlid !== request.drawpileSessionUlid
+      ) {
+        throw new Error("immutable response echo mismatch");
+      }
+      return response;
+    } catch (error) {
+      if (error instanceof DrawpileCommandAgentRejectedError) throw error;
+      throw new DrawpileCommandAgentContractError();
+    }
+  }
+
   private async execute(
     request:
+      | DrawpileDocumentRetireAgentRequest
       | DrawpileDocumentProvisionAgentRequest
       | DrawpileRouteLayerRenameAgentRequest
       | DrawpileRouteLayerAgentRequest
@@ -382,6 +420,17 @@ export class HttpDrawpileCommandAgent implements DrawpileCommandAgent {
       throw new DrawpileCommandAgentUnavailableError();
     }
 
+    if (response.status === 423 && request.commandTopic === "drawpile.document.retire") {
+      let reason: DrawpileSessionRetirementDeferral;
+      try {
+        reason = z.object({ error: z.literal("deferred"), reason: DrawpileSessionRetirementDeferralSchema })
+          .strict().parse(await readBoundedJson(response)).reason;
+      } catch (error) {
+        if (error instanceof ResponseBodyUnavailableError) throw new DrawpileCommandAgentUnavailableError();
+        throw new DrawpileCommandAgentContractError();
+      }
+      throw new DrawpileCommandAgentDeferredError(reason);
+    }
     if (response.status !== 200 && response.status !== 409) {
       await response.body?.cancel().catch(() => undefined);
       throw new DrawpileCommandAgentUnavailableError();
