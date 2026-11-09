@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CharacteristicMutationValueSchema, RockdevLineColorSchema, IsoDateTimeSchema, UuidSchema, canonicalJson } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
+import { keepPublishedParentForDeletion } from "./field-deletion-parent.js";
 import type { DatabasePool } from "../database.js";
 import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes} from "./service-projection-v6.js";
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
@@ -585,7 +586,8 @@ export class CollaborationService {
           AND (target_project_id=$3 OR target_project_id IS NULL)
           AND aggregate_revision=$4 AND state<>'FAILED') AS present`,
       [dirty.record_kind,dirty.record_id,project.project_id,aggregateRevision])).rows[0]?.present;
-      const normalized=ServiceProjectionSnapshotV6Schema.parse(snapshot);
+      const normalized=ServiceProjectionSnapshotV6Schema.parse(
+        await keepPublishedParentForDeletion(client,dirty.record_kind,dirty.record_id,project.project_id,snapshot));
       // A deleted record the field package never held needs nothing published. Deleted E2E test
       // places under never-published sectors otherwise failed the GeoPackage foreign key on every
       // attempt (2026-11-09).
