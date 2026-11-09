@@ -35,10 +35,10 @@ describe('catalog topo presentation',()=>{
   });
   it('passes the preview contract with a printed label, as every labelled topo must',()=>{
     const labelled={schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',palette:['#ff00e3'],defaultColor:'#ff00e3',
-      numbering:{boulderId:id,revision:1,offset:0,labels:{[id]:'5'}},
-      routes:[{lineId:id,number:5,labelColor:'#ff00e3',labelDrawn:true,startPosition:[1,1],label:'5'}]};
+      numbering:{boulderId:id,revision:1,offset:2,labels:{[id]:"2'"}},
+      routes:[{lineId:id,number:3,labelColor:'#ff00e3',labelDrawn:true,startPosition:[1,1],label:"2'"}]};
     const presentation=catalogTopoPresentation({...drawing,verification_result:{presentation:labelled}},
       [{id,problem_name:'Pirata das Caraíbas',stable_code:'R000702',grade_system:'Font',grade_value:'7B+'}]);
-    expect(RockdevTopoPresentationSchema.parse(presentation).routes[0]).toMatchObject({label:'5',number:5});
+    expect(RockdevTopoPresentationSchema.parse(presentation).routes[0]).toMatchObject({label:"2'",number:3});
   });
 });
