@@ -1,4 +1,5 @@
 import {describe,it,expect} from 'vitest';
+import {RockdevTopoPresentationSchema} from '@topomare/rockdev-contracts';
 import {catalogTopoPresentation,hasVisibleTopoInk} from '../src/rockdev/catalog-topo-presentation.js';
 const id='118fd3dd-7f55-7c33-b2c7-66c6f7f14d2b';
 const drawing={id,photo_id:id,revision_id:id,sha256:'a'.repeat(64)};
@@ -31,5 +32,13 @@ describe('catalog topo presentation',()=>{
       {id,problem_name:null,stable_code:'R000002',grade_system:null,grade_value:null}]))
       .toMatchObject({routes:[{problemId:id,number:3,label:"2'",name:"Problem 2'"}]});
     expect(catalogTopoPresentation({...drawing,verification_result:{presentation:proof}},[])!.routes[0]).not.toHaveProperty('label');
+  });
+  it('passes the preview contract with a printed label, as every labelled topo must',()=>{
+    const labelled={schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',palette:['#ff00e3'],defaultColor:'#ff00e3',
+      numbering:{boulderId:id,revision:1,offset:2,labels:{[id]:"2'"}},
+      routes:[{lineId:id,number:3,labelColor:'#ff00e3',labelDrawn:true,startPosition:[1,1],label:"2'"}]};
+    const presentation=catalogTopoPresentation({...drawing,verification_result:{presentation:labelled}},
+      [{id,problem_name:'Pirata das Caraíbas',stable_code:'R000702',grade_system:'Font',grade_value:'7B+'}]);
+    expect(RockdevTopoPresentationSchema.parse(presentation).routes[0]).toMatchObject({label:"2'",number:3});
   });
 });

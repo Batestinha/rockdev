@@ -282,7 +282,9 @@ export const RockdevPreviewAuthorizationResponseSchema = z.object({
 }).strict();
 
 export const RockdevTopoPresentationSchema=z.object({schemaVersion:z.literal(1),photoId:UuidSchema,documentId:UuidSchema,revisionId:UuidSchema,sha256:Sha256Schema,
-  routes:z.array(z.object({problemId:UuidSchema,number:z.number().int().positive(),color:z.string().regex(/^#[0-9a-f]{6}$/iu),labelDrawn:z.boolean(),name:z.string().nullable(),grade:z.string().nullable()}).strict()).max(1000)}).strict();
+  routes:z.array(z.object({problemId:UuidSchema,number:z.number().int().positive(),color:z.string().regex(/^#[0-9a-f]{6}$/iu),labelDrawn:z.boolean(),
+    // The guide's printed number drawn at the route's start, when the topo uses the book's numbers.
+    label:z.string().min(1).max(16).optional(),name:z.string().nullable(),grade:z.string().nullable()}).strict()).max(1000)}).strict();
 export const RockdevPreviewAuthorizationV2Schema=RockdevPreviewAuthorizationResponseSchema.extend({presentation:RockdevTopoPresentationSchema.optional()}).strict().superRefine((value,ctx)=>{
   if(value.presentation&&(value.previewKind!=='COMPOSITE'||value.photoId!==value.presentation.photoId||value.revisionId!==value.presentation.revisionId||value.sha256!==value.presentation.sha256))
     ctx.addIssue({code:'custom',message:'Route legend must describe the authorized composite bytes'});
