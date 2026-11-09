@@ -1209,6 +1209,14 @@ export class RockdevPhotoService {
         if(!source||source.archived_at||source.drawing_document_id||Number(source.revision)!==options.expectedSourceRevision)
           throw new RockdevPhotoPolicyError('idempotency_conflict','This problem changed or already has a drawing; refresh before attaching it');
       }
+      if(options?.sourceProblemId&&this.climbing){
+        // An owner problem has one active line. A retired photo leaves its line as history,
+        // so the problem can be drawn again elsewhere, under a new line identity.
+        await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`rockdev:collaboration-structure:${options.sourceProblemId}`]);
+        if((await client.query(`SELECT 1 FROM rockdev.topo_lines line JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
+            WHERE line.canonical_problem_id=$1 AND line.state='ACTIVE' AND line.archived_at IS NULL AND document.state<>'ARCHIVED'`,[options.sourceProblemId])).rowCount)
+          throw new RockdevPhotoPolicyError('idempotency_conflict','This problem already has a drawing; refresh before attaching it');
+      }
       const stableCode = (await client.query<{ stable_code: string }>(
         "SELECT 'R' || lpad(nextval('rockdev.topo_line_code_sequence')::text, 6, '0') AS stable_code",
       )).rows[0]?.stable_code;
@@ -1223,7 +1231,7 @@ export class RockdevPhotoService {
             id,drawing_document_id, mutation_id, request_sha256, stable_code, label,
             problem_name, grade_system, grade_value, description,
             target_catalog_entity_id, base_catalog_version, created_by,canonical_problem_id
-          ) VALUES (coalesce($12::uuid,gen_random_uuid()),$1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11,$13)
+          ) VALUES (CASE WHEN EXISTS(SELECT 1 FROM rockdev.topo_lines taken WHERE taken.id=$12::uuid) THEN gen_random_uuid() ELSE coalesce($12::uuid,gen_random_uuid()) END,$1, $2, $3, $4, $4, $5, $6, $7, $8, $9, $10, $11,$13)
           RETURNING id, stable_code, semantic_layer_id
         `,
         [
