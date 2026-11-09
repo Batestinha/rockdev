@@ -23,6 +23,7 @@ export class ClimbingRenderSync{
     const c=await this.pool.connect();try{
       await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
       if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+id])).rows[0].locked){await c.query('ROLLBACK');return;}
+      await followOwnerBoulder(c,id);
       const core=(await c.query('SELECT record FROM rockdev.climbing_cache WHERE id=$1 FOR SHARE',[id])).rows[0];
       if(!core){await c.query('ROLLBACK');return;}
       const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
@@ -57,6 +58,37 @@ export class ClimbingRenderSync{
       await c.query('SELECT rockdev.promote_climbing_render($1)',[id]);await c.query('COMMIT');
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
+}
+/** A photo is where the owner puts its problems. When every problem drawn on a photo now belongs to one other
+ * boulder (two readings of a guide had made two copies of the boulder, and the owner kept one), the photo, its
+ * drawing and its guide import move there. A photo with any problem the owner has not placed, or problems on
+ * several boulders, stays. A move the database refuses (a busted or blocked place) leaves the photo where it is. */
+export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])=>Promise<{rows:any[];rowCount?:number|null}>},placeId:string){
+  const moves=(await c.query(`SELECT s.id submission,target.id target,owner.id owner FROM (
+      SELECT s.id,array_agg(DISTINCT problem.record->>'parentId') parents,bool_and(problem.id IS NOT NULL) resolved
+      FROM rockdev.climbing_media_bindings binding JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id AND s.archived_at IS NULL
+      JOIN rockdev.protected_photos p ON p.submission_id=s.id AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
+      JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
+      JOIN rockdev.topo_lines l ON l.drawing_document_id=d.id AND l.state='ACTIVE' AND l.archived_at IS NULL
+      LEFT JOIN LATERAL (SELECT c.id,c.record FROM rockdev.climbing_cache c WHERE c.record->>'kind'='PROBLEM'
+        AND (c.id=l.canonical_problem_id OR l.canonical_problem_id=ANY(c.aliases)) LIMIT 1) problem ON true
+      WHERE binding.canonical_id=$1 GROUP BY s.id) photo
+    JOIN rockdev.photo_submissions s ON s.id=photo.id
+    JOIN rockdev.climbing_cache owner ON owner.id=photo.parents[1] AND owner.record->>'kind' IN ('BOULDER','LOW_CLIFF')
+    JOIN rockdev.climbing_media_bindings target ON target.id::text=owner.id AND target.canonical_id=owner.id
+    WHERE photo.resolved AND cardinality(photo.parents)=1 AND photo.parents[1] IS NOT NULL AND photo.parents[1]<>$1
+    ORDER BY s.id LIMIT 100`,[placeId])).rows as {submission:string;target:string;owner:string}[];
+  let moved=0;
+  for(const move of moves){
+    await c.query('SAVEPOINT follow_owner_boulder');
+    try{
+      await c.query('UPDATE rockdev.photo_submissions SET boulder_id=$2 WHERE id=$1',[move.submission,move.target]);
+      await c.query(`UPDATE rockdev.source_topo_imports i SET boulder_id=$2 FROM rockdev.protected_photos p
+        WHERE p.submission_id=$1 AND i.photo_id=p.id`,[move.submission,move.target]);
+      await c.query('RELEASE SAVEPOINT follow_owner_boulder');moved++;
+    }catch{await c.query('ROLLBACK TO SAVEPOINT follow_owner_boulder');}
+  }
+  return moved;
 }
 const DRAWABLE_LABEL=/^[0-9]{1,4}'{0,2}$/u;
 type Plan=ReturnType<typeof topoNumberingPlan>;
