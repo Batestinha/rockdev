@@ -58,6 +58,16 @@ export async function pendingRunnableDiscoveryWork(pool:DatabasePool):Promise<bo
       AND (j.kind NOT IN ('TRAIN','EVALUATE') OR NOT EXISTS(SELECT 1 FROM rockdev.discovery_learning_control l WHERE l.modality=coalesce(j.payload#>>'{snapshot,modality}',CASE WHEN j.payload->>'contract'='rockdev.scanner-shadow-evaluation.v1' THEN 'LIDAR' END) AND l.paused))) pending`)).rows[0]!.pending;
 }
 
+/** Whether this cell of this source already has a live or finished scan by the
+ * current scanner revision. Human finds reuse it instead of queuing another. */
+async function cellScannedByCurrentRevision(c:PoolClient,sourceId:string,crs:number,bounds:readonly number[],manifestSha256:string) {
+  return Boolean((await c.query(`SELECT 1 FROM rockdev.discovery_scan_footprints f JOIN rockdev.discovery_jobs j ON j.id=f.job_id
+    WHERE f.cell_key=md5(jsonb_build_array($1::text,$2::int,$3::jsonb)::text) AND f.source_manifest_sha256=$4
+      AND j.kind='SCAN' AND j.state IN ('COMPLETED','NO_DATA','QUEUED','RUNNING')
+      AND j.payload->'configuration'->>'scannerRevision' IS NOT DISTINCT FROM rockdev.discovery_current_scanner_revision() LIMIT 1`,
+    [sourceId,crs,JSON.stringify(bounds),manifestSha256])).rowCount);
+}
+
 export class DiscoveryService {
   readonly learning:DiscoveryLearningService;
   private statusRead:ReturnType<DiscoveryService['readStatus']>|undefined;
@@ -99,12 +109,15 @@ export class DiscoveryService {
         const preparations=frozenInputs?await scanningCellPreparations(c,x,y,registration.modality,sha):[null];
         for(const planned of preparations){
         // Completed evidence can remain compatible with an empty polygon mask;
-        // every runnable scan carries its own frozen polygon policy.
-        if(planned&&!humanFind&&!incremental&&(await c.query(`SELECT 1 FROM rockdev.discovery_scan_footprints f
+        // every runnable scan carries its own frozen polygon policy. A human find
+        // never adds a second scan of a cell: the post-scan place match (migration
+        // 293) links the boulder to whichever scan of that cell completes.
+        if(planned&&!incremental&&(await c.query(`SELECT 1 FROM rockdev.discovery_scan_footprints f
           JOIN rockdev.discovery_jobs j ON j.id=f.job_id WHERE f.cell_key=md5(jsonb_build_array($1::text,$2::int,$3::jsonb)::text)
             AND f.source_manifest_sha256=$4 AND j.state IN ('COMPLETED','NO_DATA','QUEUED','RUNNING')
             AND rockdev.scanning_payload_compatible(j.payload,$5,$6) LIMIT 1`,
           [source.sourceId,Number(source.nativeCrs.slice(5)),JSON.stringify(bounds),sha,JSON.stringify(planned.inputs),JSON.stringify(planned.mask)])).rowCount)continue;
+        if(humanFind&&!planned&&await cellScannedByCurrentRevision(c,source.sourceId,Number(source.nativeCrs.slice(5)),bounds,sha))continue;
         const assets=source.assets.filter(a=>a.metricBounds[0]<bounds[2]+HALO&&a.metricBounds[2]>bounds[0]-HALO&&a.metricBounds[1]<bounds[3]+HALO&&a.metricBounds[3]>bounds[1]-HALO);
         const scanPolicyMask=planned?.mask??await policyMaskForCell(c,bounds,source.nativeCrs,HALO,policyInputs);
         const preparation={source:{...source,assets},cell:{bounds,haloMetres:HALO},sourceManifestSha256:sha,
