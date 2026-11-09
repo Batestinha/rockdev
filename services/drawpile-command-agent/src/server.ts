@@ -14,6 +14,7 @@ import { ZodError, z } from "zod";
 import type { DrawpileCommandAgentConfig } from "./config.js";
 import { REQUIRED_DRAWPILE_SERVER_CAPABILITY } from "./native-contract.js";
 import {
+  CommandDeferredError,
   CommandExecutionUnavailableError,
   CommandRequestError,
   CommandServiceBusyError,
@@ -40,6 +41,7 @@ export const DRAWPILE_COMMAND_AGENT_CONTRACT = DrawpileCommandAgentContractSchem
     "drawpile.route_layer.rename",
     "drawpile.topo_contribution.replay",
     "drawpile.export.freeze",
+    "drawpile.document.retire",
   ],
   commandMethod: "PUT",
   commandPathTemplate: "/v1/commands/{idempotencyKey}",
@@ -203,6 +205,10 @@ export function createDrawpileCommandAgentServer(
     }
     if (error instanceof RevisionCheckpointRejectedError) {
       return reply.code(409).send({ error: error.code });
+    }
+    if (error instanceof CommandDeferredError) {
+      reply.header("retry-after", "60");
+      return reply.code(423).send({ error: "deferred", reason: error.reason });
     }
     if (error instanceof CommandServiceBusyError) {
       reply.header("retry-after", "1");

@@ -53,6 +53,7 @@ describe("drawing revision command coordination", () => {
       })),
       findProvisionEvidence: vi.fn(() => evidence),
       revisionLayerNames: vi.fn(() => new Map()),
+      isSessionRetired: vi.fn(() => false),
       completeRevision: vi.fn((_request, value) => {
         storedCheckpoint = value;
         return value;
