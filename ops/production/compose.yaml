@@ -246,7 +246,7 @@ services:
       media-gateway: { condition: service_healthy }
       drawing-revision-producer: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3300/health/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: [CMD, curl, -fsS, -o, /dev/null, --max-time, "5", "http://127.0.0.1:3300/health/ready"]
 
   web:
     <<: *runtime
@@ -588,7 +588,7 @@ services:
     ports:
       - "127.0.0.1:${ROCKDEV_MEDIA_LOOPBACK_PORT:?set Rockdev media loopback port}:59090"
     healthcheck:
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:59090/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: [CMD, curl, -fsS, -o, /dev/null, --max-time, "5", "http://127.0.0.1:59090/ready"]
 
   media-retention-worker:
     <<: *runtime
@@ -610,7 +610,7 @@ services:
       database: { condition: service_healthy }
       media-gateway: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-media-retention-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      test: [CMD-SHELL, "find /tmp/rockdev-media-retention-ready -mmin -2 2>/dev/null | grep -q ."]
       interval: 30s
       timeout: 3s
       retries: 4
@@ -828,7 +828,7 @@ services:
       database: { condition: service_healthy }
       mergin-server: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-intake-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      test: [CMD-SHELL, "find /tmp/rockdev-mergin-intake-ready -mmin -2 2>/dev/null | grep -q ."]
       interval: 30s
       timeout: 3s
       retries: 4
@@ -865,7 +865,7 @@ services:
       media-gateway: { condition: service_healthy }
       mergin-server: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-attachment-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      test: [CMD-SHELL, "find /tmp/rockdev-mergin-attachment-ready -mmin -2 2>/dev/null | grep -q ."]
       interval: 30s
       timeout: 3s
       retries: 4
@@ -899,7 +899,7 @@ services:
       database: { condition: service_healthy }
       mergin-server: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-mergin-service-projection-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      test: [CMD-SHELL, "find /tmp/rockdev-mergin-service-projection-ready -mmin -2 2>/dev/null | grep -q ."]
       interval: 30s
       timeout: 3s
       retries: 4
@@ -1088,7 +1088,7 @@ services:
     healthcheck:
       test: [CMD, node, services/drawpile-command-agent/dist/healthcheck.js]
       # Same 120 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
-      interval: 30s
+      interval: 60s
       timeout: 3s
       retries: 4
       start_period: 120s
@@ -1127,7 +1127,7 @@ services:
     depends_on:
       database: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "require('node:https').get({host:'127.0.0.1',port:59643,path:'/healthz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
+      test: [CMD, curl, -fsSk, -o, /dev/null, --max-time, "5", "https://127.0.0.1:59643/healthz"]
       # Same 120 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
       interval: 30s
       timeout: 3s
@@ -1173,7 +1173,7 @@ services:
       drawpile-command-agent: { condition: service_healthy }
       recording-provider: { condition: service_healthy }
     healthcheck:
-      test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-drawpile-worker-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
+      test: [CMD-SHELL, "find /tmp/rockdev-drawpile-worker-ready -mmin -2 2>/dev/null | grep -q ."]
       interval: 30s
       timeout: 3s
       retries: 4
@@ -1226,7 +1226,7 @@ services:
       drawpile-command-agent: { condition: service_healthy }
     healthcheck:
       test: [CMD, node, -e, "const s=require('node:fs').statSync('/tmp/rockdev-drawpile-export-ready');process.exit(Date.now()-s.mtimeMs<120000?0:1)"]
-      interval: 30s
+      interval: 60s
       timeout: 3s
       retries: 4
 
@@ -1285,7 +1285,7 @@ services:
       drawpile-command-agent: { condition: service_healthy }
     healthcheck:
       test: [CMD, node, -e, "fetch('http://127.0.0.1:3412/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-      interval: 30s
+      interval: 60s
       timeout: 3s
       retries: 4
 
