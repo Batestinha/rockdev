@@ -36,4 +36,21 @@ describe('a photo follows its problems to the boulder the owner keeps',()=>{
     await sync.follow(1_000_000+FOLLOW_INTERVAL_MS);
     expect(scans).toHaveLength(2);
   });
+  it('renders a place again only when its inputs change, and every place after the recheck interval',async()=>{
+    const {ClimbingRenderSync,RENDER_RECHECK_MS,FOLLOW_INTERVAL_MS}=await import('../src/rockdev/climbing-render-sync.js');
+    let rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'1'}];
+    const pool={query:async(sql:string)=>({rows:sql.includes('fingerprint')?rows:[]})};
+    const sync=new ClimbingRenderSync(pool as never);
+    const rendered:string[]=[];let fail=false;
+    (sync as unknown as {place:(id:string)=>Promise<boolean>}).place=async id=>{if(fail&&id==='b')throw Error('render failed');rendered.push(id);return true;};
+    const at=10*FOLLOW_INTERVAL_MS;
+    await sync.poll(at);expect(rendered).toEqual(['a','b']);
+    await sync.poll(at+1);expect(rendered).toEqual(['a','b']);
+    rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'2'}];
+    await sync.poll(at+2);expect(rendered).toEqual(['a','b','b']);
+    rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'3'}];fail=true;
+    await expect(sync.poll(at+3)).rejects.toThrow('render failed');
+    fail=false;await sync.poll(at+4);expect(rendered.at(-1)).toBe('b');
+    rendered.length=0;await sync.poll(at+RENDER_RECHECK_MS);expect(rendered).toEqual(['a','b']);
+  });
 });

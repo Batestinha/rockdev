@@ -6,7 +6,9 @@ import type {DatabasePool} from '../database.js';
 /** Compile the owner's shared layout into native rendering jobs. Promote a
  * complete immutable presentation only after every drawing verifies it. */
 export class ClimbingRenderSync{
-  private after='';private followedAt=0;
+  private followedAt=0;
+  /** The render inputs each place was last rendered from, so an unchanged place costs nothing on the next pass. */
+  private readonly rendered=new Map<string,{fingerprint:string;at:number}>();
   constructor(private readonly pool:DatabasePool){}
   /** At most once a minute, one indexed query finds the boulders holding a photo whose problems the owner files
    * elsewhere (about 60 ms, usually none); only those take the per-photo follow step. */
@@ -24,24 +26,25 @@ export class ClimbingRenderSync{
     }
     return moved;
   }
-  async poll(){
-    await this.follow();
-    const places=(await this.pool.query<{id:string}>(`SELECT DISTINCT binding.canonical_id id FROM rockdev.climbing_media_bindings binding
-      JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
-      CROSS JOIN rockdev.climbing_cache_state ready WHERE binding.canonical_id>$1 AND ready.singleton AND ready.configured AND ready.ready
-      AND ready.refreshed_at>clock_timestamp()-interval '60 seconds' ORDER BY id LIMIT 21`,[this.after])).rows;
+  async poll(now=Date.now()){
+    await this.follow(now);
+    // Every place whose render inputs changed since its last committed render, oldest first; a full recheck
+    // after RENDER_RECHECK_MS keeps anything the fingerprint does not see from staying stale for long.
+    const rows=(await this.pool.query<{id:string;fingerprint:string}>(RENDER_FINGERPRINTS_SQL)).rows;
+    const due=rows.filter(row=>{const seen=this.rendered.get(row.id);return !seen||seen.fingerprint!==row.fingerprint||now-seen.at>=RENDER_RECHECK_MS;});
     let failure:unknown;
-    for(const place of places.slice(0,20)){try{await this.place(place.id);}catch(error){failure??=error;}this.after=place.id;}
-    if(places.length<=20)this.after='';
+    for(const row of due.slice(0,20)){
+      try{if(await this.place(row.id))this.rendered.set(row.id,{fingerprint:row.fingerprint,at:now});}catch(error){failure??=error;}
+    }
     if(failure)throw failure;
-    return places.length>20;
+    return due.length>20;
   }
   private async place(id:string){
     const c=await this.pool.connect();try{
       await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
-      if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+id])).rows[0].locked){await c.query('ROLLBACK');return;}
+      if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+id])).rows[0].locked){await c.query('ROLLBACK');return false;}
       const core=(await c.query('SELECT record FROM rockdev.climbing_cache WHERE id=$1 FOR SHARE',[id])).rows[0];
-      if(!core){await c.query('ROLLBACK');return;}
+      if(!core){await c.query('ROLLBACK');return true;}
       const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
         WHERE record->>'parentId'=$1 AND record->>'kind'='PROBLEM' ORDER BY id LIMIT 4097`,[id])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
       if(problems.length>4096)throw Error('Native render exceeds its problem bound');
@@ -71,10 +74,31 @@ export class ClimbingRenderSync{
            AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.aggregate_id=d.id AND pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL)`,
           [photo.drawingId,id,revision.toString()]);
       }
-      await c.query('SELECT rockdev.promote_climbing_render($1)',[id]);await c.query('COMMIT');
+      await c.query('SELECT rockdev.promote_climbing_render($1)',[id]);await c.query('COMMIT');return true;
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
 }
+export const RENDER_RECHECK_MS=30*60_000;
+/** One row per place with a protected photo while the owner replica is fresh: a digest of everything its render
+ * reads (the place's owner revision, its problems' revisions, its active photos with their drawing and latest
+ * verified revision, and those drawings' active lines). About 40 ms for every place. */
+export const RENDER_FINGERPRINTS_SQL=`WITH places AS (SELECT DISTINCT binding.canonical_id place FROM rockdev.climbing_media_bindings binding
+    JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
+    CROSS JOIN rockdev.climbing_cache_state ready WHERE binding.canonical_id IS NOT NULL AND ready.singleton AND ready.configured AND ready.ready
+    AND ready.refreshed_at>clock_timestamp()-interval '60 seconds'),
+  photo AS (SELECT binding.canonical_id place,p.id photo,d.id drawing,d.latest_verified_revision_id verified
+    FROM rockdev.climbing_media_bindings binding JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id
+    JOIN rockdev.protected_photos p ON p.submission_id=s.id JOIN rockdev.media_blobs b ON b.id=p.blob_id
+    LEFT JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
+    WHERE binding.canonical_id IN (SELECT place FROM places) AND p.deleted_at IS NULL AND p.publication_state='ACTIVE' AND s.archived_at IS NULL AND b.purged_at IS NULL),
+  photos AS (SELECT place,string_agg(photo||':'||coalesce(drawing::text,'')||':'||coalesce(verified::text,''),',' ORDER BY photo) f FROM photo GROUP BY place),
+  lines AS (SELECT photo.place,string_agg(l.id||':'||l.stable_code||':'||l.metadata_revision||':'||coalesce(l.canonical_problem_id,''),',' ORDER BY l.id) f
+    FROM photo JOIN rockdev.topo_lines l ON l.drawing_document_id=photo.drawing AND l.state='ACTIVE' AND l.archived_at IS NULL GROUP BY photo.place),
+  problems AS (SELECT c.record->>'parentId' place,string_agg(c.id||':'||c.revision,',' ORDER BY c.id) f FROM rockdev.climbing_cache c
+    WHERE c.record->>'kind'='PROBLEM' AND c.record->>'parentId' IN (SELECT place FROM places) GROUP BY 1)
+SELECT places.place id,md5(coalesce(photos.f,'')||'|'||coalesce(lines.f,'')||'|'||coalesce(problems.f,'')||'|'||coalesce(core.revision::text,'')) fingerprint
+FROM places LEFT JOIN photos USING(place) LEFT JOIN lines USING(place) LEFT JOIN problems USING(place)
+LEFT JOIN rockdev.climbing_cache core ON core.id=places.place ORDER BY places.place`;
 export const FOLLOW_INTERVAL_MS=60_000;
 export const FOLLOW_CANDIDATES_SQL=`SELECT DISTINCT binding.canonical_id id FROM rockdev.climbing_media_bindings binding
   JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id AND s.archived_at IS NULL
