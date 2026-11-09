@@ -1,3 +1,4 @@
+import {GradeChip} from '@topomare/rockexplorer';
 import {useCallback,useMemo} from "react";
 import {Alert,Button,List,Space,Tag,Typography} from "antd";
 import {characteristicFiltersRequireRemoteSubjects,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
@@ -33,7 +34,7 @@ export function UnifiedSearchResults({q,kind,stage,includeBusted=false,archive,f
       renderItem={node=><List.Item><Space direction="vertical" size={0}>
         <Button type="link" onClick={()=>open(node)}>{node.name} <Tag>{t(node.kind.toLowerCase())}</Tag></Button>
         <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.name).join(" › ")}</Typography.Text>
-        {node.grade?<Typography.Text>{node.grade}</Typography.Text>:null}
+        {node.grade?<GradeChip grade={node.grade}/>:null}
       </Space></List.Item>}/>
     {next?<Button loading={loading} onClick={loadMore}>{t("Load more matches")}</Button>:null}
   </section>;

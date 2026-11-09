@@ -83,7 +83,7 @@ function problemDetails({problem,references,onReference,busy,onEdit,onResume,onA
 }):TopoProblemDetails{
   return {id:problem.id,name:problem.presentationName,number:problem.archiveState==='ACTIVE'?problem.number:undefined,
     label:problem.archiveState==='ACTIVE'?problem.label:undefined,
-    grade:problem.gradeValue?`${t('Font')} ${problem.gradeValue}`:undefined,description:problem.description,
+    grade:problem.gradeValue??undefined,description:problem.description,
     references,onReference,characteristics:problem.characteristics,
     badges:<>{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
       {problem.archiveState==='ACTIVE'&&!problem.complete?<Tag color="warning">{t('Draft')}</Tag>:null}

@@ -1,6 +1,6 @@
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import type {ProblemReference} from '@topomare/rockexplorer';
-import {CharacteristicTags} from '@topomare/rockexplorer';
+import {CharacteristicTags,GradeChip} from '@topomare/rockexplorer';
 import {CHARACTERISTIC_DEFINITIONS} from "@topomare/rockdev-contracts";
 import type {CharacteristicKey,CharacteristicMutationValue,CharacteristicReadValue,CharacteristicStars,RockdevTopoLineRecord} from "@topomare/rockdev-contracts";
 import {Button,Checkbox,Form,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
@@ -96,7 +96,7 @@ export function TopoProblemDetails({line,onEdit}:{line:RockdevTopoLineRecord;onE
   const {t}=useLanguage();
   const presentationName=line.problemName?.trim()||`Problem ${line.stableCode}`;
   return <section className="topo-problem-details" aria-label={presentationName}>
-    <Space wrap><Typography.Text strong>{presentationName}</Typography.Text>{line.gradeValue?<Tag color="blue">{t("Font {value1}", {value1: line.gradeValue})}</Tag>:null}</Space>
+    <Space wrap><Typography.Text strong>{presentationName}</Typography.Text>{line.gradeValue?<GradeChip grade={line.gradeValue}/>:null}</Space>
     <Typography.Paragraph className="problem-constraints">{line.description||t("Not recorded")}</Typography.Paragraph>
     <Typography.Text strong>{t("Characteristics")}</Typography.Text>
     <CharacteristicTags values={line.characteristics}/>
