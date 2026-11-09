@@ -45,6 +45,7 @@ export const ProjectSnapshotSchema = z.object({
   }).passthrough()).max(100_000),
 }).passthrough();
 
+const SERVICE_MARKER_PATH = /^service-projections-v6\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.json$/u;
 const MerginVersionFileSchema = z.object({ path: z.string(), size: z.number().int().nonnegative(), checksum: z.string() }).passthrough();
 const MerginVersionDetailSchema = z.object({ name: z.string(), author: z.string(), namespace: z.string(), project_name: z.string(),
   changes: z.object({ added: z.array(MerginVersionFileSchema), updated: z.array(MerginVersionFileSchema),
@@ -864,7 +865,12 @@ export class MerginCeOfflinePublisherTransport implements
   }
 
   async publishServiceProjection(input:{projectPath:string;upstreamProjectId:string;
-    credential:{login:string;password:string;expiresAt:string};snapshot:unknown;firstAttempt?:boolean}) {
+    credential:{login:string;password:string;expiresAt:string};snapshot:unknown;firstAttempt?:boolean;
+    // Markers of earlier verified publications to remove from the current project in this push.
+    prune?:ReadonlyArray<{path:string;size:number;checksum:string}>}) {
+    const prune=input.prune??[];
+    if(prune.some(item=>!SERVICE_MARKER_PATH.test(item.path)))
+      throw new TerminalPublicationError("marker_prune_invalid","Only service projection markers can be pruned");
     const projection=ServiceProjectionSnapshotV6Schema.parse(input.snapshot);
     if(Date.parse(input.credential.expiresAt)<=Date.now()+5_000)throw Error("Service writer lease expired");
     const [namespace,projectName,extra]=input.projectPath.split("/");
@@ -879,7 +885,8 @@ export class MerginCeOfflinePublisherTransport implements
     const markerPath=serviceProjectionMarkerPath(projection.mutationId);
     const marker=serviceProjectionMarkerBytes(projection);
     let current:{version:string}|undefined,source:{size:number;checksum:string}|undefined;
-    if(input.firstAttempt){
+    let pruning:Array<{path:string;size:number;checksum:string}>=[],absent:string[]=[];
+    if(input.firstAttempt&&prune.length===0){
       const latest=await this.latestServiceVersion(namespace,projectName,input.upstreamProjectId,token);
       if(latest){current={version:latest.version};source=latest.source;}
     }
@@ -887,6 +894,10 @@ export class MerginCeOfflinePublisherTransport implements
       const listing=ProjectSnapshotSchema.parse(await this.json(projectUrl,{token,maximumBytes:MAXIMUM_JSON_BYTES}));
       if(listing.id!==input.upstreamProjectId||listing.namespace!==namespace||listing.name!==projectName)
         throw new TerminalPublicationError("project_identity_mismatch","Mergin project identity differs from Rockdev registration");
+      // Only a marker still present with its exact bytes is removed; one already gone is reported.
+      pruning=prune.filter(item=>item.path!==markerPath&&listing.files.some(file=>file.path===item.path&&
+        file.size===item.size&&file.checksum===item.checksum));
+      absent=prune.filter(item=>!listing.files.some(file=>file.path===item.path)).map(item=>item.path);
       const retained=listing.files.find(file=>file.path===markerPath);
       if(retained){
         if(retained.size!==marker.byteLength||retained.checksum!==sha1(marker))
@@ -895,7 +906,7 @@ export class MerginCeOfflinePublisherTransport implements
         const bytes=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
           {token,maximumBytes:4096});
         if(!bytes.equals(marker))throw new TerminalPublicationError("publication_marker_conflict","Service projection marker bytes differ");
-        return {projectVersion:versionNumber(listing.version),author:login.username};
+        return {projectVersion:versionNumber(listing.version),author:login.username,pruned:[] as string[],absent};
       }
       current={version:listing.version};source=listing.files.find(file=>file.path===GEOPACKAGE_PATH);
     }
@@ -913,7 +924,8 @@ export class MerginCeOfflinePublisherTransport implements
       const uploads=[{path:GEOPACKAGE_PATH,bytes:updated,change:"updated" as const,chunkId:randomUUID()},
         {path:markerPath,bytes:marker,change:"added" as const,chunkId:randomUUID()}];
       const changes={added:uploads.filter(item=>item.change==="added").map(descriptor),
-        updated:uploads.filter(item=>item.change==="updated").map(descriptor),removed:[]};
+        updated:uploads.filter(item=>item.change==="updated").map(descriptor),
+        removed:pruning.map(({path,size,checksum})=>({path,size,checksum}))};
       if(Date.parse(input.credential.expiresAt)<=Date.now()+10_000)
         throw Error("Service writer lease expired before publication");
       const started=z.object({transaction:z.string().uuid()}).passthrough().parse(await this.json(
@@ -937,9 +949,12 @@ export class MerginCeOfflinePublisherTransport implements
         if(committed.name!==committedVersion||committed.author!==login.username||
           committed.namespace!==namespace||committed.project_name!==projectName||
           committedMarker?.size!==marker.length||committedMarker.checksum!==sha1(marker)||
-          committedGpkg?.size!==updated.length||committedGpkg.checksum!==sha1(updated))
+          committedGpkg?.size!==updated.length||committedGpkg.checksum!==sha1(updated)||
+          committed.changes.added.length!==1||committed.changes.updated.length!==1||
+          committed.changes.removed.map(file=>file.path).sort().join("\n")!==pruning.map(item=>item.path).sort().join("\n"))
           throw Error("Mergin did not expose the exact committed service projection");
-        return {projectVersion:versionNumber(committedVersion),author:login.username};
+        return {projectVersion:versionNumber(committedVersion),author:login.username,
+          pruned:pruning.map(item=>item.path),absent};
       }catch(error){throw new PublicationCommitUncertainError("Mergin service projection may have committed",error);}
     }finally{await rm(workspace,{recursive:true,force:true}).catch(()=>undefined);}
   }
@@ -982,7 +997,8 @@ export class MerginCeOfflinePublisherTransport implements
     if(detail.name!==current.version||detail.author!==login.username||detail.namespace!==namespace||
       detail.project_name!==name||detail.changes.added.length!==1||
       detail.changes.added[0]?.path!==markerPath||detail.changes.updated.length!==1||
-      detail.changes.updated[0]?.path!==GEOPACKAGE_PATH||detail.changes.removed.length!==0)
+      detail.changes.updated[0]?.path!==GEOPACKAGE_PATH||
+      detail.changes.removed.some(file=>file.path===markerPath||!SERVICE_MARKER_PATH.test(file.path)))
       throw Error("Service projection native version contains unrelated changes");
     const marker=serviceProjectionMarkerBytes(projection);
     const currentMarker=current.files.find(item=>item.path===markerPath);
@@ -1023,7 +1039,8 @@ export class MerginCeOfflinePublisherTransport implements
       sourceGeoPackageSize:currentBytes.length,sourceGeoPackageSha1:sha1(currentBytes),
       sourceGeoPackageSha256:createHash("sha256").update(currentBytes).digest("hex"),
       marker:{kind:"SERVICE_PROJECTION_V6" as const,ledgerId:projection.mutationId,path:markerPath,
-        size:marker.length,sha1:sha1(marker),sha256:createHash("sha256").update(marker).digest("hex")}};
+        size:marker.length,sha1:sha1(marker),sha256:createHash("sha256").update(marker).digest("hex")},
+      prunedMarkers:detail.changes.removed.map(file=>({path:file.path,size:file.size,checksum:file.checksum}))};
   }
 
   protected async json(path: string, options: RequestOptions): Promise<unknown> {

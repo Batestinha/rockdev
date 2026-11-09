@@ -4,7 +4,14 @@ import type {Pool,PoolClient} from "pg";
 import {HttpPlatformMerginServiceWriterProvider} from "../platform-mergin-service-writer-provider.js";
 import {MerginCeOfflinePublisherTransport,PublicationCommitUncertainError,TerminalPublicationError,
   merginProjectPublishLock} from "./mergin-offline-publisher.js";
-import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes} from "./service-projection-v6.js";
+import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes,serviceProjectionMarkerPath} from "./service-projection-v6.js";
+
+// Markers of verified publications leave the current field project in batches, carried by a
+// later publication's own push: at least PRUNE_MINIMUM at a time (one full listing per batch),
+// at most PRUNE_MAXIMUM, never the markers of the newest PRUNE_KEEP_VERSIONS versions.
+// Enabled by the presence of rockdev.service_projection_marker_prunes (migration 388).
+export const PRUNE_MINIMUM=200,PRUNE_MAXIMUM=1000,PRUNE_KEEP_VERSIONS=100;
+type PruneCandidate={mutationId:string;path:string;size:number;checksum:string};
 import {CollaborationService} from "./collaboration-service.js";
 
 type Claim={mutationId:string;projectId:string;projectPath:string;upstreamProjectId:string;
@@ -43,13 +50,14 @@ export class MerginServiceProjectionPublisher {
       if(snapshot.mutationId!==claim.mutationId||snapshot.actorUserId!==claim.actorUserId||
         createHash("sha256").update(canonicalJson(snapshot)).digest("hex")!==claim.snapshotSha256)
         throw new TerminalPublicationError("service_projection_invalid","Retained snapshot digest differs");
+      const prune=await this.pruneCandidates(client,claim);
       const lease=await this.leases.lease(claim.projectId);
       await client.query(`UPDATE rockdev.service_projection_ledger_v6 SET native_service_author=$2
         WHERE mutation_id=$1 AND state='PUBLISHING' AND lease_owner=$3`,
       [claim.mutationId,lease.login,this.workerId]);
       const publication=await this.transport.publishServiceProjection({projectPath:claim.projectPath,
         upstreamProjectId:claim.upstreamProjectId,credential:lease,snapshot,
-        firstAttempt:claim.attemptCount===1});
+        firstAttempt:claim.attemptCount===1,prune:prune.map(({path,size,checksum})=>({path,size,checksum}))});
       await client.query("BEGIN");
       try{
         const receipt={schemaVersion:6,contract:"topomare.rockdev.service-projection-receipt.v6",
@@ -74,6 +82,16 @@ export class MerginServiceProjectionPublisher {
             echo.snapshot_sha256!==claim.snapshotSha256)
             throw Error("Service projection claim changed before receipt");
         }
+        const byPath=new Map(prune.map(item=>[item.path,item]));
+        for(const [paths,version] of [[publication.pruned??[],publication.projectVersion],[publication.absent??[],null]] as const)
+          for(const path of paths){
+            const item=byPath.get(path);
+            if(!item)throw Error("Pruned marker was not a candidate");
+            await client.query(`INSERT INTO rockdev.service_projection_marker_prunes(mutation_id,project_id,
+              pruned_by_mutation_id,pruned_in_version,marker_path,marker_size,marker_sha1) VALUES($1,$2,$3,$4,$5,$6,$7)
+              ON CONFLICT (mutation_id) DO NOTHING`,
+            [item.mutationId,claim.projectId,claim.mutationId,version,item.path,item.size,item.checksum]);
+          }
         await client.query("COMMIT");
         return {status:"VERIFIED",mutationId:claim.mutationId,projectVersion:publication.projectVersion};
       }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
@@ -97,6 +115,26 @@ export class MerginServiceProjectionPublisher {
         [merginProjectPublishLock(claim.projectId)]).catch(()=>undefined);
       client.release();
     }
+  }
+
+  private async pruneCandidates(client:PoolClient,claim:Claim):Promise<PruneCandidate[]>{
+    const available=(await client.query<{available:boolean}>(
+      "SELECT to_regclass('rockdev.service_projection_marker_prunes') IS NOT NULL AS available")).rows[0]?.available;
+    if(!available)return [];
+    const rows=(await client.query<{mutation_id:string;snapshot:unknown}>(`
+      SELECT ledger.mutation_id,ledger.snapshot FROM rockdev.service_projection_ledger_v6 ledger
+      WHERE ledger.target_project_id=$1 AND ledger.state='VERIFIED' AND ledger.mutation_id<>$2
+        AND ledger.native_version<=(SELECT max(native_version) FROM rockdev.service_projection_ledger_v6
+          WHERE target_project_id=$1 AND state='VERIFIED')-$3
+        AND NOT EXISTS(SELECT 1 FROM rockdev.service_projection_marker_prunes pruned WHERE pruned.mutation_id=ledger.mutation_id)
+      ORDER BY ledger.native_version,ledger.mutation_id LIMIT $4`,
+    [claim.projectId,claim.mutationId,PRUNE_KEEP_VERSIONS,PRUNE_MAXIMUM])).rows;
+    if(rows.length<PRUNE_MINIMUM)return [];
+    return rows.map(row=>{
+      const bytes=serviceProjectionMarkerBytes(ServiceProjectionSnapshotV6Schema.parse(row.snapshot));
+      return {mutationId:row.mutation_id,path:serviceProjectionMarkerPath(row.mutation_id),size:bytes.length,
+        checksum:createHash("sha1").update(bytes).digest("hex")};
+    });
   }
 
   private async acknowledgeNextEcho():Promise<ServiceProjectionResult|undefined>{
@@ -134,6 +172,13 @@ export class MerginServiceProjectionPublisher {
     if(evidence.marker.sha256!==next.marker_sha256||
       evidence.merginAuthor!==next.native_service_author)
       throw Error("Service projection native evidence differs from ledger");
+    const recordedPrunes=(await this.pool.query<{marker_path:string;marker_size:number;marker_sha1:string}>(
+      `SELECT marker_path,marker_size,marker_sha1 FROM rockdev.service_projection_marker_prunes
+       WHERE pruned_by_mutation_id=$1 AND pruned_in_version=$2`,
+      [next.mutation_id,Number(next.native_version)]).catch(()=>({rows:[]}))).rows;
+    const recorded=recordedPrunes.map(row=>`${row.marker_path}|${row.marker_size}|${row.marker_sha1}`).sort().join("\n");
+    const removed=evidence.prunedMarkers.map(item=>`${item.path}|${item.size}|${item.checksum}`).sort().join("\n");
+    if(recorded!==removed)throw Error("Service projection removed markers differ from the recorded prunes");
     const payload={schemaVersion:1,provenanceKind:"ROCKDEV_SERVICE_PROJECTION_NATIVE_V6",
       providerNamespace:next.provider_namespace,projectId:next.target_project_id,
       upstreamProjectId:next.upstream_project_id,projectPath:next.project_path,
@@ -144,7 +189,7 @@ export class MerginServiceProjectionPublisher {
       sourceGeoPackageSha1:evidence.sourceGeoPackageSha1,
       sourceGeoPackageSha256:evidence.sourceGeoPackageSha256,sourceChangeKind:"UPDATED",
       ledgerId:next.mutation_id,snapshotSha256,markerSha256,
-      publicationMarkers:[evidence.marker],changes:[]};
+      publicationMarkers:[evidence.marker],prunedMarkers:evidence.prunedMarkers,changes:[]};
     const changesetSha256=createHash("sha256").update(canonicalJson(payload)).digest("hex");
     const client=await this.pool.connect();
     try{
