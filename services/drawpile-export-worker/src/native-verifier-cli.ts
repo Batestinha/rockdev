@@ -1271,6 +1271,10 @@ function digest(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-void main().catch(() => {
+void main().catch((error: unknown) => {
+  // The caller logs the tail of stderr; say which check failed (never input contents).
+  const name = error instanceof Error ? error.name : typeof error;
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`${name}: ${message.slice(0, 300)}\n`);
   process.exitCode = 1;
 });
