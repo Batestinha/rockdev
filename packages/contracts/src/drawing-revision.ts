@@ -27,7 +27,10 @@ export const DrawingRenderedPresentationSchema=z.discriminatedUnion('schemaVersi
     for(const [index,route] of sorted.entries()){const x=route.startPosition?.[0]??Infinity;
       if(route.number!==offset+index+1||x<last||route.labelDrawn!==(route.startPosition!==null))ctx.addIssue({code:'custom',message:'Route numbers must follow visible starts from left to right'});last=x;}}
   const labels=value.schemaVersion===5?value.numbering.labels:undefined;
-  if(value.routes.some(route=>route.label!==(labels?.[route.lineId])))ctx.addIssue({code:'custom',message:'Printed labels must be exactly the numbering\'s'});
+  // A photo whose planned labels miss a route (one that reached it since they were planned) is
+  // drawn with counted numbers: no route carries a label then. Otherwise every label is the numbering's.
+  const counted=value.routes.every(route=>route.label===undefined);
+  if(!counted&&value.routes.some(route=>route.label!==(labels?.[route.lineId])))ctx.addIssue({code:'custom',message:'Printed labels must be exactly the numbering\'s'});
 });
 
 export type DrawingRenderedPresentation = z.infer<typeof DrawingRenderedPresentationSchema>;
