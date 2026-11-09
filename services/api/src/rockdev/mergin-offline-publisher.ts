@@ -65,6 +65,17 @@ export type ServiceProjectionBatchPublication=
   // A marker of the same path with other bytes is already in the project.
   |{status:"CONFLICT";conflicts:string[]}
   |{status:"RETAINED";retained:string[]};
+// A snapshot the field GeoPackage's own schema refuses (a CHECK or NOT NULL constraint) is
+// refused the same way on every attempt: it fails for good instead of retrying, so it cannot
+// hold back every batch it lands in (2026-11-09: 780 owner problems with UUID stable codes).
+const SQLITE_CONSTRAINT_CHECK=275,SQLITE_CONSTRAINT_NOTNULL=1299;
+export function fieldSchemaRejection(error:unknown):unknown{
+  const errcode=(error as {errcode?:unknown}|null)?.errcode;
+  return (error as {code?:unknown}|null)?.code==="ERR_SQLITE_ERROR"&&
+    (errcode===SQLITE_CONSTRAINT_CHECK||errcode===SQLITE_CONSTRAINT_NOTNULL)?
+    new TerminalPublicationError("field_schema_rejected",
+      `The field GeoPackage schema refuses this snapshot: ${(error as Error).message}`.slice(0,500)):error;
+}
 function serviceProjectionMember(snapshot:unknown):ServiceProjectionMember{
   const projection=ServiceProjectionSnapshotV6Schema.parse(snapshot);
   return {projection,path:serviceProjectionMarkerPath(projection.mutationId),marker:serviceProjectionMarkerBytes(projection)};
@@ -983,7 +994,7 @@ export class MerginCeOfflinePublisherTransport implements
         // the rest still apply, so a single pass names every snapshot that cannot be published.
         for(const member of members){
           try{applyServiceProjectionV6(database,member.projection);}
-          catch(error){rejected.push({mutationId:member.projection.mutationId,error});}
+          catch(error){rejected.push({mutationId:member.projection.mutationId,error:fieldSchemaRejection(error)});}
         }
       }finally{database.close();}
       if(rejected.length)return {status:"REJECTED",rejected};
