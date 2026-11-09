@@ -190,6 +190,8 @@ export class DrawingRevisionWorker {
   constructor(
     private readonly pool: DatabasePool,
     private readonly producer: DrawingRevisionProducer,
+    /** How long a new render request waits for more changes to join it (tests take them at once). */
+    private readonly coalesceSeconds = RENDER_COALESCE_SECONDS,
   ) {}
 
   async processNext(): Promise<{ status: "IDLE" | "DEFERRED" | "SUCCEEDED" | "FAILED"; outboxId?: string; revisionId?: string }> {
@@ -244,7 +246,7 @@ export class DrawingRevisionWorker {
           -- previous image within a minute (offline markup bursts). A person who just left the editor
           -- is not kept waiting.
           AND (attempt.outbox_id IS NOT NULL OR pending.payload->>'reason'='LAST_HUMAN_EDITOR_LEFT'
-            OR pending.created_at<=clock_timestamp()-interval '${RENDER_COALESCE_SECONDS} seconds')
+            OR pending.created_at<=clock_timestamp()-interval '${Number(this.coalesceSeconds)} seconds')
           AND (attempt.outbox_id IS NULL OR (attempt.state='FAILED' AND
               attempt.updated_at<=clock_timestamp()-interval '1 second' *
                 least(21600,power(2,least(pending.attempts,15))))
@@ -422,8 +424,13 @@ export class DrawingRevisionWorker {
         "problem metadata revision"),lineColor:line.line_color,active: line.archived_at === null,
     }));
     const currentNumbering=(await client.query('SELECT boulder_id,revision,number_offset,labels FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1',[request.drawingDocumentId])).rows[0];
-    const numberingChanged=currentNumbering&&canonicalJson(numberingContext(currentNumbering))!==canonicalJson(request.numbering??null);
-    if (canonicalJson(currentRetained) !== canonicalJson(request.retainedLines)||numberingChanged) {
+    // Only what the image shows asks for another render: a problem's name, grade or description
+    // (its metadata revision) and the numbering plan's own counter are not drawn (2026-11-09: such
+    // follow-ups rendered identical images).
+    const drawnLines=(lines:readonly {metadataRevision:number}[])=>canonicalJson(lines.map(({metadataRevision:_revision,...line})=>line));
+    const drawnNumbering=(numbering:{revision:number}|null|undefined)=>canonicalJson(numbering?{...numbering,revision:0}:null);
+    const numberingChanged=currentNumbering&&drawnNumbering(numberingContext(currentNumbering))!==drawnNumbering(request.numbering??null);
+    if (drawnLines(currentRetained) !== drawnLines(request.retainedLines)||numberingChanged) {
       const followupDigest = createHash("sha256").update(canonicalJson(currentRetained)).digest("hex");
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
         SELECT 'drawing.revision.reconcile',$1::uuid,jsonb_build_object('drawingDocumentId',$1::uuid,

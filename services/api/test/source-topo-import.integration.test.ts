@@ -238,7 +238,7 @@ describe.skipIf(!file)("source topo import",()=>{
           renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request),exactPrefixVerified:true,
             ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{})},verifiedAt:new Date().toISOString()});
       })};
-      const revisions=new DrawingRevisionWorker(pool,producer);
+      const revisions=new DrawingRevisionWorker(pool,producer,0);
 
       await owner.query('SET LOCAL ROLE rockdev_api');
       await importer.tick();
@@ -350,7 +350,7 @@ describe.skipIf(!file)("source topo import",()=>{
           renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request),exactPrefixVerified:true,
             ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{})},verifiedAt:new Date().toISOString()});
       })};
-      const revisions=new DrawingRevisionWorker(pool,producer);
+      const revisions=new DrawingRevisionWorker(pool,producer,0);
 
       await importer.tick();
       expect(JSON.stringify((await owner.query("SELECT state,failure_code FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows[0])).toBe(JSON.stringify({state:"PENDING",failure_code:null}));

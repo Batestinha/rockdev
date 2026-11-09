@@ -1,4 +1,4 @@
-import {ProblemDescription} from '@topomare/rockexplorer';
+import {GradeChip,ProblemDescription} from '@topomare/rockexplorer';
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import {useLanguage} from './language.js';
 import {Alert,Button,Card,Form,Input,Modal,Select,Space,Switch,Tag,Typography} from "antd";
@@ -74,7 +74,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   };
   return <Card size="small" title={name} aria-label={t("Saved problem {value1}", {value1: name})}>
     <Space direction="vertical" style={{width:"100%"}}>
-      <Space wrap>{problem.gradeValue?<Tag>{t("Font {value1}", {value1: problem.gradeValue})}</Tag>:null}<Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
+      <Space wrap>{problem.gradeValue?<GradeChip grade={problem.gradeValue}/>:null}<Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
       <div style={{whiteSpace:"pre-wrap"}}><ProblemDescription value={problem.description} references={references}/></div>
       <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
         <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>

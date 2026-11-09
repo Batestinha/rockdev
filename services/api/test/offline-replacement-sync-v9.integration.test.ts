@@ -84,7 +84,7 @@ describe.skipIf(!file)("offline replacement journal PostgreSQL boundaries",()=>{
           renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request),exactPrefixVerified:true,activeLinePixelCounts:Object.fromEntries(request.activeLines.map((line:any)=>[line.problemId,request.attributedContributions?.some((branch:any)=>branch.lineId===line.problemId)?42:0])),
             ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{})},verifiedAt:new Date().toISOString()});
       })};
-      const revisions=new DrawingRevisionWorker(pool,producer);
+      const revisions=new DrawingRevisionWorker(pool,producer,0);
       const drainRevisions=async()=>{let completed=0;for(let i=0;i<12;i++){const result=await revisions.processNext();if(result.status==='IDLE')return completed;
         expect(result.status).toBe('SUCCEEDED');completed++;}throw Error('Revision queue did not drain');};
       expect(await worker.runOnce()).toMatchObject({status:"SUCCEEDED",commandTopic:"drawpile.document.provision"});

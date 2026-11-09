@@ -48,7 +48,7 @@ describe.skipIf(!file)('verified problem completion against PostgreSQL',()=>{
         return DrawingRevisionResultSchema.parse({...identity,cutResetStartId:0,cutHistoryPosition:revision,
           recordingPrefixSha256:'d'.repeat(64),renderedObjectKey:`sha256/${png.slice(0,2)}/${png}`,renderedPngSha256:png,
           renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request,{[line.problemId]:count??0}),...(count===undefined?{}:{activeLinePixelCounts:{[line.problemId]:count}})},verifiedAt:new Date().toISOString()});
-      }});
+      }},0);
       const verify=async()=>{
         await owner.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload) VALUES('drawing.revision.reconcile',$1,
           jsonb_build_object('drawingDocumentId',$1::uuid,'requestedBy',$2::uuid,'reason','LAST_HUMAN_EDITOR_LEFT','idempotencyKey',$3::text))`,

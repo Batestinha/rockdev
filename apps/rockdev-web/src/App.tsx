@@ -8,7 +8,7 @@ import type { BrowserSession } from "@topomare/rockdev-web-ui";
 import { useState } from "react";
 import {ActivityCenter} from './ActivityCenter.js';
 import { useLanguage } from "./language.js";
-import { ExplorerProvider } from "@topomare/rockexplorer";
+import { BackgroundWorkChip, ExplorerProvider } from "@topomare/rockexplorer";
 import { LanguageSelector } from "./LanguageSelector.js";
 import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
 import {useCallback,useEffect} from 'react';
@@ -61,6 +61,7 @@ function RockdevHome({
         skipToContentLabel={t("Skip to workspace")}
         actions={<>
           <ApplicationUpdateAction/>
+          <ExplorerProvider t={t} locale={dateLocale}><BackgroundWorkChip source="rockdev"/></ExplorerProvider>
           <ActivityCenter canAdmin={canAdmin}/>
         </>}
       >

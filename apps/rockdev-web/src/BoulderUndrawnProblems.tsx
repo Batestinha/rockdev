@@ -1,3 +1,4 @@
+import {GradeChip} from '@topomare/rockexplorer';
 import {useEffect,useState} from 'react';
 import {Alert,List,Tag,Typography} from 'antd';
 import {apiRequest} from '@topomare/rockdev-web-ui';
@@ -20,7 +21,7 @@ export function BoulderUndrawnProblems({boulderId,refresh}:{boulderId:string;ref
   if(!problems?.length)return null;
   return <List size="small" header={<Typography.Text strong>{t('Problems without a topo ({count})',{count:problems.length})}</Typography.Text>}
     dataSource={problems} renderItem={problem=><List.Item key={problem.problemId}>
-      <List.Item.Meta title={<>{problem.name}{problem.grade?<Tag className="problem-grade-tag">{problem.grade}</Tag>:null}</>}
+      <List.Item.Meta title={<>{problem.name}{problem.grade?<GradeChip grade={problem.grade}/>:null}</>}
         description={problem.description||undefined}/>
     </List.Item>}/>;
 }
