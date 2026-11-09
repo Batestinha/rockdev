@@ -45,6 +45,13 @@ export const ProjectSnapshotSchema = z.object({
   }).passthrough()).max(100_000),
 }).passthrough();
 
+const MerginVersionFileSchema = z.object({ path: z.string(), size: z.number().int().nonnegative(), checksum: z.string() }).passthrough();
+const MerginVersionDetailSchema = z.object({ name: z.string(), author: z.string(), namespace: z.string(), project_name: z.string(),
+  changes: z.object({ added: z.array(MerginVersionFileSchema), updated: z.array(MerginVersionFileSchema),
+    removed: z.array(MerginVersionFileSchema) }).passthrough() }).passthrough();
+const MerginVersionPageSchema = z.object({ versions: z.array(z.object({ name: z.string(), namespace: z.string(),
+  project_name: z.string() }).passthrough()).max(1) }).passthrough();
+
 export const LoginSchema = z.object({
   username: z.string().min(1).max(255),
   session: z.object({ token: z.string().min(1).max(8_192) }).passthrough(),
@@ -834,8 +841,30 @@ export class MerginCeOfflinePublisherTransport implements
     }
   }
 
+  // The project listing carries every publication marker ever written (one per mutation,
+  // ~7,900 files and ~1.1 s of Mergin CPU per read on 2026-11-09, growing). A first attempt
+  // reads the latest version and its GeoPackage from two small responses instead; a retry
+  // keeps the full listing, which can find a marker an uncertain earlier commit left.
+  private async latestServiceVersion(namespace:string,projectName:string,upstreamProjectId:string,token:string){
+    const page=MerginVersionPageSchema.parse(await this.json(
+      `v1/project/versions/paginated/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${new URLSearchParams({
+        page:"1",per_page:"1",descending:"true"})}`,{token,maximumBytes:65_536}));
+    const head=page.versions[0];
+    if(!head||head.namespace!==namespace||head.project_name!==projectName)return undefined;
+    const detail=await this.versionDetail(upstreamProjectId,head.name,token);
+    const source=[...detail.changes.added,...detail.changes.updated].find(file=>file.path===GEOPACKAGE_PATH);
+    if(detail.name!==head.name||detail.namespace!==namespace||detail.project_name!==projectName||!source)return undefined;
+    return {version:head.name,source};
+  }
+
+  private async versionDetail(upstreamProjectId:string,version:string,token:string){
+    return MerginVersionDetailSchema.parse(await this.json(
+      `v1/project/version/${encodeURIComponent(upstreamProjectId)}/${encodeURIComponent(version)}`,
+      {token,maximumBytes:MAXIMUM_JSON_BYTES}));
+  }
+
   async publishServiceProjection(input:{projectPath:string;upstreamProjectId:string;
-    credential:{login:string;password:string;expiresAt:string};snapshot:unknown}) {
+    credential:{login:string;password:string;expiresAt:string};snapshot:unknown;firstAttempt?:boolean}) {
     const projection=ServiceProjectionSnapshotV6Schema.parse(input.snapshot);
     if(Date.parse(input.credential.expiresAt)<=Date.now()+5_000)throw Error("Service writer lease expired");
     const [namespace,projectName,extra]=input.projectPath.split("/");
@@ -847,22 +876,29 @@ export class MerginCeOfflinePublisherTransport implements
       "Native author differs from the service account lease");
     const token=login.session.token;
     const projectUrl=`v1/project/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}`;
-    const current=ProjectSnapshotSchema.parse(await this.json(projectUrl,{token,maximumBytes:MAXIMUM_JSON_BYTES}));
-    if(current.id!==input.upstreamProjectId||current.namespace!==namespace||current.name!==projectName)
-      throw new TerminalPublicationError("project_identity_mismatch","Mergin project identity differs from Rockdev registration");
     const markerPath=serviceProjectionMarkerPath(projection.mutationId);
     const marker=serviceProjectionMarkerBytes(projection);
-    const retained=current.files.find(file=>file.path===markerPath);
-    if(retained){
-      if(retained.size!==marker.byteLength||retained.checksum!==sha1(marker))
-        throw new TerminalPublicationError("publication_marker_conflict","Service projection marker differs");
-      const query=new URLSearchParams({file:markerPath,version:current.version});
-      const bytes=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
-        {token,maximumBytes:4096});
-      if(!bytes.equals(marker))throw new TerminalPublicationError("publication_marker_conflict","Service projection marker bytes differ");
-      return {projectVersion:versionNumber(current.version),author:login.username};
+    let current:{version:string}|undefined,source:{size:number;checksum:string}|undefined;
+    if(input.firstAttempt){
+      const latest=await this.latestServiceVersion(namespace,projectName,input.upstreamProjectId,token);
+      if(latest){current={version:latest.version};source=latest.source;}
     }
-    const source=current.files.find(file=>file.path===GEOPACKAGE_PATH);
+    if(!current){
+      const listing=ProjectSnapshotSchema.parse(await this.json(projectUrl,{token,maximumBytes:MAXIMUM_JSON_BYTES}));
+      if(listing.id!==input.upstreamProjectId||listing.namespace!==namespace||listing.name!==projectName)
+        throw new TerminalPublicationError("project_identity_mismatch","Mergin project identity differs from Rockdev registration");
+      const retained=listing.files.find(file=>file.path===markerPath);
+      if(retained){
+        if(retained.size!==marker.byteLength||retained.checksum!==sha1(marker))
+          throw new TerminalPublicationError("publication_marker_conflict","Service projection marker differs");
+        const query=new URLSearchParams({file:markerPath,version:listing.version});
+        const bytes=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
+          {token,maximumBytes:4096});
+        if(!bytes.equals(marker))throw new TerminalPublicationError("publication_marker_conflict","Service projection marker bytes differ");
+        return {projectVersion:versionNumber(listing.version),author:login.username};
+      }
+      current={version:listing.version};source=listing.files.find(file=>file.path===GEOPACKAGE_PATH);
+    }
     if(!source)throw new TerminalPublicationError("geopackage_unavailable","Mergin field GeoPackage is unavailable");
     const query=new URLSearchParams({file:GEOPACKAGE_PATH,version:current.version});
     const gpkg=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
@@ -893,14 +929,17 @@ export class MerginCeOfflinePublisherTransport implements
       try{
         await this.json(`v1/project/push/finish/${encodeURIComponent(started.transaction)}`,{
           method:"POST",token,maximumBytes:MAXIMUM_JSON_BYTES});
-        const committed=ProjectSnapshotSchema.parse(await this.json(projectUrl,{token,maximumBytes:MAXIMUM_JSON_BYTES}));
-        const committedMarker=committed.files.find(file=>file.path===markerPath);
-        const committedGpkg=committed.files.find(file=>file.path===GEOPACKAGE_PATH);
-        if(versionNumber(committed.version)!==versionNumber(current.version)+1||
+        // The version this push made, read by itself: its own changes, not the whole listing.
+        const committedVersion=`v${versionNumber(current.version)+1}`;
+        const committed=await this.versionDetail(input.upstreamProjectId,committedVersion,token);
+        const committedMarker=committed.changes.added.find(file=>file.path===markerPath);
+        const committedGpkg=committed.changes.updated.find(file=>file.path===GEOPACKAGE_PATH);
+        if(committed.name!==committedVersion||committed.author!==login.username||
+          committed.namespace!==namespace||committed.project_name!==projectName||
           committedMarker?.size!==marker.length||committedMarker.checksum!==sha1(marker)||
           committedGpkg?.size!==updated.length||committedGpkg.checksum!==sha1(updated))
           throw Error("Mergin did not expose the exact committed service projection");
-        return {projectVersion:versionNumber(committed.version),author:login.username};
+        return {projectVersion:versionNumber(committedVersion),author:login.username};
       }catch(error){throw new PublicationCommitUncertainError("Mergin service projection may have committed",error);}
     }finally{await rm(workspace,{recursive:true,force:true}).catch(()=>undefined);}
   }
@@ -925,7 +964,14 @@ export class MerginCeOfflinePublisherTransport implements
         value.version!==`v${version}`)throw Error("Service projection native project identity differs");
       return value;
     };
-    const [prior,current]=await Promise.all([readSnapshot(input.projectVersion-1),readSnapshot(input.projectVersion)]);
+    // The prior version's GeoPackage comes from its own changes when it touched the package
+    // (a service projection always does); only the current listing is needed for the manifest.
+    const priorVersion=`v${input.projectVersion-1}`;
+    const [priorDetail,current]=await Promise.all([this.versionDetail(input.upstreamProjectId,priorVersion,token),
+      readSnapshot(input.projectVersion)]);
+    const priorTouched=[...priorDetail.changes.added,...priorDetail.changes.updated].find(item=>item.path===GEOPACKAGE_PATH);
+    const prior=priorTouched&&priorDetail.name===priorVersion&&priorDetail.namespace===namespace&&
+      priorDetail.project_name===name?{files:[priorTouched]}:await readSnapshot(input.projectVersion-1);
     const file=z.object({path:z.string(),size:z.number().int().nonnegative(),checksum:z.string()}).passthrough();
     const detail=z.object({name:z.string(),author:z.string(),created:z.string(),
       namespace:z.string(),project_name:z.string(),changes:z.object({
