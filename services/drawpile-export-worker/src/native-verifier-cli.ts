@@ -878,8 +878,11 @@ async function renderActiveComposite(
     }
     const ordered=activeRouteNumbers(prepared,envelope.activeLineIds).map(route=>({...route,number:route.number+(envelope.numbering?.offset??0)}));
     // A guide's printed label replaces the counted number in the image; the number keeps the route's order.
-    const printed=envelope.numbering?.labels;
-    if(printed&&ordered.some(({line})=>printed[line.lineId]===undefined))throw new Error("Printed labels must cover every active route");
+    // Labels are planned per photo when its presentation is rendered. A route that reached the photo
+    // since (a late line, a problem moved from a retired crop) has none yet: like a label the renderer
+    // cannot draw, that keeps the whole photo on counted numbers until the next render plans it.
+    const planned=envelope.numbering?.labels;
+    const printed=planned&&ordered.every(({line})=>planned[line.lineId]!==undefined)?planned:undefined;
     const labels:RouteLabel[]=ordered.flatMap(({line,number})=>line.start?[{number,text:printed?.[line.lineId],anchor:line.start,color:line.color,ink:line.ink}]:[]);
     const routes=ordered.map(({line,number})=>({lineId:line.lineId,number,labelColor:line.labelColor,labelDrawn:Boolean(line.start),startPosition:line.start??null,
       ...(printed?{label:printed[line.lineId]!}:{})}));
@@ -1271,6 +1274,10 @@ function digest(value: string): string {
   return createHash("sha256").update(value, "utf8").digest("hex");
 }
 
-void main().catch(() => {
+void main().catch((error: unknown) => {
+  // The caller logs the tail of stderr; say which check failed (never input contents).
+  const name = error instanceof Error ? error.name : typeof error;
+  const message = error instanceof Error ? error.message : String(error);
+  process.stderr.write(`${name}: ${message.slice(0, 300)}\n`);
   process.exitCode = 1;
 });
