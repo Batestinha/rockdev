@@ -114,12 +114,16 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
     }
     const digest=createHash("sha256").update(canonicalJson(snapshot)).digest("hex");
     const revision=snapshot.recordKind==="PLACE"?snapshot.record.aggregate_revision:snapshot.record.metadata_revision;
-    const existing=database.prepare(`SELECT aggregate_revision,snapshot_sha256 FROM rockdev_service_projection_v6
+    const existing=database.prepare(`SELECT aggregate_revision,snapshot_sha256,snapshot_json FROM rockdev_service_projection_v6
       WHERE record_kind=? AND record_id=?`).get(snapshot.recordKind,snapshot.recordId) as
-      {aggregate_revision:number;snapshot_sha256:string}|undefined;
+      {aggregate_revision:number;snapshot_sha256:string;snapshot_json:string}|undefined;
     if(existing&&existing.aggregate_revision>revision)throw new TerminalPublicationError("projection_revision_conflict",
       "Native service projection has a newer revision");
-    if(existing&&existing.aggregate_revision===revision&&existing.snapshot_sha256!==digest)
+    // Archiving or restoring a problem changes only whether it exists, not its metadata revision, so
+    // a deletion (or a restore) legitimately arrives at the revision already published. Without this the
+    // deletion was refused for good and archived problems stayed on field devices (2026-11-09: 317).
+    const existenceChange=existing!==undefined&&deletedIn(existing.snapshot_json)!==Boolean(snapshot.record.deleted);
+    if(existing&&existing.aggregate_revision===revision&&existing.snapshot_sha256!==digest&&!existenceChange)
       throw new TerminalPublicationError("projection_revision_conflict","Native revision has different content");
     const characteristics=canonicalJson(snapshot.characteristics);
     if(snapshot.recordKind==="PLACE"){
@@ -130,12 +134,16 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
         {aggregate_revision:number;kind:string}|undefined;
       if(native&&native.aggregate_revision>place.aggregate_revision)throw new TerminalPublicationError(
         "projection_revision_conflict","Native place has newer data");
-      if(native&&native.kind!==kind)throw new TerminalPublicationError("projection_identity_conflict",
-        "Native place kind differs from the committed Rockdev place");
+      // A boulder and a container are different subjects. One container kind becoming another is the
+      // owner reclassifying a place (a sector that holds sectors became an area, 2026-11-08) and the
+      // row's own CHECKs still hold it; refusing it left the field package on the old kind for good.
+      if(native&&native.kind!==kind&&(native.kind==="BOULDER"||kind==="BOULDER"))
+        throw new TerminalPublicationError("projection_identity_conflict",
+          "Native place kind differs from the committed Rockdev place");
       if(place.deleted)database.prepare("DELETE FROM development_places WHERE id=?").run(sourceId);
-      else if(native)database.prepare(`UPDATE development_places SET parent_id=?,feature_kind=?,name=?,lifecycle=?,aggregate_revision=?,geometry_revision=?,
+      else if(native)database.prepare(`UPDATE development_places SET kind=?,parent_id=?,feature_kind=?,name=?,lifecycle=?,aggregate_revision=?,geometry_revision=?,
         notes=?,characteristics_json=?,observed_at=?,projection_intent_id=?,geom=? WHERE id=?`).run(
-        place.parent_feature_id,snapshot.subjectKind==="BOULDER"?place.feature_kind??"BOULDER":null,
+        kind,place.parent_feature_id,snapshot.subjectKind==="BOULDER"?place.feature_kind??"BOULDER":null,
         place.name,place.lifecycle,place.aggregate_revision,place.geometry_revision,
         snapshot.subjectKind==="BOULDER"?place.notes??null:null,characteristics,
         place.updated_at.toISOString(),snapshot.mutationId,location,sourceId);
@@ -168,4 +176,8 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
       snapshot.recordKind,snapshot.recordId,snapshot.mutationId,revision,digest,canonicalJson(snapshot),snapshot.actorUserId);
     database.exec("COMMIT");
   }catch(error){database.exec("ROLLBACK");throw error;}
+}
+
+function deletedIn(snapshotJson:string):boolean{
+  try{return Boolean((JSON.parse(snapshotJson) as {record?:{deleted?:unknown}}).record?.deleted);}catch{return false;}
 }
