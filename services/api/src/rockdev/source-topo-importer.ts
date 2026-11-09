@@ -464,7 +464,10 @@ export class SourceTopoFeed{
           ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL,photo_id=coalesce(EXCLUDED.photo_id,source_topo_imports.photo_id)`,
         [importId,problem.boulder_id,row.source_id,row.page,row.citation,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-upload:${importId}`),row.sequence,kept]);
         const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
-        await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)`,
+        // A later version of the photo repeats the lines an earlier one delivered. While that earlier
+        // import is still being drawn, its line is already queued here: the repeat is the same line.
+        await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)
+          ON CONFLICT(import_id,operation_id) DO NOTHING`,
           [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points))]);
         await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
         await client.query("COMMIT");
@@ -578,7 +581,11 @@ async function sourcePhotoImport(client:PoolClient,sourceId:string,photoId:strin
 
 export function startSourceTopoImports(importer:SourceTopoImporter,feed:SourceTopoFeed|undefined,onError:(error:unknown)=>void){
   let pending:Promise<unknown>|undefined,stopped=false;
-  const run=()=>{if(!pending&&!stopped)pending=(async()=>{if(feed){await feed.receive();await feed.admit();}await importer.tick();})().catch(onError).finally(()=>{pending=undefined;});};
+  const run=()=>{if(!pending&&!stopped)pending=(async()=>{
+    // Imports already admitted are drawn even when receiving or admitting new photos fails:
+    // one bad inbox row must not hold back every other photo.
+    if(feed)await (async()=>{await feed.receive();await feed.admit();})().catch(onError);
+    await importer.tick();})().catch(onError).finally(()=>{pending=undefined;});};
   const timer=setInterval(run,15_000);timer.unref();run();
   return async()=>{stopped=true;clearInterval(timer);await pending;};
 }

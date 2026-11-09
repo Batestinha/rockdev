@@ -183,6 +183,25 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
     });
   });
 
+  it("admits a later version of a photo while the earlier one is still being drawn",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1,p2]=fixture.problems as [string,string,string];
+      const image=Buffer.from('cleaned page photo, two versions');
+      const feed=new SourceTopoFeed(pool,'https://fixture.invalid','fixture');
+      await fixture.inbox(1,image,['s1']);
+      await feed.admit();
+      // Not drawn yet: the second version repeats s1's line and adds s2's.
+      await fixture.inbox(2,image,['s1','s2']);
+      await feed.admit();
+      expect((await owner.query("SELECT sequence::int,source_subject_id,outcome FROM rockdev.source_topo_inbox_lines ORDER BY 1,2")).rows).toEqual([
+        {sequence:1,source_subject_id:'s1',outcome:'IMPORTED'},{sequence:2,source_subject_id:'s1',outcome:'IMPORTED'},
+        {sequence:2,source_subject_id:'s2',outcome:'IMPORTED'}]);
+      const lines=(await owner.query("SELECT source_problem_id FROM rockdev.source_topo_import_lines ORDER BY 1")).rows.map(row=>row.source_problem_id);
+      expect(lines).toEqual([p1,p2].sort());
+      expect((await owner.query("SELECT count(DISTINCT import_id)::int n FROM rockdev.source_topo_import_lines")).rows[0].n).toBe(1);
+    });
+  });
+
   it("never lets a provisional original replace a photo: it only shows problems that have none, read-only",async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const fixture=await boulderWithCrops(owner),[p1,p2]=fixture.problems as [string,string,string];
