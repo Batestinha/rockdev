@@ -473,6 +473,18 @@ test("map acquisition is image-backed and reachable only through the web tier", 
   }];
   assert.throws(() => validateRenderedCompose(mountedHostData, environment, { allowExample: true }),
     /compose_source_bind:map-acquisition/u);
+
+  // The field publisher may read only the host interactive-priority status directory, read-only.
+  const [statusMount] = model.services["mergin-offline-publisher"].volumes;
+  assert.deepEqual({ source: statusMount.source, target: statusMount.target, read_only: statusMount.read_only },
+    { source: "/run/topomare/workload-summary", target: "/workload-summary", read_only: true });
+  for (const drift of [{ read_only: false }, { target: "/data" }, { source: "/run/topomare" },
+    { bind: { create_host_path: true } }]) {
+    const changed = structuredClone(model);
+    Object.assign(changed.services["mergin-offline-publisher"].volumes[0], drift);
+    assert.throws(() => validateRenderedCompose(changed, environment, { allowExample: true }),
+      /compose_source_bind:mergin-offline-publisher/u);
+  }
 });
 
 test("disabled DGT acquisition omits its service and independently authenticated secrets", () => {

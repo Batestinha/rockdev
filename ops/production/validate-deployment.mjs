@@ -430,7 +430,12 @@ export function validateRenderedCompose(
         (serviceName === "api" && mount.target === "/run/geography/profile.json" &&
           mount.source === environment.get("ROCKDEV_GEOGRAPHY_PROFILE_FILE") &&
           mount.read_only === true && mount.bind?.create_host_path !== true) ||
-        (activityEnabled(environment) && serviceName === "api" && mount.target === "/run/topomare-activity"),
+        (activityEnabled(environment) && serviceName === "api" && mount.target === "/run/topomare-activity") ||
+        // The field publisher reads the host interactive-priority state so its echo catch-up yields
+        // to people using the apps: one read-only status directory, never created by Compose.
+        (serviceName === "mergin-offline-publisher" && mount.target === "/workload-summary" &&
+          mount.source === (environment.get("TOPOMARE_WORKLOAD_SUMMARY_DIRECTORY") ?? "/run/topomare/workload-summary") &&
+          mount.read_only === true && mount.bind?.create_host_path !== true),
       `compose_source_bind:${serviceName}`);
     }
   }
