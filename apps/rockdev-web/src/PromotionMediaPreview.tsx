@@ -27,7 +27,8 @@ export function PromotionMediaPreview({snapshot}:{snapshot:RockdevCurrentPlacePr
           const ref=line.problem.kind==='SOURCE'?line.problem.localRef:undefined;
           const problem=snapshot.envelope.changes.find(c=>c.entityKind==='PROBLEM'&&c.localRef===ref);
           return <p key={line.layerId}><strong>{line.label}</strong>{problem?.entityKind==='PROBLEM'?<> · {problem.name}<br/>
-            {'gradeSystem' in problem?problem.gradeSystem:null} {'gradeValue' in problem?problem.gradeValue:null}<br/>
+            {/* A grade printed without a system shows its value alone, never the UNSPECIFIED placeholder. */}
+            {'gradeSystem' in problem&&problem.gradeSystem&&problem.gradeSystem!=='UNSPECIFIED'?`${problem.gradeSystem} `:null}{'gradeValue' in problem?problem.gradeValue:null}<br/>
             {'description' in problem?problem.description:null}</>:null}</p>;
         }):null}
       </article>;
