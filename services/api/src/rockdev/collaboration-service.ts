@@ -28,6 +28,13 @@ const problemFields = new Set(["PROBLEM_NAME", "GRADE_VALUE", "DESCRIPTION", "LI
   "CHARACTERISTIC_LANDING", "CHARACTERISTIC_HIGHBALL", "CHARACTERISTIC_TIDE_DEPENDENT"]);
 const placeFields = new Set(["NAME", "CHARACTERISTIC_TIDE_DEPENDENT"]);
 
+/** The field package's code for a problem without a drawn topo line (R### like every topo line, from the
+ * same allocator). Allocated on first projection and kept, so the problem keeps its code on every device. */
+async function retainedFieldProblemCode(client:PoolClient,problemId:string):Promise<string>{
+  await client.query('INSERT INTO rockdev.field_problem_codes(problem_id) VALUES($1) ON CONFLICT (problem_id) DO NOTHING',[problemId]);
+  return (await client.query<{stable_code:string}>('SELECT stable_code FROM rockdev.field_problem_codes WHERE problem_id=$1',[problemId])).rows[0]!.stable_code;
+}
+
 export class CollaborationError extends Error {
   constructor(readonly code: "record_not_found" | "field_invalid" | "field_locked" | "lease_expired" |
     "field_stale" | "idempotency_conflict" | "no_change", message: string,
@@ -403,15 +410,15 @@ export class CollaborationService {
         lifecycle:core.stage,aggregate_revision:core.revision,geometry_revision:core.revision,
         location:core.spatial.point,updated_at:new Date().toISOString(),deleted:core.stage==='ARCHIVED'||retained?.available===false,
         ...(physical?{notes:core.description,feature_kind:core.kind}:{}),
-        ...(core.kind==='PROBLEM'?{stable_code:(await client.query('SELECT stable_code FROM rockdev.topo_lines WHERE id=$1',[target.recordId])).rows[0]?.stable_code??core.id,
+        ...(core.kind==='PROBLEM'?{stable_code:(await client.query('SELECT stable_code FROM rockdev.topo_lines WHERE id=$1',[target.recordId])).rows[0]?.stable_code??await retainedFieldProblemCode(client,core.id),
           problem_name:core.name,grade_system:core.grade?.system??null,grade_value:core.grade?.value??null,
           metadata_revision:core.revision,boulder_id:core.parentId,boulder_source_feature_id:feature.get(core.parentId!)??core.parentId}:{})};
     }else if(located.undrawn){
-      record=(await client.query(`SELECT problem.id,problem.id::text stable_code,problem.name problem_name,
+      record=(await client.query(`SELECT problem.id,$2::text stable_code,problem.name problem_name,
         CASE WHEN problem.grade IS NULL THEN NULL ELSE 'Font' END grade_system,problem.grade grade_value,
         problem.description,problem.revision metadata_revision,coalesce(boulder.source_feature_id,boulder.id) boulder_source_feature_id,
         problem.updated_at,(problem.archived_at IS NOT NULL) deleted FROM rockdev.undrawn_problems problem
-        LEFT JOIN rockdev.boulders boulder ON boulder.id=problem.boulder_id WHERE problem.id=$1`,[target.recordId])).rows[0]!;
+        LEFT JOIN rockdev.boulders boulder ON boulder.id=problem.boulder_id WHERE problem.id=$1`,[target.recordId,await retainedFieldProblemCode(client,target.recordId)])).rows[0]!;
     }else if(subject==="CONTAINER_PLACE"){
       record=(await client.query<Record<string,unknown>>(`SELECT place.id,place.kind,place.parent_id,
         coalesce(parent.source_feature_id,parent.id) AS parent_feature_id,place.name,place.lifecycle,
