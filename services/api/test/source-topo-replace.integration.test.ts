@@ -167,4 +167,19 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
       expect(await names(false)).toEqual(['Local only']);
     });
   });
+
+  it("draws the lines a later delivery adds on the photo the boulder already has",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1,p2]=fixture.problems as [string,string,string];
+      // The same photo was delivered before with only p1's line.
+      const image=Buffer.from('cleaned page photo');
+      const kept=await fixture.crop(image,[p1]);
+      await fixture.inbox(2,image,['s1','s2']);
+      await new SourceTopoFeed(pool,'https://fixture.invalid','fixture').admit();
+      expect(await decided(owner)).toEqual([{source_subject_id:'s1',outcome:'ALREADY_DRAWN'},{source_subject_id:'s2',outcome:'IMPORTED'}]);
+      const adding=(await owner.query("SELECT i.photo_id FROM rockdev.source_topo_imports i JOIN rockdev.source_topo_import_lines l ON l.import_id=i.id WHERE l.source_problem_id=$1",[p2])).rows;
+      expect(adding).toEqual([{photo_id:kept.photo}]);
+      expect((await owner.query("SELECT 1 FROM rockdev.source_topo_restyles")).rowCount).toBe(0);
+    });
+  });
 });
