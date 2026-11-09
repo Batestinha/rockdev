@@ -240,6 +240,27 @@ await discoveryDatabaseFixture(databaseFile,async(owner,pool)=>{
   assert.equal((await owner.query<{last_reconciled_version:string}>(
     "SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$1",[project]))
     .rows[0]!.last_reconciled_version,String(batchVersion));
+  // A version the echo can never verify gets an explicit disposition (never VERIFIED), and the
+  // cursor moves past it with its own audit event; the record cannot change afterwards.
+  const unverifiable=batchVersion+1;
+  const dispositionAudit=(await owner.query<{id:string}>(`SELECT rockdev.record_mergin_echo_dispositions(
+    $1,$2,$3::jsonb,'gate: a synthetic version past the native head',$4,'native-v6-gate') AS id`,
+  [project,unverifiable,JSON.stringify([{version:unverifiable,disposition:"EXPIRED_UNVERIFIABLE",
+    evidence:{gate:true}}]),"a".repeat(64)])).rows[0]!.id;
+  assert.deepEqual((await owner.query(`SELECT disposition,audit_event_id::text AS audit
+    FROM rockdev.mergin_echo_dispositions WHERE project_id=$1 AND project_version=$2`,[project,unverifiable])).rows,
+  [{disposition:"EXPIRED_UNVERIFIABLE",audit:String(dispositionAudit)}]);
+  assert.equal((await owner.query<{last_reconciled_version:string}>(
+    "SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$1",[project]))
+    .rows[0]!.last_reconciled_version,String(unverifiable));
+  await owner.query("SAVEPOINT disposition_immutable");
+  await assert.rejects(owner.query("UPDATE rockdev.mergin_echo_dispositions SET reason='changed'"),/append-only/);
+  await owner.query("ROLLBACK TO SAVEPOINT disposition_immutable");
+  await owner.query("SAVEPOINT disposition_gap");
+  await assert.rejects(owner.query(`SELECT rockdev.record_mergin_echo_dispositions($1,$2,$3::jsonb,'gap',$4,'native-v6-gate')`,
+    [project,unverifiable+2,JSON.stringify([{version:unverifiable+2,disposition:"EXPIRED_UNVERIFIABLE",evidence:{}}]),
+      "a".repeat(64)]),/cover exactly/);
+  await owner.query("ROLLBACK TO SAVEPOINT disposition_gap");
   report={passed:true,nativeProjectId:empty.id,nativeVersion:expectedVersion,mutationId,
     receipt:ledger.native_receipt,markerSha256:ledger.marker_sha256,
     structuralProjectionSteps:structural,duplicateFieldEdits:0,echoIntakeCount:1,
