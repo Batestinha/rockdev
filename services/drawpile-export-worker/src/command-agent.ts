@@ -115,10 +115,7 @@ export class DrawpileExportCommandClient {
       },
       body: JSON.stringify(input),
     });
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new DrawpileExportCommandUnavailableError();
-    }
+    if (response.status !== 200) throw await refused("checkpoint", response);
     const checkpoint = DrawingRevisionCheckpointSchema.parse(await boundedJson(response,2_097_152));
     if (checkpoint.idempotencyKey !== input.idempotencyKey ||
         checkpoint.drawingDocumentId !== input.drawingDocumentId ||
@@ -141,10 +138,7 @@ export class DrawpileExportCommandClient {
       },
       body: JSON.stringify({ schemaVersion: 1, request: input, checkpointNonce }),
     });
-    if (response.status !== 200) {
-      await response.body?.cancel().catch(() => undefined);
-      throw new DrawpileExportCommandUnavailableError();
-    }
+    if (response.status !== 200) throw await refused("release", response);
     const released = DrawingRevisionReleaseResponseSchema.parse(await boundedJson(response));
     if (released.idempotencyKey !== input.idempotencyKey ||
         released.checkpointNonce !== checkpointNonce) {
@@ -167,6 +161,20 @@ export class DrawpileExportCommandClient {
       throw new DrawpileExportCommandUnavailableError();
     }
   }
+}
+
+/** A refused revision command still names why: the agent's status and error code
+ * reach the producer's failure log instead of a blank "unavailable". */
+async function refused(step: string, response: Response): Promise<DrawpileExportCommandUnavailableError> {
+  let code = "";
+  try {
+    const body = await boundedJson(response);
+    const error = (body as { error?: unknown } | null)?.error;
+    if (typeof error === "string" && /^[a-z0-9_.-]{1,80}$/u.test(error)) code = `: ${error}`;
+  } catch {
+    await response.body?.cancel().catch(() => undefined);
+  }
+  return new DrawpileExportCommandUnavailableError(`revision ${step} refused (${response.status}${code})`);
 }
 
 async function boundedJson(response: Response,maximumBytes=MAXIMUM_RESPONSE_BYTES): Promise<unknown> {

@@ -278,6 +278,10 @@ export class NativeDrawpileExportVerifier {
       return { bundle: result.bundle, artifacts };
     } catch (error) {
       if (error instanceof DrawpileExportVerificationError) throw error;
+      // Anything else is reported as a rejection; log what it actually was.
+      process.stderr.write(JSON.stringify({ event: "drawpile_export_verification_error",
+        errorName: error instanceof Error ? error.name : typeof error,
+        message: error instanceof Error ? error.message.slice(0, 300) : String(error).slice(0, 300) }) + "\n");
       throw new DrawpileExportVerificationError("native_verifier_rejected");
     } finally {
       await rm(stagingRoot, { recursive: true, force: true }).catch(() => undefined);
@@ -403,7 +407,8 @@ export class NativeDrawpileExportVerifier {
     });
     const stdio = child.stdio as unknown as Array<Readable | Writable | null | undefined>;
     const output = collectBounded(child.stdout, 1_048_576);
-    const errors = drainBounded(child.stderr, 65_536);
+    const stderrTail = { text: "" };
+    const errors = drainBounded(child.stderr, 65_536, stderrTail);
     const writers = Promise.all([
       writeFd(stdio[3] as Writable | null, Buffer.from(JSON.stringify(envelope), "utf8")),
       pipeline(createReadStream(recordingPath, { fd: recording.fd, autoClose: false }), stdio[4] as Writable),
@@ -423,7 +428,12 @@ export class NativeDrawpileExportVerifier {
         Promise.all([exit, output, errors, writers]).then(([status, stdout]) => [status, stdout] as const),
         deadline,
       ]);
-      if (code !== 0) throw new DrawpileExportVerificationError("native_verifier_rejected");
+      if (code !== 0) {
+        // The native verifier says why on stderr; keep its last lines for the operator.
+        process.stderr.write(JSON.stringify({ event: "drawpile_native_verifier_rejected", exitCode: code,
+          stderrTail: stderrTail.text.slice(-1_000) }) + "\n");
+        throw new DrawpileExportVerificationError("native_verifier_rejected");
+      }
       const after = await recording.stat();
       if (
         after.dev !== stat.dev || after.ino !== stat.ino || after.size !== stat.size ||
@@ -590,12 +600,13 @@ function collectBounded(stream: Readable | null, maximumBytes: number): Promise<
   });
 }
 
-function drainBounded(stream: Readable | null, maximumBytes: number): Promise<void> {
+function drainBounded(stream: Readable | null, maximumBytes: number, tail?: { text: string }): Promise<void> {
   if (!stream) return Promise.reject(new Error("missing native stderr"));
   return new Promise((resolve, reject) => {
     let total = 0;
     stream.on("data", (chunk: Buffer) => {
       total += chunk.length;
+      if (tail) tail.text = (tail.text + chunk.toString("utf8")).slice(-2_000);
       if (total > maximumBytes) {
         stream.destroy();
         reject(new DrawpileExportVerificationError("native_error_oversized"));
