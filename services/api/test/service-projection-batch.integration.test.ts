@@ -231,13 +231,14 @@ describe.skipIf(!file)("v6 service projection batches against PostGIS",()=>{
       const good=await f.enqueue(f.snapshot("BOULDER",randomUUID(),"Good"));
       const orphan=await f.enqueue(f.snapshot("PROBLEM",randomUUID(),"No boulder",1,randomUUID()));
       const also=await f.enqueue(f.snapshot("BOULDER",randomUUID(),"Also good"));
-      expect(await f.run()).toMatchObject({status:"RETRY",mutationId:orphan,batchSize:3});
+      // A problem whose boulder the field package does not hold is refused by its foreign key on
+      // every attempt: it fails for good and the rest of the batch publishes.
+      expect(await f.run()).toMatchObject({status:"FAILED",mutationId:orphan,batchSize:3,failureCode:"field_schema_rejected"});
       expect(f.mergin.state.pushes).toBe(0);
       const state=Object.fromEntries((await f.rows()).map(row=>[row.mutation_id,[row.state,row.attempt_count,row.failure_code]]));
       expect(state[good]).toEqual(["PENDING",0,"batch_member_released"]);
       expect(state[also]).toEqual(["PENDING",0,"batch_member_released"]);
-      expect(state[orphan]![0]).toBe("PENDING");
-      expect(state[orphan]![1]).toBe(1);
+      expect(state[orphan]).toEqual(["FAILED",1,"field_schema_rejected"]);
       expect(await f.run()).toEqual({status:"VERIFIED",mutationId:good,projectVersion:3,batchSize:2});
     });
   },60_000);
