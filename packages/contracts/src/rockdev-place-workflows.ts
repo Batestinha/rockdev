@@ -1,4 +1,3 @@
-import {SpatialEvidenceSchema} from '@topomare/rockexplorer/climbing/model';
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevActorSchema, RockdevPlatformUserActorSchema } from "./rockdev-actor.js";
@@ -22,14 +21,22 @@ const CommandBase = {
   reason: Reason,
 };
 
+/** A field GPS fix: never rougher than 100 m. The shared climbing uncertainty allows kilometres for sketch placements, so
+ * the field command keeps its own bound rather than inheriting that one. */
+const FieldAccuracyMetresSchema = z.number().finite().min(0).max(100);
+/** A field-drawn footprint: each ring once. A repeated ring is a malformed drawing, never a hole. */
+const FieldFootprintSchema = RockdevPlaceGeometryUpdateRequestSchema.shape.footprint.refine((footprint) => {
+  const polygons = footprint.type === "Polygon" ? [footprint.coordinates] : footprint.coordinates;
+  return polygons.every((rings) => new Set(rings.map((ring) => JSON.stringify(ring))).size === rings.length);
+}, "A footprint repeats a ring");
 export const RockdevPlaceMerginCommandRequestSchema = z.discriminatedUnion("operation", [
   z.object({ ...CommandBase, operation: z.literal("RENAME"), name: z.string().trim().min(1).max(240) }).strict(),
   z.object({ ...CommandBase, operation: z.literal("LIFECYCLE"), reason: Reason.optional(), lifecycle: RockdevPlaceLifecycleSchema }).strict(),
   z.object({ ...CommandBase, operation: z.literal("BOULDER_POSITION"), location: GeoJsonPointSchema,
-    positionSource: z.enum(["MANUAL", "GPS"]), accuracyMetres: SpatialEvidenceSchema.innerType().shape.horizontalUncertaintyMetres.unwrap().optional(),
+    positionSource: z.enum(["MANUAL", "GPS"]), accuracyMetres: FieldAccuracyMetresSchema.optional(),
     observedAt: IsoDateTimeSchema.optional() }).strict(),
   z.object({ ...CommandBase, operation: z.literal("CONTAINER_GEOMETRY"),
-    labelPoint: GeoJsonPointSchema, footprint: RockdevPlaceGeometryUpdateRequestSchema.shape.footprint }).strict(),
+    labelPoint: GeoJsonPointSchema, footprint: FieldFootprintSchema }).strict(),
 ]);
 export type RockdevPlaceMerginCommandRequest = z.infer<typeof RockdevPlaceMerginCommandRequestSchema>;
 
