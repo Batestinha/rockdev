@@ -65,14 +65,16 @@ export type ServiceProjectionBatchPublication=
   // A marker of the same path with other bytes is already in the project.
   |{status:"CONFLICT";conflicts:string[]}
   |{status:"RETAINED";retained:string[]};
-// A snapshot the field GeoPackage's own schema refuses (a CHECK or NOT NULL constraint) is
-// refused the same way on every attempt: it fails for good instead of retrying, so it cannot
-// hold back every batch it lands in (2026-11-09: 780 owner problems with UUID stable codes).
-const SQLITE_CONSTRAINT_CHECK=275,SQLITE_CONSTRAINT_NOTNULL=1299;
+// A snapshot the field GeoPackage's own schema refuses (a CHECK, NOT NULL or foreign-key
+// constraint, including the GeoPackage's trigger-enforced keys) fails for good instead of
+// retrying, so it cannot hold back every batch it lands in (2026-11-09: 780 owner problems with
+// UUID stable codes; deleted E2E places under never-published sectors). A later snapshot of the
+// same record is a new entry.
+const FIELD_SCHEMA_CONSTRAINTS=new Set([275,787,1299,1811]); // CHECK, FOREIGNKEY, NOTNULL, TRIGGER
 export function fieldSchemaRejection(error:unknown):unknown{
   const errcode=(error as {errcode?:unknown}|null)?.errcode;
   return (error as {code?:unknown}|null)?.code==="ERR_SQLITE_ERROR"&&
-    (errcode===SQLITE_CONSTRAINT_CHECK||errcode===SQLITE_CONSTRAINT_NOTNULL)?
+    typeof errcode==="number"&&FIELD_SCHEMA_CONSTRAINTS.has(errcode)?
     new TerminalPublicationError("field_schema_rejected",
       `The field GeoPackage schema refuses this snapshot: ${(error as Error).message}`.slice(0,500)):error;
 }

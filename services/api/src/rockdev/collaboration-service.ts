@@ -585,8 +585,15 @@ export class CollaborationService {
           AND (target_project_id=$3 OR target_project_id IS NULL)
           AND aggregate_revision=$4 AND state<>'FAILED') AS present`,
       [dirty.record_kind,dirty.record_id,project.project_id,aggregateRevision])).rows[0]?.present;
-      if(!existing){
-        const normalized=ServiceProjectionSnapshotV6Schema.parse(snapshot);
+      const normalized=ServiceProjectionSnapshotV6Schema.parse(snapshot);
+      // A deleted record the field package never held needs nothing published. Deleted E2E test
+      // places under never-published sectors otherwise failed the GeoPackage foreign key on every
+      // attempt (2026-11-09).
+      const unpublishedDeletion=(normalized.record as {deleted?:unknown}).deleted===true&&
+        !(await client.query(`SELECT 1 FROM rockdev.service_projection_ledger_v6 WHERE record_kind=$1
+          AND record_id=$2 AND target_project_id=$3 AND state='VERIFIED' LIMIT 1`,
+        [dirty.record_kind,dirty.record_id,project.project_id])).rows.length;
+      if(!existing&&!unpublishedDeletion){
         await client.query(`INSERT INTO rockdev.service_projection_ledger_v6
           (mutation_id,record_kind,record_id,place_id,target_project_id,aggregate_revision,
             actor_user_id,origin,snapshot,snapshot_sha256,marker,marker_sha256)
