@@ -103,6 +103,22 @@ export class MerginServiceProjectionPublisher {
     if(!await this.ledgerReady())return {status:"IDLE"};
     const echo=await this.acknowledgeNextEcho();
     if(echo)return echo;
+    return this.publishNext();
+  }
+
+  /** Verifies the next native echo of the field project; undefined when none is due. */
+  async verifyNextEcho():Promise<ServiceProjectionResult|undefined>{
+    if(!await this.ledgerReady())return undefined;
+    return this.acknowledgeNextEcho();
+  }
+
+  /**
+   * Publishes the next ready batch without verifying an echo first. The worker verifies echoes
+   * on their own cadence, so a backlog of echoes (or one that cannot be verified) never holds
+   * publication back.
+   */
+  async publishNext():Promise<ServiceProjectionResult>{
+    if(!await this.ledgerReady())return {status:"IDLE"};
     const dirtyAvailable=(await this.pool.query<{available:boolean}>(
       "SELECT to_regclass('rockdev.service_projection_dirty_v6') IS NOT NULL AS available")).rows[0]?.available;
     if(dirtyAvailable){
