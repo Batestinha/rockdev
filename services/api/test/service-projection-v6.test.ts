@@ -58,9 +58,9 @@ describe("service-authored field-v6 projection",()=>{
       const projectId="55555555-5555-4555-8555-555555555555",transaction="66666666-6666-4666-8666-666666666666";
       const uploads=new Map<string,Buffer>();
       let version=1,changes:{added:Array<{path:string;chunks:string[]}>;
-        updated:Array<{path:string;chunks:string[]}>}|undefined;
+        updated:Array<{path:string;chunks:string[]}>;removed:Array<{path:string;size:number;checksum:string}>}|undefined;
       const meta=(file:string)=>({path:file,size:files.get(file)!.length,checksum:sha1(files.get(file)!)});
-      const versionChanges=new Map<number,{added:unknown[];updated:unknown[]}>([[1,{added:[meta("rockdev.gpkg")],updated:[]}]]);
+      const versionChanges=new Map<number,{added:unknown[];updated:unknown[];removed:unknown[]}>([[1,{added:[meta("rockdev.gpkg")],updated:[],removed:[]}]]);
       let listings=0;
       const response=(value:unknown)=>new Response(JSON.stringify(value),{
         headers:{"content-type":"application/json"}});
@@ -72,7 +72,7 @@ describe("service-authored field-v6 projection",()=>{
         const detail=url.pathname.match(new RegExp(`^/v1/project/version/${projectId}/v(\\d+)$`));
         if(detail){const changed=versionChanges.get(Number(detail[1]));if(!changed)return new Response(null,{status:404});
           return response({name:`v${detail[1]}`,author:"service-writer",namespace:"field",project_name:"rockdev",
-            created:observedAt,changes:{...changed,removed:[]}});}
+            created:observedAt,changes:changed});}
         if(url.pathname==="/v1/project/field/rockdev")listings++;
         if(url.pathname==="/v1/project/field/rockdev")return response({id:projectId,
           namespace:"field",name:"rockdev",version:`v${version}`,
@@ -91,9 +91,13 @@ describe("service-authored field-v6 projection",()=>{
           return response({ok:true});
         }
         if(url.pathname===`/v1/project/push/finish/${transaction}`){
+          const removed=changes!.removed.map(file=>{const bytes=files.get(file.path);
+            if(!bytes||bytes.length!==file.size||sha1(bytes)!==file.checksum)throw Error("removed file differs");
+            return meta(file.path);});
+          for(const file of changes!.removed)files.delete(file.path);
           for(const file of [...changes!.added,...changes!.updated])files.set(file.path,uploads.get(file.chunks[0]!)!);
           version++;
-          versionChanges.set(version,{added:changes!.added.map(file=>meta(file.path)),updated:changes!.updated.map(file=>meta(file.path))});
+          versionChanges.set(version,{added:changes!.added.map(file=>meta(file.path)),updated:changes!.updated.map(file=>meta(file.path)),removed});
           return response({ok:true,project:"x".repeat(19_000)});
         }
         throw Error(`Unexpected Mergin request: ${url.pathname}`);
@@ -108,7 +112,7 @@ describe("service-authored field-v6 projection",()=>{
       await expect(transport.publishServiceProjection({projectPath:"field/rockdev",
         upstreamProjectId:projectId,credential:{login:"service-writer",password:"private",
           expiresAt:new Date(Date.now()+90_000).toISOString()},snapshot}))
-        .resolves.toEqual({projectVersion:2,author:"service-writer"});
+        .resolves.toEqual({projectVersion:2,author:"service-writer",pruned:[],absent:[]});
       expect(files.has(serviceProjectionMarkerPath(mutation))).toBe(true);
       expect(listings).toBe(1);
       // A first attempt never reads the whole listing, which grows with every publication.
@@ -117,9 +121,26 @@ describe("service-authored field-v6 projection",()=>{
       await expect(transport.publishServiceProjection({projectPath:"field/rockdev",
         upstreamProjectId:projectId,credential:{login:"service-writer",password:"private",
           expiresAt:new Date(Date.now()+90_000).toISOString()},snapshot:next,firstAttempt:true}))
-        .resolves.toEqual({projectVersion:3,author:"service-writer"});
+        .resolves.toEqual({projectVersion:3,author:"service-writer",pruned:[],absent:[]});
       expect(listings).toBe(1);
       expect(files.has(serviceProjectionMarkerPath(next.mutationId))).toBe(true);
+      // A later publication removes earlier verified markers; one already gone is only reported.
+      const prunable=[mutation,next.mutationId].map(id=>({path:serviceProjectionMarkerPath(id),
+        size:files.get(serviceProjectionMarkerPath(id))!.length,checksum:sha1(files.get(serviceProjectionMarkerPath(id))!)}));
+      const gone={path:serviceProjectionMarkerPath("77777777-7777-4777-8777-777777777779"),size:10,checksum:"a".repeat(40)};
+      const third={...snapshot,mutationId:"77777777-7777-4777-8777-77777777777a",fieldRevision:4,
+        record:{...snapshot.record,name:"Third",aggregate_revision:4}};
+      await expect(transport.publishServiceProjection({projectPath:"field/rockdev",
+        upstreamProjectId:projectId,credential:{login:"service-writer",password:"private",
+          expiresAt:new Date(Date.now()+90_000).toISOString()},snapshot:third,firstAttempt:true,prune:[...prunable,gone]}))
+        .resolves.toEqual({projectVersion:4,author:"service-writer",pruned:prunable.map(item=>item.path),absent:[gone.path]});
+      expect(listings).toBe(2);
+      expect(prunable.some(item=>files.has(item.path))).toBe(false);
+      expect(files.has(serviceProjectionMarkerPath(third.mutationId))).toBe(true);
+      expect((versionChanges.get(4)!.removed as Array<{path:string}>).map(file=>file.path).sort()).toEqual(prunable.map(item=>item.path).sort());
+      await expect(transport.publishServiceProjection({projectPath:"field/rockdev",upstreamProjectId:projectId,
+        credential:{login:"service-writer",password:"private",expiresAt:new Date(Date.now()+90_000).toISOString()},
+        snapshot:third,prune:[{path:"rockdev.gpkg",size:1,checksum:"a".repeat(40)}]})).rejects.toThrow(/Only service projection markers/);
     }finally{rmSync(directory,{recursive:true,force:true});}
   });
 
