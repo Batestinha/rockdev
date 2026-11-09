@@ -310,9 +310,11 @@ export class NationalRawAssetsService {
   }
   async pending() {
     const plan=await pointDownloadPlan(this.pool);
+    // PostgreSQL evaluates an OR's terms in written order: test the plain columns before any per-row
+    // subquery, or every cached file pays for the recovery and pin lookups (~270 ms for 1,582 rows).
     return (await this.pool.query<{pending:boolean}>(`${acquisitionInputs} SELECT EXISTS(SELECT 1 FROM rockdev.national_raw_cache raw WHERE
-      ((sha256=ANY($1::text[]) OR (${independentRecovery}) OR (${selectedRecovery})) AND reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp()))
-      OR eviction_id IS NOT NULL OR ((${retiredInput}) AND ((${unconfirmedBytes}) OR reacquisition_id IS NOT NULL) AND (lease_until IS NULL OR lease_until<=clock_timestamp()) AND NOT (${pinned}))) pending`,[plan.missing])).rows[0]!.pending;
+      (reacquisition_id IS NOT NULL AND retry_after<=clock_timestamp() AND (lease_until IS NULL OR lease_until<clock_timestamp()) AND (sha256=ANY($1::text[]) OR (${independentRecovery}) OR (${selectedRecovery})))
+      OR eviction_id IS NOT NULL OR ((lease_until IS NULL OR lease_until<=clock_timestamp()) AND (${retiredInput}) AND ((${unconfirmedBytes}) OR reacquisition_id IS NOT NULL) AND NOT (${pinned}))) pending`,[plan.missing])).rows[0]!.pending;
   }
   async evict(recoverOnly=false,requiredBytes=0) {
     return this.tx(async c=>{
