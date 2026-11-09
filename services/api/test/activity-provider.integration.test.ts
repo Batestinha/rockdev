@@ -106,3 +106,15 @@ it.skipIf(!url)(
     }
   },
 );
+
+it.skipIf(!url)("reads every activity queue as the API's own database role, not the owner", async () => {
+  // The API connects as rockdev_api. A queue it may not read fails the whole UNION; the owner can read everything,
+  // so a test as the owner never sees a missing grant (service_projection_dirty_v6, 11-09).
+  const pool = new pg.Pool({ connectionString: url, options: "-c role=rockdev_api" });
+  try {
+    expect((await pool.query("SELECT current_user")).rows[0].current_user).toBe("rockdev_api");
+    await expect(readRockdevActivity(pool, ActivityQuerySchema.parse({ view: "all" }))).resolves.toBeDefined();
+  } finally {
+    await pool.end();
+  }
+});
