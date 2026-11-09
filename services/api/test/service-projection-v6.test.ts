@@ -243,6 +243,61 @@ describe("service-authored field-v6 projection",()=>{
     }finally{database.close();}
   });
 
+  it("follows an owner reclassifying a container and still refuses a boulder becoming a container",()=>{
+    const database=new DatabaseSync(":memory:");
+    const region="77777777-7777-4777-8777-777777777777",area="88888888-8888-4888-8888-888888888888";
+    const place="99999999-9999-4999-8999-999999999999";
+    try{
+      database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
+      const observedAt="2026-11-08T12:00:00.000Z",point=geoPackagePoint(-8.5,40);
+      database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
+        geometry_revision,observed_at,geom) VALUES(?,'REGION',NULL,'Region','DEVELOPMENT_STARTED',1,1,?,?)`).run(region,observedAt,point);
+      database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
+        geometry_revision,observed_at,geom) VALUES(?,'AREA',?,'Area','DEVELOPMENT_STARTED',1,1,?,?)`).run(area,region,observedAt,point);
+      database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
+        geometry_revision,observed_at,geom) VALUES(?,'SECTOR',?,'Mito','DEVELOPMENT_ADVANCED',54,54,?,?)`).run(place,area,observedAt,point);
+      const container=(kind:string,revision:number,parent:string)=>({schemaVersion:6 as const,
+        contract:"topomare.rockdev.service-projection.v6" as const,mutationId:crypto.randomUUID(),recordKind:"PLACE" as const,
+        recordId:place,placeId:place,fieldKey:"STRUCTURAL" as const,fieldRevision:1,actorUserId:actor,
+        subjectKind:"CONTAINER_PLACE" as const,characteristics:[],record:{id:place,kind,parent_feature_id:parent,name:"Mito",
+          lifecycle:"DEVELOPMENT_ADVANCED",aggregate_revision:revision,geometry_revision:revision,source_feature_id:place,
+          location:{type:"Point",coordinates:[-8.5,40]},updated_at:observedAt}});
+      applyServiceProjectionV6(database,container("AREA",96,region) as never);
+      expect(database.prepare("SELECT kind,parent_id,aggregate_revision FROM development_places WHERE id=?").get(place))
+        .toMatchObject({kind:"AREA",parent_id:region,aggregate_revision:96});
+      expect(()=>applyServiceProjectionV6(database,{...container("AREA",97,region),subjectKind:"BOULDER",
+        record:{...container("AREA",97,region).record,feature_kind:"BOULDER",location:null}} as never))
+        .toThrow(/kind differs/u);
+    }finally{database.close();}
+  });
+
+  it("removes and restores an archived problem at the revision already published",()=>{
+    const database=new DatabaseSync(":memory:");
+    try{
+      database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
+      database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
+        geometry_revision,notes,observed_at,projection_intent_id,geom) VALUES(?,'BOULDER',NULL,'Boulder',
+        'POTENTIAL_UNVISITED',1,1,NULL,?,NULL,NULL)`).run(boulder,new Date().toISOString());
+      const live={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",mutationId:mutation,
+        recordKind:"PROBLEM",recordId:problem,placeId:boulder,fieldKey:"STRUCTURAL",fieldRevision:1,
+        actorUserId:actor,subjectKind:"TOPO_LINE",characteristics:[],
+        record:{id:problem,stable_code:"R001",problem_name:"Problem",grade_system:null,grade_value:null,
+          description:null,metadata_revision:4,boulder_source_feature_id:boulder,updated_at:"2026-11-09T12:00:00.000Z"}};
+      applyServiceProjectionV6(database,live);
+      const archived={...live,mutationId:"66666666-6666-4666-8666-666666666666",record:{...live.record,deleted:true}};
+      applyServiceProjectionV6(database,archived);
+      expect(database.prepare("SELECT id FROM development_problems WHERE id=?").get(problem)).toBeUndefined();
+      const restored={...live,mutationId:"77777777-7777-4777-8777-777777777777",record:{...live.record,deleted:false}};
+      applyServiceProjectionV6(database,restored);
+      expect(database.prepare("SELECT problem_name FROM development_problems WHERE id=?").get(problem))
+        .toMatchObject({problem_name:"Problem"});
+      // Different content that does not change existence still needs a newer revision.
+      const renamed={...restored,mutationId:"88888888-8888-4888-8888-888888888888",
+        record:{...restored.record,problem_name:"Renamed"}};
+      expect(()=>applyServiceProjectionV6(database,renamed)).toThrow("different content");
+    }finally{database.close();}
+  });
+
   it("stores full problem details and prevents an older snapshot from replacing a newer one",()=>{
     const database=new DatabaseSync(":memory:");
     try{

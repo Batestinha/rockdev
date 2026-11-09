@@ -581,11 +581,16 @@ export class CollaborationService {
       const mutationId=randomUUID();
       const {snapshot,aggregateRevision}=await this.projectionSnapshot(client,target,located,
         dirty.actor_user_id,mutationId,1);
-      const existing=(await client.query<{present:boolean}>(`SELECT EXISTS(SELECT 1
-        FROM rockdev.service_projection_ledger_v6 WHERE record_kind=$1 AND record_id=$2
-          AND (target_project_id=$3 OR target_project_id IS NULL)
-          AND aggregate_revision=$4 AND state<>'FAILED') AS present`,
-      [dirty.record_kind,dirty.record_id,project.project_id,aggregateRevision])).rows[0]?.present;
+      // Archiving or restoring a problem does not move its metadata revision, so "already queued"
+      // compares the latest live entry's revision and existence, not just any entry at this revision
+      // (2026-11-09: 317 archived problems never left field devices).
+      const existing=(await client.query<{present:boolean}>(`SELECT coalesce((SELECT latest.aggregate_revision=$4
+          AND coalesce(latest.snapshot->'record'->>'deleted','false')=$5
+        FROM rockdev.service_projection_ledger_v6 latest WHERE latest.record_kind=$1 AND latest.record_id=$2
+          AND (latest.target_project_id=$3 OR latest.target_project_id IS NULL) AND latest.state<>'FAILED'
+        ORDER BY latest.enqueue_order DESC LIMIT 1),false) AS present`,
+      [dirty.record_kind,dirty.record_id,project.project_id,aggregateRevision,
+        String((snapshot.record as {deleted?:unknown}).deleted===true)])).rows[0]?.present;
       const normalized=ServiceProjectionSnapshotV6Schema.parse(
         await keepPublishedParentForDeletion(client,dirty.record_kind,dirty.record_id,project.project_id,snapshot));
       // A deleted record the field package never held needs nothing published. Deleted E2E test
