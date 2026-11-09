@@ -376,7 +376,7 @@ const FeedSchema=z.object({items:z.array(z.object({sequence:z.number().int().pos
   page:z.number().int().min(1),citation:z.string().min(1).max(2000),
   lines:z.array(z.object({sourceSubjectId:z.string().min(1),label:z.string().min(1).max(100),
     points:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(2).max(1024)})).min(1),
-  imageBase64:z.string().min(1)})).max(5)});
+  imageBase64:z.string().min(1),provisional:z.boolean().optional()})).max(5)});
 type InboxLine=z.infer<typeof FeedSchema>["items"][number]["lines"][number];
 type SourceProblem={id:string;boulder_id:string|null;drawing_document_id:string|null;archived_at:Date|null};
 
@@ -420,22 +420,23 @@ export class SourceTopoFeed{
     if(!response.ok)throw new Error(`Source topo feed refused: ${response.status}`);
     const {items}=FeedSchema.parse(await response.json());
     for(const item of items){
-      await this.pool.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes)
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10) ON CONFLICT(sequence) DO NOTHING`,
-      [item.sequence,item.sourceId,item.sourceDocumentId,item.imageSha256,item.width,item.height,item.page,item.citation,JSON.stringify(item.lines),Buffer.from(item.imageBase64,"base64")]);
+      await this.pool.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes,provisional)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9::jsonb,$10,$11) ON CONFLICT(sequence) DO NOTHING`,
+      [item.sequence,item.sourceId,item.sourceDocumentId,item.imageSha256,item.width,item.height,item.page,item.citation,JSON.stringify(item.lines),Buffer.from(item.imageBase64,"base64"),item.provisional??false]);
       await this.pool.query("UPDATE rockdev.source_topo_feed_state SET after_sequence=greatest(after_sequence,$1)",[item.sequence]);
     }
     return items.length;
   }
   async admit(){
-    const rows=(await this.pool.query<{sequence:string;source_id:string;image_sha256:string;width:number;height:number;page:number;citation:string;lines:InboxLine[]}>(`
-      SELECT sequence::text,source_id,image_sha256,width,height,page,citation,lines FROM rockdev.source_topo_inbox inbox
+    const rows=(await this.pool.query<{sequence:string;source_id:string;image_sha256:string;width:number;height:number;page:number;citation:string;lines:InboxLine[];provisional:boolean}>(`
+      SELECT sequence::text,source_id,image_sha256,width,height,page,citation,lines,provisional FROM rockdev.source_topo_inbox inbox
       WHERE (SELECT count(*) FROM rockdev.source_topo_inbox_lines done WHERE done.sequence=inbox.sequence)<jsonb_array_length(inbox.lines)
       ORDER BY sequence LIMIT 50`)).rows;
     for(const row of rows){
       // A photo waits while an earlier replacement on its boulder is still under way,
       // so it can replace that boulder's photo too rather than land beside it.
-      if(await this.replace(row)==="wait")continue;
+      // A provisional original never replaces a photo: it only shows problems that have none yet.
+      if(!row.provisional&&await this.replace(row)==="wait")continue;
       for(const line of row.lines){
       const client=await this.pool.connect();
       try{
@@ -458,12 +459,15 @@ export class SourceTopoFeed{
             JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
           WHERE i.source_id=$1 AND i.boulder_id=$2::uuid AND i.image_sha256=$3 AND submission.archived_at IS NULL AND photo.publication_state='ACTIVE'
           ORDER BY i.created_at DESC LIMIT 1`,[row.source_id,problem.boulder_id,row.image_sha256])).rows[0]?.photo_id??null;
-        await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id,photo_id)
-          SELECT $1::uuid,$2::uuid,$3::text,$4::integer,$5::text,$6::text,'image/jpeg',$7::integer,$8::integer,inbox.image_bytes,$9::uuid,$11::uuid FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$10::bigint
+        await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id,photo_id,provisional)
+          SELECT $1::uuid,$2::uuid,$3::text,$4::integer,$5::text,$6::text,'image/jpeg',$7::integer,$8::integer,inbox.image_bytes,$9::uuid,$11::uuid,inbox.provisional FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$10::bigint
           ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL,photo_id=coalesce(EXCLUDED.photo_id,source_topo_imports.photo_id)`,
         [importId,problem.boulder_id,row.source_id,row.page,row.citation,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-upload:${importId}`),row.sequence,kept]);
         const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
-        await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)`,
+        // A later version of the photo repeats the lines an earlier one delivered. While that earlier
+        // import is still being drawn, its line is already queued here: the repeat is the same line.
+        await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)
+          ON CONFLICT(import_id,operation_id) DO NOTHING`,
           [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points))]);
         await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
         await client.query("COMMIT");
@@ -577,7 +581,11 @@ async function sourcePhotoImport(client:PoolClient,sourceId:string,photoId:strin
 
 export function startSourceTopoImports(importer:SourceTopoImporter,feed:SourceTopoFeed|undefined,onError:(error:unknown)=>void){
   let pending:Promise<unknown>|undefined,stopped=false;
-  const run=()=>{if(!pending&&!stopped)pending=(async()=>{if(feed){await feed.receive();await feed.admit();}await importer.tick();})().catch(onError).finally(()=>{pending=undefined;});};
+  const run=()=>{if(!pending&&!stopped)pending=(async()=>{
+    // Imports already admitted are drawn even when receiving or admitting new photos fails:
+    // one bad inbox row must not hold back every other photo.
+    if(feed)await (async()=>{await feed.receive();await feed.admit();})().catch(onError);
+    await importer.tick();})().catch(onError).finally(()=>{pending=undefined;});};
   const timer=setInterval(run,15_000);timer.unref();run();
   return async()=>{stopped=true;clearInterval(timer);await pending;};
 }

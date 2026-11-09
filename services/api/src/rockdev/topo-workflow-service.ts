@@ -197,6 +197,10 @@ export class RockdevTopoWorkflowService {
     const boulderNumbers=lineIds.length?(await this.pool.query<{problem_id:string;number:number}>(
       'SELECT problem_id,number FROM rockdev.current_problem_numbers WHERE problem_id=ANY($1::uuid[])',[lineIds])).rows:[];
     const displayedNumbers=new Map(boulderNumbers.map(row=>[row.problem_id,row.number]));
+    // Guide originals shown read-only until their cleaned photo replaces them (user, 2026-11-09).
+    const photoIds=legacy.boulders.flatMap(boulder=>boulder.photos.map(photo=>photo.id));
+    const provisionalPhotos=new Set(photoIds.length?(await this.pool.query<{photo_id:string}>(
+      'SELECT DISTINCT photo_id FROM rockdev.source_topo_imports WHERE provisional AND photo_id=ANY($1::uuid[])',[photoIds])).rows.map(row=>row.photo_id):[]);
     const displayedLabels=new Map((lineIds.length?(await this.pool.query<{problem_id:string;label:string}>(
       'SELECT problem_id,label FROM rockdev.current_problem_labels WHERE problem_id=ANY($1::uuid[])',[lineIds])).rows:[]).map(row=>[row.problem_id,row.label]));
     const catalogState = (row: DrawingPresentationRow | undefined) => row?.catalog_state === "PAUSED_CONFLICT"
@@ -233,15 +237,17 @@ export class RockdevTopoWorkflowService {
               ...(revision?{revision:{revisionId:revision.id,revisionNumber:safeInteger(revision.revision_number,'drawing revision'),
                 renderedPngSha256:revision.rendered_png_sha256,verifiedAt:revision.verified_at.toISOString()}}:{}),
               ...(linePixels&&Object.hasOwn(linePixels,lineId)?{visiblePixels:linePixels[lineId]!}:{})});
+            const provisional=provisionalPhotos.has(photo.id);
+            const canDraw=legacy.capabilities.canDrawTopo&&!provisional;
             const commonCapabilities = {
-              canAddProblem: legacy.capabilities.canDrawTopo && drawing?.state === "ACTIVE" && !anyHumanEditor,
+              canAddProblem: canDraw && drawing?.state === "ACTIVE" && !anyHumanEditor,
               canEditProblem: legacy.capabilities.canDrawTopo,
-              canOpenEditor: legacy.capabilities.canDrawTopo && drawing?.state === "ACTIVE" &&
+              canOpenEditor: canDraw && drawing?.state === "ACTIVE" &&
                 drawing.lines.some((line) => line.state === "ACTIVE" && !lineById.get(line.id)?.archived_at),
               canArchiveProblem: legacy.capabilities.canDrawTopo && !anyHumanEditor,
               canRestoreProblem: legacy.capabilities.canDrawTopo && !anyHumanEditor,
-              canArchiveTopo: legacy.capabilities.canDrawTopo && !anyHumanEditor,
-              canRestoreTopo: legacy.capabilities.canDrawTopo && !anyHumanEditor,
+              canArchiveTopo: canDraw && !anyHumanEditor,
+              canRestoreTopo: canDraw && !anyHumanEditor,
               canSubmitToCatalog: legacy.capabilities.isAdmin && catalogState(presentation) === "NOT_LINKED",
             };
             return {
@@ -251,9 +257,10 @@ export class RockdevTopoWorkflowService {
               uploadedByCurrentUser: photo.uploadedByCurrentUser,
               canDelete: photo.canDelete && drawing === undefined,
               canStartTopo: photo.canStartTopo,
-              canAddProblem: legacy.capabilities.canDrawTopo && (drawing
+              canAddProblem: canDraw && (drawing
                 ? drawing.state === "ACTIVE" && !anyHumanEditor
                 : photo.canStartTopo),
+              ...(version===5&&provisional?{provisional:true}:{}),
               hasTopo: drawing?.lines.some((line) => line.state === "ACTIVE" &&
                 !lineById.get(line.id)?.archived_at) ?? false,
               previewKind: revision ? "COMPOSITE" as const : "PHOTO" as const,
@@ -442,6 +449,10 @@ export class RockdevTopoWorkflowService {
         LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=line.contribution_id
         WHERE line.line_id=$1 AND (line.contribution_id IS NULL OR contribution.state IN ('RECEIVED','LAYER_PENDING'))`, [problemId]);
       if (importing.rowCount) throw new RockdevPhotoPolicyError("drawing_unavailable", "This line is still being imported from its source");
+      // A guide's original topo, printed lines and all, stands in read-only until its cleaned photo replaces it.
+      if ((await client.query(`SELECT 1 FROM rockdev.drawing_documents document JOIN rockdev.source_topo_imports import
+          ON import.photo_id=document.photo_id AND import.provisional WHERE document.id=$1 LIMIT 1`,[target.drawing_document_id])).rowCount)
+        throw new RockdevPhotoPolicyError("drawing_unavailable", "This is the guide's original topo. Drawing opens once its cleaned photo arrives");
       if (target.archived_at || target.document_state !== "ACTIVE" || !target.drawpile_session_ulid || !target.drawpile_layer_id) {
         throw new RockdevPhotoPolicyError("drawing_unavailable", "Problem layer is not ready for editing");
       }
