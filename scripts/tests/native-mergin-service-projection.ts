@@ -199,9 +199,51 @@ await discoveryDatabaseFixture(databaseFile,async(owner,pool)=>{
     FROM rockdev.intake_batches WHERE project_id=$1 AND project_version=$2
       AND provenance_kind='ROCKDEV_SERVICE_PROJECTION_NATIVE_V6' AND change_count=0`,
     [project,expectedVersion])).rows[0]!.count,1);
+  await collaboration.release(actor,target,lease.leaseId);
+  // Several ready entries of one project go out as one native version, and its echo
+  // replays them as one batch against the real CE GeoPackage bytes: rename every place
+  // the field project already holds, each its own record.
+  const batchPlaces=(await owner.query<{record_id:string}>(`SELECT DISTINCT record_id
+    FROM rockdev.service_projection_ledger_v6 WHERE target_project_id=$1 AND record_kind='PLACE'
+      AND state='VERIFIED' ORDER BY record_id`,[project])).rows.map(row=>row.record_id);
+  assert.ok(batchPlaces.length>=2,`only ${batchPlaces.length} projected places to batch`);
+  for(const [index,recordId] of batchPlaces.entries()){
+    const batchTarget={recordKind:"PLACE" as const,recordId,fieldKey:"NAME"};
+    const batchLease=await collaboration.acquire(actor,batchTarget,{});
+    await collaboration.mutate(actor,batchTarget,{mutationId:randomUUID(),leaseId:batchLease.leaseId,
+      expectedFieldRevision:batchLease.fieldRevision,value:`Native batch ${index+1}`});
+    await collaboration.release(actor,batchTarget,batchLease.leaseId);
+  }
+  const batchNames=batchPlaces;
+  const batchVersion=expectedVersion+1;
+  await owner.query("SET LOCAL ROLE rockdev_mergin_worker");
+  const batchPublished=await publisher.runOnce() as {status:string;projectVersion?:number;batchSize?:number};
+  assert.equal(batchPublished.status,"VERIFIED",JSON.stringify({batchPublished,ledger:(await owner.query(`SELECT
+    record_id,state,failure_code,next_attempt_at>clock_timestamp() AS deferred FROM rockdev.service_projection_ledger_v6
+    WHERE state<>'VERIFIED' ORDER BY enqueue_order DESC LIMIT 8`)).rows}));
+  assert.equal(batchPublished.projectVersion,batchVersion);
+  assert.equal(batchPublished.batchSize,batchNames.length);
+  const batchEchoed=await publisher.runOnce() as {status:string;projectVersion?:number;batchSize?:number};
+  assert.equal(batchEchoed.status,"ECHO_VERIFIED");
+  assert.equal(batchEchoed.projectVersion,batchVersion);
+  assert.equal(batchEchoed.batchSize,batchNames.length);
+  assert.equal((await publisher.runOnce()).status,"IDLE");
+  await owner.query("RESET ROLE");
+  const batchRows=(await owner.query<{entries:number;versions:number;batches:number;ordinals:number}>(`
+    SELECT count(*)::int entries,count(DISTINCT native_version)::int versions,
+      count(DISTINCT publication_batch_id)::int batches,count(DISTINCT publication_batch_ordinal)::int ordinals
+    FROM rockdev.service_projection_ledger_v6 WHERE target_project_id=$1 AND native_version=$2 AND state='VERIFIED'`,
+  [project,batchVersion])).rows[0]!;
+  assert.deepEqual(batchRows,{entries:batchNames.length,versions:1,batches:1,ordinals:batchNames.length});
+  const batchSnapshot=await snapshot(batchVersion);
+  assert.equal(batchSnapshot.version,`v${batchVersion}`);
+  assert.equal((await owner.query<{last_reconciled_version:string}>(
+    "SELECT last_reconciled_version FROM rockdev.mergin_projects WHERE id=$1",[project]))
+    .rows[0]!.last_reconciled_version,String(batchVersion));
   report={passed:true,nativeProjectId:empty.id,nativeVersion:expectedVersion,mutationId,
     receipt:ledger.native_receipt,markerSha256:ledger.marker_sha256,
-    structuralProjectionSteps:structural,duplicateFieldEdits:0,echoIntakeCount:1};
+    structuralProjectionSteps:structural,duplicateFieldEdits:0,echoIntakeCount:1,
+    batch:{nativeVersion:batchVersion,entries:batchRows.entries}};
 });
 await writeFile(reportPath,JSON.stringify(report,null,2)+"\n",{flag:"wx",mode:0o600});
 process.stdout.write(JSON.stringify({passed:true,nativeVersion:report.nativeVersion,
