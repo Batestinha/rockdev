@@ -51,6 +51,7 @@ describe('a photo follows its problems to the boulder the owner keeps',()=>{
     rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'3'}];fail=true;
     await expect(sync.poll(at+3)).rejects.toThrow('render failed');
     fail=false;await sync.poll(at+4);expect(rendered.at(-1)).toBe('b');
-    rendered.length=0;await sync.poll(at+RENDER_RECHECK_MS);expect(rendered).toEqual(['a','b']);
+    rendered.length=0;await sync.poll(at+RENDER_RECHECK_MS);expect(rendered).toEqual(['a']);
+    rendered.length=0;await sync.poll(at+4+RENDER_RECHECK_MS);expect(rendered).toEqual(['b']);
   });
 });
