@@ -142,8 +142,8 @@ await discoveryDatabaseFixture(databaseFile,async(owner,pool)=>{
   const writer={lease:async()=>({login,password,
     expiresAt:new Date(Date.now()+300_000).toISOString()})} as never;
   const transport=new MerginCeOfflinePublisherTransport(origin,30_000);
-  const publish=transport.publishServiceProjection.bind(transport);
-  transport.publishServiceProjection=async input=>{
+  const publish=transport.publishServiceProjectionBatch.bind(transport);
+  transport.publishServiceProjectionBatch=async input=>{
     try{return await publish(input);}catch(error){
       process.stderr.write(`native v6 publication: ${error instanceof Error?error.message:String(error)}\n`);
       throw error;

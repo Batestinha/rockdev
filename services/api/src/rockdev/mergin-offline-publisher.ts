@@ -21,7 +21,7 @@ import type { Pool, PoolClient } from "pg";
 import { z } from "zod";
 import type { MerginCredentialLeaseProvider } from "../platform-mergin-credential-lease-provider.js";
 import { hasUnresolvedPlaceCommand } from "./mergin-publication-guards.js";
-import {applyServiceProjectionV6,ServiceProjectionSnapshotV6Schema,
+import {applyServiceProjectionV6,ServiceProjectionSnapshotV6Schema,type ServiceProjectionSnapshotV6,
   serviceProjectionMarkerBytes,serviceProjectionMarkerPath} from "./service-projection-v6.js";
 import {compareMerginManifestPaths} from "./mergin-manifest.js";
 
@@ -52,6 +52,29 @@ const MerginVersionDetailSchema = z.object({ name: z.string(), author: z.string(
     removed: z.array(MerginVersionFileSchema) }).passthrough() }).passthrough();
 const MerginVersionPageSchema = z.object({ versions: z.array(z.object({ name: z.string(), namespace: z.string(),
   project_name: z.string() }).passthrough()).max(1) }).passthrough();
+
+// One Mergin version carries at most this many service projections (one marker each).
+export const SERVICE_PROJECTION_BATCH_MAXIMUM=200;
+// Versions searched, newest first, for the commit of a push whose finish was uncertain.
+const SERVICE_COMMIT_SEARCH_VERSIONS=64;
+type ServiceWriterCredential={login:string;password:string;expiresAt:string};
+type ServiceProjectionMember={projection:ServiceProjectionSnapshotV6;path:string;marker:Buffer};
+export type ServiceProjectionBatchPublication=
+  |{status:"PUBLISHED"|"COMMITTED";projectVersion:number;author:string;pruned:string[];absent:string[]}
+  |{status:"REJECTED";rejected:Array<{mutationId:string;error:unknown}>}
+  // A marker of the same path with other bytes is already in the project.
+  |{status:"CONFLICT";conflicts:string[]}
+  |{status:"RETAINED";retained:string[]};
+function serviceProjectionMember(snapshot:unknown):ServiceProjectionMember{
+  const projection=ServiceProjectionSnapshotV6Schema.parse(snapshot);
+  return {projection,path:serviceProjectionMarkerPath(projection.mutationId),marker:serviceProjectionMarkerBytes(projection)};
+}
+// Exactly one file per member, each that member's marker with its exact size and checksum.
+function exactServiceMarkers(files:ReadonlyArray<{path:string;size:number;checksum:string}>,
+  members:readonly ServiceProjectionMember[]){
+  return files.length===members.length&&members.every(member=>files.some(file=>file.path===member.path&&
+    file.size===member.marker.length&&file.checksum===sha1(member.marker)));
+}
 
 export const LoginSchema = z.object({
   username: z.string().min(1).max(255),
@@ -864,14 +887,38 @@ export class MerginCeOfflinePublisherTransport implements
       {token,maximumBytes:MAXIMUM_JSON_BYTES}));
   }
 
+  /** One snapshot in its own Mergin version: the single-entry form of a batch. */
   async publishServiceProjection(input:{projectPath:string;upstreamProjectId:string;
-    credential:{login:string;password:string;expiresAt:string};snapshot:unknown;firstAttempt?:boolean;
-    // Markers of earlier verified publications to remove from the current project in this push.
+    credential:ServiceWriterCredential;snapshot:unknown;firstAttempt?:boolean;
     prune?:ReadonlyArray<{path:string;size:number;checksum:string}>}) {
+    const {snapshot,...rest}=input;
+    const result=await this.publishServiceProjectionBatch({...rest,snapshots:[snapshot]});
+    if(result.status==="REJECTED")throw result.rejected[0]!.error;
+    if(result.status==="CONFLICT")throw new TerminalPublicationError("publication_marker_conflict","Service projection marker differs");
+    if(result.status==="RETAINED")throw Error("Service projection marker is retained without its publication");
+    return {projectVersion:result.projectVersion,author:result.author,pruned:result.pruned,absent:result.absent};
+  }
+
+  /**
+   * Applies every snapshot, in order, to the field GeoPackage and commits the package and one
+   * marker per snapshot as one Mergin version. Nothing is pushed when a snapshot cannot be
+   * applied (REJECTED names each one). A full listing (any retry) reports markers that an
+   * earlier, uncertain push already committed: all of them (COMMITTED, with the exact version
+   * that added them), only some (RETAINED), or markers of those paths with other bytes (CONFLICT).
+   */
+  async publishServiceProjectionBatch(input:{projectPath:string;upstreamProjectId:string;
+    credential:ServiceWriterCredential;snapshots:readonly unknown[];firstAttempt?:boolean;
+    // Markers of earlier verified publications to remove from the current project in this push.
+    prune?:ReadonlyArray<{path:string;size:number;checksum:string}>}):Promise<ServiceProjectionBatchPublication> {
     const prune=input.prune??[];
     if(prune.some(item=>!SERVICE_MARKER_PATH.test(item.path)))
       throw new TerminalPublicationError("marker_prune_invalid","Only service projection markers can be pruned");
-    const projection=ServiceProjectionSnapshotV6Schema.parse(input.snapshot);
+    if(input.snapshots.length<1||input.snapshots.length>SERVICE_PROJECTION_BATCH_MAXIMUM)
+      throw new TerminalPublicationError("service_projection_batch_invalid","Service projection batch size is invalid");
+    const members=input.snapshots.map(serviceProjectionMember);
+    const memberPaths=new Set(members.map(member=>member.path));
+    if(memberPaths.size!==members.length)
+      throw new TerminalPublicationError("service_projection_batch_invalid","Service projection batch repeats a mutation");
     if(Date.parse(input.credential.expiresAt)<=Date.now()+5_000)throw Error("Service writer lease expired");
     const [namespace,projectName,extra]=input.projectPath.split("/");
     if(!namespace||!projectName||extra)throw new TerminalPublicationError("project_contract_invalid","Mergin project path is invalid");
@@ -882,8 +929,9 @@ export class MerginCeOfflinePublisherTransport implements
       "Native author differs from the service account lease");
     const token=login.session.token;
     const projectUrl=`v1/project/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}`;
-    const markerPath=serviceProjectionMarkerPath(projection.mutationId);
-    const marker=serviceProjectionMarkerBytes(projection);
+    const raw=(path:string,version:string,maximumBytes:number)=>this.bytes(
+      `v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${new URLSearchParams({
+        file:path,version})}`,{token,maximumBytes});
     let current:{version:string}|undefined,source:{size:number;checksum:string}|undefined;
     let pruning:Array<{path:string;size:number;checksum:string}>=[],absent:string[]=[];
     if(input.firstAttempt&&prune.length===0){
@@ -895,34 +943,53 @@ export class MerginCeOfflinePublisherTransport implements
       if(listing.id!==input.upstreamProjectId||listing.namespace!==namespace||listing.name!==projectName)
         throw new TerminalPublicationError("project_identity_mismatch","Mergin project identity differs from Rockdev registration");
       // Only a marker still present with its exact bytes is removed; one already gone is reported.
-      pruning=prune.filter(item=>item.path!==markerPath&&listing.files.some(file=>file.path===item.path&&
+      pruning=prune.filter(item=>!memberPaths.has(item.path)&&listing.files.some(file=>file.path===item.path&&
         file.size===item.size&&file.checksum===item.checksum));
       absent=prune.filter(item=>!listing.files.some(file=>file.path===item.path)).map(item=>item.path);
-      const retained=listing.files.find(file=>file.path===markerPath);
-      if(retained){
-        if(retained.size!==marker.byteLength||retained.checksum!==sha1(marker))
-          throw new TerminalPublicationError("publication_marker_conflict","Service projection marker differs");
-        const query=new URLSearchParams({file:markerPath,version:listing.version});
-        const bytes=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
-          {token,maximumBytes:4096});
-        if(!bytes.equals(marker))throw new TerminalPublicationError("publication_marker_conflict","Service projection marker bytes differ");
-        return {projectVersion:versionNumber(listing.version),author:login.username,pruned:[] as string[],absent};
+      const retained=members.filter(member=>listing.files.some(file=>file.path===member.path));
+      if(retained.length){
+        const conflicts:string[]=[];
+        for(const member of retained){
+          const file=listing.files.find(item=>item.path===member.path)!;
+          if(file.size!==member.marker.byteLength||file.checksum!==sha1(member.marker)||
+            !(await raw(member.path,listing.version,4096)).equals(member.marker))
+            conflicts.push(member.projection.mutationId);
+        }
+        if(conflicts.length)return {status:"CONFLICT",conflicts};
+        if(retained.length<members.length)
+          return {status:"RETAINED",retained:retained.map(member=>member.projection.mutationId)};
+        // An earlier push committed this exact publication. Its version is the one that added
+        // the markers, which later versions (other writers) may have followed.
+        const committed=await this.serviceProjectionCommit(input.upstreamProjectId,namespace,projectName,
+          login.username,token,versionNumber(listing.version),members);
+        return {status:"COMMITTED",projectVersion:committed.version,author:login.username,
+          pruned:committed.removed,absent:[]};
       }
       current={version:listing.version};source=listing.files.find(file=>file.path===GEOPACKAGE_PATH);
     }
     if(!source)throw new TerminalPublicationError("geopackage_unavailable","Mergin field GeoPackage is unavailable");
-    const query=new URLSearchParams({file:GEOPACKAGE_PATH,version:current.version});
-    const gpkg=await this.bytes(`v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}?${query}`,
-      {token,maximumBytes:MAXIMUM_GEOPACKAGE_BYTES});
+    const gpkg=await raw(GEOPACKAGE_PATH,current.version,MAXIMUM_GEOPACKAGE_BYTES);
     if(gpkg.byteLength!==source.size||sha1(gpkg)!==source.checksum)throw Error("Mergin GeoPackage checksum differs");
     const workspace=await mkdtemp(join(tmpdir(),"rockdev-service-projection-v6-"));
     try{
       const path=join(workspace,GEOPACKAGE_PATH);await writeFile(path,gpkg,{mode:0o600});
+      const rejected:Array<{mutationId:string;error:unknown}>=[];
       const database=new DatabaseSync(path,{allowExtension:false});
-      try{applyServiceProjectionV6(database,projection);}finally{database.close();}
+      try{
+        // A throwaway copy: no fsync per snapshot (200 commits took 4 s with it). The bytes are
+        // the same; echo verification replays them with SQLite's default durability.
+        database.exec("PRAGMA synchronous=OFF");
+        // Each snapshot applies in its own SQLite transaction; one that fails rolls back and
+        // the rest still apply, so a single pass names every snapshot that cannot be published.
+        for(const member of members){
+          try{applyServiceProjectionV6(database,member.projection);}
+          catch(error){rejected.push({mutationId:member.projection.mutationId,error});}
+        }
+      }finally{database.close();}
+      if(rejected.length)return {status:"REJECTED",rejected};
       const updated=await readFile(path);
       const uploads=[{path:GEOPACKAGE_PATH,bytes:updated,change:"updated" as const,chunkId:randomUUID()},
-        {path:markerPath,bytes:marker,change:"added" as const,chunkId:randomUUID()}];
+        ...members.map(member=>({path:member.path,bytes:member.marker,change:"added" as const,chunkId:randomUUID()}))];
       const changes={added:uploads.filter(item=>item.change==="added").map(descriptor),
         updated:uploads.filter(item=>item.change==="updated").map(descriptor),
         removed:pruning.map(({path,size,checksum})=>({path,size,checksum}))};
@@ -944,25 +1011,58 @@ export class MerginCeOfflinePublisherTransport implements
         // The version this push made, read by itself: its own changes, not the whole listing.
         const committedVersion=`v${versionNumber(current.version)+1}`;
         const committed=await this.versionDetail(input.upstreamProjectId,committedVersion,token);
-        const committedMarker=committed.changes.added.find(file=>file.path===markerPath);
         const committedGpkg=committed.changes.updated.find(file=>file.path===GEOPACKAGE_PATH);
         if(committed.name!==committedVersion||committed.author!==login.username||
           committed.namespace!==namespace||committed.project_name!==projectName||
-          committedMarker?.size!==marker.length||committedMarker.checksum!==sha1(marker)||
+          !exactServiceMarkers(committed.changes.added,members)||
           committedGpkg?.size!==updated.length||committedGpkg.checksum!==sha1(updated)||
-          committed.changes.added.length!==1||committed.changes.updated.length!==1||
+          committed.changes.updated.length!==1||
           committed.changes.removed.map(file=>file.path).sort().join("\n")!==pruning.map(item=>item.path).sort().join("\n"))
           throw Error("Mergin did not expose the exact committed service projection");
-        return {projectVersion:versionNumber(committedVersion),author:login.username,
+        return {status:"PUBLISHED",projectVersion:versionNumber(committedVersion),author:login.username,
           pruned:pruning.map(item=>item.path),absent};
       }catch(error){throw new PublicationCommitUncertainError("Mergin service projection may have committed",error);}
     }finally{await rm(workspace,{recursive:true,force:true}).catch(()=>undefined);}
   }
 
+  // The version, newest first, that added a publication's markers. It must hold exactly that
+  // publication: its markers, the GeoPackage and nothing but removed service markers.
+  private async serviceProjectionCommit(upstreamProjectId:string,namespace:string,projectName:string,
+    author:string,token:string,head:number,members:readonly ServiceProjectionMember[]){
+    for(let version=head;version>=Math.max(1,head-SERVICE_COMMIT_SEARCH_VERSIONS+1);version--){
+      const detail=await this.versionDetail(upstreamProjectId,`v${version}`,token);
+      if(detail.name!==`v${version}`||detail.namespace!==namespace||detail.project_name!==projectName)
+        throw Error("Mergin version detail differs from the requested version");
+      if(!detail.changes.added.some(file=>members.some(member=>member.path===file.path)))continue;
+      if(detail.author!==author||!exactServiceMarkers(detail.changes.added,members)||
+        detail.changes.updated.length!==1||detail.changes.updated[0]?.path!==GEOPACKAGE_PATH||
+        detail.changes.removed.some(file=>!SERVICE_MARKER_PATH.test(file.path)||
+          members.some(member=>member.path===file.path)))
+        throw Error("Mergin version holding the service projection markers is not exactly their publication");
+      return {version,removed:detail.changes.removed.map(file=>file.path)};
+    }
+    throw Error("Mergin version holding the service projection markers is out of reach");
+  }
+
   async verifyNativeServiceProjection(input:{projectPath:string;upstreamProjectId:string;
-    credential:{login:string;password:string;expiresAt:string};snapshot:unknown;projectVersion:number}) {
-    const projection=ServiceProjectionSnapshotV6Schema.parse(input.snapshot);
-    if(input.projectVersion<2||!Number.isSafeInteger(input.projectVersion)||
+    credential:ServiceWriterCredential;snapshot:unknown;projectVersion:number}) {
+    const {snapshot,...rest}=input;
+    const {markers,...evidence}=await this.verifyNativeServiceProjectionBatch({...rest,snapshots:[snapshot]});
+    return {...evidence,marker:markers[0]!};
+  }
+
+  /**
+   * Proves that native version N is exactly the publication of these snapshots, in this order:
+   * it adds one marker per snapshot and nothing else, updates only the GeoPackage, removes only
+   * service markers, and its GeoPackage bytes equal version N-1's with every snapshot applied.
+   */
+  async verifyNativeServiceProjectionBatch(input:{projectPath:string;upstreamProjectId:string;
+    credential:ServiceWriterCredential;snapshots:readonly unknown[];projectVersion:number}) {
+    if(input.snapshots.length<1||input.snapshots.length>SERVICE_PROJECTION_BATCH_MAXIMUM)
+      throw Error("Service projection verification input is invalid");
+    const members=input.snapshots.map(serviceProjectionMember);
+    if(new Set(members.map(member=>member.path)).size!==members.length||
+      input.projectVersion<2||!Number.isSafeInteger(input.projectVersion)||
       Date.parse(input.credential.expiresAt)<=Date.now()+5_000)
       throw Error("Service projection verification input is invalid");
     const [namespace,name,extra]=input.projectPath.split("/");
@@ -993,23 +1093,20 @@ export class MerginCeOfflinePublisherTransport implements
         added:z.array(file),updated:z.array(file),removed:z.array(file)}).strict()}).passthrough().parse(
       await this.json(`v1/project/version/${encodeURIComponent(input.upstreamProjectId)}/v${input.projectVersion}`,
         {token,maximumBytes:MAXIMUM_JSON_BYTES}));
-    const markerPath=serviceProjectionMarkerPath(projection.mutationId);
     if(detail.name!==current.version||detail.author!==login.username||detail.namespace!==namespace||
-      detail.project_name!==name||detail.changes.added.length!==1||
-      detail.changes.added[0]?.path!==markerPath||detail.changes.updated.length!==1||
-      detail.changes.updated[0]?.path!==GEOPACKAGE_PATH||
-      detail.changes.removed.some(file=>file.path===markerPath||!SERVICE_MARKER_PATH.test(file.path)))
+      detail.project_name!==name||detail.changes.added.length!==members.length||
+      detail.changes.added.some(item=>!members.some(member=>member.path===item.path))||
+      detail.changes.updated.length!==1||detail.changes.updated[0]?.path!==GEOPACKAGE_PATH||
+      detail.changes.removed.some(item=>!SERVICE_MARKER_PATH.test(item.path)||
+        members.some(member=>member.path===item.path)))
       throw Error("Service projection native version contains unrelated changes");
-    const marker=serviceProjectionMarkerBytes(projection);
-    const currentMarker=current.files.find(item=>item.path===markerPath);
-    if(currentMarker?.size!==marker.length||currentMarker.checksum!==sha1(marker)||
-      detail.changes.added[0]?.size!==marker.length||
-      detail.changes.added[0]?.checksum!==sha1(marker))
+    if(!exactServiceMarkers(detail.changes.added,members)||!exactServiceMarkers(
+      current.files.filter(item=>members.some(member=>member.path===item.path)),members))
       throw Error("Service projection native marker metadata differs");
     const raw=async(path:string,version:number,maximumBytes:number)=>this.bytes(
       `v1/project/raw/${encodeURIComponent(namespace)}/${encodeURIComponent(name)}?${new URLSearchParams({
         file:path,version:`v${version}`})}`,{token,maximumBytes});
-    if(!(await raw(markerPath,input.projectVersion,4096)).equals(marker))
+    for(const member of members)if(!(await raw(member.path,input.projectVersion,4096)).equals(member.marker))
       throw Error("Service projection native marker bytes differ");
     const priorFile=prior.files.find(item=>item.path===GEOPACKAGE_PATH);
     const currentFile=current.files.find(item=>item.path===GEOPACKAGE_PATH);
@@ -1027,7 +1124,7 @@ export class MerginCeOfflinePublisherTransport implements
       const path=join(workspace,GEOPACKAGE_PATH);
       await writeFile(path,priorBytes,{mode:0o600});
       const database=new DatabaseSync(path,{allowExtension:false});
-      try{applyServiceProjectionV6(database,projection);}finally{database.close();}
+      try{for(const member of members)applyServiceProjectionV6(database,member.projection);}finally{database.close();}
       if(!(await readFile(path)).equals(currentBytes))
         throw Error("Service projection native GeoPackage has an unrelated byte change");
     }finally{await rm(workspace,{recursive:true,force:true});}
@@ -1038,9 +1135,10 @@ export class MerginCeOfflinePublisherTransport implements
     return {projectVersion:input.projectVersion,versionManifestSha256,merginAuthor:detail.author,
       sourceGeoPackageSize:currentBytes.length,sourceGeoPackageSha1:sha1(currentBytes),
       sourceGeoPackageSha256:createHash("sha256").update(currentBytes).digest("hex"),
-      marker:{kind:"SERVICE_PROJECTION_V6" as const,ledgerId:projection.mutationId,path:markerPath,
-        size:marker.length,sha1:sha1(marker),sha256:createHash("sha256").update(marker).digest("hex")},
-      prunedMarkers:detail.changes.removed.map(file=>({path:file.path,size:file.size,checksum:file.checksum}))};
+      markers:members.map(member=>({kind:"SERVICE_PROJECTION_V6" as const,ledgerId:member.projection.mutationId,
+        path:member.path,size:member.marker.length,sha1:sha1(member.marker),
+        sha256:createHash("sha256").update(member.marker).digest("hex")})),
+      prunedMarkers:detail.changes.removed.map(item=>({path:item.path,size:item.size,checksum:item.checksum}))};
   }
 
   protected async json(path: string, options: RequestOptions): Promise<unknown> {
