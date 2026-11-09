@@ -6,9 +6,26 @@ import type {DatabasePool} from '../database.js';
 /** Compile the owner's shared layout into native rendering jobs. Promote a
  * complete immutable presentation only after every drawing verifies it. */
 export class ClimbingRenderSync{
-  private after='';
+  private after='';private followedAt=0;
   constructor(private readonly pool:DatabasePool){}
+  /** At most once a minute, one indexed query finds the boulders holding a photo whose problems the owner files
+   * elsewhere (about 60 ms, usually none); only those take the per-photo follow step. */
+  private async follow(now=Date.now()){
+    if(now-this.followedAt<FOLLOW_INTERVAL_MS)return 0;
+    this.followedAt=now;
+    const places=(await this.pool.query<{id:string}>(FOLLOW_CANDIDATES_SQL)).rows;
+    let moved=0;
+    for(const place of places){
+      const c=await this.pool.connect();try{
+        await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
+        if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+place.id])).rows[0].locked){await c.query('ROLLBACK');continue;}
+        moved+=await followOwnerBoulder(c,place.id);await c.query('COMMIT');
+      }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
+    }
+    return moved;
+  }
   async poll(){
+    await this.follow();
     const places=(await this.pool.query<{id:string}>(`SELECT DISTINCT binding.canonical_id id FROM rockdev.climbing_media_bindings binding
       JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
       CROSS JOIN rockdev.climbing_cache_state ready WHERE binding.canonical_id>$1 AND ready.singleton AND ready.configured AND ready.ready
@@ -23,7 +40,6 @@ export class ClimbingRenderSync{
     const c=await this.pool.connect();try{
       await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
       if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+id])).rows[0].locked){await c.query('ROLLBACK');return;}
-      await followOwnerBoulder(c,id);
       const core=(await c.query('SELECT record FROM rockdev.climbing_cache WHERE id=$1 FOR SHARE',[id])).rows[0];
       if(!core){await c.query('ROLLBACK');return;}
       const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
@@ -59,25 +75,34 @@ export class ClimbingRenderSync{
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
 }
+export const FOLLOW_INTERVAL_MS=60_000;
+export const FOLLOW_CANDIDATES_SQL=`SELECT DISTINCT binding.canonical_id id FROM rockdev.climbing_media_bindings binding
+  JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id AND s.archived_at IS NULL
+  JOIN rockdev.protected_photos p ON p.submission_id=s.id AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
+  JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
+  JOIN rockdev.topo_lines l ON l.drawing_document_id=d.id AND l.state='ACTIVE' AND l.archived_at IS NULL
+  JOIN rockdev.climbing_cache problem ON problem.id=l.canonical_problem_id AND problem.record->>'kind'='PROBLEM'
+  WHERE problem.record->>'parentId' IS NOT NULL AND problem.record->>'parentId' IS DISTINCT FROM binding.canonical_id LIMIT 200`;
 /** A photo is where the owner puts its problems. When every problem drawn on a photo now belongs to one other
  * boulder (two readings of a guide had made two copies of the boulder, and the owner kept one), the photo, its
  * drawing and its guide import move there. A photo with any problem the owner has not placed, or problems on
  * several boulders, stays. A move the database refuses (a busted or blocked place) leaves the photo where it is. */
 export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])=>Promise<{rows:any[];rowCount?:number|null}>},placeId:string){
-  const moves=(await c.query(`SELECT s.id submission,target.id target,owner.id owner FROM (
-      SELECT s.id,array_agg(DISTINCT problem.record->>'parentId') parents,bool_and(problem.id IS NOT NULL) resolved
-      FROM rockdev.climbing_media_bindings binding JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id AND s.archived_at IS NULL
-      JOIN rockdev.protected_photos p ON p.submission_id=s.id AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
-      JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
-      JOIN rockdev.topo_lines l ON l.drawing_document_id=d.id AND l.state='ACTIVE' AND l.archived_at IS NULL
-      LEFT JOIN LATERAL (SELECT c.id,c.record FROM rockdev.climbing_cache c WHERE c.record->>'kind'='PROBLEM'
-        AND (c.id=l.canonical_problem_id OR l.canonical_problem_id=ANY(c.aliases)) LIMIT 1) problem ON true
-      WHERE binding.canonical_id=$1 GROUP BY s.id) photo
-    JOIN rockdev.photo_submissions s ON s.id=photo.id
-    JOIN rockdev.climbing_cache owner ON owner.id=photo.parents[1] AND owner.record->>'kind' IN ('BOULDER','LOW_CLIFF')
+  // Runs on every render pass, so it must cost an index probe when nothing moved: problems are looked up by primary
+  // key (the topo-line trigger stores the owner's canonical id), and only photos with a problem filed elsewhere count.
+  const moves=(await c.query(`WITH line AS (SELECT s.id submission,problem.record->>'parentId' parent
+        FROM rockdev.climbing_media_bindings binding JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id AND s.archived_at IS NULL
+        JOIN rockdev.protected_photos p ON p.submission_id=s.id AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
+        JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
+        JOIN rockdev.topo_lines l ON l.drawing_document_id=d.id AND l.state='ACTIVE' AND l.archived_at IS NULL
+        LEFT JOIN rockdev.climbing_cache problem ON problem.id=l.canonical_problem_id AND problem.record->>'kind'='PROBLEM'
+        WHERE binding.canonical_id=$1),
+      photo AS (SELECT submission id,min(parent) parent FROM line GROUP BY submission
+        HAVING bool_and(parent IS NOT NULL) AND count(DISTINCT parent)=1 AND min(parent)<>$1)
+    SELECT photo.id submission,target.id target,owner.id owner FROM photo
+    JOIN rockdev.climbing_cache owner ON owner.id=photo.parent AND owner.record->>'kind' IN ('BOULDER','LOW_CLIFF')
     JOIN rockdev.climbing_media_bindings target ON target.id::text=owner.id AND target.canonical_id=owner.id
-    WHERE photo.resolved AND cardinality(photo.parents)=1 AND photo.parents[1] IS NOT NULL AND photo.parents[1]<>$1
-    ORDER BY s.id LIMIT 100`,[placeId])).rows as {submission:string;target:string;owner:string}[];
+    ORDER BY photo.id LIMIT 100`,[placeId])).rows as {submission:string;target:string;owner:string}[];
   let moved=0;
   for(const move of moves){
     await c.query('SAVEPOINT follow_owner_boulder');
