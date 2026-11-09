@@ -1,6 +1,7 @@
 import type {PoolClient} from 'pg';
 import type {AreaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
-import {WeakAreaBagSchema,areaFitsLearningGroup,type WeakAreaBag} from '@topomare/rockexplorer/climbing/weak-area-learning';
+import {WeakAreaBagSchema,type WeakAreaBag} from '@topomare/rockexplorer/climbing/weak-area-learning';
+import {areaFitsPointLearningGroup} from './discovery-point-learning.js';
 import {discoveryDigest,type DiscoveryDatabase} from './discovery-support.js';
 
 /** Store a derived learning input; the cited source revision or development
@@ -31,6 +32,10 @@ export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLI
     FROM rockdev.discovery_area_learning_current e
     WHERE (e.kind=$1 OR $1='BOULDER' AND e.kind IN('SECTOR','AREA')) AND NOT e.place_id=ANY($2::text[])
       AND NOT rockdev.discovery_in_canary_cell(ST_PointOnSurface(e.region))
+      -- Bound the work to areas a valid scan has at least partly assessed; full coverage is checked below.
+      AND EXISTS(SELECT 1 FROM rockdev.discovery_scan_resolutions resolution JOIN rockdev.discovery_jobs job ON job.id=resolution.job_id
+        WHERE resolution.kind='SCAN' AND job.state='COMPLETED' AND job.payload#>>'{terrain,source,format}'='LAS_LAZ'
+          AND resolution.assessed && e.region AND ST_Intersects(resolution.assessed,e.region) AND rockdev.discovery_resolution_valid(resolution))
     ORDER BY e.place_id,ST_Area(e.region::geography),e.evidence_key LIMIT 64)
     SELECT e.place_id,e.evidence_key,e.evidence_sha256,e.kind,e.support#>>'{confidenceLevel}' confidence,
       ST_XMin(e.projected) west,ST_YMin(e.projected) south,ST_XMax(e.projected) east,ST_YMax(e.projected) north,
@@ -59,7 +64,7 @@ export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLI
     const bounds={west:Number(row.west),south:Number(row.south),east:Number(row.east),north:Number(row.north)},
       x=(bounds.west+bounds.east)/2,y=(bounds.south+bounds.north)/2,assigned=partition(x,y);
     return WeakAreaBagSchema.parse({placeId:row.place_id,evidenceKey:row.evidence_key,evidenceSha256:row.evidence_sha256,kind:row.kind,
-      spatialGroup:assigned.group,partition:areaFitsLearningGroup(bounds,Math.floor(x/10_000),Math.floor(y/10_000))?assigned.partition:'BUFFER',
+      spatialGroup:assigned.group,partition:areaFitsPointLearningGroup(bounds)?assigned.partition:'BUFFER',
       confidenceLevel:row.confidence===null?null:Number(row.confidence),scanJobIds:row.job_ids,candidates:row.items??[]});
   });
 }

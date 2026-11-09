@@ -78,12 +78,28 @@ def local_ground(points):
     return height
 
 
-def relabel_low_non_ground(points):
+def relabel_low_non_ground(points, last_only=False, max_scattering=None):
+    """Treat low vegetation/building returns as unclassified. Optionally keep only last returns
+    (pulses that reached a surface under the canopy) and only locally planar ones (rock, not foliage)."""
     above = local_ground(points)
     variant = points.copy()
     low = np.isin(points["classification"], NON_GROUND) & np.isfinite(above) & (above <= LOW_NON_GROUND_METRES)
+    if last_only:
+        low &= points["return_number"] >= points["returns"]
+    if max_scattering is not None and low.any():
+        keep = low | np.isin(points["classification"], [1, 2])
+        subset = np.flatnonzero(keep)
+        coordinates = np.column_stack([points[a][subset] for a in ("x", "y", "z")])
+        scattering = np.ones(len(points))
+        _, _, _, scatter, _, _ = scanner.neighbourhood_features(coordinates)
+        scattering[subset] = scatter
+        low &= scattering <= max_scattering
     variant["classification"][low] = 1
     return variant, int(low.sum())
+
+
+VARIANTS = {"lowNonGround": {}, "lowLastReturn": {"last_only": True},
+            "lowLastPlanar": {"last_only": True, "max_scattering": .12}}
 
 
 def neighbourhood_stats(points, x, y, above):
@@ -205,6 +221,7 @@ def evaluate(points, boulders, configuration, excluded, to_geo, to_native, label
                 "nearestBoulderCandidateMetres": None if nearest_boulder is None else round(nearest_boulder, 1),
                 "nearestAnyCandidate": None if not boulders_near else {"metres": round(boulders_near[0][0], 1), "kind": boulders_near[0][1]},
                 "found": nearest_boulder is not None and nearest_boulder <= reach,
+                "foundWithin5m": nearest_boulder is not None and nearest_boulder <= MATCH_METRES,
                 "maxProminenceWithin4m": max_prominence_near(window, excluded, b["x"], b["y"]),
                 "gates": trace_gates(window, owner, excluded, b["x"], b["y"])[:4],
                 **({"neighbourhood": neighbourhood_stats(window, b["x"], b["y"], above)} if label == "v1" else {}),
@@ -218,6 +235,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--acquisition-root", type=Path, required=True)
     parser.add_argument("--pdal", default="pdal")
+    parser.add_argument("--variants", help="comma-separated subset of " + ",".join(VARIANTS))
     args = parser.parse_args()
     work = json.loads(args.input.read_text())
     payload, boulders = work["payload"], work["boulders"]
@@ -230,26 +248,40 @@ def main():
     margin = scanner.WINDOW + scanner.CONTEXT
     bounds = [min(b["x"] for b in boulders)-margin, min(b["y"] for b in boulders)-margin,
               max(b["x"] for b in boulders)+margin, max(b["y"] for b in boulders)+margin]
-    pieces = []
-    for asset in source["assets"]:
+    cache = args.output.with_suffix(".points.npy")
+    if cache.exists():
+        points = np.load(cache)
+        pieces = None
+    else:
+        pieces = []
+    for asset in (source["assets"] if pieces is not None else []):
         a = asset["metricBounds"]
         if a[0] >= bounds[2] or a[2] <= bounds[0] or a[1] >= bounds[3] or a[3] <= bounds[1]:
             continue
         path = scanner.source_path(args.acquisition_root, args.acquisition_root, asset)
         pieces.append(decode(args.pdal, path, bounds))
-    points = np.unique(np.concatenate(pieces)) if pieces else np.empty(0, dtype=scanner.POINT)
+    if pieces is not None:
+        points = np.unique(np.concatenate(pieces)) if pieces else np.empty(0, dtype=scanner.POINT)
+        np.save(cache, points)
     configuration = payload.get("configuration", {})
-    v1, v1_windows = evaluate(points, boulders, configuration, excluded, to_geo, to_native, "v1")
-    variant_points, relabelled = relabel_low_non_ground(points)
-    v2, v2_windows = evaluate(variant_points, boulders, configuration, excluded, to_geo, to_native, "lowNonGround")
-    report = {"contract": "topomare.rockdev.known-boulder-explanation.v1", "cellBounds": preparation["cell"]["bounds"],
-        "decodedPoints": int(len(points)), "relabelledLowNonGroundPoints": relabelled,
-        "summary": {name: {"known": len(boulders), "assessed": sum(r["assessed"] for r in result.values()),
-                           "found": sum(r["found"] for r in result.values()),
-                           "candidates": sum(sum(w["candidates"].values()) for w in windows)}
-                    for name, result, windows in (("v1", v1, v1_windows), ("lowNonGround", v2, v2_windows))},
-        "boulders": [{"id": b["id"], "name": b.get("name"), "v1": v1[b["id"]], "lowNonGround": v2[b["id"]]} for b in boulders],
-        "windows": {"v1": v1_windows, "lowNonGround": v2_windows}}
+    results = {"v1": evaluate(points, boulders, configuration, excluded, to_geo, to_native, "v1") + (0,)}
+    for name, options in VARIANTS.items():
+        if args.variants and name not in args.variants.split(","):
+            continue
+        variant_points, relabelled = relabel_low_non_ground(points, **options)
+        results[name] = evaluate(variant_points, boulders, configuration, excluded, to_geo, to_native, name) + (relabelled,)
+    def summary(result, windows, relabelled):
+        area = len(windows) * scanner.WINDOW ** 2
+        candidates = sum(w["candidates"].get("BOULDER", 0) for w in windows)
+        return {"known": len(boulders), "assessed": sum(r["assessed"] for r in result.values()),
+                "found": sum(r["found"] for r in result.values()), "foundWithin5m": sum(r["foundWithin5m"] for r in result.values()),
+                "boulderCandidates": candidates, "boulderCandidatesPerHectare": round(candidates / (area / 10_000), 1),
+                "assessedShare": round(sum(w["assessedSquareMetres"] for w in windows) / area, 3), "relabelledPoints": relabelled}
+    report = {"contract": "topomare.rockdev.known-boulder-explanation.v2", "cellBounds": preparation["cell"]["bounds"],
+        "decodedPoints": int(len(points)),
+        "summary": {name: summary(*value) for name, value in results.items()},
+        "boulders": [{"id": b["id"], "name": b.get("name"), **{name: value[0][b["id"]] for name, value in results.items()}} for b in boulders],
+        "windows": {name: value[1] for name, value in results.items()}}
     args.output.write_text(json.dumps(report, indent=1, default=lambda o: dict(o) if isinstance(o, Counter) else str(o)))
     print(json.dumps(report["summary"]))
 

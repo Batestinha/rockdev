@@ -12,8 +12,10 @@ export async function pointCommunityChecks(db){
   const job=randomUUID(),actor=randomUUID(),sha='9'.repeat(64),groups={TRAIN:[],VALIDATION:[],TEST:[]};
   await db.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
    VALUES($1,$2,'SCAN','{"terrain":{"source":{"sourceId":"community-fixture","nativeCrs":"EPSG:3763","format":"LAS_LAZ"},"cell":{"bounds":[-100000,-200000,100000,200000]}},"configuration":{"engine":"POINT_CLOUD_V1"}}'::jsonb||jsonb_build_object('configuration',jsonb_build_object('engine','POINT_CLOUD_V1','scannerRevision',rockdev.discovery_current_scanner_revision())),$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,sha]);
+  // 6 km steps cross the 2 km five-colour learning grid, so every partition is reached quickly.
   for(let i=0;Object.values(groups).some(a=>a.length<3);i++){
-   const x=-100000+(i%20)*10000+1000,y=-200000+Math.floor(i/20)*10000+1000;
+   if(i>=400)throw Error('Fixture grid never reached every learning partition');
+   const x=-100000+(i%20)*6000+1000,y=-200000+Math.floor(i/20)*6000+1000;
    const part=pointFeedbackPartition(x,y).partition;if(groups[part]?.length<3)groups[part].push([x,y]);
   }
   const samples=[];

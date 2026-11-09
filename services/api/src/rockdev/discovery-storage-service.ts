@@ -4,9 +4,15 @@ import {DiscoveryArtifactSchema} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryUuid,discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 
-const eligible=`(j.state IN ('COMPLETED','NO_DATA') AND EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.receipt->>'status' IN ('COMPLETED','NO_DATA'))
+// A COMPLETED receipt has completed=true; NO_DATA has its own partial index. Neither branch has to
+// de-TOAST a receipt, which made this admission probe read every receipt (~0.9 s).
+const eligible=`(j.state IN ('COMPLETED','NO_DATA') AND (EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.completed)
+      OR EXISTS(SELECT 1 FROM rockdev.discovery_receipts r WHERE r.job_id=j.id AND r.receipt->>'status'='NO_DATA'))
     OR j.kind='PUBLISH_MAP_LAYERS' AND j.state='CANCELLED' AND j.failure_code='RASTER_MAPS_RETIRED'
-    OR j.state='CANCELLED' AND EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements retired WHERE retired.kind='SCAN' AND retired.job_id=j.id)) AND j.lease_id IS NULL
+    OR j.state='CANCELLED' AND EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements retired WHERE retired.kind='SCAN' AND retired.job_id=j.id)
+    -- A duplicate cancelled because another scan covers its cell, or a scan of a withdrawn scanner
+    -- revision, never resumes: its checkpoint and partitions are dead weight (1.5 GB on 2026-11-09).
+    OR j.kind='SCAN' AND j.state='CANCELLED' AND j.failure_code IN ('covered_by_cell_scan','SCANNER_REVISION_WITHDRAWN')) AND j.lease_id IS NULL
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_storage_retention_events e WHERE e.scope='DISCOVERY_SCRATCH'
     AND e.object_key='discovery/jobs/'||j.job_key AND e.action='REMOVED')`;
 export async function pendingScratchRetention(db:DiscoveryDatabase) {
@@ -58,10 +64,10 @@ export async function recordScratchRemoval(pool:DatabasePool,raw:unknown) {
 // Byte retirement never mutates the original receipts. Full analysis rasters
 // referenced by historical scenes/snapshots remain required learning evidence.
 const disposableArtifacts=`WITH candidates AS (
-  SELECT a artifact,j.id job_id,'scan:'||r.id publication_id,r.created_at published_at
-    FROM rockdev.discovery_jobs j JOIN rockdev.discovery_receipts r ON r.job_id=j.id
-    CROSS JOIN LATERAL jsonb_array_elements(coalesce(r.receipt->'artifacts','[]')) a
-    WHERE j.kind='SCAN' AND j.state IN ('COMPLETED','NO_DATA') AND r.completed AND a->>'mediaType'='image/tiff'
+  -- Completed receipts' artifacts are rows (migration 393); never expand every receipt's JSON here.
+  SELECT a.artifact,j.id job_id,'scan:'||a.receipt_id publication_id,a.published_at
+    FROM rockdev.discovery_receipt_artifacts a JOIN rockdev.discovery_jobs j ON j.id=a.job_id
+    WHERE a.media_type='image/tiff' AND j.kind='SCAN' AND j.state IN ('COMPLETED','NO_DATA')
   UNION ALL SELECT product->'display',p.job_id,'map:'||p.revision,p.created_at FROM rockdev.discovery_map_publications p
     CROSS JOIN LATERAL jsonb_array_elements(p.receipt->'products') product WHERE p.modality='LIDAR'
   UNION ALL SELECT product->'values',p.job_id,'map:'||p.revision,p.created_at FROM rockdev.discovery_map_publications p
