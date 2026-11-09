@@ -398,6 +398,8 @@ export function RockdevMediaPanel({
             {media.capabilities.canDrawTopo&&boulder.photos.length>1?<PhotoOrderEditor boulderId={boulder.id} disabled={busy} onChanged={reload}/>:null}
             {boulder.photos.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No photos yet.")} /> :
               boulder.photos.map((photo) => <TopoCard key={photo.id} preview={<>
+                  {"provisional" in photo&&photo.provisional?<Alert type="info" showIcon message={t("Original guide topo")}
+                    description={t("Shown as printed until its cleaned photo is ready. Its lines can be edited then.")}/>:null}
                   <TopoPreview photoId={photo.id} alt={t("Topo preview for {name}",{name:boulder.name})}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
                     problems={photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map(problem=>problemDetails({

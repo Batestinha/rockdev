@@ -1529,5 +1529,7 @@ export const portugueseInterface: Record<string,string> = {
   "Section {value1}": "Secção {value1}",
   "Section {value1} · hole {value2}": "Secção {value1} · buraco {value2}",
   "Revision": "Revisão",
-  "covers point": "cobre o ponto"
+  "covers point": "cobre o ponto",
+  "Original guide topo": "Topo original do guia",
+  "Shown as printed until its cleaned photo is ready. Its lines can be edited then.": "Mostrado como impresso até a fotografia limpa estar pronta. As linhas podem ser editadas a partir daí."
 };

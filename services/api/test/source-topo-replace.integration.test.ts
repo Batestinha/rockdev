@@ -30,13 +30,13 @@ async function boulderWithCrops(owner:PoolClient){
   for(const subject of ['s1','s2','s3']){const id=randomUUID();problems.push(id);await cache(record(id,'PROBLEM',boulder,subject));}
   let code=100;
   /** A photo an import of this source put on the boulder, with the lines it drew. */
-  const crop=async(image:Buffer,problemIds:string[],options:{state?:string;createdMinutesAgo?:number}={})=>{
+  const crop=async(image:Buffer,problemIds:string[],options:{state?:string;createdMinutesAgo?:number;provisional?:boolean}={})=>{
     const photo=randomUUID(),drawing=randomUUID(),importId=randomUUID();
     await owner.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,
-        image_bytes,upload_mutation_id,photo_id,state,created_at,completed_at,failure_code)
-      VALUES($1,$2,$3,7,'Guide p7',$4,'image/jpeg',100,80,$5,$6,$7,$8,clock_timestamp()-make_interval(mins=>$9),clock_timestamp(),$10)`,
+        image_bytes,upload_mutation_id,photo_id,state,created_at,completed_at,failure_code,provisional)
+      VALUES($1,$2,$3,7,'Guide p7',$4,'image/jpeg',100,80,$5,$6,$7,$8,clock_timestamp()-make_interval(mins=>$9),clock_timestamp(),$10,$11)`,
       [importId,boulder,sourceId,sha(image),image,randomUUID(),photo,options.state??'APPLIED',options.createdMinutesAgo??10,
-        options.state==='FAILED'?'agent_rejected_session_reset_conflict':null]);
+        options.state==='FAILED'?'agent_rejected_session_reset_conflict':null,options.provisional??false]);
     const submission=randomUUID();
     await owner.query(`INSERT INTO rockdev.photo_submissions(id,boulder_id,uploader_user_id,captured_at,source_kind,submitted_sha256,upload_intent_id)
       VALUES($1,$2,$3,clock_timestamp(),'DIRECT',$4,$5)`,[submission,boulder,person,sha(image),randomUUID()]);
@@ -59,9 +59,9 @@ async function boulderWithCrops(owner:PoolClient){
     }
     return {photo,drawing,importId,lines,submission};
   };
-  const inbox=async(sequence:number,image:Buffer,subjects:string[])=>owner.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes)
-    VALUES($1,$2,$3,$4,120,90,7,'Guide p7',$5,$6)`,[sequence,sourceId,randomUUID(),sha(image),
-    JSON.stringify(subjects.map((subject,index)=>({sourceSubjectId:subject,label:String(index+1),points:[{x:.2+index/10,y:.9},{x:.3+index/10,y:.1}]}))),image]);
+  const inbox=async(sequence:number,image:Buffer,subjects:string[],provisional=false)=>owner.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes,provisional)
+    VALUES($1,$2,$3,$4,120,90,7,'Guide p7',$5,$6,$7)`,[sequence,sourceId,randomUUID(),sha(image),
+    JSON.stringify(subjects.map((subject,index)=>({sourceSubjectId:subject,label:String(index+1),points:[{x:.2+index/10,y:.9},{x:.3+index/10,y:.1}]}))),image,provisional]);
   return {sourceId,boulder,problems,crop,inbox};
 }
 
@@ -180,6 +180,30 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
       const adding=(await owner.query("SELECT i.photo_id FROM rockdev.source_topo_imports i JOIN rockdev.source_topo_import_lines l ON l.import_id=i.id WHERE l.source_problem_id=$1",[p2])).rows;
       expect(adding).toEqual([{photo_id:kept.photo}]);
       expect((await owner.query("SELECT 1 FROM rockdev.source_topo_restyles")).rowCount).toBe(0);
+    });
+  });
+
+  it("never lets a provisional original replace a photo: it only shows problems that have none, read-only",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1,p2]=fixture.problems as [string,string,string];
+      await fixture.crop(Buffer.from('older cut'),[p1]);
+      await fixture.inbox(1,Buffer.from('original page photo'),['s1','s2'],true);
+      await new SourceTopoFeed(pool,'https://fixture.invalid','fixture').admit();
+      expect((await owner.query("SELECT 1 FROM rockdev.source_topo_restyles")).rowCount).toBe(0);
+      expect(await decided(owner)).toEqual([{source_subject_id:'s1',outcome:'ALREADY_DRAWN'},{source_subject_id:'s2',outcome:'IMPORTED'}]);
+      expect((await owner.query("SELECT i.provisional FROM rockdev.source_topo_imports i JOIN rockdev.source_topo_import_lines l ON l.import_id=i.id WHERE l.source_problem_id=$1",[p2])).rows)
+        .toEqual([{provisional:true}]);
+    });
+  });
+
+  it("replaces a provisional original with its cleaned photo",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1]=fixture.problems as [string,string,string];
+      const original=await fixture.crop(Buffer.from('original page photo'),[p1],{provisional:true});
+      await fixture.inbox(1,Buffer.from('cleaned page photo'),['s1']);
+      await new SourceTopoFeed(pool,'https://fixture.invalid','fixture').admit();
+      expect((await owner.query("SELECT i.photo_id,i.provisional FROM rockdev.source_topo_imports i JOIN rockdev.source_topo_restyles r ON r.import_id=i.id")).rows)
+        .toEqual([{photo_id:original.photo,provisional:false}]);
     });
   });
 });

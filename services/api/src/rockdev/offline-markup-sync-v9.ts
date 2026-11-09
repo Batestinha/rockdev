@@ -132,6 +132,10 @@ export class RockdevOfflineMarkupSyncV9{
       WHERE line.id=$1`,[problem.problemId])).rows[0];
     if(drawing&&(drawing.state==="ARCHIVED"||drawing.state==="FAILED"||drawing.line_archived))
       return {operationId:operation.operationId,status:"STALE",reason:"drawing_unavailable",draftValue:operation};
+    // A guide's original topo stands in read-only until its cleaned photo arrives; the draft is kept.
+    if(drawing&&(await client.query(`SELECT 1 FROM rockdev.drawing_documents document JOIN rockdev.source_topo_imports import
+        ON import.photo_id=document.photo_id AND import.provisional WHERE document.id=$1 LIMIT 1`,[drawing.id])).rowCount)
+      return {operationId:operation.operationId,status:"STALE",reason:"drawing_unavailable",draftValue:operation};
     if(drawing&&drawing.export_freeze_state!=="EDITABLE")return pending("drawing_export_pending");
     if(!drawing||drawing.state!=="ACTIVE"||drawing.line_state!=="ACTIVE"||!drawing.drawpile_layer_id||!drawing.drawpile_session_ulid)
       return pending("native_provisioning_pending");

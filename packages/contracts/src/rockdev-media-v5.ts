@@ -25,7 +25,9 @@ export const RockdevDrawingRecordV3Schema=RockdevDrawingRecordV2Schema.extend({
   completedProblemCount:z.number().int().nonnegative().safe(),draftProblemCount:z.number().int().nonnegative().safe(),
 }).strict().refine(d=>d.completedProblemCount===d.problems.filter(p=>p.archiveState==='ACTIVE'&&p.complete).length&&
   d.draftProblemCount===d.problems.filter(p=>p.archiveState==='ACTIVE'&&!p.complete).length,'Problem counts must distinguish drafts');
-export const RockdevPhotoRecordV5Schema=RockdevPhotoRecordV4Schema.extend({drawing:RockdevDrawingRecordV3Schema.optional()}).strict();
+export const RockdevPhotoRecordV5Schema=RockdevPhotoRecordV4Schema.extend({drawing:RockdevDrawingRecordV3Schema.optional(),
+  /** The guide's own topo, printed lines and all: shown read-only until its cleaned photo replaces it. */
+  provisional:z.literal(true).optional()}).strict();
 export const RockdevPlaceMediaResponseV5Schema=RockdevPlaceMediaResponseV4Schema.extend({schemaVersion:z.literal(5),
   contract:z.literal(ROCKDEV_PLACE_MEDIA_V5_CONTRACT),
   boulders:z.array(RockdevPlaceMediaResponseV4Schema.shape.boulders.element.extend({photos:z.array(RockdevPhotoRecordV5Schema).max(1000)}).strict()).max(2000),
