@@ -51,6 +51,31 @@ function loginUrl(): string {
   return `/platform-api/v1/auth/login?returnTo=${encodeURIComponent(returnTo)}`;
 }
 
+// Same contract as the Hub and the other Topomare apps (Platform
+// packages/web-ui/src/browser-auth.ts): without a Rockdev session, go straight
+// to the Topomare sign-in. Keycloak answers at once when the Topomare session
+// is already authenticated, so no "Sign in" click is needed. One attempt per
+// tab every two minutes; a repeat 401 inside that window means the sign-in did
+// not stick (cookies blocked), and the screen is shown instead of looping.
+const autoSignInKey = "topomare-auto-login";
+const autoSignInWindowMs = 120_000;
+
+function resetSignInAttempt(): void {
+  try { window.sessionStorage.removeItem(autoSignInKey); } catch { /* Storage can be disabled. */ }
+}
+
+function autoSignIn(): boolean {
+  try {
+    const previous = Number(window.sessionStorage.getItem(autoSignInKey));
+    if (previous && Date.now() - previous < autoSignInWindowMs) return false;
+    window.sessionStorage.setItem(autoSignInKey, String(Date.now()));
+  } catch {
+    return false;
+  }
+  window.location.replace(loginUrl());
+  return true;
+}
+
 export function AuthGate({
   children,
   offlineFallback,
@@ -69,13 +94,20 @@ export function AuthGate({
     try {
       const response = await platformRequest("/v1/auth/session");
       if (response.status === 401) {
+        const body = (await response.json().catch(() => ({}))) as { code?: string; error?: string };
+        // After an explicit sign-out, stay on the sign-in screen rather than
+        // sending the user straight back to the Topomare sign-in.
+        const signedOut = body.code === "session_signed_out" || body.error === "session_signed_out";
+        if (!signedOut && autoSignIn()) return;
         setState({ kind: "ANONYMOUS" });
         return;
       }
       if (!response.ok) {
         throw new Error(`session request failed (${response.status})`);
       }
-      setState({ kind: "AUTHENTICATED", session: (await response.json()) as BrowserSession });
+      const session = (await response.json()) as BrowserSession;
+      resetSignInAttempt();
+      setState({ kind: "AUTHENTICATED", session });
     } catch (error) {
       setState({ kind: "ERROR", message: error instanceof Error ? error.message : "Session failed" });
     }
@@ -93,7 +125,7 @@ export function AuthGate({
         title={labels?.signInTitle ?? "Sign in to Topomare"}
         subTitle={labels?.signInDescription ?? "Your account determines which applications and records are available."}
         extra={<>
-          <Button type="primary" icon={<LogIn size={17} />} href={loginUrl()}>
+          <Button type="primary" icon={<LogIn size={17} />} href={loginUrl()} onClick={resetSignInAttempt}>
             {labels?.signIn ?? "Sign in"}
           </Button>
           {anonymousExtra ? <div style={{marginTop:12}}>{anonymousExtra}</div> : null}
