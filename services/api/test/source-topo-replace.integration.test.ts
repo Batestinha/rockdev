@@ -1,0 +1,147 @@
+import {createHash,randomUUID} from "node:crypto";
+import {describe,expect,it,vi} from "vitest";
+import type {PoolClient} from "pg";
+import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
+import {SourceTopoFeed,SourceTopoImporter} from "../src/rockdev/source-topo-importer.js";
+import {RockdevPhotoPolicyError} from "../src/rockdev/photo-service.js";
+import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+
+const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
+const sha=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
+
+/** A boulder whose source photos are seeded as rows, the way earlier imports left them.
+ * Only the importer's decisions are under test here: foreign keys and the drawing
+ * provisioning shape are relaxed inside the fixture transaction, which rolls back. */
+async function boulderWithCrops(owner:PoolClient){
+  const sourceId=randomUUID(),boulder=randomUUID(),person=randomUUID();
+  await owner.query("SET LOCAL session_replication_role=replica");
+  await owner.query("ALTER TABLE rockdev.drawing_documents DROP CONSTRAINT rockdev_drawing_locked_background_contract, DROP CONSTRAINT rockdev_drawing_provisioning_shape");
+  await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+  const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null,subjectId?:string)=>ClimbingRecordSchema.parse({id,kind,parentId,
+    revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
+    spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    sources:subjectId?[{sourceId,subjectId}]:[],characteristics:[],media:[],establishment:[],grade:null,
+    sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+  const cache=async(r:ClimbingRecord)=>owner.query('INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,true,$2,$3)',[r.id,[r.id],JSON.stringify(r)]);
+  await cache(record(boulder,'BOULDER',randomUUID()));
+  await owner.query('INSERT INTO rockdev.climbing_media_bindings(id,canonical_id) VALUES($1::uuid,$2) ON CONFLICT DO NOTHING',[boulder,boulder]);
+  const problems:string[]=[];
+  for(const subject of ['s1','s2','s3']){const id=randomUUID();problems.push(id);await cache(record(id,'PROBLEM',boulder,subject));}
+  let code=100;
+  /** A photo an import of this source put on the boulder, with the lines it drew. */
+  const crop=async(image:Buffer,problemIds:string[],options:{state?:string;createdMinutesAgo?:number}={})=>{
+    const photo=randomUUID(),drawing=randomUUID(),importId=randomUUID();
+    await owner.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,
+        image_bytes,upload_mutation_id,photo_id,state,created_at,completed_at,failure_code)
+      VALUES($1,$2,$3,7,'Guide p7',$4,'image/jpeg',100,80,$5,$6,$7,$8,clock_timestamp()-make_interval(mins=>$9),clock_timestamp(),$10)`,
+      [importId,boulder,sourceId,sha(image),image,randomUUID(),photo,options.state??'APPLIED',options.createdMinutesAgo??10,
+        options.state==='FAILED'?'agent_rejected_session_reset_conflict':null]);
+    await owner.query(`INSERT INTO rockdev.drawing_documents(id,photo_id,session_alias,background_pixel_sha256,started_by,background_blob_id,
+        provisioning_idempotency_key,bootstrap_contract,bootstrap_contract_sha256,expected_admin_description,expected_admin_description_sha256)
+      VALUES($1,$2,$3,$4,$5,$6,$7,'{}'::jsonb,$4,'fixture',$4)`,
+      [drawing,photo,'topo-'+randomUUID().replaceAll('-','').slice(0,19),'b'.repeat(64),person,randomUUID(),'provision:'+drawing]);
+    const lines:string[]=[];
+    for(const problem of problemIds){
+      const stable=`R${String(++code).padStart(6,'0')}`;
+      await owner.query(`INSERT INTO rockdev.topo_lines(id,drawing_document_id,stable_code,label,created_by,mutation_id,request_sha256,canonical_problem_id,description)
+        VALUES($1::uuid,$2,$3,$3,$4,$5,$6,$7,'')`,[problem,drawing,stable,person,randomUUID(),'e'.repeat(64),problem]);
+      // Like production: the import that drew the line holds its import line.
+      const operation=randomUUID();
+      await owner.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup,line_id)
+        VALUES($1,$2,$3,$4,'1','{}'::jsonb,$5::uuid)`,[importId,operation,randomUUID(),problem,problem]);
+      lines.push(problem);
+    }
+    return {photo,drawing,importId,lines};
+  };
+  const inbox=async(sequence:number,image:Buffer,subjects:string[])=>owner.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes)
+    VALUES($1,$2,$3,$4,120,90,7,'Guide p7',$5,$6)`,[sequence,sourceId,randomUUID(),sha(image),
+    JSON.stringify(subjects.map((subject,index)=>({sourceSubjectId:subject,label:String(index+1),points:[{x:.2+index/10,y:.9},{x:.3+index/10,y:.1}]}))),image]);
+  return {sourceId,boulder,problems,crop,inbox};
+}
+
+const decided=async(owner:PoolClient)=>(await owner.query("SELECT source_subject_id,outcome FROM rockdev.source_topo_inbox_lines ORDER BY source_subject_id")).rows;
+
+describe.skipIf(!file)("source topo replacement across crops",()=>{
+  it("replaces the fullest crop and draws the other crop's problems on the new photo",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1,p2,p3]=fixture.problems as [string,string,string];
+      // Two cuts of the same page left one problem each; the older cut also holds p3's neighbour p1.
+      const older=await fixture.crop(Buffer.from('older cut'),[p1],{createdMinutesAgo:30});
+      const newer=await fixture.crop(Buffer.from('newer cut'),[p2],{createdMinutesAgo:20});
+      const image=Buffer.from('cleaned page photo');
+      await fixture.inbox(1,image,['s1','s2','s3']);
+      await new SourceTopoFeed(pool,'https://fixture.invalid','fixture').admit();
+      const imports=(await owner.query("SELECT id,photo_id,state FROM rockdev.source_topo_imports WHERE image_sha256=$1",[sha(image)])).rows;
+      expect(imports).toEqual([{id:expect.any(String),photo_id:newer.photo,state:'APPLIED'}]);
+      expect((await owner.query("SELECT state FROM rockdev.source_topo_restyles WHERE import_id=$1",[imports[0].id])).rows).toEqual([{state:'PENDING'}]);
+      expect((await owner.query("SELECT source_line_id FROM rockdev.source_topo_restyle_lines WHERE import_id=$1",[imports[0].id])).rows).toEqual([{source_line_id:p2}]);
+      expect((await owner.query("SELECT source_problem_id FROM rockdev.source_topo_import_lines WHERE import_id=$1 ORDER BY source_problem_id",[imports[0].id])).rows.map(r=>r.source_problem_id))
+        .toEqual([p1,p3].sort());
+      expect(await decided(owner)).toEqual([{source_subject_id:'s1',outcome:'IMPORTED'},{source_subject_id:'s2',outcome:'IMPORTED'},{source_subject_id:'s3',outcome:'IMPORTED'}]);
+      expect((await owner.query("SELECT detail->'retiredPhotoIds' retired FROM rockdev.audit_events WHERE action='source_topo_import.replace'")).rows).toEqual([{retired:[older.photo]}]);
+    });
+  });
+
+  it("leaves a crop someone has drawn on as it is",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1,p2]=fixture.problems as [string,string,string];
+      const touched=await fixture.crop(Buffer.from('older cut'),[p1]);
+      await fixture.crop(Buffer.from('newer cut'),[p2]);
+      await owner.query(`INSERT INTO rockdev.topo_line_contributions(id,line_id,actor_user_id,device_id,base_session_ulid,base_reset_start_id,base_history_position,
+          background_pixel_sha256,recording_sha256,source_import) VALUES($1,$2,$3,$4,'01j5a7b8c9d0e1f2g3h4jkmnpq',1,1,$5,$5,false)`,
+        [randomUUID(),touched.lines[0],randomUUID(),randomUUID(),'f'.repeat(64)]);
+      await fixture.inbox(1,Buffer.from('cleaned page photo'),['s1','s2','s3']);
+      await new SourceTopoFeed(pool,'https://fixture.invalid','fixture').admit();
+      expect((await owner.query("SELECT 1 FROM rockdev.source_topo_restyles")).rowCount).toBe(0);
+      expect(await decided(owner)).toEqual([{source_subject_id:'s1',outcome:'ALREADY_DRAWN'},{source_subject_id:'s2',outcome:'ALREADY_DRAWN'},{source_subject_id:'s3',outcome:'IMPORTED'}]);
+    });
+  });
+
+  it("retires an earlier partial delivery of the same photo, and counts a failed import's own lines",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1,p2,p3]=fixture.problems as [string,string,string];
+      const image=Buffer.from('cleaned page photo');
+      // The old cut came from an import that failed after its lines landed.
+      const old=await fixture.crop(Buffer.from('older cut'),[p1,p2],{state:'FAILED',createdMinutesAgo:30});
+      // A first delivery of this photo drew only p3 beside it, and decided s3.
+      const partial=await fixture.crop(image,[p3],{createdMinutesAgo:5});
+      await fixture.inbox(1,image,['s1','s2','s3']);
+      await owner.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES(1,'s3','IMPORTED')");
+      await new SourceTopoFeed(pool,'https://fixture.invalid','fixture').admit();
+      const replacing=(await owner.query("SELECT i.id,i.photo_id FROM rockdev.source_topo_imports i JOIN rockdev.source_topo_restyles r ON r.import_id=i.id")).rows;
+      expect(replacing).toEqual([{id:expect.any(String),photo_id:old.photo}]);
+      expect((await owner.query("SELECT source_problem_id FROM rockdev.source_topo_import_lines WHERE import_id=$1",[replacing[0].id])).rows).toEqual([{source_problem_id:p3}]);
+      expect(await decided(owner)).toEqual([{source_subject_id:'s1',outcome:'IMPORTED'},{source_subject_id:'s2',outcome:'IMPORTED'},{source_subject_id:'s3',outcome:'IMPORTED'}]);
+      expect((await owner.query("SELECT detail->'retiredPhotoIds' retired FROM rockdev.audit_events WHERE action='source_topo_import.replace'")).rows).toEqual([{retired:[partial.photo]}]);
+    });
+  });
+
+  it("archives retired crops before drawing their problems, and stops if one changed",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1,p2]=fixture.problems as [string,string,string];
+      const older=await fixture.crop(Buffer.from('older cut'),[p1],{createdMinutesAgo:30});
+      const newer=await fixture.crop(Buffer.from('newer cut'),[p2],{createdMinutesAgo:20});
+      await fixture.inbox(1,Buffer.from('cleaned page photo'),['s1','s2']);
+      await new SourceTopoFeed(pool,'https://fixture.invalid','fixture').admit();
+      const importId=(await owner.query("SELECT import_id FROM rockdev.source_topo_restyles")).rows[0].import_id;
+      const archiveTopo=vi.fn(async()=>({}));
+      const importer=new SourceTopoImporter(pool,{} as never,{archiveTopo} as never,{controlOrigin:'https://media.example',rockdevOrigin:'https://rockdev.example'});
+      const retire=(lines:{source_problem_id:string;line_id:string|null}[])=>(importer as unknown as {retireCrops:(id:string,drawing:string,lines:unknown[])=>Promise<boolean>})
+        .retireCrops(importId,newer.drawing,lines);
+      expect(await retire([{source_problem_id:p1,line_id:null}])).toBe(true);
+      expect(archiveTopo).toHaveBeenCalledWith(expect.any(String),older.drawing,expect.objectContaining({reason:expect.any(String)}));
+      // An editor still has it open: wait, nothing fails.
+      archiveTopo.mockRejectedValueOnce(new RockdevPhotoPolicyError('archive_conflict','editor open'));
+      expect(await retire([{source_problem_id:p1,line_id:null}])).toBe(false);
+      expect((await owner.query("SELECT state FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows).toEqual([{state:'APPLIED'}]);
+      // Someone drew on the crop since: the import stops and their work stands.
+      await owner.query(`INSERT INTO rockdev.topo_line_contributions(id,line_id,actor_user_id,device_id,base_session_ulid,base_reset_start_id,base_history_position,
+          background_pixel_sha256,recording_sha256,source_import) VALUES($1,$2,$3,$4,'01j5a7b8c9d0e1f2g3h4jkmnpq',1,1,$5,$5,false)`,
+        [randomUUID(),older.lines[0],randomUUID(),randomUUID(),'f'.repeat(64)]);
+      archiveTopo.mockClear();
+      expect(await retire([{source_problem_id:p1,line_id:null}])).toBe(false);
+      expect(archiveTopo).not.toHaveBeenCalled();
+      expect((await owner.query("SELECT state,failure_code FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows).toEqual([{state:'FAILED',failure_code:'retired_photo_changed'}]);
+    });
+  });
+});
