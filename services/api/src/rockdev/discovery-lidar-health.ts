@@ -5,7 +5,7 @@ import type {DatabasePool} from '../database.js';
 import {discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 import {commandScanningSelection} from './scanning-selection-service.js';
 import {corePointInputs} from './discovery-core-learning.js';
-import {pointFeedbackPartition} from './discovery-point-learning.js';
+import {pointFeedbackPartition,pointLearningEvidence} from './discovery-point-learning.js';
 
 /** LiDAR pipeline health (2026-11-08): every stage says whether it is moving, canary cells
  * say whether the current scanner finds the boulders that are known to be there, and the
@@ -23,9 +23,11 @@ export const CANARY_LISTED_BOULDERS=5;
 export const CANARY_RECALL_TOLERANCE=0.1;
 /** A cell with no climbing boulders fails when a revision proposes more boulders than this there. */
 export const CANARY_NEGATIVE_CEILING=40;
+/** A cell with known boulders fails when the scanner finds fewer than this share of them (user decision 2026-11-09). */
+export const CANARY_MINIMUM_RECALL=0.5;
 const DAY=24*3600_000;
 
-export type KnownBoulder={placeId:string;x:number;y:number;uncertaintyMetres:number};
+export type KnownBoulder={placeId:string;name?:string;x:number;y:number;uncertaintyMetres:number};
 export type CandidatePoint={x:number;y:number};
 
 /** How many known boulders have a candidate within reach: each candidate counts for at most one boulder,
@@ -43,13 +45,21 @@ export function canaryRecall(known:readonly KnownBoulder[],candidates:readonly C
     missedPlaceIds:known.filter((_,k)=>!usedK.has(k)).map(b=>b.placeId).sort()};
 }
 
-export type CanaryRun={scannerRevision:string;jobId:string;finishedAt:string;candidates:number;matched:number;known:number;recall:number|null};
+/** Whether the scan found a known boulder, looked there and missed it, or never assessed the ground there. */
+export type CanaryBoulderStatus='FOUND'|'MISSED'|'NOT_ASSESSED';
+export type CanaryRun={scannerRevision:string;jobId:string;finishedAt:string;candidates:number;matched:number;known:number;recall:number|null;
+  /** Share of the cell the scan could assess, and how many known boulders lie inside it; null for scans without recorded coverage. */
+  assessedShare:number|null;assessedKnown:number|null;
+  boulders?:{placeId:string;name:string|null;status:CanaryBoulderStatus}[]};
 export type CanaryVerdict='PASS'|'FAIL'|'NOT_RUN';
 /** The current revision's verdict for one cell, against the revision scanned before it. */
 export function canaryVerdict(kind:'KNOWN_BOULDERS'|'NEGATIVE',current:CanaryRun|undefined,previous:CanaryRun|undefined):{verdict:CanaryVerdict;reason:string|null}{
   if(!current)return {verdict:'NOT_RUN',reason:'NOT_SCANNED_BY_CURRENT_REVISION'};
   if(kind==='NEGATIVE')return current.candidates>CANARY_NEGATIVE_CEILING?{verdict:'FAIL',reason:'TOO_MANY_CANDIDATES_WITHOUT_BOULDERS'}:{verdict:'PASS',reason:null};
+  // A scan that never assessed the ground under most known boulders cannot say whether it would find them.
+  if(current.known>0&&current.assessedKnown!=null&&current.assessedKnown<current.known*CANARY_MINIMUM_RECALL)return {verdict:'FAIL',reason:'NOT_ASSESSED'};
   if(current.known>0&&current.matched===0)return {verdict:'FAIL',reason:'NO_KNOWN_BOULDER_FOUND'};
+  if(current.recall!=null&&current.recall<CANARY_MINIMUM_RECALL)return {verdict:'FAIL',reason:'LOW_RECALL'};
   if(previous?.recall!=null&&current.recall!=null&&current.recall<previous.recall-CANARY_RECALL_TOLERANCE)return {verdict:'FAIL',reason:'RECALL_DROPPED'};
   return {verdict:'PASS',reason:null};
 }
@@ -70,6 +80,20 @@ export function pipelineAlerts(facts:PipelineFacts,now:Date,canaryFailures=0):Pi
   return alerts;
 }
 
+type PartitionCounts=Record<string,{positiveObjects:number;negativeObjects:number;geographicAreas:number}>;
+/** What stops the ranker from training or from being accepted: the same thresholds as point learning
+ * (train: 50 positives, 50 negatives, 3 areas; each held-out partition: 10, 10 and 2). */
+export function learningBlockers(partitions:PartitionCounts){
+  const need={TRAIN:[50,50,3],VALIDATION:[10,10,2],TEST:[10,10,2]} as const,blockers:{partition:string;measure:'POSITIVES'|'NEGATIVES'|'AREAS';have:number;need:number}[]=[];
+  for(const [partition,[positives,negatives,areas]] of Object.entries(need)){
+    const have=partitions[partition]??{positiveObjects:0,negativeObjects:0,geographicAreas:0};
+    if(have.positiveObjects<positives)blockers.push({partition,measure:'POSITIVES',have:have.positiveObjects,need:positives});
+    if(have.negativeObjects<negatives)blockers.push({partition,measure:'NEGATIVES',have:have.negativeObjects,need:negatives});
+    if(have.geographicAreas<areas)blockers.push({partition,measure:'AREAS',have:have.geographicAreas,need:areas});
+  }
+  return blockers;
+}
+const withoutBoulders=({boulders:_,...run}:CanaryRun):CanaryRun=>run;
 const cellOf=(x:number,y:number)=>({cellX:Math.floor(x/CANARY_CELL_METRES),cellY:Math.floor(y/CANARY_CELL_METRES)});
 const iso=(value:Date|string|null)=>value===null?null:new Date(value).toISOString();
 
@@ -93,7 +117,7 @@ async function pipelineFacts(db:DiscoveryDatabase):Promise<PipelineFacts>{
 
 /** Precisely placed, established climbing boulders: the same rule object learning uses. */
 async function knownBoulders(db:DiscoveryDatabase){
-  const rows=(await db.query<{id:string;record:unknown;x:number;y:number}>(`SELECT id,record,
+  const rows=(await db.query<{id:string;record:unknown;name:string|null;x:number;y:number}>(`SELECT id,record,record->>'name' name,
       ST_X(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(record#>'{spatial,point}'),4326),3763)) x,
       ST_Y(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(record#>'{spatial,point}'),4326),3763)) y
     FROM rockdev.climbing_cache WHERE available AND record->>'kind' IN('BOULDER','LOW_CLIFF')
@@ -102,7 +126,7 @@ async function knownBoulders(db:DiscoveryDatabase){
   for(const row of rows){
     const result=learningEligibility(row.record as Parameters<typeof learningEligibility>[0]);
     if(!result.eligible){reasons.set(result.reason,(reasons.get(result.reason)??0)+1);continue;}
-    known.push({placeId:row.id,x:Number(row.x),y:Number(row.y),uncertaintyMetres:Number(result.evidence.horizontalUncertaintyMetres??0)});
+    known.push({placeId:row.id,...(row.name?{name:row.name}:{}),x:Number(row.x),y:Number(row.y),uncertaintyMetres:Number(result.evidence.horizontalUncertaintyMetres??0)});
   }
   return {known,ineligible:Object.fromEntries([...reasons].sort())};
 }
@@ -118,9 +142,18 @@ async function cellRuns(db:DiscoveryDatabase,cellX:number,cellY:number,known:rea
     const candidates=(await db.query<{x:number;y:number}>(`SELECT ST_X(ST_Transform(location,3763)) x,ST_Y(ST_Transform(location,3763)) y
       FROM rockdev.discovery_candidates WHERE job_id=$1 AND engine='POINT_CLOUD_V1' AND kind='BOULDER' AND NOT excluded`,[job.id])).rows
       .map(r=>({x:Number(r.x),y:Number(r.y)}));
-    const recall=canaryRecall(known,candidates);
+    const recall=canaryRecall(known,candidates),missed=new Set(recall.missedPlaceIds);
+    const coverage=(await db.query<{share:number|null;inside:boolean[]|null}>(`WITH resolution AS (SELECT s.assessed FROM rockdev.discovery_scan_resolutions s
+        WHERE s.job_id=$1 AND s.kind='SCAN' AND rockdev.discovery_resolution_valid(s) LIMIT 1)
+      SELECT (SELECT ST_Area(ST_Transform(assessed,3763))/$2 FROM resolution) share,
+        (SELECT array_agg(coalesce(ST_Covers(r.assessed,ST_Transform(ST_SetSRID(ST_MakePoint(p.x,p.y),3763),4326)),false) ORDER BY p.i)
+          FROM resolution r CROSS JOIN unnest($3::float8[],$4::float8[]) WITH ORDINALITY p(x,y,i)) inside`,
+      [job.id,CANARY_CELL_METRES**2,known.map(k=>k.x),known.map(k=>k.y)])).rows[0];
+    const share=coverage?.share==null?null:Math.min(1,Number(coverage.share)),inside=share==null?null:(coverage?.inside??known.map(()=>false));
     runs.push({scannerRevision:job.scanner??'unknown',jobId:job.id,finishedAt:job.finished_at.toISOString(),candidates:candidates.length,
-      matched:recall.matched,known:recall.known,recall:recall.recall});
+      matched:recall.matched,known:recall.known,recall:recall.recall,assessedShare:share,assessedKnown:inside?inside.filter(Boolean).length:null,
+      boulders:known.map((k,i)=>({placeId:k.placeId,name:k.name??null,
+        status:!missed.has(k.placeId)?'FOUND' as const:inside&&!inside[i]?'NOT_ASSESSED' as const:'MISSED' as const}))});
   }
   return runs.sort((a,b)=>b.finishedAt.localeCompare(a.finishedAt));
 }
@@ -139,7 +172,7 @@ export async function lidarPipelineHealth(db:DiscoveryDatabase,now=new Date()){
     const current=runs.find(r=>r.scannerRevision===facts.scannerRevision),previous=runs.find(r=>r.scannerRevision!==facts.scannerRevision);
     canaries.push({cellX:cell.cell_x,cellY:cell.cell_y,kind:cell.kind,note:cell.note,chosenAt:cell.chosen_at.toISOString(),
       knownBoulders:cellKnown.length,group:pointFeedbackPartition((cell.cell_x+.5)*CANARY_CELL_METRES,(cell.cell_y+.5)*CANARY_CELL_METRES).group,
-      current:current??null,previous:previous??null,...canaryVerdict(cell.kind,current,previous),runs:runs.slice(0,6)});
+      current:current??null,previous:previous?withoutBoulders(previous):null,...canaryVerdict(cell.kind,current,previous),runs:runs.slice(0,6).map(withoutBoulders)});
   }
   const taken=new Set(chosen.map(c=>c.cell_x+':'+c.cell_y));
   const proposals=[...byCell].filter(([key,list])=>!taken.has(key)&&list.length>=CANARY_LISTED_BOULDERS)
@@ -149,6 +182,10 @@ export async function lidarPipelineHealth(db:DiscoveryDatabase,now=new Date()){
     .sort((a,b)=>b.knownBoulders-a.knownBoulders||a.cellX-b.cellX||a.cellY-b.cellY).slice(0,40);
   const core=await corePointInputs(db,'BOULDER',pointFeedbackPartition);
   const unmatched=Object.fromEntries(['MISSING_DETECTION','WAITING_SOURCE','AMBIGUOUS_MATCH'].map(s=>[s,core.unmatched.filter(u=>u.status===s).length]));
+  const byPartition:Record<string,number>={};
+  for(const item of [...core.examples,...core.unmatched])byPartition[item.partition]=(byPartition[item.partition]??0)+1;
+  const canaryHeldOut=canaries.reduce((n,c)=>n+(c.kind==='KNOWN_BOULDERS'?c.knownBoulders:0),0);
+  const readiness=(await pointLearningEvidence(db)).map(r=>({...r,blockers:learningBlockers(r.partitions)}));
   const area=(await db.query<{reason:string;n:number}>(`SELECT coalesce(support->>'reason',CASE WHEN active THEN 'ELIGIBLE' ELSE 'INACTIVE' END) reason,count(*)::int n
     FROM rockdev.discovery_area_learning_evidence WHERE owner='ROCKEXPLORER' GROUP BY 1 ORDER BY 1`)).rows;
   const failures=canaries.filter(c=>c.verdict==='FAIL').length;
@@ -156,7 +193,8 @@ export async function lidarPipelineHealth(db:DiscoveryDatabase,now=new Date()){
     pipeline:{...facts,alerts:pipelineAlerts(facts,now,failures)},
     canaries:{matchMetres:CANARY_MATCH_METRES,minimumBoulders:CANARY_MINIMUM_BOULDERS,recallTolerance:CANARY_RECALL_TOLERANCE,
       negativeCeiling:CANARY_NEGATIVE_CEILING,cells:canaries,proposals},
-    learning:{objects:{eligiblePlaces:known.length,matchedToCandidate:core.examples.length,unmatched,ineligible},
+    learning:{objects:{eligiblePlaces:known.length,canaryHeldOut,learningPlaces:core.examples.length+core.unmatched.length,
+        byPartition,matchedToCandidate:core.examples.length,unmatched,ineligible},readiness,
       areas:Object.fromEntries(area.map(r=>[r.reason,Number(r.n)]))}};
 }
 
