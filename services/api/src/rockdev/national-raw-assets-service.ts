@@ -12,15 +12,46 @@ import {geodataBytesRequired,geodataStorageSettings,readVolumeSpace} from "./geo
 // acquisition pins once, using the job/ordinal index instead of scanning all
 // validation evidence separately for every cached object. A yielded job still
 // owns its validated bytes even when its worker lease has expired.
-const acquisitionInputs=`WITH needed_jobs AS MATERIALIZED (
-  SELECT job.id,job.preview_id FROM rockdev.dgt_acquisition_jobs job
+// Needed acquisition inputs, set-based (2026-11-09): the pending selected cells are read once and each
+// cell envelope is built once. Calling rockdev.dgt_acquisition_needed() per job and per inventory item
+// rescanned every selection cell and rebuilt its envelope each time (~0.6-1 s on every admission probe
+// and eviction pass). Same rows as the function: verified on live data (86 items, 3 jobs, md5 equal).
+const acquisitionInputs=`WITH selected AS MATERIALIZED (
+  SELECT DISTINCT b.inputs->>'acquisitionPlanId' plan_id,m.cell_x,m.cell_y FROM rockdev.scanning_selections s
+  JOIN rockdev.scanning_selection_batches link ON link.selection_id=s.id AND link.active
+  JOIN rockdev.scanning_manual_batches b ON b.id=link.batch_id
+  JOIN rockdev.scanning_selection_cells m ON m.selection_id=s.id
+  LEFT JOIN rockdev.scanning_manual_cells prepared ON prepared.request_id=b.id AND prepared.cell_x=m.cell_x AND prepared.cell_y=m.cell_y
+  WHERE s.state IN('QUEUED','PAUSED') AND coalesce(prepared.state,'PENDING') IN('PENDING','BLOCKED')
+    AND NOT coalesce((prepared.mask->>'fullyExcluded')::boolean,false)
+),origins AS MATERIALIZED (
+  SELECT a.job_id,a.plan_id,a.cell_x,a.cell_y,coalesce(p.configuration->>'engine','RASTER_V1')=policy.engine engine_matches
+  FROM rockdev.dgt_acquisition_origins a JOIN rockdev.national_acquisition_plans p ON p.id=a.plan_id
+  JOIN rockdev.discovery_processing_policy policy ON policy.singleton
+),automatic AS MATERIALIZED (
+  SELECT DISTINCT r.inputs->>'acquisitionPlanId' plan_id FROM rockdev.scanning_control c
+  JOIN rockdev.scanning_plan_revisions r ON r.revision=c.revision WHERE c.execution_id IS NOT NULL AND rockdev.discovery_automatic_scanning()
+),origin_cells AS MATERIALIZED (
+  SELECT DISTINCT o.job_id,s.cell_x,s.cell_y FROM origins o JOIN selected s ON s.plan_id=o.plan_id::text
+  WHERE o.engine_matches AND o.cell_x*8000<(s.cell_x+1)*512+256 AND (o.cell_x+1)*8000>s.cell_x*512-256
+    AND o.cell_y*8000<(s.cell_y+1)*512+256 AND (o.cell_y+1)*8000>s.cell_y*512-256
+),needed_jobs AS MATERIALIZED (
+  SELECT job.id,job.preview_id,NOT EXISTS(SELECT 1 FROM origins o WHERE o.job_id=job.id)
+      OR EXISTS(SELECT 1 FROM origins o JOIN automatic x ON x.plan_id=o.plan_id::text WHERE o.job_id=job.id AND o.engine_matches) all_items
+  FROM rockdev.dgt_acquisition_jobs job
   JOIN LATERAL(SELECT state FROM rockdev.dgt_acquisition_job_events WHERE job_id=job.id
     ORDER BY occurred_at DESC,recorded_at DESC,id DESC LIMIT 1)latest ON true
-  WHERE rockdev.dgt_acquisition_needed(job.id) AND (latest.state IN('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
-    OR latest.state='COMPLETED' AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins a WHERE a.job_id=job.id))
+  WHERE (NOT EXISTS(SELECT 1 FROM origins o WHERE o.job_id=job.id) OR EXISTS(SELECT 1 FROM origin_cells c WHERE c.job_id=job.id)
+      OR EXISTS(SELECT 1 FROM origins o JOIN automatic x ON x.plan_id=o.plan_id::text WHERE o.job_id=job.id AND o.engine_matches))
+    AND (latest.state IN('QUEUED','DOWNLOADING','VALIDATING','PUBLISHING','CANCEL_REQUESTED')
+      OR latest.state='COMPLETED' AND EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_origins a WHERE a.job_id=job.id))
+),cell_envelopes AS MATERIALIZED (
+  SELECT c.job_id,ST_Transform(ST_Segmentize(ST_MakeEnvelope(c.cell_x*512-256,c.cell_y*512-256,(c.cell_x+1)*512+256,(c.cell_y+1)*512+256,3763),64),4326) g
+  FROM origin_cells c JOIN needed_jobs j ON j.id=c.job_id AND NOT j.all_items
 ),needed_items AS MATERIALIZED(
   SELECT i.collection_id,i.item_id,i.asset_key,i.stable_metadata_sha256 FROM needed_jobs j
-  JOIN rockdev.dgt_acquisition_inventory i ON i.preview_id=j.preview_id WHERE rockdev.dgt_acquisition_needed(j.id,i.ordinal)
+  JOIN rockdev.dgt_acquisition_inventory i ON i.preview_id=j.preview_id
+  WHERE j.all_items OR EXISTS(SELECT 1 FROM cell_envelopes e WHERE e.job_id=j.id AND i.footprint && e.g AND ST_Intersects(i.footprint,e.g))
 ),acquisition_inputs AS MATERIALIZED (
   SELECT DISTINCT v.content_sha256 sha256 FROM needed_items needed
   JOIN rockdev.dgt_acquisition_inventory i USING(collection_id,item_id,asset_key,stable_metadata_sha256)
