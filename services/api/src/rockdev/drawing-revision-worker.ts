@@ -14,6 +14,9 @@ import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { DatabasePool } from "../database.js";
 
+/** How long a new render request waits so that a burst of triggers renders once. */
+export const RENDER_COALESCE_SECONDS = 30;
+
 export interface DrawingRevisionProducer {
   reconcile(input: DrawingRevisionRequest): Promise<DrawingRevisionResult>;
 }
@@ -235,6 +238,13 @@ export class DrawingRevisionWorker {
           -- A failure that repeats is usually deterministic, and every retry re-runs a full
           -- export and native verification. Up to 8 attempts retry within minutes; after
           -- that the wait doubles up to 6 h (9 drawings had been retried 808 times by 2026-11-09).
+          -- A render request waits RENDER_COALESCE_SECONDS before its first attempt. Triggers that
+          -- arrive meanwhile are not enqueued (one pending request per drawing), so a burst becomes
+          -- one render of the latest state: on 2026-11-09 ~1,000 of 3,200 daily renders repeated the
+          -- previous image within a minute (offline markup bursts). A person who just left the editor
+          -- is not kept waiting.
+          AND (attempt.outbox_id IS NOT NULL OR pending.payload->>'reason'='LAST_HUMAN_EDITOR_LEFT'
+            OR pending.created_at<=clock_timestamp()-interval '${RENDER_COALESCE_SECONDS} seconds')
           AND (attempt.outbox_id IS NULL OR (attempt.state='FAILED' AND
               attempt.updated_at<=clock_timestamp()-interval '1 second' *
                 least(21600,power(2,least(pending.attempts,15))))
