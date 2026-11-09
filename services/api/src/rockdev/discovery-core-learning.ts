@@ -14,8 +14,9 @@ export async function writeCorePointEvidence(c:PoolClient,record:ClimbingRecord,
       active=excluded.active,kind=excluded.kind,location=excluded.location,support=excluded.support`,
     [record.id,record.revision,discoveryDigest({support,available,kind:record.kind,location}),available&&support.eligible,record.kind,
       location?JSON.stringify(location):null,JSON.stringify(support)]);
-  if(available&&support.eligible)await c.query(`INSERT INTO rockdev.discovery_core_learning_groups(place_id,spatial_group)
-    SELECT $1,'EPSG:3763:'||floor(ST_X(point)/10000)::int||':'||floor(ST_Y(point)/10000)::int
+  // Same group as pointLearningGroup(); kept at first assignment so a moved place cannot change partition.
+  if(available&&support.eligible)await c.query(`INSERT INTO rockdev.discovery_core_learning_groups_v2(place_id,spatial_group)
+    SELECT $1,'EPSG:3763:2km:'||floor(ST_X(point)/2000)::int||':'||floor(ST_Y(point)/2000)::int
     FROM (SELECT ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON($2),4326),3763) point) p ON CONFLICT(place_id) DO NOTHING`,[record.id,JSON.stringify(location)]);
 }
 
@@ -33,14 +34,14 @@ export async function corePointInputs(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_C
         AND rockdev.discovery_resolution_valid(resolution) AND ST_Covers(resolution.assessed,evidence.location)
       ORDER BY resolution.job_id LIMIT 1025) assessed_jobs
     FROM rockdev.discovery_core_learning_current evidence JOIN rockdev.climbing_cache core ON core.id=evidence.place_id
-    JOIN rockdev.discovery_core_learning_groups retained ON retained.place_id=evidence.place_id
+    JOIN rockdev.discovery_core_learning_groups_v2 retained ON retained.place_id=evidence.place_id
     CROSS JOIN LATERAL(SELECT coalesce(jsonb_agg(to_jsonb(candidate)),'[]') items FROM (
       SELECT DISTINCT ON(candidate.object_id) candidate.id,candidate.object_id,candidate.job_id,candidate.source_sha256,
         rockdev.discovery_point_features(candidate.payload) features,candidate.score,
         (SELECT count(*)::int FROM rockdev.discovery_core_learning_current other WHERE other.kind=$1
           AND other.location && candidate.footprint AND ST_Covers(candidate.footprint,other.location)) containing_places,
         EXISTS(SELECT 1 FROM rockdev.discovery_point_examples old WHERE old.object_id=candidate.object_id
-          AND old.spatial_group<>('EPSG:3763:'||floor(ST_X(ST_Transform(evidence.location,3763))/10000)::int||':'||floor(ST_Y(ST_Transform(evidence.location,3763))/10000)::int)) relocated,
+          AND old.spatial_group<>('EPSG:3763:2km:'||floor(ST_X(ST_Transform(evidence.location,3763))/2000)::int||':'||floor(ST_Y(ST_Transform(evidence.location,3763))/2000)::int)) relocated,
         coalesce(review.place_id,link.boulder_id,physical.boulder_id)::text linked_place
       FROM rockdev.discovery_candidates candidate JOIN rockdev.discovery_objects physical ON physical.id=candidate.object_id
       LEFT JOIN rockdev.discovery_reviewed_objects review ON review.object_id=candidate.object_id AND review.place_kind='BOULDER'

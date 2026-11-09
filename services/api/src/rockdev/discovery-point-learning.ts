@@ -24,12 +24,28 @@ const Model=z.object({contract:z.literal('topomare.rockdev.point-community-ranke
   accepted:z.boolean(),metrics:z.record(z.object({positives:z.number(),negatives:z.number(),areas:z.number(),
     auc:z.number().nullable(),baselineAuc:z.number().nullable()}).strict()),reasonCodes:z.array(z.string())}).strict();
 
+/** Geographic learning groups (2026-11-09). Known boulders cluster in a few crags: hashed 10 km groups
+ * put all of them in three groups and none in TEST, so no ranker could ever be evaluated. 2 km groups in a
+ * fixed five-colouring give every 10 km of ground TRAIN, VALIDATION and TEST groups, and no two
+ * neighbouring groups (including diagonals) share a partition. */
+export const POINT_LEARNING_GROUP_METRES=2_000;
+/** A 100 m border on either side keeps 200 m between partitions. */
+export const POINT_LEARNING_BORDER_METRES=100;
+export function pointLearningGroup(x:number,y:number){
+  const gx=Math.floor(x/POINT_LEARNING_GROUP_METRES),gy=Math.floor(y/POINT_LEARNING_GROUP_METRES);
+  return {gx,gy,group:`EPSG:3763:2km:${gx}:${gy}`};
+}
 export function pointFeedbackPartition(x:number,y:number) {
-  const gx=Math.floor(x/10_000),gy=Math.floor(y/10_000),group=`EPSG:3763:${gx}:${gy}`;
-  // A 500 m border on either side guarantees a kilometre between partitions.
-  const border=Math.min(x-gx*10_000,(gx+1)*10_000-x,y-gy*10_000,(gy+1)*10_000-y)<500;
-  const bucket=parseInt(discoveryDigest(group).slice(0,8),16)%100;
-  return {group,partition:border?'BUFFER' as const:bucket<70?'TRAIN' as const:bucket<85?'VALIDATION' as const:'TEST' as const};
+  const {gx,gy,group}=pointLearningGroup(x,y),size=POINT_LEARNING_GROUP_METRES;
+  const border=Math.min(x-gx*size,(gx+1)*size-x,y-gy*size,(gy+1)*size-y)<POINT_LEARNING_BORDER_METRES;
+  const colour=((gx+2*gy)%5+5)%5;
+  return {group,partition:border?'BUFFER' as const:colour===0?'TEST' as const:colour===1?'VALIDATION' as const:'TRAIN' as const};
+}
+/** Whether a bounded area lies inside one learning group, clear of its border. */
+export function areaFitsPointLearningGroup(bounds:{west:number;south:number;east:number;north:number}){
+  const {gx,gy}=pointLearningGroup((bounds.west+bounds.east)/2,(bounds.south+bounds.north)/2),size=POINT_LEARNING_GROUP_METRES,b=POINT_LEARNING_BORDER_METRES;
+  return [bounds.west,bounds.south,bounds.east,bounds.north].every(Number.isFinite)&&bounds.west<=bounds.east&&bounds.south<=bounds.north&&
+    bounds.west>=gx*size+b&&bounds.east<=(gx+1)*size-b&&bounds.south>=gy*size+b&&bounds.north<=(gy+1)*size-b;
 }
 
 /** Uses the existing ordinary-place observation queue for every contributor.
@@ -186,6 +202,12 @@ export async function pointLearningEvidence(db:DiscoveryDatabase) {
   return result;
 }
 export async function pointLearningPending(db:DiscoveryDatabase) {
+  // Training needs 50 TRAIN negatives of a kind, and negatives only come from explicit decisions stored in
+  // discovery_point_examples (core places are positives). Answer the usual "nothing can train" from that
+  // small table before building the full status, which reads every place, area bag and candidate (~1.5 s).
+  const trainable=(await db.query(`SELECT kind FROM rockdev.discovery_point_examples WHERE NOT presence AND partition='TRAIN'
+    GROUP BY kind HAVING count(*)>=50 LIMIT 1`)).rowCount;
+  if(!trainable)return false;
   const status=await pointLearningStatus(db);
   if(status.paused||!status.ready||!status.changedExamples)return false;
   const row=(await db.query<{minutes:number}>("SELECT (policy->>'trainingCooldownMinutes')::int minutes FROM rockdev.discovery_feedback_policy WHERE singleton")).rows[0]!;
