@@ -296,9 +296,12 @@ services:
     networks: [map-acquisition]
     healthcheck:
       test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
-      interval: 5s
+      # Same 150 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 5
+      start_period: 150s
+      start_interval: 5s
 
   map-acquisition-bootstrap:
     <<: *runtime
@@ -316,9 +319,12 @@ services:
     networks: [ingress]
     healthcheck:
       test: [CMD-SHELL, "test -r /usr/share/nginx/html/portugal.pmtiles && nginx -t"]
-      interval: 5s
+      # Same 150 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 5
+      start_period: 150s
+      start_interval: 5s
 
   map-data-init:
     image: ${ROCKDEV_OPERATOR_IMAGE:?set a digest-pinned operator image}
@@ -734,9 +740,12 @@ services:
       mergin-redis: { condition: service_healthy }
     healthcheck:
       test: [CMD-SHELL, "python3 -c 'import urllib.request; request=urllib.request.Request(\"http://127.0.0.1:5000/alive\", method=\"POST\"); raise SystemExit(0 if urllib.request.urlopen(request, timeout=2).status == 200 else 1)'"]
-      interval: 5s
+      # Same 150 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 5
+      start_period: 150s
+      start_interval: 5s
 
   mergin-web:
     <<: *runtime
@@ -754,9 +763,12 @@ services:
       mergin-server: { condition: service_healthy }
     healthcheck:
       test: [CMD-SHELL, "test -s /usr/share/nginx/html/app/index.html"]
-      interval: 5s
+      # Same 150 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
+      interval: 30s
       timeout: 3s
-      retries: 30
+      retries: 5
+      start_period: 150s
+      start_interval: 5s
 
   mergin-compatibility-check:
     <<: *mergin-backend
@@ -1075,9 +1087,12 @@ services:
       drawpile-server: { condition: service_started }
     healthcheck:
       test: [CMD, node, services/drawpile-command-agent/dist/healthcheck.js]
-      interval: 10s
+      # Same 120 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
+      interval: 30s
       timeout: 3s
-      retries: 12
+      retries: 4
+      start_period: 120s
+      start_interval: 5s
 
   recording-provider:
     <<: *runtime
@@ -1113,9 +1128,12 @@ services:
       database: { condition: service_healthy }
     healthcheck:
       test: [CMD, node, -e, "require('node:https').get({host:'127.0.0.1',port:59643,path:'/healthz',rejectUnauthorized:false},r=>process.exit(r.statusCode===200?0:1)).on('error',()=>process.exit(1))"]
-      interval: 10s
+      # Same 120 s to unhealthy and at start-up, checked every 30 s once running (2026-11-09).
+      interval: 30s
       timeout: 3s
-      retries: 12
+      retries: 4
+      start_period: 120s
+      start_interval: 5s
 
   drawpile-outbox-worker:
     <<: *runtime
