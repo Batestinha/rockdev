@@ -59,11 +59,21 @@ describe("service-authored field-v6 projection",()=>{
       const uploads=new Map<string,Buffer>();
       let version=1,changes:{added:Array<{path:string;chunks:string[]}>;
         updated:Array<{path:string;chunks:string[]}>}|undefined;
+      const meta=(file:string)=>({path:file,size:files.get(file)!.length,checksum:sha1(files.get(file)!)});
+      const versionChanges=new Map<number,{added:unknown[];updated:unknown[]}>([[1,{added:[meta("rockdev.gpkg")],updated:[]}]]);
+      let listings=0;
       const response=(value:unknown)=>new Response(JSON.stringify(value),{
         headers:{"content-type":"application/json"}});
       const fetcher:typeof fetch=async(raw,init)=>{
         const url=new URL(String(raw));
         if(url.pathname==="/v1/auth/login")return response({username:"service-writer",session:{token:"session"}});
+        if(url.pathname==="/v1/project/versions/paginated/field/rockdev")
+          return response({count:version,versions:[{name:`v${version}`,namespace:"field",project_name:"rockdev"}]});
+        const detail=url.pathname.match(new RegExp(`^/v1/project/version/${projectId}/v(\\d+)$`));
+        if(detail){const changed=versionChanges.get(Number(detail[1]));if(!changed)return new Response(null,{status:404});
+          return response({name:`v${detail[1]}`,author:"service-writer",namespace:"field",project_name:"rockdev",
+            created:observedAt,changes:{...changed,removed:[]}});}
+        if(url.pathname==="/v1/project/field/rockdev")listings++;
         if(url.pathname==="/v1/project/field/rockdev")return response({id:projectId,
           namespace:"field",name:"rockdev",version:`v${version}`,
           files:[...files].map(([file,bytes])=>({path:file,size:bytes.length,checksum:sha1(bytes)}))});
@@ -83,6 +93,7 @@ describe("service-authored field-v6 projection",()=>{
         if(url.pathname===`/v1/project/push/finish/${transaction}`){
           for(const file of [...changes!.added,...changes!.updated])files.set(file.path,uploads.get(file.chunks[0]!)!);
           version++;
+          versionChanges.set(version,{added:changes!.added.map(file=>meta(file.path)),updated:changes!.updated.map(file=>meta(file.path))});
           return response({ok:true,project:"x".repeat(19_000)});
         }
         throw Error(`Unexpected Mergin request: ${url.pathname}`);
@@ -99,6 +110,16 @@ describe("service-authored field-v6 projection",()=>{
           expiresAt:new Date(Date.now()+90_000).toISOString()},snapshot}))
         .resolves.toEqual({projectVersion:2,author:"service-writer"});
       expect(files.has(serviceProjectionMarkerPath(mutation))).toBe(true);
+      expect(listings).toBe(1);
+      // A first attempt never reads the whole listing, which grows with every publication.
+      const next={...snapshot,mutationId:"77777777-7777-4777-8777-777777777778",fieldRevision:3,
+        record:{...snapshot.record,name:"Again",aggregate_revision:3}};
+      await expect(transport.publishServiceProjection({projectPath:"field/rockdev",
+        upstreamProjectId:projectId,credential:{login:"service-writer",password:"private",
+          expiresAt:new Date(Date.now()+90_000).toISOString()},snapshot:next,firstAttempt:true}))
+        .resolves.toEqual({projectVersion:3,author:"service-writer"});
+      expect(listings).toBe(1);
+      expect(files.has(serviceProjectionMarkerPath(next.mutationId))).toBe(true);
     }finally{rmSync(directory,{recursive:true,force:true});}
   });
 

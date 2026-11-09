@@ -48,7 +48,8 @@ export class MerginServiceProjectionPublisher {
         WHERE mutation_id=$1 AND state='PUBLISHING' AND lease_owner=$3`,
       [claim.mutationId,lease.login,this.workerId]);
       const publication=await this.transport.publishServiceProjection({projectPath:claim.projectPath,
-        upstreamProjectId:claim.upstreamProjectId,credential:lease,snapshot});
+        upstreamProjectId:claim.upstreamProjectId,credential:lease,snapshot,
+        firstAttempt:claim.attemptCount===1});
       await client.query("BEGIN");
       try{
         const receipt={schemaVersion:6,contract:"topomare.rockdev.service-projection-receipt.v6",
