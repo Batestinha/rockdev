@@ -449,10 +449,19 @@ export class SourceTopoFeed{
           await client.query("COMMIT");continue;
         }
         const importId=derivedUuid(`rockdev:source-topo-import:${row.source_id}:${row.image_sha256}:${problem.boulder_id}`);
-        await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id)
-          SELECT $1::uuid,$2::uuid,$3::text,$4::integer,$5::text,$6::text,'image/jpeg',$7::integer,$8::integer,inbox.image_bytes,$9::uuid FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$10::bigint
-          ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL`,
-        [importId,problem.boulder_id,row.source_id,row.page,row.citation,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-upload:${importId}`),row.sequence]);
+        // A later delivery of a photo the boulder already has adds its new lines to that photo:
+        // the one an earlier import put there, or that replaced an earlier crop with it.
+        const kept=(await client.query<{photo_id:string}>(`SELECT photo.id photo_id FROM rockdev.source_topo_imports i
+            LEFT JOIN rockdev.source_topo_restyles r ON r.import_id=i.id
+            LEFT JOIN rockdev.photo_replacements pr ON pr.id=r.replacement_id AND pr.state='COMPLETED' AND r.state='APPLIED'
+            JOIN rockdev.protected_photos photo ON photo.id=CASE WHEN r.import_id IS NULL THEN i.photo_id ELSE pr.candidate_photo_id END
+            JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+          WHERE i.source_id=$1 AND i.boulder_id=$2::uuid AND i.image_sha256=$3 AND submission.archived_at IS NULL AND photo.publication_state='ACTIVE'
+          ORDER BY i.created_at DESC LIMIT 1`,[row.source_id,problem.boulder_id,row.image_sha256])).rows[0]?.photo_id??null;
+        await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id,photo_id)
+          SELECT $1::uuid,$2::uuid,$3::text,$4::integer,$5::text,$6::text,'image/jpeg',$7::integer,$8::integer,inbox.image_bytes,$9::uuid,$11::uuid FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$10::bigint
+          ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL,photo_id=coalesce(EXCLUDED.photo_id,source_topo_imports.photo_id)`,
+        [importId,problem.boulder_id,row.source_id,row.page,row.citation,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-upload:${importId}`),row.sequence,kept]);
         const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
         await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)`,
           [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points))]);
