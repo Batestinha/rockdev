@@ -893,6 +893,15 @@ services:
       ROCKDEV_MERGIN_OFFLINE_POLL_INTERVAL_MS: "5000"
       ROCKDEV_MERGIN_OFFLINE_PUBLISH_INTERVAL_MS: ${ROCKDEV_MERGIN_OFFLINE_PUBLISH_INTERVAL_MS:-60000}
       ROCKDEV_MERGIN_OFFLINE_RECOVERY_SECONDS: "300"
+      # Echo catch-up yields to people using the apps (host interactive-priority guard).
+      ROCKDEV_MERGIN_OFFLINE_INTERACTIVE_STATE_FILE: /workload-summary/interactive-priority.json
+      ROCKDEV_MERGIN_OFFLINE_INTERACTIVE_ECHO_INTERVAL_MS: "60000"
+    volumes:
+      - type: bind
+        source: ${TOPOMARE_WORKLOAD_SUMMARY_DIRECTORY:-/run/topomare/workload-summary}
+        target: /workload-summary
+        read_only: true
+        bind: { create_host_path: false }
     secrets:
       - <<: *node-secret
         source: mergin_worker_database_url

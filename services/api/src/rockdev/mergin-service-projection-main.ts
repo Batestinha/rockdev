@@ -6,6 +6,7 @@ import {PlatformClientCredentialsTokenProvider} from "../platform-service-token-
 import {loadMerginOfflinePublisherConfig} from "./mergin-offline-publisher-config.js";
 import {MerginCeOfflinePublisherTransport} from "./mergin-offline-publisher.js";
 import {MerginServiceProjectionPublisher} from "./mergin-service-projection-publisher.js";
+import {echoAllowed,readInteractiveState} from "./interactive-pace.js";
 
 const readiness="/tmp/rockdev-mergin-service-projection-ready";
 const config=await loadMerginOfflinePublisherConfig();
@@ -33,7 +34,10 @@ const heartbeat=setInterval(()=>{void beat();},15_000);heartbeat.unref();
 // own track. Publications keep their cadence, and an echo that cannot be verified backs off
 // (1 min doubling to 1 h) instead of failing every cycle; neither track ever holds the other
 // back (2026-11-09: one unverifiable version stopped every echo for six weeks).
-let lastPublicationAt=0,echoNotBefore=0,echoBackoffMs=0;
+// A backlog of echoes downloads one field package per version, which costs the Mergin server
+// and its database a steady CPU load; it drains at full speed only while nobody uses the apps
+// and at one version per interactiveEchoIntervalMs while someone does (2026-11-09).
+let lastPublicationAt=0,echoNotBefore=0,echoBackoffMs=0,lastEchoAt=0;
 const log=(event:string,detail:Record<string,unknown>)=>process.stdout.write(`${JSON.stringify({event,...detail})}\n`);
 try{
   while(!stopping){
@@ -42,11 +46,12 @@ try{
       cycleStartedAt=Date.now();
       await beat();
       let echoed=false;
-      if(Date.now()>=echoNotBefore){
+      const interactive=await readInteractiveState(config.interactiveStateFile);
+      if(Date.now()>=echoNotBefore&&echoAllowed(interactive,lastEchoAt,config.interactiveEchoIntervalMs)){
         try{
           const echo=await publisher.verifyNextEcho();
           echoBackoffMs=0;
-          if(echo){echoed=true;log("rockdev.service_projection.v6",echo);}
+          if(echo){echoed=true;lastEchoAt=Date.now();log("rockdev.service_projection.v6",echo);}
         }catch(error){
           echoBackoffMs=Math.min(Math.max(echoBackoffMs*2,60_000),3_600_000);
           echoNotBefore=Date.now()+echoBackoffMs;
