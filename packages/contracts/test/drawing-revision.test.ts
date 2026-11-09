@@ -81,8 +81,11 @@ it('draws a guide\'s printed labels only exactly as the numbering states them',(
   {lineId:first,number:1,labelColor:'#ff00e3',labelDrawn:true,startPosition:[10,90],label:'1'},
   {lineId:second,number:2,labelColor:'#ff00e3',labelDrawn:true,startPosition:[20,90],label:"2'"}]};
  expect(DrawingRenderedPresentationSchema.parse(proof)).toEqual(proof);
+ // A photo whose planned labels miss a route is drawn with counted numbers: no route claims a label.
+ const counted={...proof,routes:proof.routes.map(({label:_label,...route})=>route)};
+ expect(DrawingRenderedPresentationSchema.parse(counted)).toEqual(counted);
  for(const invalid of [
-  {...proof,routes:proof.routes.map(({label:_label,...route})=>route)},
+  {...proof,routes:[proof.routes[0]!,(({label:_label,...route})=>route)(proof.routes[1]!)]},
   {...proof,routes:proof.routes.map(route=>({...route,label:'9'}))},
   {...proof,numbering:{...numbering,labels:{[first]:'1',[second]:'1'}}},
   {...proof,numbering:{...numbering,labels:{[first]:'A<',[second]:'2'}}},

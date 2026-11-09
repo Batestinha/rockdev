@@ -232,9 +232,12 @@ export class DrawingRevisionWorker {
             AND NOT EXISTS(SELECT 1 FROM rockdev.topo_lines line
               WHERE line.drawing_document_id=pending.aggregate_id AND line.state='ACTIVE'
                 AND line.archived_at IS NULL AND line.drawpile_layer_id IS NULL)))
+          -- A failure that repeats is usually deterministic, and every retry re-runs a full
+          -- export and native verification. Up to 8 attempts retry within minutes; after
+          -- that the wait doubles up to 6 h (9 drawings had been retried 808 times by 2026-11-09).
           AND (attempt.outbox_id IS NULL OR (attempt.state='FAILED' AND
               attempt.updated_at<=clock_timestamp()-interval '1 second' *
-                least(300,power(2,least(pending.attempts,8))))
+                least(21600,power(2,least(pending.attempts,15))))
             OR (attempt.state='PROCESSING' AND attempt.lease_expires_at<=clock_timestamp()))
         ORDER BY pending.id FOR UPDATE OF pending SKIP LOCKED LIMIT 1
       `)).rows[0];

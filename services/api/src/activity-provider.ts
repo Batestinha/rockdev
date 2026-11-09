@@ -6,6 +6,33 @@ import { readSqlActivity } from './activity-sql.js';
 // History keeps immutable completed work and persisted retirements.
 // Expand request progress once and keep large job payloads out of telemetry
 // materialization/JSON. Detail and worker reads retain the complete records.
+// Background queues people could not see from the apps (2026-11-09): topo drawing
+// revisions rendered by the revision producer, offline-map (Mergin) publication and
+// delivery to RockDB. One aggregate task per queue, present only while it has work;
+// each reads only its pending partial index.
+export const ROCKDEV_BACKGROUND_QUEUES_SQL=`SELECT 'queue' kind,'topo-drawings' activity,jsonb_build_object('id','drawing-revisions',
+  'executor','rockdev-drawing-revisions','title','Topo drawings · '||q.pending||CASE WHEN q.pending=1 THEN ' revision' ELSE ' revisions' END||' to render',
+  'state',CASE WHEN q.fresh>0 THEN 'running' ELSE 'retrying' END,'failure_code',CASE WHEN q.fresh=0 THEN 'drawing_render_retrying' END,
+  'created_at',q.oldest,'started_at',q.oldest,'updated_at',now(),'attempts',q.attempts,'path','/') j
+ FROM (SELECT count(*) FILTER(WHERE attempts<=8) pending,count(*) FILTER(WHERE attempts=0) fresh,coalesce(max(attempts) FILTER(WHERE attempts<=8),0) attempts,
+   min(created_at) FILTER(WHERE attempts<=8) oldest
+   FROM rockdev.outbox WHERE delivered_at IS NULL AND topic='drawing.revision.reconcile') q WHERE q.pending>0
+ UNION ALL SELECT 'queue','topo-drawings',jsonb_build_object('id','drawing-revisions-failing','executor','rockdev-drawing-revisions',
+  'title','Topo drawings · '||q.failing||CASE WHEN q.failing=1 THEN ' revision keeps' ELSE ' revisions keep' END||' failing',
+  'state','blocked','failure_code','drawing_render_failing','created_at',q.oldest,'updated_at',now(),'attempts',q.attempts,'path','/') j
+ FROM (SELECT count(*) failing,coalesce(max(attempts),0) attempts,min(created_at) oldest
+   FROM rockdev.outbox WHERE delivered_at IS NULL AND topic='drawing.revision.reconcile' AND attempts>8) q WHERE q.failing>0
+ UNION ALL SELECT 'queue','offline-maps',jsonb_build_object('id','mergin-publication','executor','rockdev-mergin-publisher',
+  'title','Offline maps (Mergin) · '||q.pending||CASE WHEN q.pending=1 THEN ' change' ELSE ' changes' END||' to publish',
+  'state','running','created_at',q.oldest,'started_at',q.oldest,'updated_at',now(),'attempts',0,'path','/')
+ FROM (SELECT count(*) pending,min(changed_at) oldest FROM rockdev.service_projection_dirty_v6 WHERE processed_at IS NULL) q WHERE q.pending>0
+ UNION ALL SELECT 'queue','rockdb-publication',jsonb_build_object('id','rockdb-delivery','executor','rockdev-rockdb-delivery',
+  'title','RockDB · '||q.pending||CASE WHEN q.pending=1 THEN ' update' ELSE ' updates' END||' to deliver',
+  'state',CASE WHEN q.attempts>0 AND q.next_attempt>now() THEN 'retrying' ELSE 'running' END,
+  'failure_code',CASE WHEN q.attempts>0 AND q.next_attempt>now() THEN 'rockdb_delivery_retrying' END,'retry_after',q.next_attempt,
+  'created_at',coalesce(q.first_attempt,now()),'updated_at',now(),'attempts',q.attempts,'path','/')
+ FROM (SELECT count(*) pending,coalesce(max(attempts),0) attempts,min(next_attempt_at) next_attempt,min(next_attempt_at) first_attempt
+   FROM rockdev.catalog_projection_outbox WHERE delivered_at IS NULL AND superseded_at IS NULL) q WHERE q.pending>0`;
 export const ROCKDEV_ACTIVITY_SQL=`WITH requests AS MATERIALIZED(SELECT * FROM rockdev.scanning_request_progress),
 request_jobs AS MATERIALIZED(
  SELECT DISTINCT s.id selection_id,j.id job_id FROM requests s
@@ -107,6 +134,7 @@ scan_jobs AS MATERIALIZED(
  UNION ALL SELECT 'map-pack','map-packs',to_jsonb(w)||jsonb_build_object('executor','rockdev-map-pack','id',r.id,'title','Map preparation · '||left(r.id::text,8),'created_at',r.requested_at,'actor_user_id',r.actor_user_id,'path','/')
  FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
  UNION ALL SELECT 'export','exports',to_jsonb(j)||jsonb_build_object('executor','rockdev-export','actor_user_id',j.requested_by,'title','Drawing export · '||left(j.drawing_document_id::text,8),'path','/') FROM rockdev.drawing_export_jobs j
+ UNION ALL ${ROCKDEV_BACKGROUND_QUEUES_SQL}
 ) SELECT * FROM raw_tasks`;
 
 // The projection walks every scan request, job and acquisition (~0.3 s), and each Hub
