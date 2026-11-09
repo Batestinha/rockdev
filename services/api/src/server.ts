@@ -2338,7 +2338,8 @@ export function createServer(input: {
   server.get('/v1/rockdev/problems/without-drawing',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     const {placeId}=z.object({placeId:UuidSchema}).strict().parse(request.query);
     // With the shared climbing owner, its problems are the ones Rockdev develops; the legacy table holds older local ones.
-    const problems=[...(input.sharedClimbing?await ownerUndrawnProblems(input.pool,[placeId]):[]),...await undrawnProblems(input.pool,[placeId])];
+    const problems=[...(input.sharedClimbing?await ownerUndrawnProblems(input.pool,[placeId]):[]),
+      ...await undrawnProblems(input.pool,[placeId],undefined,{ownerShadows:!input.sharedClimbing})];
     return {problems:problems.filter(p=>!p.archived)};
   }));
   server.post('/v1/rockdev/problems/:problemId/attach-photo',async(request,reply)=>authorized(request,reply,'rockdev.topo.draw',async actor=>{

@@ -234,6 +234,10 @@ export class SourceTopoImporter{
       try{
         await this.topos.archiveTopo(SOURCE_IMPORT_ACTOR,crop.drawing_id,{mutationId:derivedUuid(`rockdev:source-topo-retire:${importId}:${crop.drawing_id}`),
           reason:'Replaced by a newer photo from the same source'});
+        // The photo goes with its topo, as a replaced photo does: otherwise it stays listed with no drawing.
+        await this.pool.query(`UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,
+            archive_reason='Replaced by a newer photo from the same source'
+          WHERE id=(SELECT submission_id FROM rockdev.protected_photos WHERE id=$1) AND archived_at IS NULL`,[crop.photo_id,SOURCE_IMPORT_ACTOR]);
       }catch(error){
         // Someone has the topo open: the import waits for them to leave.
         if(error instanceof RockdevPhotoPolicyError&&(error.code==='archive_conflict'||error.code==='field_locked'))return false;

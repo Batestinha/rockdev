@@ -4,6 +4,7 @@ import type {PoolClient} from "pg";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 import {SourceTopoFeed,SourceTopoImporter} from "../src/rockdev/source-topo-importer.js";
 import {RockdevPhotoPolicyError} from "../src/rockdev/photo-service.js";
+import {undrawnProblems} from "../src/rockdev/undrawn-problems.js";
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -36,6 +37,11 @@ async function boulderWithCrops(owner:PoolClient){
       VALUES($1,$2,$3,7,'Guide p7',$4,'image/jpeg',100,80,$5,$6,$7,$8,clock_timestamp()-make_interval(mins=>$9),clock_timestamp(),$10)`,
       [importId,boulder,sourceId,sha(image),image,randomUUID(),photo,options.state??'APPLIED',options.createdMinutesAgo??10,
         options.state==='FAILED'?'agent_rejected_session_reset_conflict':null]);
+    const submission=randomUUID();
+    await owner.query(`INSERT INTO rockdev.photo_submissions(id,boulder_id,uploader_user_id,captured_at,source_kind,submitted_sha256,upload_intent_id)
+      VALUES($1,$2,$3,clock_timestamp(),'DIRECT',$4,$5)`,[submission,boulder,person,sha(image),randomUUID()]);
+    await owner.query(`INSERT INTO rockdev.protected_photos(id,submission_id,uploader_user_id,blob_id,canonical_pixel_sha256,pixel_decoder_sha256)
+      VALUES($1,$2,$3,$4,$5,$5)`,[photo,submission,person,randomUUID(),'c'.repeat(64)]);
     await owner.query(`INSERT INTO rockdev.drawing_documents(id,photo_id,session_alias,background_pixel_sha256,started_by,background_blob_id,
         provisioning_idempotency_key,bootstrap_contract,bootstrap_contract_sha256,expected_admin_description,expected_admin_description_sha256)
       VALUES($1,$2,$3,$4,$5,$6,$7,'{}'::jsonb,$4,'fixture',$4)`,
@@ -51,7 +57,7 @@ async function boulderWithCrops(owner:PoolClient){
         VALUES($1,$2,$3,$4,'1','{}'::jsonb,$5::uuid)`,[importId,operation,randomUUID(),problem,problem]);
       lines.push(problem);
     }
-    return {photo,drawing,importId,lines};
+    return {photo,drawing,importId,lines,submission};
   };
   const inbox=async(sequence:number,image:Buffer,subjects:string[])=>owner.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes)
     VALUES($1,$2,$3,$4,120,90,7,'Guide p7',$5,$6)`,[sequence,sourceId,randomUUID(),sha(image),
@@ -130,6 +136,10 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
         .retireCrops(importId,newer.drawing,lines);
       expect(await retire([{source_problem_id:p1,line_id:null}])).toBe(true);
       expect(archiveTopo).toHaveBeenCalledWith(expect.any(String),older.drawing,expect.objectContaining({reason:expect.any(String)}));
+      // The photo goes with its topo, so it is not listed without a drawing.
+      expect((await owner.query("SELECT archive_reason FROM rockdev.photo_submissions WHERE id=$1",[older.submission])).rows)
+        .toEqual([{archive_reason:'Replaced by a newer photo from the same source'}]);
+      expect((await owner.query("SELECT archived_at FROM rockdev.photo_submissions WHERE id=$1",[newer.submission])).rows).toEqual([{archived_at:null}]);
       // An editor still has it open: wait, nothing fails.
       archiveTopo.mockRejectedValueOnce(new RockdevPhotoPolicyError('archive_conflict','editor open'));
       expect(await retire([{source_problem_id:p1,line_id:null}])).toBe(false);
@@ -142,6 +152,19 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
       expect(await retire([{source_problem_id:p1,line_id:null}])).toBe(false);
       expect(archiveTopo).not.toHaveBeenCalled();
       expect((await owner.query("SELECT state,failure_code FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows).toEqual([{state:'FAILED',failure_code:'retired_photo_changed'}]);
+    });
+  });
+
+  it("lists no local copies of owner problems as undrawn",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const fixture=await boulderWithCrops(owner),[p1]=fixture.problems as [string,string,string];
+      const local=randomUUID();
+      // The local table still holds a copy of each owner problem, never marked drawn, and older local-only ones.
+      for(const [id,name] of [[p1,'Owner copy'],[local,'Local only']])
+        await owner.query("INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by) VALUES($1,$2,$3,'',NULL,$4)",[id,fixture.boulder,name,randomUUID()]);
+      const names=async(ownerShadows:boolean)=>(await undrawnProblems(pool,[fixture.boulder],undefined,{ownerShadows})).map(p=>p.name).sort();
+      expect(await names(true)).toEqual(['Local only','Owner copy']);
+      expect(await names(false)).toEqual(['Local only']);
     });
   });
 });
