@@ -298,6 +298,35 @@ describe("service-authored field-v6 projection",()=>{
     }finally{database.close();}
   });
 
+  it("archives a merged-away place that was projected as its survivor, without touching the survivor",()=>{
+    const database=new DatabaseSync(":memory:");
+    const region="77777777-7777-4777-8777-777777777777",survivor="8db19804-bd31-5a0c-8f05-6fe2425cfdab";
+    const merged="5d03598e-0d53-5b73-814b-e7256c65d0ce";
+    try{
+      database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
+      const observedAt="2026-11-09T12:00:00.000Z";
+      database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
+        geometry_revision,observed_at,geom) VALUES(?,'REGION',NULL,'Region','DEVELOPMENT_STARTED',1,1,?,?)`)
+        .run(region,observedAt,geoPackagePoint(-8.5,40));
+      const place=(recordSource:string,kind:string,revision:number,deleted:boolean)=>({schemaVersion:6 as const,
+        contract:"topomare.rockdev.service-projection.v6" as const,mutationId:crypto.randomUUID(),recordKind:"PLACE" as const,
+        recordId:merged,placeId:merged,fieldKey:"STRUCTURAL" as const,fieldRevision:1,actorUserId:actor,
+        subjectKind:"CONTAINER_PLACE" as const,characteristics:[],record:{id:merged,kind,parent_feature_id:region,
+          name:"Monte Rodel",lifecycle:"DEVELOPMENT_ADVANCED",aggregate_revision:revision,geometry_revision:revision,
+          source_feature_id:recordSource,location:{type:"Point",coordinates:[-8.5,40]},updated_at:observedAt,deleted}});
+      // First resolved through the owner alias to its survivor, at the survivor's revision.
+      applyServiceProjectionV6(database,place(survivor,"AREA",175,false) as never);
+      // Then the archived record itself, at its own lower revision.
+      applyServiceProjectionV6(database,place(merged,"SECTOR",138,true) as never);
+      expect(database.prepare("SELECT kind,aggregate_revision FROM development_places WHERE id=?").get(survivor))
+        .toMatchObject({kind:"AREA",aggregate_revision:175});
+      expect(database.prepare(`SELECT aggregate_revision FROM rockdev_service_projection_v6
+        WHERE record_kind='PLACE' AND record_id=?`).get(merged)).toMatchObject({aggregate_revision:138});
+      // Within one identity an older snapshot still never replaces a newer one.
+      expect(()=>applyServiceProjectionV6(database,place(merged,"SECTOR",137,true) as never)).toThrow("newer revision");
+    }finally{database.close();}
+  });
+
   it("stores full problem details and prevents an older snapshot from replacing a newer one",()=>{
     const database=new DatabaseSync(":memory:");
     try{

@@ -117,13 +117,19 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
     const existing=database.prepare(`SELECT aggregate_revision,snapshot_sha256,snapshot_json FROM rockdev_service_projection_v6
       WHERE record_kind=? AND record_id=?`).get(snapshot.recordKind,snapshot.recordId) as
       {aggregate_revision:number;snapshot_sha256:string;snapshot_json:string}|undefined;
-    if(existing&&existing.aggregate_revision>revision)throw new TerminalPublicationError("projection_revision_conflict",
+    // A revision only orders snapshots of one identity. A record the owner merged away was first
+    // projected as its survivor (source_feature_id = survivor, the survivor's revision) and later as
+    // itself, archived, at its own lower revision; comparing across those identities refused the
+    // archived record for good (2026-11-09: Monte Rodel and 7 other merged places). The native row
+    // check below compares within one identity, since the row id is the source feature.
+    const sameIdentity=existing===undefined||identityIn(existing.snapshot_json,snapshot.recordKind)===identityOf(snapshot);
+    if(existing&&sameIdentity&&existing.aggregate_revision>revision)throw new TerminalPublicationError("projection_revision_conflict",
       "Native service projection has a newer revision");
     // Archiving or restoring a problem changes only whether it exists, not its metadata revision, so
     // a deletion (or a restore) legitimately arrives at the revision already published. Without this the
     // deletion was refused for good and archived problems stayed on field devices (2026-11-09: 317).
     const existenceChange=existing!==undefined&&deletedIn(existing.snapshot_json)!==Boolean(snapshot.record.deleted);
-    if(existing&&existing.aggregate_revision===revision&&existing.snapshot_sha256!==digest&&!existenceChange)
+    if(existing&&sameIdentity&&existing.aggregate_revision===revision&&existing.snapshot_sha256!==digest&&!existenceChange)
       throw new TerminalPublicationError("projection_revision_conflict","Native revision has different content");
     const characteristics=canonicalJson(snapshot.characteristics);
     if(snapshot.recordKind==="PLACE"){
@@ -180,4 +186,16 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
 
 function deletedIn(snapshotJson:string):boolean{
   try{return Boolean((JSON.parse(snapshotJson) as {record?:{deleted?:unknown}}).record?.deleted);}catch{return false;}
+}
+
+function identityOf(snapshot:{recordKind:string;record:{id:string;source_feature_id?:string|null}}):string{
+  return snapshot.recordKind==="PLACE"?String(snapshot.record.source_feature_id??snapshot.record.id):String(snapshot.record.id);
+}
+
+function identityIn(snapshotJson:string,recordKind:string):string|undefined{
+  try{
+    const parsed=JSON.parse(snapshotJson) as {recordKind?:string;record?:{id?:string;source_feature_id?:string|null}};
+    if(!parsed.record?.id)return undefined;
+    return identityOf({recordKind:parsed.recordKind??recordKind,record:{id:parsed.record.id,source_feature_id:parsed.record.source_feature_id??null}});
+  }catch{return undefined;}
 }
