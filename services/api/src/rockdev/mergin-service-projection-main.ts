@@ -29,18 +29,41 @@ const CYCLE_STALL_MS=(config.recoverySeconds+300)*1000;
 const beat=async()=>{if(stopping||Date.now()-cycleStartedAt>CYCLE_STALL_MS)return;
   await writeFile(readiness,`${Date.now()}\n`,{mode:0o600}).catch(()=>undefined);};
 const heartbeat=setInterval(()=>{void beat();},15_000);heartbeat.unref();
+// Echo verification only reads Mergin, so a backlog of echoes drains at the poll cadence on its
+// own track. Publications keep their cadence, and an echo that cannot be verified backs off
+// (1 min doubling to 1 h) instead of failing every cycle; neither track ever holds the other
+// back (2026-11-09: one unverifiable version stopped every echo for six weeks).
+let lastPublicationAt=0,echoNotBefore=0,echoBackoffMs=0;
+const log=(event:string,detail:Record<string,unknown>)=>process.stdout.write(`${JSON.stringify({event,...detail})}\n`);
 try{
   while(!stopping){
-    // Every Mergin version costs the server and its worker a CPU burst, so a
-    // backlog drains at the publish cadence instead of back to back (2026-11-07).
     let delayMs=config.pollIntervalMs;
     try{
       cycleStartedAt=Date.now();
       await beat();
-      const result=await publisher.runOnce();
+      let echoed=false;
+      if(Date.now()>=echoNotBefore){
+        try{
+          const echo=await publisher.verifyNextEcho();
+          echoBackoffMs=0;
+          if(echo){echoed=true;log("rockdev.service_projection.v6",echo);}
+        }catch(error){
+          echoBackoffMs=Math.min(Math.max(echoBackoffMs*2,60_000),3_600_000);
+          echoNotBefore=Date.now()+echoBackoffMs;
+          process.stderr.write(`${JSON.stringify({event:"rockdev.service_projection.echo_failed",
+            errorKind:error instanceof Error?error.constructor.name:"UnexpectedError",
+            message:error instanceof Error?error.message.slice(0,200):undefined,retryInMs:echoBackoffMs})}\n`);
+        }
+      }
+      // Every Mergin version costs the server and its worker a CPU burst, so a
+      // backlog drains at the publish cadence instead of back to back (2026-11-07).
+      const publishDueInMs=lastPublicationAt+config.publishIntervalMs-Date.now();
+      if(publishDueInMs<=0){
+        const result=await publisher.publishNext();
+        if(result.status!=="IDLE")log("rockdev.service_projection.v6",result);
+        if(result.status==="VERIFIED")lastPublicationAt=Date.now();
+      }else if(!echoed)delayMs=Math.min(Math.max(publishDueInMs,config.pollIntervalMs),config.publishIntervalMs);
       await writeFile(readiness,`${Date.now()}\n`,{mode:0o600});
-      if(result.status!=="IDLE")process.stdout.write(`${JSON.stringify({event:"rockdev.service_projection.v6",...result})}\n`);
-      if(result.status==="VERIFIED"||result.status==="ECHO_VERIFIED")delayMs=config.publishIntervalMs;
     }catch(error){process.stderr.write(`${JSON.stringify({event:"rockdev.service_projection.cycle_failed",
       errorKind:error instanceof Error?error.constructor.name:"UnexpectedError"})}\n`);}
     if(stopping)break;

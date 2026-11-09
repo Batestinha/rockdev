@@ -93,13 +93,13 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       const before=(await owner.query<{aggregate_revision:string}>(
         "SELECT aggregate_revision FROM rockdev.boulders WHERE id=$1",[place.placeId])).rows[0]!;
       let corruptNativeMarker=true;
-      const verify=vi.fn(async()=>({projectVersion:3,
-        marker:corruptNativeMarker?{...marker,sha256:'0'.repeat(64)}:marker,merginAuthor:author,
+      const verify=vi.fn(async()=>({projectVersion:3,prunedMarkers:[],
+        markers:[corruptNativeMarker?{...marker,sha256:'0'.repeat(64)}:marker],merginAuthor:author,
         versionManifestSha256:'d'.repeat(64),sourceGeoPackageSize:2048,
         sourceGeoPackageSha1:'e'.repeat(40),sourceGeoPackageSha256:'f'.repeat(64)}));
       const publisher=new MerginServiceProjectionPublisher(pool as never,
         {lease:async()=>({login:author,password:'fixture-secret',expiresAt:new Date(Date.now()+60_000).toISOString()})} as never,
-        {verifyNativeServiceProjection:verify} as never,"fixture-publisher");
+        {verifyNativeServiceProjectionBatch:verify} as never,"fixture-publisher");
       await owner.query("SET LOCAL ROLE rockdev_mergin_worker");
       await expect(publisher.runOnce()).rejects.toThrow("native evidence differs from ledger");
       expect((await owner.query(`SELECT count(*)::int AS count FROM rockdev.intake_batches
@@ -142,8 +142,9 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
         path:serviceProjectionMarkerPath(sourceRow.mutation_id),size:sourceBytes.length,sha1:createHash('sha1').update(sourceBytes).digest('hex'),sha256:sourceRow.marker_sha256};
       const sourcePublisher=new MerginServiceProjectionPublisher(pool as never,
         {lease:async()=>({login:author,password:'fixture-secret',expiresAt:new Date(Date.now()+60_000).toISOString()})} as never,
-        {publishServiceProjection:async()=>({projectVersion:4,author}),verifyNativeServiceProjection:async()=>({projectVersion:4,
-          marker:sourceMarker,merginAuthor:author,versionManifestSha256:'1'.repeat(64),sourceGeoPackageSize:2048,
+        {publishServiceProjectionBatch:async()=>({status:"PUBLISHED",projectVersion:4,author,pruned:[],absent:[]}),
+          verifyNativeServiceProjectionBatch:async()=>({projectVersion:4,prunedMarkers:[],
+          markers:[sourceMarker],merginAuthor:author,versionManifestSha256:'1'.repeat(64),sourceGeoPackageSize:2048,
           sourceGeoPackageSha1:'2'.repeat(40),sourceGeoPackageSha256:'3'.repeat(64)})} as never,'owner-fixture-publisher');
       expect(await sourcePublisher.runOnce()).toMatchObject({status:'VERIFIED',mutationId:sourceRow.mutation_id});
       expect(await sourcePublisher.runOnce()).toMatchObject({status:'ECHO_VERIFIED',mutationId:sourceRow.mutation_id});
@@ -197,10 +198,10 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       // The creation's structural marker would otherwise enqueue a third, newer snapshot.
       await owner.query('UPDATE rockdev.service_projection_dirty_v6 SET processed_at=clock_timestamp() WHERE processed_at IS NULL');
       const author=`tm-${actor.replaceAll("-","")}`;
-      const publish=vi.fn(async()=>({projectVersion:3,author}));
+      const publish=vi.fn(async()=>({status:"PUBLISHED",projectVersion:3,author,pruned:[],absent:[]}));
       const publisher=new MerginServiceProjectionPublisher(pool as never,
         {lease:async()=>({login:author,password:'fixture-secret',expiresAt:new Date(Date.now()+60_000).toISOString()})} as never,
-        {publishServiceProjection:publish} as never,"fixture-publisher");
+        {publishServiceProjectionBatch:publish} as never,"fixture-publisher");
       await owner.query("SET LOCAL ROLE rockdev_mergin_worker");
       expect(await publisher.runOnce()).toMatchObject({status:"VERIFIED",mutationId:mutations[1],projectVersion:3});
       await owner.query("RESET ROLE");
