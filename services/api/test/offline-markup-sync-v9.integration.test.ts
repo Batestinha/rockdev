@@ -95,7 +95,7 @@ describe.skipIf(!file)("offline markup journal and native receipt boundary",()=>
           renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{...numberedPresentation(request),exactPrefixVerified:true,
             ...(request.attributedContributions?{attributedContributions:request.attributedContributions}:{})},verifiedAt:new Date().toISOString()});
       })};
-      const revisions=new DrawingRevisionWorker(pool,producer);
+      const revisions=new DrawingRevisionWorker(pool,producer,0);
       expect((await sync.submit(actor,batch)).results[0]).toMatchObject({status:"DEFERRED",reason:"native_provisioning_pending"});
       expect(await revisions.processNext()).toMatchObject({status:"IDLE"});
       expect(producer.reconcile).not.toHaveBeenCalled();
