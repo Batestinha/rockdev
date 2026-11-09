@@ -1238,8 +1238,9 @@ services:
     # Revisions are background work: a mass redraw (every topo after a label
     # change, a guide import) verified exports flat out on every free core and
     # stalled ingestion and the apps (2026-11-08). Capped and low weight, it
-    # still drains the queue, just never ahead of interactive work.
-    cpus: 0.75
+    # still drains the queue, just never ahead of interactive work. Low weight
+    # does the yielding; at 0.75 CPU verifications timed out on an idle host.
+    cpus: 2
     cpu_shares: 256
     environment:
       NODE_EXTRA_CA_CERTS: /run/secrets/command-agent-certificate

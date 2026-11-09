@@ -3,6 +3,7 @@ import { DrawingRevisionRequestSchema } from "@topomare/rockdev-contracts";
 import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from "fastify";
 import { ZodError } from "zod";
 import type { DrawingRevisionProducerService } from "./revision-producer.js";
+import { DrawpileExportVerificationError } from "./verifier.js";
 
 export function createDrawingRevisionProducerServer(input: {
   serviceToken: string;
@@ -42,7 +43,10 @@ export function createDrawingRevisionProducerServer(input: {
     }
     if (error instanceof ZodError) return reply.code(400).send({ error: "invalid_request" });
     process.stderr.write(JSON.stringify({ event: "drawing_revision_producer_failure",
-      error: error instanceof Error ? error.message : "unknown_error" }) + "\n");
+      error: error instanceof Error ? error.message : "unknown_error",
+      // The verifier's message is generic; its code names the check that failed.
+      ...(error instanceof DrawpileExportVerificationError ? { failureCode: error.failureCode } : {}),
+      ...(error instanceof Error && !error.message ? { errorName: error.name } : {}) }) + "\n");
     return reply.code(503).send({ error: "revision_producer_unavailable" });
   });
   return server;
