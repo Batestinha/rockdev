@@ -1,7 +1,7 @@
 import {ApproachCoordinateSchema,ApproachRecordV3Schema,RockdevParkingRecordSchema,
   type ApproachCoordinate,type ApproachRecordV3} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
-import {sectorPresentedPath} from './approach-sector-clip.js';
+import {sectorPresentedPath,type SectorOutline} from './approach-sector-clip.js';
 type Parking=z.infer<typeof RockdevParkingRecordSchema>;
 function xml(text:string){
   if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u.test(text))throw Error('This name or note contains a character GPX cannot represent.');
@@ -22,10 +22,10 @@ function attrs(position:ApproachCoordinate){ApproachCoordinateSchema.parse(posit
   if(position[0]===180)throw Error('GPX requires longitude below 180 degrees');
   return `lat="${approachCoordinateDecimal(position[1])}" lon="${approachCoordinateDecimal(position[0])}"`;
 }
-export function exportApproachGpx(record:ApproachRecordV3,sectorId:string,pathId:string,parking?:Parking){
+export function exportApproachGpx(record:ApproachRecordV3,sectorId:string,pathId:string,parking?:Parking,outline?:SectorOutline){
   const a=ApproachRecordV3Schema.parse(record),p=parking?RockdevParkingRecordSchema.parse(parking):undefined;
   const owner=a.owners.find(o=>o.sectorId===sectorId&&o.pathId===pathId&&!o.retiredAt),
-    found=owner&&a.paths.find(p=>p.pathId===pathId&&!p.retiredAt),path=found&&sectorPresentedPath(found,sectorId),arrival=path?.coordinates.at(-1);
+    found=owner&&a.paths.find(p=>p.pathId===pathId&&!p.retiredAt),path=found&&sectorPresentedPath(found,sectorId,outline),arrival=path?.coordinates.at(-1);
   if(a.retiredAt||!path||!arrival||a.parkingId&&(!p||p.tombstonedAt||p.parkingId!==a.parkingId||
     path.coordinates[0]![0]!==p.location.coordinates[0]||path.coordinates[0]![1]!==p.location.coordinates[1]))
     throw Error('Choose a complete current Sector path with its exact parking start.');

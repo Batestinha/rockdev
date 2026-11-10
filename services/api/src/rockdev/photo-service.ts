@@ -624,16 +624,6 @@ export class RockdevPhotoService {
           expectedSha256: request.sha256,
           expectedByteSize: request.byteSize,
         });
-        await this.enqueue(client, "rockdev.photo.upload_intent.created", uploadId, {
-          uploadId,
-          mutationId: request.mutationId,
-          boulderId,
-          actorUserId,
-          stagedObjectKey: intent.staged_object_key,
-          expectedSha256: request.sha256,
-          expectedByteSize: request.byteSize,
-          expiresAt: expiresAt.toISOString(),
-        });
       }
       await client.query("COMMIT");
     } catch (error) {
@@ -866,18 +856,6 @@ export class RockdevPhotoService {
         mutationId: intent.mutation_id,
         boulderId: intent.boulder_id,
         blobId,
-        blobSha256: verified.sha256,
-        canonicalPixelSha256: verified.canonicalPixelSha256,
-        pixelDecoderSha256: verified.pixelDecoderSha256,
-      });
-      await this.enqueue(client, "rockdev.photo.direct.accepted", photoId, {
-        photoId,
-        uploadId,
-        mutationId: intent.mutation_id,
-        boulderId: intent.boulder_id,
-        actorUserId,
-        blobId,
-        objectKey: verified.objectKey,
         blobSha256: verified.sha256,
         canonicalPixelSha256: verified.canonicalPixelSha256,
         pixelDecoderSha256: verified.pixelDecoderSha256,
@@ -1386,7 +1364,7 @@ export class RockdevPhotoService {
           WHERE lease.drawing_document_id=$1::uuid AND lease.released_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
             WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1::uuid
-              AND pending.delivered_at IS NULL)`,[document.id,actorUserId,revision+1,lineId]);
+              AND pending.delivered_at IS NULL AND pending.settled_at IS NULL)`,[document.id,actorUserId,revision+1,lineId]);
       await client.query("COMMIT");
       return response;
     } catch (error) {
@@ -1477,11 +1455,6 @@ export class RockdevPhotoService {
         reason,
         adminOverride: isAdmin,
         topoEvidenceExists: false,
-      });
-      await this.enqueue(client, "rockdev.photo.deleted", photo.id, {
-        photoId: photo.id,
-        blobId: photo.blob_id,
-        adminOverride: isAdmin,
       });
       const purgeable = await client.query<{ purgeable: boolean }>(
         "SELECT rockdev.media_blob_is_purgeable($1) AS purgeable",
@@ -1641,11 +1614,6 @@ export class RockdevPhotoService {
         intent.id,
         detail,
       );
-      await this.enqueue(client, "rockdev.photo.upload_intent.rejected", intent.id, {
-        uploadId: intent.id,
-        actorUserId,
-        ...detail,
-      });
       await client.query("COMMIT");
       return undefined;
     } catch (error) {
@@ -1686,11 +1654,6 @@ export class RockdevPhotoService {
       intent.id,
       detail,
     );
-    await this.enqueue(client, "rockdev.photo.upload_intent.expired", intent.id, {
-      uploadId: intent.id,
-      actorUserId,
-      ...detail,
-    });
   }
 
   private async resolveExpiredUpload(
@@ -1902,6 +1865,11 @@ export class RockdevPhotoService {
     );
   }
 
+  // Photo lifecycle events (upload intent created/rejected/expired, direct upload
+  // accepted, photo deleted) are recorded in rockdev.audit_events only. Their
+  // outbox copies had no consumer and stayed undelivered forever; migration 400
+  // settled them NO_CONSUMER. A future consumer reads the audit trail or adds
+  // its topic back here and to rockdev.outbox_topic_has_no_consumer().
   private async enqueue(
     client: PoolClient,
     topic: string,

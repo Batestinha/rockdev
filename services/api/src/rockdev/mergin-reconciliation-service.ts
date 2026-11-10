@@ -537,24 +537,9 @@ export class MerginReconciliationService {
           }),
         ],
       );
-      await client.query(
-        `
-          INSERT INTO rockdev.outbox (topic, aggregate_id, payload)
-          VALUES ('rockdev.mergin.version.reconciled', $1, $2::jsonb)
-        `,
-        [
-          batchId,
-          JSON.stringify({
-            batchId,
-            projectId,
-            projectVersion: finalVersion.projectVersion,
-            provenanceKind: finalVersion.provenanceKind,
-            outcome,
-            appliedCount,
-            quarantinedCount,
-          }),
-        ],
-      );
+      // The reconciliation is recorded in the audit event above. Its former
+      // rockdev.mergin.version.reconciled outbox copy had no consumer (settled
+      // NO_CONSUMER by migration 400).
 
       await client.query("COMMIT");
       return {

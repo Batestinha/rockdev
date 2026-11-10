@@ -25,7 +25,8 @@ describe('local walking path export',()=>{
     expect(xml).toContain('version="1.1"');expect(xml).toContain('Capitão &amp; Caminho');
     expect(xml).toContain('Keep &lt;left&gt;\nThen climb.');
     const vertices=[...xml.matchAll(/<trkpt lat="([^"]+)" lon="([^"]+)"\/>/gu)].map(m=>[Number(m[2]),Number(m[1])]);
-    expect(vertices).toEqual(f.approach.paths[0]!.coordinates);
+    // The walk as drawn: the authored vertices in order, a repeated vertex (a zero-length step) once.
+    expect(vertices).toEqual(f.approach.paths[0]!.coordinates.filter((c,i,all)=>!i||c[0]!==all[i-1]![0]||c[1]!==all[i-1]![1]));
     expect(xml.match(/<wpt /gu)).toHaveLength(2);
     expect(xml).toContain('<wpt lat="38" lon="-9"><name>Parking &amp; meeting</name></wpt>');
     expect(xml).toContain('<wpt lat="38" lon="-8.998"><name>Capitão &amp; Caminho arrival</name></wpt>');
