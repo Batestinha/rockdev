@@ -1466,7 +1466,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(selectedPlace.kind==='SECTOR'&&mapContainerContext.accessSectorIds.includes(selectedPlace.placeId)&&!selectedSectorAccess&&!mapAccess.failed.includes(selectedPlace.placeId))return;
     setPendingContainerExploreId(undefined);
     const access=selectedPlace.kind==='SECTOR'?selectedSectorAccess:undefined;
-    const selection=containerSelection(selectedPlace,access?[...access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates),...access.approaches.filter(a=>!a.retiredAt).flatMap(a=>a.paths.filter(p=>!p.retiredAt&&a.owners.some(o=>o.pathId===p.pathId&&o.sectorId===selectedPlace.placeId&&!o.retiredAt)).flatMap(p=>p.segmentIds.flatMap(id=>a.segments.find(s=>s.segmentId===id)?.sections.flatMap(s=>s.coordinates)??[]))) ]:[]);
+    // Frame the sector and its parkings, where its approaches start (approaches carry a parkingId), not the
+    // approach paths: a long winding trail pushed the frame far out (user 2026-11-10).
+    const selection=containerSelection(selectedPlace,access?access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates):[]);
     if(!selection){setActionStatus(t('Not positioned'));return;}
     setExploreNode({...selection,revision:Date.now(),fitBounds:true});
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess,mapAccess.failed,mapContainerContext.accessSectorIds]);
