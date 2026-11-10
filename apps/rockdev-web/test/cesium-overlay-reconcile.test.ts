@@ -70,10 +70,46 @@ describe('incremental OSM entities',()=>{
     const sources=viewer.dataSources.add.mock.calls.length;
     overlays.sync({...props,containerColors:{REGION:'#123456',AREA:'#654321',SECTOR:'#ABCDEF'}} as never,view);
     expect(overlays.data.entities.getById('footprint:s:0')?.polygon?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF').withAlpha(.12));
-    expect(overlays.data.entities.getById('footprint:s:0:edge:0')?.polyline?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF'));
+    expect(overlays.boundaries.entities.getById('footprint:s:0:edge:0')?.polyline?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF'));
     overlays.highlight({kind:'PLACE',objectType:'SECTOR',geometry} as never);
     expect(overlays.highlightData.entities.getById('highlight:0:0')?.polygon?.material?.getValue(time).color).toEqual(Color.fromCssColorString('#ABCDEF').withAlpha(.12));
     expect(viewer.dataSources.add).toHaveBeenCalledTimes(sources);overlays.destroy();
+  });
+  it('draws a boundary once heights arrive and leaves it alone while they stay put',async()=>{
+    vi.useFakeTimers();
+    try{
+      const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
+      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
+      const line=overlays.boundaries.entities.getById('footprint:S:0:edge:0')!.polyline!,time=JulianDate.now();
+      await vi.advanceTimersByTimeAsync(30000);
+      const drawn=line.positions;expect((drawn!.getValue(time) as unknown[]).length).toBeGreaterThan(3);
+      overlays.refineHeights();await vi.advanceTimersByTimeAsync(30000);
+      expect(line.positions).toBe(drawn);
+    }finally{vi.useRealTimers();}
+  });
+  it('draws a boundary while its surface samples keep trickling in',async()=>{
+    // Anchors sample in idle slices, one every few hundred milliseconds. Each sample used to restart the 500 ms
+    // first-draw wait, so a boundary whose samples kept arriving was never drawn (live 3D cliffs, 2026-11-10).
+    vi.useFakeTimers();
+    try{
+      const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
+      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
+      const line=overlays.boundaries.entities.getById('footprint:S:0:edge:0')!.polyline!,time=JulianDate.now();
+      const scheduled=(overlays as unknown as {scheduleBoundaryRefresh():void});
+      for(let i=0;i<10;i++){scheduled.scheduleBoundaryRefresh();await vi.advanceTimersByTimeAsync(200);}
+      expect((line.positions?.getValue(time) as unknown[]|undefined)?.length??0).toBeGreaterThan(3);
+    }finally{vi.useRealTimers();}
+  });
+  it('keeps an unchanged place boundary between syncs and removes it when it leaves',()=>{
+    const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
+    const view={west:-10,east:-8,south:38,north:40,zoom:15};
+    const footprints=[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}];
+    overlays.sync({hierarchyPlaces:[],containerFootprints:footprints} as never,view);
+    const first=overlays.boundaries.entities.getById('footprint:S:0:edge:0');expect(first).toBeDefined();
+    overlays.sync({hierarchyPlaces:[],containerFootprints:footprints} as never,view);
+    expect(overlays.boundaries.entities.getById('footprint:S:0:edge:0')).toBe(first);
+    overlays.sync({hierarchyPlaces:[],containerFootprints:[]} as never,view);
+    expect(overlays.boundaries.entities.getById('footprint:S:0:edge:0')).toBeUndefined();
   });
   it('keeps level-specific ground fills, cased outlines, ordering and a single sibling hit',()=>{
     const {overlays}=setup(),onMapHits=vi.fn(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
@@ -81,13 +117,13 @@ describe('incremental OSM entities',()=>{
     overlays.sync({hierarchyPlaces:[],containerFootprints,onMapHits} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
     const time=JulianDate.now();
     for(const [kind,hex,order,active] of [['REGION','#A855F7',0,false],['AREA','#22D3EE',10,false],['SECTOR','#F4511E',22,true]] as const){
-      const fill=overlays.data.entities.getById('footprint:'+kind+':0')?.polygon!,edge=overlays.data.entities.getById('footprint:'+kind+':0:edge:0')?.polyline!;
+      const fill=overlays.data.entities.getById('footprint:'+kind+':0')?.polygon!,edge=overlays.boundaries.entities.getById('footprint:'+kind+':0:edge:0')?.polyline!;
       expect(fill.material?.getValue(time).color).toEqual(Color.fromCssColorString(hex).withAlpha(active?.12:.035));
-      expect(fill.zIndex?.getValue()).toBe(order);expect(edge.zIndex?.getValue()).toBe(order);
+      expect(fill.zIndex?.getValue()).toBe(order);expect(edge.clampToGround).toBeUndefined();expect(edge.depthFailMaterial).toBeDefined();
       expect(edge.width?.getValue()).toBe((active?3:1.5)+2);
       expect(edge.material?.getValue(time)).toMatchObject({color:Color.fromCssColorString(hex),outlineColor:Color.fromCssColorString('#172B36'),outlineWidth:1});
     }
-    const body=overlays.data.entities.getById('footprint:AREA:0'),edge=overlays.data.entities.getById('footprint:AREA:0:edge:0');
+    const body=overlays.data.entities.getById('footprint:AREA:0'),edge=overlays.boundaries.entities.getById('footprint:AREA:0:edge:0');
     overlays.action([{id:body},{id:edge}])?.run();
     expect(onMapHits.mock.calls[0]![0].hits.map((hit:{key:string})=>hit.key)).toEqual(['place:AREA']);
     expect(overlays.action([{id:overlays.data.entities.getById('footprint:REGION:0')}])).toBeUndefined();
