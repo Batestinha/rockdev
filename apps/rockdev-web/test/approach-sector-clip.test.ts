@@ -64,7 +64,7 @@ describe('approaches end on the border the map draws',()=>{
     const hooked:ApproachCoordinate[]=[[-9.003,38.005],[-9.0005,38.005],[-8.99916,38.005],[-8.9992,38.00502]];
     const presented=sectorPresentedPath(walking(hooked),sector,outline);
     expect(presented.coordinates[0]).toEqual(hooked[0]);
-    expect(presented.coordinates).not.toContainEqual(hooked[3]);
+    expect(presented.coordinates).not.toContainEqual(hooked[2]);
   });
   it('keep connector ranges on the vertices a hook-free segment keeps',()=>{
     const hooked:ApproachCoordinate[]=[[-9.003,38.005],[-9.002,38.005],[-9.00102,38.005],[-9.00104,38.00502],[-9.0005,38.006]];

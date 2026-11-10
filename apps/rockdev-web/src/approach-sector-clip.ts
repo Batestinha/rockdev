@@ -1,4 +1,5 @@
 import {approachSectorArrival,clipLineAtArrival,lineMetres,withoutSpurs,type SectorPolygon} from '@topomare/rockexplorer/map/approach-clip';
+import type {ApproachCoordinate,ApproachPathRecordV3} from '@topomare/rockdev-contracts';
 
 /** The sector outline the map draws (the owner's current outline), when known. */
 export type SectorOutline=SectorPolygon|null|undefined;
