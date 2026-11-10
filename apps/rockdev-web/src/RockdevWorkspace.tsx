@@ -173,7 +173,7 @@ import { BoulderPositionEditor, type PositionDraft } from "./BoulderPositionEdit
 import {SketchClusterEditor,isSketchBoulder,type SketchBoulder,type SketchClusterIntent} from './SketchClusterEditor.js';
 import { ContainerGeometryEditor, type ContainerGeometryIntent, type GeometryDraft } from "./ContainerGeometryEditor.js";
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
-import {clipSegmentAtArrival,sectorArrival} from './approach-sector-clip.js';
+import {clipSegmentAtArrival,sectorArrival,sectorEnding,segmentWithoutSpurs} from './approach-sector-clip.js';
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
 import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
@@ -1325,6 +1325,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     [offline.online,placeFeed?.places,connectedDrafts,inventoryLifecycle,inventoryKind]);
   const contextPlaces=useMemo(()=>[...new Map([...filteredPlaces,...hierarchy.places,...(selectedPlace?[selectedPlace]:[])]
     .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);
+  // The outline the map draws for a sector: approaches end on it, wherever it now runs.
+  const sectorOutline=useCallback((sectorId:string)=>{const place=contextPlaces.find(value=>value.placeId===sectorId);
+    return place?.kind==='SECTOR'?place.footprint??undefined:undefined;},[contextPlaces]);
   const hierarchyExpansion=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,new Set()).expansion,
     [contextPlaces,hierarchyContextOpen,selectedPlaceId]);
   const savedOpportunitySources=useSavedOpportunitySources(contextPlaces,offline.online,reloadVersion);
@@ -1374,7 +1377,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[contextPlaces,selectedPlace?.placeId,selectMapPlace]);
   const preferenceInputs=useMemo(()=>mapAccess.values.flatMap(access=>access.approaches.filter(approach=>!approach.retiredAt).flatMap(approach=>approach.owners.filter(owner=>owner.sectorId===access.placeId&&!owner.retiredAt).flatMap(owner=>{
     const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);
-    return path?[{sectorId:access.placeId,approach,path:sectorPresentedPath(path,access.placeId),ranked:owner.preferenceTier!==null}]:[];}))),[mapAccess.values]);
+    return path?[{sectorId:access.placeId,approach,path:sectorPresentedPath(path,access.placeId,sectorOutline(access.placeId)),ranked:owner.preferenceTier!==null}]:[];}))),[mapAccess.values,sectorOutline]);
   const automaticPreference=useAutomaticApproachPreference(preferenceInputs,mapCatalog,offline.online);
   const [parkingVisible,setParkingVisible]=useState(()=>{try{return localStorage.getItem('rockdev-parking-visible')!=='false';}catch{return true;}});
   const changeParkingVisible=useCallback((visible:boolean)=>{setParkingVisible(visible);try{localStorage.setItem('rockdev-parking-visible',String(visible));}catch{/* Storage may be disabled. */}},[]);
@@ -1392,20 +1395,28 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         const preferred=owner.preferred||automaticPreference.has(approachPreferenceKey(sectorId,approach.approachId,path.pathId));
         const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred,preferenceTier:owner.preferenceTier};
         // Draw the path only up to where it first reaches this sector; later segments stay hidden.
-        const arrival=sectorArrival(path,sectorId);let arrived=false;
-        for(const segmentId of path.segmentIds){if(arrived)break;const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);if(!segment)continue;
-          const clipped=clipSegmentAtArrival(joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),approachConnectorRanges(segment.sections),arrival);arrived=clipped.reached;
-          const coordinates=clipped.coordinates,signature=JSON.stringify(coordinates),retained=lines.get(signature);
+        // Snapping hooks are not drawn, and the path ends on the sector's drawn border: at its first crossing, or,
+        // when it stops short of where the outline now runs, by a short dashed step to the nearest border point.
+        const pieces=path.segmentIds.flatMap(segmentId=>{const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);
+          return segment?[{segmentId,...segmentWithoutSpurs(joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),approachConnectorRanges(segment.sections))}]:[];});
+        const walk=pieces.flatMap((piece,index)=>index?piece.coordinates.slice(1):piece.coordinates);
+        const ending=sectorEnding(walk,sectorOutline(sectorId),sectorArrival(path,sectorId));let arrived=false;
+        const add=(lineId:string,coordinates:[number,number][],connectorRanges:[number,number][])=>{
+          const signature=JSON.stringify(coordinates),retained=lines.get(signature);
           if(retained){retained.preferred||=preferred;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId))retained.choices.push(choice);}
-          else lines.set(signature,{lineId:`access-line-${segment.segmentId}${clipped.reached?`-${sectorId}`:''}`,coordinates,connectorRanges:clipped.ranges,preferred,choices:[choice]});
+          else lines.set(signature,{lineId,coordinates,connectorRanges,preferred,choices:[choice]});};
+        for(const piece of pieces){if(arrived)break;
+          const clipped=clipSegmentAtArrival(piece.coordinates,piece.ranges,ending.arrival);arrived=clipped.reached;
+          add(`access-line-${piece.segmentId}${clipped.reached?`-${sectorId}`:''}`,clipped.coordinates as [number,number][],clipped.ranges);
         }
+        if(ending.meet&&ending.arrival)add(`access-meet-${path.pathId}-${sectorId}`,[[ending.arrival[0]!,ending.arrival[1]!],[ending.meet[0]!,ending.meet[1]!]],[[0,1]]);
       }
     }
     return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:[...lines.values()],
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
-  },[parkingVisible,automaticPreference,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,t]);
+  },[parkingVisible,automaticPreference,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,sectorOutline,t]);
   const searchAreaDraft=useMemo(()=>{
     if(createOpen&&!createdInline&&!queuedInline&&createKind==="SEARCH_AREA"){
       const radius=SearchAreaRadiusMetresSchema.safeParse(createRadius);
