@@ -17,6 +17,7 @@ const EnvironmentSchema = z.object({
   ROCKDEV_DRAWPILE_REVISION_MEDIA_TOKEN_FILE: z.string().min(1),
   ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN: z.string().url(),
   ROCKDEV_DRAWPILE_REVISION_ARTIFACT_ROOT: z.string().min(1),
+  ROCKDEV_DRAWPILE_REVISION_STAGING_ROOT: z.string().min(1).optional(),
   ROCKDEV_DRAWPILE_RECORDING_ROOT: z.string().min(1),
   ROCKDEV_DRAWPILE_REVISION_NATIVE_EXECUTABLE: z.string().min(1)
     .default("/app/services/drawpile-export-worker/dist/native-verifier-cli.js"),
@@ -41,6 +42,8 @@ export interface DrawingRevisionProducerConfig {
   mediaToken: string;
   rockdevOrigin: string;
   artifactRoot: string;
+  /** Scratch filesystem (tmpfs) for native output before it is stored; the artifact root when unset or full. */
+  stagingRoot?: string;
   recordingRoot: string;
   nativeExecutable: string;
   nativeSha256: string;
@@ -61,7 +64,8 @@ export async function loadDrawingRevisionProducerConfig(
   ));
   for (const path of [parsed.ROCKDEV_DRAWPILE_REVISION_ARTIFACT_ROOT,
     parsed.ROCKDEV_DRAWPILE_RECORDING_ROOT,
-    parsed.ROCKDEV_DRAWPILE_REVISION_NATIVE_EXECUTABLE]) {
+    parsed.ROCKDEV_DRAWPILE_REVISION_NATIVE_EXECUTABLE,
+    ...(parsed.ROCKDEV_DRAWPILE_REVISION_STAGING_ROOT ? [parsed.ROCKDEV_DRAWPILE_REVISION_STAGING_ROOT] : [])]) {
     if (!isAbsolute(path) || resolve(path) !== path || path === "/") {
       throw new Error("drawing revision paths must be scoped normalized absolute paths");
     }
@@ -95,6 +99,7 @@ export async function loadDrawingRevisionProducerConfig(
     mediaToken,
     rockdevOrigin: exactOrigin(parsed.ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN, false),
     artifactRoot: parsed.ROCKDEV_DRAWPILE_REVISION_ARTIFACT_ROOT,
+    ...(parsed.ROCKDEV_DRAWPILE_REVISION_STAGING_ROOT ? { stagingRoot: parsed.ROCKDEV_DRAWPILE_REVISION_STAGING_ROOT } : {}),
     recordingRoot: parsed.ROCKDEV_DRAWPILE_RECORDING_ROOT,
     nativeExecutable: parsed.ROCKDEV_DRAWPILE_REVISION_NATIVE_EXECUTABLE,
     nativeSha256: parsed.ROCKDEV_DRAWPILE_REVISION_NATIVE_SHA256,

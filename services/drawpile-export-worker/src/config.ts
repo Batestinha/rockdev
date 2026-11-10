@@ -14,6 +14,7 @@ const EnvironmentSchema = z
     ROCKDEV_DRAWPILE_EXPORT_PRODUCER_ORIGIN: z.string().url(),
     ROCKDEV_DRAWPILE_EXPORT_PRODUCER_TOKEN_FILE: z.string().min(1),
     ROCKDEV_DRAWPILE_EXPORT_ARTIFACT_ROOT: z.string().min(1),
+  ROCKDEV_DRAWPILE_EXPORT_STAGING_ROOT: z.string().min(1).optional(),
     ROCKDEV_DRAWPILE_RECORDING_ROOT: z.string().min(1),
     ROCKDEV_DRAWPILE_EXPORT_NATIVE_EXECUTABLE: z.string().min(1)
       .default("/app/services/drawpile-export-worker/dist/native-verifier-cli.js"),
@@ -43,6 +44,8 @@ export interface DrawpileExportWorkerConfig {
   producerOrigin: string;
   producerToken: string;
   artifactRoot: string;
+  /** Scratch filesystem (tmpfs) for native output before it is stored; the artifact root when unset or full. */
+  stagingRoot?: string;
   recordingRoot: string;
   nativeExecutable: string;
   nativeSha256: string;
@@ -159,6 +162,7 @@ export async function loadDrawpileExportWorkerConfig(
     commandAgentToken,
     producerToken,
     artifactRoot: parsed.ROCKDEV_DRAWPILE_EXPORT_ARTIFACT_ROOT,
+    ...(parsed.ROCKDEV_DRAWPILE_EXPORT_STAGING_ROOT ? { stagingRoot: parsed.ROCKDEV_DRAWPILE_EXPORT_STAGING_ROOT } : {}),
     recordingRoot: parsed.ROCKDEV_DRAWPILE_RECORDING_ROOT,
     nativeExecutable: parsed.ROCKDEV_DRAWPILE_EXPORT_NATIVE_EXECUTABLE,
     nativeSha256: parsed.ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256,

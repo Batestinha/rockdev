@@ -14,6 +14,7 @@ import {
   mkdtemp,
   open,
   rm,
+  statfs,
   unlink,
   writeFile,
 } from "node:fs/promises";
@@ -194,6 +195,7 @@ export class NativeDrawpileExportVerifier {
 
   constructor(private readonly config: Pick<DrawpileExportWorkerConfig,
     | "artifactRoot"
+    | "stagingRoot"
     | "recordingRoot"
     | "nativeExecutable"
     | "nativeSha256"
@@ -225,6 +227,12 @@ export class NativeDrawpileExportVerifier {
     ) {
       throw new Error("Drawpile export verifier filesystem boundary is invalid");
     }
+    if (this.config.stagingRoot) {
+      const staging = await lstat(this.config.stagingRoot);
+      if (!staging.isDirectory() || (staging.mode & 0o022) !== 0) {
+        throw new Error("Drawpile export verifier staging boundary is invalid");
+      }
+    }
     await assertDrawpileExportRuntimeIntegrity({
       manifestPath: RUNTIME_INTEGRITY_PATH,
       protocolPath: EXPORT_PROTOCOL_PATH,
@@ -246,7 +254,24 @@ export class NativeDrawpileExportVerifier {
     ) {
       throw new DrawpileExportVerificationError("recording_path_invalid");
     }
-    const stagingRoot = await mkdtemp(join(this.config.artifactRoot, ".verify-"));
+    const parent = await chooseStagingParent(this.config, recordingPath);
+    try {
+      return await this.#verifyIn(claim, recordingPath, parent);
+    } catch (error) {
+      // A full or failing scratch filesystem must not stall revisions: verify again on the store's filesystem.
+      if (parent === this.config.artifactRoot || !(error instanceof DrawpileExportVerificationError)) throw error;
+      process.stderr.write(JSON.stringify({ event: "drawpile_export_staging_fallback",
+        failureCode: error.failureCode }) + "\n");
+      return await this.#verifyIn(claim, recordingPath, this.config.artifactRoot);
+    }
+  }
+
+  async #verifyIn(
+    claim: DrawpileExportVerificationClaim,
+    recordingPath: string,
+    parent: string,
+  ): Promise<StoredVerification> {
+    const stagingRoot = await mkdtemp(join(parent, ".verify-"));
     try {
       const result = NativeResultSchema.parse(await this.runNative(claim, recordingPath, stagingRoot));
       this.assertResultBindings(claim, result);
@@ -454,44 +479,85 @@ export class NativeDrawpileExportVerifier {
     stagingRoot: string,
     descriptor: z.infer<typeof ArtifactDescriptorSchema>,
   ): Promise<StoredVerification["artifacts"][number]> {
-    const sourcePath = join(stagingRoot, descriptor.fileName);
-    if (dirname(sourcePath) !== stagingRoot) {
-      throw new DrawpileExportVerificationError("artifact_path_invalid");
-    }
-    const objectKey = `sha256/${descriptor.sha256.slice(0, 2)}/${descriptor.sha256}`;
-    const destination = join(this.config.artifactRoot, objectKey);
-    await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
-    const temporary = join(this.config.artifactRoot, `.artifact-${randomUUID()}`);
-    try {
-      const copied = await copyAndHash(
-        sourcePath,
-        temporary,
-        this.config.maximumArtifactBytes,
-      );
-      if (copied.byteSize !== descriptor.byteSize || copied.sha256 !== descriptor.sha256) {
-        throw new DrawpileExportVerificationError("artifact_digest_mismatch");
-      }
-      try {
-        await link(temporary, destination);
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const existing = await hashFile(destination, this.config.maximumArtifactBytes);
-        if (existing.byteSize !== descriptor.byteSize || existing.sha256 !== descriptor.sha256) {
-          throw new DrawpileExportVerificationError("artifact_storage_conflict");
-        }
-      }
-    } finally {
-      await unlink(temporary).catch(() => undefined);
-    }
-    return {
-      id: descriptor.id,
-      kind: descriptor.kind,
-      object_key: objectKey,
-      sha256: descriptor.sha256,
-      byte_size: descriptor.byteSize,
-      mime_type: descriptor.mimeType,
-    };
+    return storeVerifiedArtifact(this.config.artifactRoot, stagingRoot, descriptor, this.config.maximumArtifactBytes);
   }
+}
+
+/** Where a verification stages its native output: the configured scratch filesystem (tmpfs) when it has room
+ * for this recording's outputs, otherwise the store's own filesystem. Staging on the store wrote every artifact
+ * twice (2026-11-10: ~31 GB a day steady, ~300 GB during a re-render storm). */
+export async function chooseStagingParent(
+  config: { artifactRoot: string; stagingRoot?: string | undefined },
+  recordingPath: string,
+): Promise<string> {
+  if (!config.stagingRoot) return config.artifactRoot;
+  try {
+    const [recording, space] = await Promise.all([lstat(recordingPath), statfs(config.stagingRoot)]);
+    // Outputs are two recording copies and their text dumps, an ORA, a DPCS, a PNG and the replay tool's own
+    // home and caches: eight recordings plus 128 MiB keeps clear of the limit.
+    const needed = 8 * recording.size + 134_217_728;
+    return space.bavail * space.bsize >= needed ? config.stagingRoot : config.artifactRoot;
+  } catch {
+    return config.artifactRoot;
+  }
+}
+
+/** Store one verified artifact in the content-addressed tree. Content that is already stored is not written
+ * again (re-rendering an unchanged drawing used to copy every artifact and then discard the copy); the staged
+ * file is still read and must match its descriptor. */
+export async function storeVerifiedArtifact(
+  artifactRoot: string,
+  stagingRoot: string,
+  descriptor: z.infer<typeof ArtifactDescriptorSchema>,
+  maximumArtifactBytes: number,
+): Promise<StoredVerification["artifacts"][number]> {
+  const sourcePath = join(stagingRoot, descriptor.fileName);
+  if (dirname(sourcePath) !== stagingRoot) {
+    throw new DrawpileExportVerificationError("artifact_path_invalid");
+  }
+  const objectKey = `sha256/${descriptor.sha256.slice(0, 2)}/${descriptor.sha256}`;
+  const destination = join(artifactRoot, objectKey);
+  const stored = {
+    id: descriptor.id,
+    kind: descriptor.kind,
+    object_key: objectKey,
+    sha256: descriptor.sha256,
+    byte_size: descriptor.byteSize,
+    mime_type: descriptor.mimeType,
+  };
+  const present = await lstat(destination).catch(() => undefined);
+  if (present) {
+    const staged = await hashFile(sourcePath, maximumArtifactBytes).catch(() => undefined);
+    if (!staged || staged.byteSize !== descriptor.byteSize || staged.sha256 !== descriptor.sha256) {
+      throw new DrawpileExportVerificationError("artifact_digest_mismatch");
+    }
+    const existing = present.isFile() && present.size === descriptor.byteSize
+      ? await hashFile(destination, maximumArtifactBytes).catch(() => undefined) : undefined;
+    if (!existing || existing.sha256 !== descriptor.sha256) {
+      throw new DrawpileExportVerificationError("artifact_storage_conflict");
+    }
+    return stored;
+  }
+  await mkdir(dirname(destination), { recursive: true, mode: 0o700 });
+  const temporary = join(artifactRoot, `.artifact-${randomUUID()}`);
+  try {
+    const copied = await copyAndHash(sourcePath, temporary, maximumArtifactBytes);
+    if (copied.byteSize !== descriptor.byteSize || copied.sha256 !== descriptor.sha256) {
+      throw new DrawpileExportVerificationError("artifact_digest_mismatch");
+    }
+    try {
+      await link(temporary, destination);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const existing = await hashFile(destination, maximumArtifactBytes);
+      if (existing.byteSize !== descriptor.byteSize || existing.sha256 !== descriptor.sha256) {
+        throw new DrawpileExportVerificationError("artifact_storage_conflict");
+      }
+    }
+  } finally {
+    await unlink(temporary).catch(() => undefined);
+  }
+  return stored;
 }
 
 async function copyAndHash(sourcePath: string, destinationPath: string, maximumBytes: number) {
