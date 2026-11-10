@@ -10,18 +10,51 @@ import { readSqlActivity } from './activity-sql.js';
 // revisions rendered by the revision producer, offline-map (Mergin) publication and
 // delivery to RockDB. One aggregate task per queue, present only while it has work;
 // each reads only its pending partial index.
+// Outbox work that gave up for good (migration 400: settlement FAILED_TERMINAL) is
+// surfaced while its drawing is still in use: one attention task per row, with the
+// failure code and a link to the photo. Rows whose drawing or photo is archived, and
+// topics nobody reads (ABANDONED_TARGET_ARCHIVED, NO_CONSUMER), stay quiet. A failed
+// render stops asking once a later render of the same drawing was delivered.
+export const ROCKDEV_SETTLED_FAILURES_SQL=`SELECT 'outbox-failure','topo-drawings',jsonb_build_object('id',o.id::text,
+  'executor',CASE WHEN o.topic='drawing.revision.reconcile' THEN 'rockdev-drawing-revisions' ELSE 'rockdev-drawpile-worker' END,
+  'title','Topo drawing · '||CASE o.topic WHEN 'drawing.revision.reconcile' THEN 'render gave up'
+    WHEN 'drawpile.document.provision' THEN 'Drawpile session could not be created'
+    WHEN 'drawpile.route_layer.create' THEN 'problem layer could not be created'
+    WHEN 'drawpile.route_layer.rename' THEN 'problem layer could not be renamed'
+    WHEN 'drawpile.topo_contribution.replay' THEN 'offline drawing could not be replayed'
+    ELSE 'command failed' END||coalesce(' · '||nullif(left(s.boulder_name,80),''),''),
+  'state','blocked','failure_code',CASE WHEN o.topic='drawing.revision.reconcile' THEN 'drawing_render_attempts_exhausted'
+    WHEN o.settlement_reason ~ '^[a-z][a-z0-9_]{0,127}$' THEN o.settlement_reason ELSE 'drawpile_command_failed' END,
+  'created_at',o.created_at,'updated_at',o.settled_at,'attempts',o.attempts,
+  'drawing_document_id',d.id,'outbox_topic',o.topic,'settlement_reason',o.settlement_reason,
+  'path',CASE WHEN p.id IS NULL THEN '/' ELSE '/?view=browse'||coalesce('&boulder='||s.boulder_id::text,'')||'&photo='||p.id::text END) j
+ FROM (SELECT * FROM rockdev.outbox WHERE settlement='FAILED_TERMINAL' ORDER BY settled_at DESC LIMIT 200) o
+ LEFT JOIN rockdev.drawing_documents d ON d.id=CASE WHEN o.topic LIKE 'drawpile.%'
+   AND o.payload->>'drawingDocumentId' ~ '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$'
+   THEN (o.payload->>'drawingDocumentId')::uuid ELSE o.aggregate_id END
+ LEFT JOIN rockdev.protected_photos p ON p.id=d.photo_id
+ LEFT JOIN LATERAL(SELECT submission.boulder_id,submission.archived_at,boulder.name boulder_name FROM rockdev.photo_submissions submission
+   LEFT JOIN rockdev.boulders boulder ON boulder.id=submission.boulder_id WHERE submission.id=p.submission_id) s ON true
+ WHERE (o.topic='drawing.revision.reconcile' OR o.topic LIKE 'drawpile.%')
+  AND (d.id IS NULL OR (d.archived_at IS NULL AND d.state::text<>'ARCHIVED'))
+  AND (p.id IS NULL OR (p.deleted_at IS NULL AND p.publication_state::text<>'CANCELLED_REPLACEMENT'))
+  AND s.archived_at IS NULL
+  AND (o.topic<>'drawing.revision.reconcile' OR NOT EXISTS(SELECT 1 FROM rockdev.outbox later
+    WHERE later.topic='drawing.revision.reconcile' AND later.aggregate_id=o.aggregate_id AND later.id>o.id
+      AND later.delivered_at IS NOT NULL))`;
 export const ROCKDEV_BACKGROUND_QUEUES_SQL=`SELECT 'queue' kind,'topo-drawings' activity,jsonb_build_object('id','drawing-revisions',
   'executor','rockdev-drawing-revisions','title','Topo drawings · '||q.pending||CASE WHEN q.pending=1 THEN ' revision' ELSE ' revisions' END||' to render',
   'state',CASE WHEN q.fresh>0 THEN 'running' ELSE 'retrying' END,'failure_code',CASE WHEN q.fresh=0 THEN 'drawing_render_retrying' END,
   'created_at',q.oldest,'started_at',q.oldest,'updated_at',now(),'attempts',q.attempts,'path','/') j
  FROM (SELECT count(*) FILTER(WHERE attempts<=8) pending,count(*) FILTER(WHERE attempts=0) fresh,coalesce(max(attempts) FILTER(WHERE attempts<=8),0) attempts,
    min(created_at) FILTER(WHERE attempts<=8) oldest
-   FROM rockdev.outbox WHERE delivered_at IS NULL AND topic='drawing.revision.reconcile') q WHERE q.pending>0
+   FROM rockdev.outbox WHERE delivered_at IS NULL AND settled_at IS NULL AND topic='drawing.revision.reconcile') q WHERE q.pending>0
  UNION ALL SELECT 'queue','topo-drawings',jsonb_build_object('id','drawing-revisions-failing','executor','rockdev-drawing-revisions',
   'title','Topo drawings · '||q.failing||CASE WHEN q.failing=1 THEN ' revision keeps' ELSE ' revisions keep' END||' failing',
   'state','blocked','failure_code','drawing_render_failing','created_at',q.oldest,'updated_at',now(),'attempts',q.attempts,'path','/') j
  FROM (SELECT count(*) failing,coalesce(max(attempts),0) attempts,min(created_at) oldest
-   FROM rockdev.outbox WHERE delivered_at IS NULL AND topic='drawing.revision.reconcile' AND attempts>8) q WHERE q.failing>0
+   FROM rockdev.outbox WHERE delivered_at IS NULL AND settled_at IS NULL AND topic='drawing.revision.reconcile' AND attempts>8) q WHERE q.failing>0
+ UNION ALL ${ROCKDEV_SETTLED_FAILURES_SQL}
  UNION ALL SELECT 'queue','offline-maps',jsonb_build_object('id','mergin-publication','executor','rockdev-mergin-publisher',
   'title','Offline maps (Mergin) · '||q.pending||CASE WHEN q.pending=1 THEN ' change' ELSE ' changes' END||' to publish',
   'state','running','created_at',q.oldest,'started_at',q.oldest,'updated_at',now(),'attempts',0,'path','/')

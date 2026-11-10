@@ -71,7 +71,7 @@ export class ClimbingRenderSync{
         for(const photo of manifest.photos.filter(photo=>photo.drawingId&&photo.problemIds.length))await c.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
           SELECT 'drawing.revision.reconcile',d.id,jsonb_build_object('drawingDocumentId',d.id,'requestedBy',d.started_by,'reason','PRESENTATION_UPGRADED',
             'idempotencyKey','climbing-numbering:'||$2::text||':'||$3::text||':'||d.id) FROM rockdev.drawing_documents d WHERE d.id=$1
-           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.aggregate_id=d.id AND pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL)`,
+           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.aggregate_id=d.id AND pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL AND pending.settled_at IS NULL)`,
           [photo.drawingId,id,revision.toString()]);
       }
       await c.query('SELECT rockdev.promote_climbing_render($1)',[id]);await c.query('COMMIT');return true;

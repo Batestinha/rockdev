@@ -267,7 +267,7 @@ export class CatalogSourceImporter {
           'idempotencyKey','drawing-revision:'||line.drawing_document_id::text||':catalog:'||line.id::text||':'||line.metadata_revision::text)
         FROM rockdev.topo_lines line WHERE line.id=$1 AND NOT EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease
           WHERE lease.drawing_document_id=line.drawing_document_id AND lease.released_at IS NULL)
-        AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=line.drawing_document_id AND pending.delivered_at IS NULL)`,[b.record_id]);
+        AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=line.drawing_document_id AND pending.delivered_at IS NULL AND pending.settled_at IS NULL)`,[b.record_id]);
       await c.query('UPDATE rockdev.undrawn_problems SET name=$2,description=$3,grade=$4,revision=revision+1,updated_at=clock_timestamp(),archived_at=CASE WHEN local_edit_at IS NULL THEN NULL ELSE archived_at END WHERE id=$1',[b.record_id,v.name,v.description,v.grade]);return;}
     if(b.record_kind==='BOULDER')await c.query(`UPDATE rockdev.boulders SET name=$2,notes=$3,location=ST_SetSRID(ST_GeomFromGeoJSON($4),4326),
       position_source=CASE WHEN $4::jsonb IS NULL THEN NULL WHEN ST_AsGeoJSON(location)::jsonb IS NOT DISTINCT FROM $4::jsonb THEN position_source ELSE 'CATALOG' END,

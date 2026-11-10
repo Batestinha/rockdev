@@ -245,7 +245,7 @@ export class RockdevOfflineFieldService {
       const {snapshot:_previous,...base}=await this.nationalWorkspaceManifestV12(actorUserId,client);
       const access=await approaches.offlineContext(actorUserId,base.placeHierarchy.places.filter(p=>p.kind==='SECTOR').map(p=>p.placeId),client);
       const drawings=(await client.query<{id:string;pending:boolean;verification_result:unknown}>(`SELECT document.id,
-        EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL)
+        EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL AND item.settled_at IS NULL)
         OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id AND lease.released_at IS NULL) pending,
         revision.verification_result FROM rockdev.drawing_documents document
         LEFT JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id
@@ -321,7 +321,7 @@ export class RockdevOfflineFieldService {
       const {snapshot:_previous,...base}=await this.buildWorkspaceV12(actorUserId,client);
       const access=await approaches.offlineContext(actorUserId,base.placeHierarchy.places.filter(place=>place.kind==='SECTOR').map(place=>place.placeId),client);
       const drawings=(await client.query<{id:string;pending:boolean;verification_result:unknown}>(`SELECT document.id,
-        EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL)
+        EXISTS(SELECT 1 FROM rockdev.outbox item WHERE item.aggregate_id=document.id AND item.topic='drawing.revision.reconcile' AND item.delivered_at IS NULL AND item.settled_at IS NULL)
         OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id AND lease.released_at IS NULL) pending,
         revision.verification_result FROM rockdev.drawing_documents document
         LEFT JOIN rockdev.presented_drawing_revisions presented ON presented.drawing_document_id=document.id

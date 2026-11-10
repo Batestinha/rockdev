@@ -352,7 +352,7 @@ export async function loadPlacePromotionMedia(client: PoolClient, boulderIds: st
               revision.recording_prefix_sha256,revision.snapshot_sha256,
               revision.rendered_png_sha256,revision.verified_at revision_verified_at,revision.verification_result,
               (EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.aggregate_id=document.id
-                AND pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL)
+                AND pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL AND pending.settled_at IS NULL)
                OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id
                  AND lease.released_at IS NULL)
                OR EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch WHERE launch.drawing_document_id=document.id

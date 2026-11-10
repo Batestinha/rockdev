@@ -359,7 +359,7 @@ export class RockdevManagedCatalogService {
   private async requireDrawingSettled(client:PoolClient,drawingDocumentId:string){
     const row=(await client.query<{pending:boolean}>(`SELECT (
       EXISTS(SELECT 1 FROM rockdev.outbox o WHERE o.aggregate_id=document.id
-        AND o.topic='drawing.revision.reconcile' AND o.delivered_at IS NULL)
+        AND o.topic='drawing.revision.reconcile' AND o.delivered_at IS NULL AND o.settled_at IS NULL)
       OR EXISTS(SELECT 1 FROM rockdev.topo_editor_leases lease WHERE lease.drawing_document_id=document.id AND lease.released_at IS NULL)
       OR EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch WHERE launch.drawing_document_id=document.id
         AND launch.consumed_at IS NULL AND launch.cancelled_at IS NULL AND launch.expires_at>clock_timestamp())) pending
