@@ -78,12 +78,13 @@ describe("one named map hierarchy",()=>{
     expect(buildMapNodesV1([{...child("draft",-9.09),parentPlaceId:null}],7)[0]?.key).toBe("place:draft");
   });
 
-  it("keeps a named container tappable at viewport edges without skipping levels",()=>{
+  // Core 227fc4a (2026-11-06): a container stays at its own label point while a descendant is in view.
+  it("keeps a named container listed at its own label point at viewport edges without skipping levels",()=>{
     const edgeParent={...parent,labelPoint:{type:"Point",coordinates:[-9.16,38.44]}} as RockdevPlaceV4;
     const places=[edgeParent,child("a",-9.09)];
     const viewport={west:-9.12,south:38.42,east:-9.07,north:38.46};
     const nodes=buildMapNodesV1(places,11,viewport);
-    expect(nodes[0]).toMatchObject({kind:"PLACE",key:"place:parent",point:[-9.09,38.44]});
+    expect(nodes[0]).toMatchObject({kind:"PLACE",key:"place:parent",point:[-9.16,38.44]});
     expect(buildMapNodesV1(places,17,viewport).map(node=>node.key)).toEqual(["place:a"]);
     expect(buildMapNodesV1(places,11,{...viewport,east:-9.10})).toEqual([]);
   });

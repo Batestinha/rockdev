@@ -30,10 +30,11 @@ describe('container drill-down',()=>{
     const cycle=[container('x','AREA','y'),container('y','AREA','x')];
     expect(placeAncestry(container('z','SECTOR','x'),cycle).map(item=>item.placeId)).toEqual(['y','x']);
   });
-  it('anchors an off-screen container at the visible descendant nearest its label point',()=>{
+  // Core 227fc4a (2026-11-06, stable display geography): a container keeps its own label point while any descendant is visible.
+  it('keeps an off-screen container at its own label point while a descendant is visible',()=>{
     const places=[container('s','SECTOR',null,[-9.0,38.0]),boulder('far','s',[-8.80,38.0]),boulder('near','s',[-8.90,38.0]),boulder('zfar','s',[-8.85,38.0])];
     const node=buildMapNodesV1(places,10,{west:-8.95,south:37.9,east:-8.7,north:38.1}).find(item=>item.key==='place:s');
-    expect(node?.point).toEqual([-8.90,38.0]);
+    expect(node?.point).toEqual([-9.0,38.0]);
   });
   it('dims markers outside the selected branch but not its ancestors or contents',()=>{
     const places=[container('r','REGION',null),container('a','AREA','r'),container('other','AREA','r',[-8.9,38.1]),container('s','SECTOR','a',[-9.01,38.01])];
