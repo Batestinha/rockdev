@@ -183,7 +183,10 @@ export class CesiumSceneOverlays {
     if(!this.boundaryRecords.size)return;
     const now=Date.now();this.boundaryPendingSince??=now;
     const undrawn=[...this.boundaryRecords.values()].some(({entity})=>!(entity.polyline?.positions?.getValue(JulianDate.now()) as Cartesian3[]|undefined)?.length);
-    const wait=undrawn?BOUNDARY_FIRST_DRAW_MS:Math.min(BOUNDARY_QUIET_MS,Math.max(0,this.boundaryPendingSince+BOUNDARY_MAXIMUM_WAIT_MS-now));
+    // An undrawn line is due a fixed time after the first pending sample. Anchors sample in idle slices, a sample
+    // every few hundred milliseconds, so restarting a short wait on each one never let the first draw happen.
+    const wait=undrawn?Math.max(0,this.boundaryPendingSince+BOUNDARY_FIRST_DRAW_MS-now)
+      :Math.min(BOUNDARY_QUIET_MS,Math.max(0,this.boundaryPendingSince+BOUNDARY_MAXIMUM_WAIT_MS-now));
     clearTimeout(this.boundaryRefresh);
     this.boundaryRefresh=setTimeout(()=>{this.boundaryRefresh=undefined;this.boundaryPendingSince=undefined;if(!this.destroyed)this.refreshBoundaries();},wait);
   }

@@ -29,6 +29,9 @@ const variants:Record<string,()=>void>={
   entityDepthFail(){clear();source.entities.add({polyline:{positions:draped(),width,arcType:ArcType.NONE,material:magenta,depthFailMaterial:magenta}});},
   entityDepthFailLate(){clear();const e=source.entities.add({polyline:{positions:[],width,arcType:ArcType.NONE,material:magenta,depthFailMaterial:magenta}});
     setTimeout(()=>{e.polyline!.positions=new ConstantProperty(draped());viewer.scene.requestRender();},500);},
+  // One requested frame after the positions arrive, and none afterwards (request-render mode as on the live map).
+  entityDepthFailLateSingle(){clear();const e=source.entities.add({polyline:{positions:[],width,arcType:ArcType.NONE,material:magenta,depthFailMaterial:magenta}});
+    setTimeout(()=>{e.polyline!.positions=new ConstantProperty(draped());viewer.scene.requestRender();},500);},
   entityDynamic(){clear();const p=draped();source.entities.add({polyline:{positions:new CallbackProperty(()=>p,false),width,arcType:ArcType.NONE,material:magenta,depthFailMaterial:magenta}});},
   outlineDepthFail(){clear();const m=new PolylineOutlineMaterialProperty({color:magenta,outlineColor:Color.WHITE,outlineWidth:1});
     source.entities.add({polyline:{positions:draped(),width:width+2,arcType:ArcType.NONE,material:m,depthFailMaterial:m}});},

@@ -87,6 +87,19 @@ describe('incremental OSM entities',()=>{
       expect(line.positions).toBe(drawn);
     }finally{vi.useRealTimers();}
   });
+  it('draws a boundary while its surface samples keep trickling in',async()=>{
+    // Anchors sample in idle slices, one every few hundred milliseconds. Each sample used to restart the 500 ms
+    // first-draw wait, so a boundary whose samples kept arriving was never drawn (live 3D cliffs, 2026-11-10).
+    vi.useFakeTimers();
+    try{
+      const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
+      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
+      const line=overlays.boundaries.entities.getById('footprint:S:0:edge:0')!.polyline!,time=JulianDate.now();
+      const scheduled=(overlays as unknown as {scheduleBoundaryRefresh():void});
+      for(let i=0;i<10;i++){scheduled.scheduleBoundaryRefresh();await vi.advanceTimersByTimeAsync(200);}
+      expect((line.positions?.getValue(time) as unknown[]|undefined)?.length??0).toBeGreaterThan(3);
+    }finally{vi.useRealTimers();}
+  });
   it('keeps an unchanged place boundary between syncs and removes it when it leaves',()=>{
     const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
     const view={west:-10,east:-8,south:38,north:40,zoom:15};
