@@ -1250,6 +1250,10 @@ services:
     image: ${ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE:?set a digest-pinned export verifier image}
     entrypoint: ["node", "services/drawpile-export-worker/dist/revision-main.js"]
     mem_limit: 1536m
+    # 384 MiB staging plus the ~750 MiB peak stays inside the memory limit.
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777"
+      - "/run/rockdev-revision-staging:rw,noexec,nosuid,nodev,size=384m,mode=0700,uid=62004,gid=62004"
     # Revisions are background work: a mass redraw (every topo after a label
     # change, a guide import) verified exports flat out on every free core and
     # stalled ingestion and the apps (2026-11-08). Capped and low weight, it
@@ -1269,6 +1273,10 @@ services:
       ROCKDEV_DRAWPILE_REVISION_MEDIA_TOKEN_FILE: /run/secrets/media-token
       ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN: https://rockdev.topomare.de
       ROCKDEV_DRAWPILE_REVISION_ARTIFACT_ROOT: /var/lib/rockdev-drawpile-exports
+      # Native output is staged in memory and only new content reaches the export volume (staging on the volume
+      # wrote every artifact twice: ~31 GB a day, ~300 GB during the 11-09 re-render storm). A large recording
+      # that would not fit falls back to staging on the volume.
+      ROCKDEV_DRAWPILE_REVISION_STAGING_ROOT: /run/rockdev-revision-staging
       ROCKDEV_DRAWPILE_RECORDING_ROOT: /var/lib/drawpile/sessions
       ROCKDEV_DRAWPILE_REVISION_NATIVE_SHA256: ${ROCKDEV_DRAWPILE_EXPORT_NATIVE_SHA256:?set generated replay-runtime manifest digest}
       ROCKDEV_DRAWPILE_REVISION_PROTOCOL_SHA256: ${ROCKDEV_DRAWPILE_EXPORT_PROTOCOL_SHA256:?set generated replay protocol digest}
