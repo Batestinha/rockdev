@@ -274,6 +274,15 @@ async function build(db:DiscoveryDatabase,id:string,key:string,signal?:AbortSign
     hasInput)throw Error('Detailed display lost all source coverage');
   await validateOverlayDisplayGeometry(db,id,signal);
 }
+/** Show this release for the layer. Every refresh pass (once a minute) finds most layers already showing it; an upsert
+ * of the same values still locked and rewrote the row (11-10: every layer, every minute), so an unchanged activation is
+ * left as it is. attempted_at is when the activation last changed. */
+export async function activateOverlayDisplay(db:Pick<DiscoveryDatabase,'query'>,layerId:string,releaseId:string){
+  await db.query(`INSERT INTO rockdev.overlay_display_activation(layer_id,release_id,failure,attempted_at)
+    SELECT $1,$2,NULL,clock_timestamp() WHERE NOT EXISTS(SELECT 1 FROM rockdev.overlay_display_activation
+      WHERE layer_id=$1 AND release_id=$2 AND failure IS NULL)
+    ON CONFLICT(layer_id) DO UPDATE SET release_id=excluded.release_id,failure=NULL,attempted_at=excluded.attempted_at`,[layerId,releaseId]);
+}
 /** Reuse a qualified fine coverage only when its complete immutable source
  * bindings agree. This avoids rereading/reindexing the national SQLite source
  * when correcting display generalization; future source editions still stage
@@ -348,8 +357,7 @@ export async function refreshOverlayDisplays(pool:DatabasePool,signal?:AbortSign
           }
           if(!(await displaySourceHealth(db,input.bindings)).allowed)throw Error('Source was revoked during display preparation');
           signal?.throwIfAborted();
-          if(options.activate!==false)await db.query(`INSERT INTO rockdev.overlay_display_activation(layer_id,release_id,failure,attempted_at) VALUES($1,$2,NULL,clock_timestamp())
-            ON CONFLICT(layer_id) DO UPDATE SET release_id=excluded.release_id,failure=NULL,attempted_at=excluded.attempted_at`,[input.layer.id,id]);
+          if(options.activate!==false)await activateOverlayDisplay(db,input.layer.id,id);
           return id;
         });
         releases.push({layerId:input.layer.id,releaseId:id});

@@ -1,6 +1,7 @@
 import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import {topoNumberingPlan,type NativeTopoPhoto} from '@topomare/rockexplorer/climbing/topo-numbering';
+import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 
 /** Compile the owner's shared layout into native rendering jobs. Promote a
@@ -34,34 +35,34 @@ export class ClimbingRenderSync{
     const due=rows.filter(row=>{const seen=this.rendered.get(row.id);return !seen||seen.fingerprint!==row.fingerprint||now-seen.at>=RENDER_RECHECK_MS;});
     let failure:unknown;
     for(const row of due.slice(0,20)){
-      try{if(await this.place(row.id))this.rendered.set(row.id,{fingerprint:row.fingerprint,at:now});}catch(error){failure??=error;}
+      // A recheck of an unchanged fingerprint usually finds nothing to do: it reads first and locks only to write.
+      const recheck=this.rendered.get(row.id)?.fingerprint===row.fingerprint;
+      try{if((recheck&&await this.unchanged(row.id))||await this.place(row.id))this.rendered.set(row.id,{fingerprint:row.fingerprint,at:now});}
+      catch(error){failure??=error;}
     }
     if(failure)throw failure;
     return due.length>20;
+  }
+  /** Whether this place's committed render and presentation already match its inputs, read in one snapshot without
+   * locking anything. A recheck of ~700 places used to lock each one's cache row and render state just to find this
+   * (two row locks per place, and a WAL full page per page first touched after a checkpoint). When it is not so, the
+   * caller renders through the locked path, which decides again under its locks. */
+  private async unchanged(id:string){
+    const c=await this.pool.connect();try{
+      await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');await c.query("SET LOCAL statement_timeout='30s'");
+      const planned=await renderManifest(c,id,false);
+      const state=planned&&(await c.query('SELECT manifest FROM rockdev.climbing_render_states WHERE place_id=$1',[id])).rows[0];
+      const same=planned===null||Boolean(state&&canonicalValue(planned)===canonicalValue(state.manifest)&&
+        !(await c.query<{due:boolean}>('SELECT rockdev.climbing_render_promotion_due($1) due',[id])).rows[0]!.due);
+      await c.query('COMMIT');return same;
+    }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
   private async place(id:string){
     const c=await this.pool.connect();try{
       await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
       if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+id])).rows[0].locked){await c.query('ROLLBACK');return false;}
-      const core=(await c.query('SELECT record FROM rockdev.climbing_cache WHERE id=$1 FOR SHARE',[id])).rows[0];
-      if(!core){await c.query('ROLLBACK');return true;}
-      const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
-        WHERE record->>'parentId'=$1 AND record->>'kind'='PROBLEM' ORDER BY id LIMIT 4097`,[id])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
-      if(problems.length>4096)throw Error('Native render exceeds its problem bound');
-      const photos=(await c.query<{photo_id:string;drawing_id:string|null}>(`SELECT p.id photo_id,d.id drawing_id FROM rockdev.climbing_media_bindings binding
-        JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
-        JOIN rockdev.media_blobs b ON b.id=p.blob_id LEFT JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
-        WHERE binding.canonical_id=$1 AND p.deleted_at IS NULL AND p.publication_state='ACTIVE' AND s.archived_at IS NULL AND b.purged_at IS NULL
-        ORDER BY p.id LIMIT 4097`,[id])).rows;
-      if(photos.length>4096)throw Error('Native render exceeds its photo bound');
-      const lines=(await c.query<{id:string;drawing_document_id:string;canonical_problem_id:string|null;stable_code:string;metadata_revision:string}>(`
-        SELECT id,drawing_document_id,canonical_problem_id,stable_code,metadata_revision::text FROM rockdev.topo_lines
-        WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY stable_code,id LIMIT 4097`,[photos.flatMap(p=>p.drawing_id?[p.drawing_id]:[])])).rows;
-      if(lines.length>4096||lines.some(line=>!line.canonical_problem_id))throw Error('Native render awaits its owner problem bindings');
-      const inputs:NativeTopoPhoto[]=photos.map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
-        lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
-          stableCode:line.stable_code,revision:Number(line.metadata_revision)}))}));
-      const manifest=withPrintedLabels(topoNumberingPlan(place,inputs,problems));
+      const manifest=await renderManifest(c,id,true);
+      if(!manifest){await c.query('ROLLBACK');return true;}
       await c.query('INSERT INTO rockdev.climbing_render_states(place_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
       const state=(await c.query('SELECT revision::text,manifest FROM rockdev.climbing_render_states WHERE place_id=$1 FOR UPDATE',[id])).rows[0];
       if(canonicalValue(manifest)!==canonicalValue(state.manifest)){
@@ -77,6 +78,29 @@ export class ClimbingRenderSync{
       await c.query('SELECT rockdev.promote_climbing_render($1)',[id]);await c.query('COMMIT');return true;
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
+}
+/** The native render manifest of a place from the owner replica and its photos, drawings and lines, or null when the
+ * place is not in the replica. `lock` holds the place's cache row (FOR SHARE) for a render about to be committed. */
+async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean){
+  const core=(await c.query(`SELECT record FROM rockdev.climbing_cache WHERE id=$1${lock?' FOR SHARE':''}`,[id])).rows[0];
+  if(!core)return null;
+  const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
+    WHERE record->>'parentId'=$1 AND record->>'kind'='PROBLEM' ORDER BY id LIMIT 4097`,[id])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
+  if(problems.length>4096)throw Error('Native render exceeds its problem bound');
+  const photos=(await c.query<{photo_id:string;drawing_id:string|null}>(`SELECT p.id photo_id,d.id drawing_id FROM rockdev.climbing_media_bindings binding
+    JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
+    JOIN rockdev.media_blobs b ON b.id=p.blob_id LEFT JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
+    WHERE binding.canonical_id=$1 AND p.deleted_at IS NULL AND p.publication_state='ACTIVE' AND s.archived_at IS NULL AND b.purged_at IS NULL
+    ORDER BY p.id LIMIT 4097`,[id])).rows;
+  if(photos.length>4096)throw Error('Native render exceeds its photo bound');
+  const lines=(await c.query<{id:string;drawing_document_id:string;canonical_problem_id:string|null;stable_code:string;metadata_revision:string}>(`
+    SELECT id,drawing_document_id,canonical_problem_id,stable_code,metadata_revision::text FROM rockdev.topo_lines
+    WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY stable_code,id LIMIT 4097`,[photos.flatMap(p=>p.drawing_id?[p.drawing_id]:[])])).rows;
+  if(lines.length>4096||lines.some(line=>!line.canonical_problem_id))throw Error('Native render awaits its owner problem bindings');
+  const inputs:NativeTopoPhoto[]=photos.map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
+    lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
+      stableCode:line.stable_code,revision:Number(line.metadata_revision)}))}));
+  return withPrintedLabels(topoNumberingPlan(place,inputs,problems));
 }
 export const RENDER_RECHECK_MS=30*60_000;
 /** One row per place with a protected photo while the owner replica is fresh: a digest of everything its render

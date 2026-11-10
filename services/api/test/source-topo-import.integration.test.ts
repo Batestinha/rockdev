@@ -441,4 +441,43 @@ describe.skipIf(!file)("source topo import",()=>{
       put.mockRestore();
     });
   });
+  it("leaves a line that waits for its problem's boulder unlocked, pass after pass, and decides it once the boulder arrives",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      // 11-10: lines waiting for a boulder took a lock on their problem's cache row every 15 s, then rolled back.
+      const sourceId=randomUUID(),boulder=randomUUID(),problem=randomUUID(),person=randomUUID();
+      await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'owner-source-topo-fixture',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),person]);
+      await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+      const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null)=>ClimbingRecordSchema.parse({id,kind,parentId,
+        revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
+        spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+        sources:kind==='PROBLEM'?[{sourceId,subjectId:'source-route'}]:[],characteristics:[],media:[],establishment:[],grade:null,
+        sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+      // The problem is delivered, but its boulder is not in the replica yet. Withdrawn, so once placed it is decided at once.
+      await owner.query('INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,false,$2,$3)',
+        [problem,[problem],JSON.stringify(record(problem,'PROBLEM',boulder))]);
+      const image=Buffer.from('waiting source photo'),sha=createHash('sha256').update(image).digest('hex');
+      await owner.query(`INSERT INTO rockdev.source_topo_inbox(sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes)
+        VALUES(1,$1,$2,$3,747,528,7,'Owner guidebook p7',$4,$5)`,[sourceId,randomUUID(),sha,JSON.stringify([
+          {sourceSubjectId:'source-route',label:'19',points:[{x:.2,y:.9},{x:.3,y:.1}]}]),image]);
+      const statements:string[]=[];
+      const spied={query:(sql:string,values?:unknown[])=>{statements.push(sql);return pool.query(sql,values);},
+        connect:async()=>{const client=await pool.connect();return new Proxy(client,{get:(target,key)=>key==='query'?
+          (sql:string,values?:unknown[])=>{statements.push(String(sql));return target.query(sql,values);}:
+          typeof (target as never)[key]==='function'?((target as never)[key] as (...args:unknown[])=>unknown).bind(target):(target as never)[key]});}} as unknown as typeof pool;
+      await owner.query('SET LOCAL ROLE rockdev_api');
+      const feed=new SourceTopoFeed(spied,'https://fixture.invalid','fixture');
+      await feed.admit();await feed.admit();
+      expect(statements.some(sql=>sql.includes("record->'sources' @>"))).toBe(true);
+      expect(statements.filter(sql=>sql.includes('FOR SHARE OF problem'))).toEqual([]);
+      expect((await pool.query('SELECT outcome FROM rockdev.source_topo_inbox_lines')).rows).toEqual([]);
+      await owner.query('RESET ROLE');
+      await owner.query('INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,true,$2,$3)',
+        [boulder,[boulder],JSON.stringify(record(boulder,'BOULDER',randomUUID()))]);
+      await owner.query('SET LOCAL ROLE rockdev_api');
+      statements.length=0;
+      await feed.admit();
+      expect(statements.some(sql=>sql.includes('FOR SHARE OF problem'))).toBe(true);
+      expect((await pool.query('SELECT outcome FROM rockdev.source_topo_inbox_lines')).rows).toEqual([{outcome:'ALREADY_DRAWN'}]);
+    });
+  });
 });

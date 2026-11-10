@@ -97,10 +97,16 @@ export async function pointDownloadPlan(c:Pick<PoolClient,'query'>){
  return {orders,missing:[...missing],pins:[...pins]};
 }
 /** Claim-side protection is separate from the pure admission/activity plan. */
+// A pin keeps the files of the current plan from the raw scrubber for at least 20 minutes after the last claim that
+// planned them. Refreshing every pin on every claim locked and rewrote each one each time (11-10), so a pin is
+// refreshed only once less than 20 minutes remain, and then to 30: never shorter-lived than before.
+export const FRONTIER_PIN_MINIMUM_MINUTES=20,FRONTIER_PIN_MINUTES=30;
 export async function pinPointDownloadPlan(c:PoolClient,plan:Awaited<ReturnType<typeof pointDownloadPlan>>){
  await c.query(`INSERT INTO rockdev.dgt_frontier_pins(sha256,expires_at)
-  SELECT unnest($1::text[]),clock_timestamp()+interval '20 minutes'
-  ON CONFLICT(sha256) DO UPDATE SET expires_at=excluded.expires_at`,[plan.pins]);
+  SELECT pin,clock_timestamp()+make_interval(mins=>$3) FROM unnest($1::text[]) pin
+  WHERE NOT EXISTS(SELECT 1 FROM rockdev.dgt_frontier_pins held WHERE held.sha256=pin
+    AND held.expires_at>=clock_timestamp()+make_interval(mins=>$2))
+  ON CONFLICT(sha256) DO UPDATE SET expires_at=excluded.expires_at`,[plan.pins,FRONTIER_PIN_MINIMUM_MINUTES,FRONTIER_PIN_MINUTES]);
 }
 export async function registerReadyPointCells(pool:DatabasePool,register:Register){
  return discoveryTransaction(pool,async c=>{

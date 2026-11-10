@@ -389,7 +389,10 @@ async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string)
   if(!(await client.query(`SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
     AND refreshed_at>clock_timestamp()-interval '60 seconds'`)).rowCount)
     throw new ClimbingTransportError(503,'climbing_replica_pending');
-  const matches=(await client.query<SourceProblem>(`
+  // A line waits, pass after pass, until its problem is delivered and placed on a boulder. Locking the problem's cache
+  // row to find that it still is not wrote a row lock each time (11-10: ~15 aborted lock-only transactions a minute),
+  // so the problem is read first and locked, and read again under the lock, only when it can be used.
+  const lookup=async(lock:boolean)=>(await client.query<SourceProblem>(`
     SELECT problem.id,parent.id boulder_id,
       (SELECT line.drawing_document_id FROM rockdev.topo_lines line WHERE line.canonical_problem_id=problem.id
         OR line.canonical_problem_id=ANY(problem.aliases) OR line.id::text=ANY(problem.aliases) LIMIT 1) drawing_document_id,
@@ -397,10 +400,11 @@ async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string)
     FROM rockdev.climbing_cache problem LEFT JOIN rockdev.climbing_media_bindings parent
       ON parent.id::text=problem.record->>'parentId'
     WHERE problem.record->>'kind'='PROBLEM' AND problem.record->'sources' @> $1::jsonb
-    ORDER BY problem.id LIMIT 2 FOR SHARE OF problem`,[JSON.stringify([{sourceId,subjectId}])])).rows;
+    ORDER BY problem.id LIMIT 2${lock?' FOR SHARE OF problem':''}`,[JSON.stringify([{sourceId,subjectId}])])).rows;
   // Conflicting source identity is not permission to pick an arbitrary route.
-  if(matches.length>1)throw new ClimbingTransportError(409,'ambiguous_source_problem');
-  return matches[0];
+  const unique=(matches:SourceProblem[])=>{if(matches.length>1)throw new ClimbingTransportError(409,'ambiguous_source_problem');return matches[0];};
+  const seen=unique(await lookup(false));
+  return seen?.boulder_id?unique(await lookup(true)):seen;
 }
 
 /** A line the width of what a person draws by default on this size of photo. */
