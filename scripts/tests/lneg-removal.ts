@@ -94,12 +94,16 @@ for (const mode of ["fresh", "upgrade"]) {
         await client.query("RESET ROLE");
         const evidence = async () => (await client.query(`
           SELECT 'audit' AS kind,to_jsonb(row) AS value FROM rockdev.audit_events row
-          UNION ALL SELECT 'outbox',to_jsonb(row) FROM rockdev.outbox row ORDER BY kind,value`)).rows;
+          UNION ALL SELECT 'outbox',to_jsonb(row)-ARRAY['settled_at','settlement','settlement_reason'] FROM rockdev.outbox row
+          ORDER BY kind,value`)).rows;
         const before = await evidence();
         assert.equal(before.length, 2);
         assert.ok((await remainingObjects(client)).length > 20);
         await migrate(client, migrations.slice(index));
         assert.deepEqual(await evidence(), before);
+        // Migration 400 adds the settlement columns; this topic is not settled NO_CONSUMER, so the row stays as it was.
+        assert.deepEqual((await client.query("SELECT settled_at,settlement,settlement_reason FROM rockdev.outbox")).rows,
+          [{ settled_at: null, settlement: null, settlement_reason: null }]);
       }
       assert.deepEqual(await remainingObjects(client), []);
       const ledger = await client.query<{ version: string; sha256: string }>(
