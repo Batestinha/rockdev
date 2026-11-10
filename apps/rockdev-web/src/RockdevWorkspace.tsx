@@ -1,4 +1,4 @@
-import {AccessCard,UnmappedAccessCards,SearchResults} from '@topomare/rockexplorer';
+import {AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews} from '@topomare/rockexplorer';
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
@@ -2725,6 +2725,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {value1:selectedPlace.groupCounts.advanced,value2:selectedPlace.groupCounts.eligible})}</Typography.Text>:null}
               </Space>
             </Card>
+            {'record' in selectedPlace&&selectedPlace.record?<SourceMaps title={t('Guide maps')} maps={sourceMapViews(
+              (selectedPlace.record.media??[]).filter(reference=>reference.kind==='SOURCE_MAP'),
+              reference=>reference.sha256?`/api/v1/rockdev/places/${encodeURIComponent(selectedPlace.placeId)}/source-maps/${encodeURIComponent(reference.assetId)}/${reference.sha256}`:undefined)}/>:null}
             <PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>
             {selectedPlace.source==='CATALOG'?<CatalogSourceDetails recordId={selectedPlace.placeId} online={offline.online}/>:null}
             <PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={selectDetectorCandidate}/>

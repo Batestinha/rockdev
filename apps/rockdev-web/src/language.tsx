@@ -218,6 +218,7 @@ const portuguese: Record<string, string> = {
   "Panel open": "Painel aberto",
   "Panel nearly full": "Painel quase completo",
   "Place summary": "Resumo do local",
+  "Guide maps": "Mapas do guia",
   "Manage": "Gerir",
   "Place hierarchy": "Hierarquia do local",
   "Not positioned": "Sem posição",
