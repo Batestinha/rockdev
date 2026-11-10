@@ -1,40 +1,4 @@
-import {approachSectorArrival,clipLineAtArrival,lineMetres,withoutSpurs,type ApproachPoint,type SectorPolygon} from '@topomare/rockexplorer/map/approach-clip';
-
-// Rockexplorer 1.13.39 removed meetSectorEdge: the owner now stores where each approach ends (approachTerminal).
-// Until Rockdev draws that stored ending (D12b), this is 1.13.38's step, unchanged, so nothing visible changes.
-const EARTH_RADIUS_METRES=6_371_008.8;
-function metres(a:ApproachPoint,b:ApproachPoint):number{
-  const toRadians=Math.PI/180,f1=a[1]!*toRadians,f2=b[1]!*toRadians,df=f2-f1,dl=(b[0]!-a[0]!)*toRadians;
-  const h=Math.sin(df/2)**2+Math.cos(f1)*Math.cos(f2)*Math.sin(dl/2)**2;
-  return 2*EARTH_RADIUS_METRES*Math.asin(Math.min(1,Math.sqrt(h)));
-}
-function project(points:readonly ApproachPoint[],point:ApproachPoint){
-  let best:{coordinate:[number,number];edge:number;distance:number}|undefined;
-  const x=Math.cos(point[1]!*Math.PI/180);
-  for(let edge=0;edge<points.length-1;edge++){
-    const a=points[edge]!,b=points[edge+1]!,dx=(b[0]!-a[0]!)*x,dy=b[1]!-a[1]!,length=dx*dx+dy*dy;
-    const t=length?Math.max(0,Math.min(1,((point[0]!-a[0]!)*x*dx+(point[1]!-a[1]!)*dy)/length)):0;
-    const coordinate:[number,number]=[a[0]!+t*(b[0]!-a[0]!),a[1]!+t*(b[1]!-a[1]!)],distance=metres(coordinate,point);
-    if(!best||distance<best.distance)best={coordinate,edge,distance};
-  }
-  return best;
-}
-export function meetSectorEdge(polygon:SectorPolygon,coordinates:readonly ApproachPoint[],maxGapMetres=150):[number,number][]|undefined{
-  const rings=(polygon.type==='MultiPolygon'?polygon.coordinates.flat():polygon.coordinates) as readonly (readonly ApproachPoint[])[];
-  if(coordinates.length<2||!rings.length)return undefined;
-  let best:{vertex:number;distance:number;edge:[number,number]}|undefined;
-  for(let i=0;i<coordinates.length;i++){
-    for(const ring of rings){
-      const found=ring.length>1?project(ring,coordinates[i]!):undefined;
-      if(found&&(!best||found.distance<best.distance-1e-6))best={vertex:i,distance:found.distance,edge:found.coordinate};
-    }
-  }
-  if(!best||best.distance>maxGapMetres)return undefined;
-  const kept=coordinates.slice(0,best.vertex+1).map(c=>[c[0]!,c[1]!] as [number,number]);
-  if(best.distance>1e-3)kept.push(best.edge);
-  return kept.length>=2?kept:undefined;
-}
-import type {ApproachCoordinate,ApproachPathRecordV3} from '@topomare/rockdev-contracts';
+import {approachSectorArrival,clipLineAtArrival,lineMetres,withoutSpurs,type SectorPolygon} from '@topomare/rockexplorer/map/approach-clip';
 
 /** The sector outline the map draws (the owner's current outline), when known. */
 export type SectorOutline=SectorPolygon|null|undefined;
@@ -45,33 +9,35 @@ export function sectorArrival(path:ApproachPathRecordV3,sectorId:string):Approac
   return binding?.coordinate;
 }
 
-/** How a walk ends for its sector, against the outline the map draws. A walk that crosses the border stops at its
- * first crossing (`arrival`, a point on the walk). A walk that stops short is cut where it comes nearest the border
- * (`arrival`, one of its vertices) and joined to the border's nearest point (`meet`) by a straight step, so the
- * approach always ends on the sector's current edge, wherever the outline now runs. Without an outline the stored
- * binding decides, as before. */
-export function sectorEnding(walk:readonly ApproachCoordinate[],outline:SectorOutline,fallback?:ApproachCoordinate):{arrival?:ApproachCoordinate;meet?:ApproachCoordinate}{
+/** How a walk ends for its sector when the owner has stored no ending for it: at its first crossing of the outline
+ * the map draws, or at its authored end. No connector is drawn (user: "no dashed connector"); the owner's stored
+ * ending (path.terminal, path.presentedCoordinates) takes over wherever it exists. */
+export function sectorEnding(walk:readonly ApproachCoordinate[],outline:SectorOutline,fallback?:ApproachCoordinate):{arrival?:ApproachCoordinate}{
   if(!outline)return fallback?{arrival:fallback}:{};
   const crossing=approachSectorArrival(outline,walk);
-  if(crossing)return {arrival:crossing.coordinate};
-  const met=meetSectorEdge(outline,walk);
-  if(!met)return {};
-  const last=met.at(-1)!,before=met.at(-2)!,kept=walk.findIndex(point=>point[0]===before[0]&&point[1]===before[1]);
-  return kept>=0&&(last[0]!==before[0]||last[1]!==before[1])?{arrival:walk[kept]!,meet:last}:{};
+  return crossing?{arrival:crossing.coordinate}:{};
 }
 
 /** The path as presented for one sector: snapping hooks at its ends are not part of the walk, and it ends on the
  * sector's displayed border (see sectorEnding). The authored geometry stays as stored; only its presentation and the
  * length shown follow the current outline. */
 export function sectorPresentedPath(path:ApproachPathRecordV3,sectorId:string,outline?:SectorOutline):ApproachPathRecordV3{
+  // The owner's stored line: cut at its first crossing, or extended onto the outline (Rockexplorer approachGeometry).
+  const stored=path.presentedCoordinates;
+  if(stored&&stored.length>=2){const distanceMetres=lineMetres(stored);return distanceMetres>0?{...path,coordinates:stored.map(([x,y])=>[x,y] as [number,number]),distanceMetres}:path;}
   const walk=withoutSpurs(path.coordinates);
   const ending=sectorEnding(walk,outline,sectorArrival(path,sectorId));
   let coordinates:[number,number][]=walk;
   if(ending.arrival){const clipped=clipLineAtArrival(walk,ending.arrival);if(clipped.reached)coordinates=clipped.coordinates;}
-  if(ending.meet)coordinates=[...coordinates,[ending.meet[0]!,ending.meet[1]!]];
   if(coordinates.length<2)return path;
   const distanceMetres=lineMetres(coordinates);
   return distanceMetres>0?{...path,coordinates,distanceMetres}:path;
+}
+
+/** The generated segment that finishes this path on its sector's outline, when the owner made one. */
+export function generatedEnd(path:ApproachPathRecordV3,segments:readonly {segmentId:string;generated?:boolean|undefined}[]):string|undefined{
+  const id=path.terminal?.extensionId;
+  return id&&path.segmentIds.at(-1)===id&&segments.some(segment=>segment.segmentId===id&&segment.generated)?id:undefined;
 }
 
 /** One segment's coordinates without snapping hooks, with its connector ranges moved to the vertices it keeps. */

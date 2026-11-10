@@ -1395,12 +1395,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         const preferred=owner.preferred||automaticPreference.has(approachPreferenceKey(sectorId,approach.approachId,path.pathId));
         const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred,preferenceTier:owner.preferenceTier};
         // Draw the path only up to where it first reaches this sector; later segments stay hidden.
-        // Snapping hooks are not drawn, and the path ends on the sector's drawn border: at its first crossing, or,
-        // when it stops short of where the outline now runs, by a short dashed step to the nearest border point.
+        // Snapping hooks are not drawn; the path ends where the owner stored its ending (on the sector's outline).
         const pieces=path.segmentIds.flatMap(segmentId=>{const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);
           return segment?[{segmentId,...segmentWithoutSpurs(joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),approachConnectorRanges(segment.sections))}]:[];});
         const walk=pieces.flatMap((piece,index)=>index?piece.coordinates.slice(1):piece.coordinates);
-        const ending=sectorEnding(walk,sectorOutline(sectorId),sectorArrival(path,sectorId));let arrived=false;
+        // The owner's stored ending: cut where the walk first enters the sector; a generated extension is already the
+        // path's last segment. Without one, the walk ends at its first crossing or where it was authored.
+        const ending=path.terminal?(path.terminal.cut?{arrival:path.terminal.cut.at}:{}):sectorEnding(walk,sectorOutline(sectorId),sectorArrival(path,sectorId));let arrived=false;
         const add=(lineId:string,coordinates:[number,number][],connectorRanges:[number,number][])=>{
           const signature=JSON.stringify(coordinates),retained=lines.get(signature);
           if(retained){retained.preferred||=preferred;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId))retained.choices.push(choice);}
@@ -1409,7 +1410,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           const clipped=clipSegmentAtArrival(piece.coordinates,piece.ranges,ending.arrival);arrived=clipped.reached;
           add(`access-line-${piece.segmentId}${clipped.reached?`-${sectorId}`:''}`,clipped.coordinates as [number,number][],clipped.ranges);
         }
-        if(ending.meet&&ending.arrival)add(`access-meet-${path.pathId}-${sectorId}`,[[ending.arrival[0]!,ending.arrival[1]!],[ending.meet[0]!,ending.meet[1]!]],[[0,1]]);
       }
     }
     return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:[...lines.values()],

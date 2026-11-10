@@ -22,7 +22,7 @@ import {attachApproachDrawingStart,type ApproachDrawingHistory} from './approach
 import {loadSharedPlaceAccess,loadSharedParkingContext,submitSharedApproachOperation} from './shared-access-api.js';
 import {loadMapCatalog} from './map-catalog-api.js';
 import {downloadApproachFile,exportApproachGpx,parkingDrivingLinks,shareApproachFile} from './approach-export.js';
-import {sectorPresentedPath} from './approach-sector-clip.js';
+import {generatedEnd,sectorPresentedPath} from './approach-sector-clip.js';
 import {characteristicStarOptions} from './TopoProblemDetails.js';
 import {ApproachMetrics} from './ApproachMetrics.js';
 import {approachPreferenceKey,useAutomaticApproachPreference} from './approach-preference.js';
@@ -197,6 +197,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       ]:[])
     ]}>
     {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:automaticPreference.has(approachPreferenceKey(place.placeId,item.approach.approachId,item.path.pathId))?<Tag color="green" title={t('Calculated from distance, climb, steepness and exposure. Order preferences to choose another.')}>{t('Preferred · calculated')}</Tag>:null}
+      {generatedEnd(item.path,item.approach.segments)?<Tag title={t('The last part of this approach was drawn by Rockexplorer to reach the sector border. Edit it to make it yours.')}>{t('Generated end')}</Tag>:null}
       <ApproachMetrics approach={item.approach} path={sectorPresentedPath(item.path,place.placeId,sectorOutline)} catalog={mapCatalog} online={online}
         afterSummary={parkingLine(item)} details={<>{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}
           {(()=>{const parking=parkings.find(value=>value.parkingId===item.approach.parkingId);return parking?parkingInfo(parking):null;})()}
