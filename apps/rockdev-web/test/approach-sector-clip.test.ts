@@ -39,14 +39,14 @@ describe('approaches end on the border the map draws',()=>{
     expect(presented.coordinates).toEqual(short);
     expect(presented.distanceMetres).toBeCloseTo(lineMetres(short),3);
   });
-  it('draw and measure the owner's stored line when there is one',()=>{
+  it('draw and measure the stored line of the owner when there is one',()=>{
     const short:ApproachCoordinate[]=[[-9.003,38.005],[-9.001,38.005],[-8.99911,38.005]];
     const stored:[number,number][]=[[-9.003,38.005],[-9.001,38.005],[-8.99911,38.005],[-8.999,38.005]];
     const presented=sectorPresentedPath({...walking(short),presentedCoordinates:stored} as ApproachPathRecordV3,sector,outline);
     expect(presented.coordinates).toEqual(stored);
     expect(presented.distanceMetres).toBeCloseTo(lineMetres(stored),3);
   });
-  it('name the generated end only when it is the path's last segment and generated',()=>{
+  it('name the generated end only when it is the last segment of the path and generated',()=>{
     const base={...walking([[-9.003,38.005],[-8.999,38.005]]),segmentIds:['a','ext']} as ApproachPathRecordV3;
     const terminal={outcome:'EXTENDED',cut:null,extensionId:'ext',route:'FREE',gapMetres:9,outlineSha256:'x'.repeat(64)};
     expect(generatedEnd({...base,terminal} as ApproachPathRecordV3,[{segmentId:'a'},{segmentId:'ext',generated:true}])).toBe('ext');
