@@ -1,3 +1,4 @@
+import {sourceMapBytes} from "./rockdev/source-map-bytes.js";
 import {GeographyClient} from '@topomare/geography-client';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingCache,startClimbingCache} from './rockdev/climbing-cache.js';
@@ -127,6 +128,7 @@ const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoun
 const catalogSourceImports=!config.sharedClimbing&&config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
 const server = createServer({
   ...(sharedClimbing?{sharedClimbing,climbingCache}:{}),
+  ...(config.projectionToken?{sourceMapBytes:sourceMapBytes(config.rockdb.origin,config.projectionToken)}:{}),
   ...(sharedGeography?{sharedGeography}:{}),
   ...(catalogSourceImports?{catalogSourceImports}:{}),
   platformOsm:new HttpPlatformOsm(config.platformAuthorization.origin,()=>platformServiceToken.token()),
