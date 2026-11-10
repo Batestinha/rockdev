@@ -1,6 +1,7 @@
 import {describe,it,expect} from 'vitest';
 import type {ApproachCoordinate,ApproachPathRecordV3} from '@topomare/rockdev-contracts';
-import {clipSegmentAtArrival,sectorPresentedPath} from '../src/approach-sector-clip.js';
+import {clipSegmentAtArrival,sectorPresentedPath,segmentWithoutSpurs} from '../src/approach-sector-clip.js';
+import {lineMetres,pointReachesSector} from '@topomare/rockexplorer/map/approach-clip';
 
 const sector='00000000-0000-4000-8000-000000000006',other='00000000-0000-4000-8000-000000000007';
 const coordinates:ApproachCoordinate[]=[[-9.002,38.005],[-9.0005,38.005],[-8.998,38.005],[-8.995,38.006]];
@@ -23,5 +24,43 @@ describe('approaches presented for a sector',()=>{
     const clipped=clipSegmentAtArrival(coordinates,[[0,1],[2,3]],[-8.999,38.005]);
     expect(clipped.reached).toBe(true);expect(clipped.ranges).toEqual([[0,1]]);
     expect(clipSegmentAtArrival(coordinates,[[0,1]],[-7,39]).reached).toBe(false);
+  });
+});
+
+// A square sector east of the walk: its west edge at longitude -8.999 (about 88 m per 0.001 degree here).
+const outline={type:'Polygon' as const,coordinates:[[[-8.999,38.0],[-8.99,38.0],[-8.99,38.01],[-8.999,38.01],[-8.999,38.0]]]};
+const walking=(points:ApproachCoordinate[])=>({...path('NEEDS_REVIEW',points.at(-1)!),coordinates:points}) as ApproachPathRecordV3;
+const metres=(a:ApproachCoordinate,b:ApproachCoordinate)=>lineMetres([a,b]);
+
+describe('approaches end on the border the map draws',()=>{
+  it('meet the edge when they stop short of where the outline now runs',()=>{
+    // Ends about 10 m west of the border: drawn against an earlier outline.
+    const short:ApproachCoordinate[]=[[-9.003,38.005],[-9.001,38.005],[-8.99911,38.005]];
+    const presented=sectorPresentedPath(walking(short),sector,outline);
+    const end=presented.coordinates.at(-1)!;
+    expect(pointReachesSector(outline,end)).toBe(true);
+    expect(metres(end,[-8.999,38.005])).toBeLessThan(.5);
+    expect(presented.coordinates.slice(0,3)).toEqual(short);
+    expect(presented.distanceMetres).toBeCloseTo(lineMetres([...short,end]),3);
+  });
+  it('stop at the first crossing when they run on into the sector, whatever the stored binding says',()=>{
+    const over:ApproachCoordinate[]=[[-9.003,38.005],[-9.0,38.005],[-8.997,38.005],[-8.996,38.006]];
+    const presented=sectorPresentedPath(walking(over),sector,outline);
+    expect(presented.coordinates.at(-1)![0]).toBeCloseTo(-8.999,9);
+    expect(presented.coordinates).toHaveLength(3);
+  });
+  it('lose a short hook at their end and still start on the parking',()=>{
+    // The trail ends, then snapping doubles back 3 m: a hook, not part of the walk.
+    const hooked:ApproachCoordinate[]=[[-9.003,38.005],[-9.0005,38.005],[-8.99916,38.005],[-8.9992,38.00502]];
+    const presented=sectorPresentedPath(walking(hooked),sector,outline);
+    expect(presented.coordinates[0]).toEqual(hooked[0]);
+    expect(presented.coordinates).not.toContainEqual(hooked[2]);
+    expect(pointReachesSector(outline,presented.coordinates.at(-1)!)).toBe(true);
+  });
+  it('keep connector ranges on the vertices a hook-free segment keeps',()=>{
+    const hooked:ApproachCoordinate[]=[[-9.003,38.005],[-9.002,38.005],[-9.00102,38.005],[-9.00104,38.00502],[-9.0005,38.006]];
+    const trimmed=segmentWithoutSpurs(hooked,[[0,1],[3,4]]);
+    expect(trimmed.coordinates).toHaveLength(4);
+    expect(trimmed.ranges).toEqual([[0,1],[2,3]]);
   });
 });
