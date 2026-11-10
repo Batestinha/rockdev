@@ -94,7 +94,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     .map(owner=>({approach,owner,path:approach.paths.find(path=>path.pathId===owner.pathId)!})));
   // The outline the map draws: approaches are presented ending on it, and measured that way.
   const sectorOutline=place.kind==='SECTOR'?place.footprint:undefined;
-  const preferenceInputs=useMemo(()=>alternatives.map(({approach,owner,path})=>({sectorId:place.placeId,approach,path:sectorPresentedPath(path,place.placeId,sectorOutline),ranked:owner.preferenceTier!==null})),[alternatives,place.placeId,sectorOutline]);
+  const preferenceInputs=useMemo(()=>alternatives.flatMap(({approach,owner,path})=>{const presented=sectorPresentedPath(path,place.placeId,sectorOutline,approach);
+    return presented?[{sectorId:place.placeId,approach,path:presented,ranked:owner.preferenceTier!==null}]:[];}),[alternatives,place.placeId,sectorOutline]);
   const automaticPreference=useAutomaticApproachPreference(preferenceInputs,catalog??saved?.mapCatalog??undefined,online);
   const filters=(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).flatMap(key=>
     pathFilters[key]?.length?[{key,acceptedStars:pathFilters[key]!}]:[]);
@@ -182,10 +183,10 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     return <div className="approach-route-parking" {...(first?{id:`access-parking-${parking.parkingId}`}:{})}><ParkingCircle size={15} aria-hidden="true"/><span>{parking.name}</span>
       {onRoute?<Button size="small" icon={<Navigation size={14}/>} onClick={()=>onRoute(parking.location.coordinates)}>{t('Route to parking')}</Button>:null}
       {actions.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...action})=>({...action,onClick:onSelect}))}}><Button size="small" type="text" aria-label={t('Actions for {name}',{name:parking.name})} icon={<EllipsisVertical size={16}/>}/></Dropdown>:null}</div>;};
-  const renderApproach=(item:Alternative)=><AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name||t('Unnamed approach')}
+  const renderApproach=(item:Alternative)=>{const presented=sectorPresentedPath(item.path,place.placeId,sectorOutline,item.approach);return <AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name||t('Unnamed approach')}
     actions={[
-      {key:'gpx',label:t('Export GPX'),icon:<ArrowDownToLine size={14}/>,onSelect:()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(String(cause));}}},
-      {key:'share',label:t('Share walking path'),icon:<Share2 size={14}/>,onSelect:()=>attempt(async()=>shareApproachFile(fileFor(item)))},
+      {key:'gpx',label:t('Export GPX'),disabled:!presented,icon:<ArrowDownToLine size={14}/>,onSelect:()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(String(cause));}}},
+      {key:'share',label:t('Share walking path'),disabled:!presented,icon:<Share2 size={14}/>,onSelect:()=>attempt(async()=>shareApproachFile(fileFor(item)))},
       ...(editable?[
         {key:'geometry',label:t('Edit geometry'),icon:<Pencil size={14}/>,onSelect:()=>{setNewPath(undefined);setEditing({approach:item.approach,segmentId:item.path.segmentIds[0]!,selectedOwners:[{sectorId:place.placeId,pathId:item.path.pathId}]});setOpenDrawing(true);}},
         {key:'details',label:t('Edit details'),onSelect:()=>setDetails({approachId:item.approach.approachId,pathId:item.path.pathId,name:item.approach.name??'',notes:item.path.notes,exposure:item.path.exposure?.rating??null,
@@ -198,13 +199,13 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     ]}>
     {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:automaticPreference.has(approachPreferenceKey(place.placeId,item.approach.approachId,item.path.pathId))?<Tag color="green" title={t('Calculated from distance, climb, steepness and exposure. Order preferences to choose another.')}>{t('Preferred · calculated')}</Tag>:null}
       {generatedEnd(item.path,item.approach.segments)?<Tag title={t('The last part of this approach was drawn by Rockexplorer to reach the sector border. Edit it to make it yours.')}>{t('Generated end')}</Tag>:null}
-      <ApproachMetrics approach={item.approach} path={sectorPresentedPath(item.path,place.placeId,sectorOutline)} catalog={mapCatalog} online={online}
+      {presented?<ApproachMetrics approach={item.approach} path={presented} catalog={mapCatalog} online={online}
         afterSummary={parkingLine(item)} details={<>{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}
           {(()=>{const parking=parkings.find(value=>value.parkingId===item.approach.parkingId);return parking?parkingInfo(parking):null;})()}
           {editable?<label>{t('Parking attachment (optional)')}<Select allowClear disabled={busy} style={{width:'100%'}} aria-label={t('Saved approach parking attachment')} value={item.approach.parkingId} placeholder={t('No parking attachment')}
         options={parkings.map(parking=>({value:parking.parkingId,label:parking.name}))} onChange={parkingId=>attempt(()=>submit({...common(),kind:'APPROACH_IDENTITY',approachId:item.approach.approachId,expectedIdentityRevision:item.approach.identityRevision,parkingId:parkingId??null,ownerContext:contexts.filter(context=>context.approachId===item.approach.approachId)}))}/></label>:null}
       <details className="workspace-management"><summary>{t('Technical details')}</summary><Space direction="vertical" size={2}>
-        <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:sectorPresentedPath(item.path,place.placeId,sectorOutline).coordinates.at(-1)![1],value2:sectorPresentedPath(item.path,place.placeId,sectorOutline).coordinates.at(-1)![0]})}</Typography.Text>
+        <Typography.Text type="secondary">{t('Arrival: {value1}, {value2}',{value1:presented.coordinates.at(-1)![1],value2:presented.coordinates.at(-1)![0]})}</Typography.Text>
         <Typography.Text type="secondary" copyable={{text:item.path.pathId}}>{t('Path identifier')}: {item.path.pathId}</Typography.Text>
         <Typography.Text type="secondary">{t('Shared with {count} sectors',{count:new Set(item.approach.owners.filter(owner=>!owner.retiredAt).map(owner=>owner.sectorId)).size})}</Typography.Text></Space></details></>}
         {...(editable?{onRatings:async(values:import('./ApproachMetrics.js').ApproachRatingOverrides)=>{await submit({...common(),kind:'APPROACH_PATH',approachId:item.approach.approachId,pathId:item.path.pathId,selectedSectorIds:[place.placeId],
@@ -213,9 +214,11 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           exposure:{expectedRevision:values.revision,expectedGeometryRevision:values.geometryRevision,value:values.exposure},
           characteristics:{expectedRevision:values.revision,expectedGeometryRevision:values.geometryRevision,value:[
             ...item.path.characteristics.filter(c=>c.key==='APPROACH_SAFETY').map(({key,valueSchemaVersion,value})=>({key,valueSchemaVersion,value})),
-            ...(values.steepness?[{key:'APPROACH_STEEPNESS' as const,valueSchemaVersion:1 as const,value:{stars:values.steepness}}]:[])]}});}}:{})}/>
+            ...(values.steepness?[{key:'APPROACH_STEEPNESS' as const,valueSchemaVersion:1 as const,value:{stars:values.steepness}}]:[])]}});}}:{})}/>:<>
+        <Alert type="info" message={t('This approach cannot be displayed from its saved sections. Refresh access or edit its geometry.')}/>
+        {parkingLine(item)}{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}</>}
       {item.path.sectorBindings?.some(binding=>binding.sectorId===place.placeId&&binding.status==='NEEDS_REVIEW')?<Alert type="warning" message={t('This approach needs to be connected to the sector boundary. Edit its final section and choose Finish on sector boundary.')}/>:null}
-      </AccessCard>;
+      </AccessCard>;};
   return <Space direction="vertical" className="shared-approach-panel" style={{width:'100%'}}>
     {error?<Alert type="error" showIcon message={tm(error)} action={retry&&online?<Button size="small" onClick={()=>attempt(()=>submit(retry))}>{t('Retry original edit')}</Button>:undefined}/>:null}
     {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}

@@ -35,6 +35,14 @@ describe('retained renderer and bounded fallback policy',()=>{
     expect(googleUnsupportedReason({selectingScanCells:true})).toContain('Drag-box');
     expect(googleUnsupportedReason({rasterStates:[{id:'ortofotos',visible:false,opacity:1}]})).toBeUndefined();
   });
+  it('uses the existing capability fallback only for an approach view over its rendering budget',()=>{
+    const coordinates:[number,number][]=Array.from({length:259},(_,i)=>[-9+i*.001,38]);
+    const line={lineId:'a',coordinates,connectorRanges:[[0,1]] as [number,number][],preferred:false,choices:[]};
+    const accessOverlay={sectorId:'s',parkings:[],lines:[line],onParking:()=>{},onPaths:()=>{}};
+    expect(googleUnsupportedReason({accessOverlay})).toBeUndefined();
+    line.connectorRanges=Array.from({length:129},(_,i)=>[i*2,i*2+1]);
+    expect(googleUnsupportedReason({accessOverlay})).toContain('Continue in 2D or choose Cesium');
+  });
   it('opens a pinned Google provider with an untouched Cesium bank and no development grant',()=>{
     expect(choosePreferred3DProvider(configuration(),{},'google-maps')).toBe('google-maps');
     expect(choosePreferred3DProvider(configuration(),{'cesium-ion':true},'google-maps')).toBe('google-maps');

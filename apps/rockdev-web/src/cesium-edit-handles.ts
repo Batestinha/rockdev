@@ -1,6 +1,7 @@
 import {Cartesian2,Cartesian3,Cartographic,SceneTransforms,type Viewer} from 'cesium';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {pickSceneCoordinate} from './cesium-map-camera.js';
+import {approachPreviewHeights,approachPreviewLines} from './approach-preview-geometry.js';
 
 /** Only editor handles use DOM, retaining keyboard and touch accessibility.
  * All ordinary place/candidate markers remain GPU billboards. */
@@ -14,18 +15,16 @@ export function attachCesiumEditHandles(viewer:Viewer,host:HTMLElement,props:Wor
   // Stored geometry and ordinary map rendering remain unchanged.
   const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg');
   svg.classList.add('cesium-trail-preview');svg.setAttribute('aria-hidden','true');host.append(svg);
-  const heights=new Map<string,number|undefined>(),key=(point:readonly number[])=>point.join(',');
-  const sample=(coordinate:[number,number])=>{
-    const id=key(coordinate);if(!heights.has(id))heights.set(id,viewer.scene.sampleHeightSupported?
-      viewer.scene.sampleHeight(Cartographic.fromDegrees(...coordinate)):undefined);return heights.get(id);
-  };
-  const lines=(props.approachDraft?.data.features??[]).flatMap(feature=>feature.geometry.type==='LineString'?
-    [{points:feature.geometry.coordinates.filter((_p,i,all)=>i===all.length-1||i%Math.max(1,Math.ceil(all.length/512))===0) as [number,number][],
-      mode:feature.properties?.mode,kind:feature.properties?.kind}]:[]).map(line=>{
+  const geometry=approachPreviewLines(props.approachDraft?.data.features??[]),key=(point:readonly number[])=>point.join(',');
+  const heights=approachPreviewHeights([{points:vertices.map(vertex=>vertex.coordinate)},...geometry],coordinate=>viewer.scene.sampleHeightSupported?
+    viewer.scene.sampleHeight(Cartographic.fromDegrees(...coordinate)):undefined);
+  const sample=(coordinate:[number,number])=>heights.get(key(coordinate));
+  const lines=geometry.map(line=>{
     const path=document.createElementNS(ns,'path');path.setAttribute('fill','none');path.setAttribute('stroke',line.kind==='candidate'?'#f6bd60':line.mode==='FOLLOW'?'#66b5ff':'#65edab');
     path.setAttribute('stroke-width','4');path.setAttribute('stroke-linejoin','round');path.setAttribute('stroke-linecap','round');
+    if(line.source==='connector')path.setAttribute('stroke-dasharray','4 8');
     path.setAttribute('filter','drop-shadow(0 1px 1px #000)');svg.append(path);
-    for(const point of line.points)sample(point);return {...line,path};
+    return {...line,path};
   });
   const refreshLines=()=>{
     svg.setAttribute('viewBox',`0 0 ${viewer.canvas.clientWidth} ${viewer.canvas.clientHeight}`);
@@ -44,7 +43,8 @@ export function attachCesiumEditHandles(viewer:Viewer,host:HTMLElement,props:Wor
     let coordinate=vertex.coordinate,dragging=false,pointerId:number|undefined,inputs=true;
     // sampleHeight performs an offscreen depth pass. Never run it from
     // postRender: that would invalidate the main-view depth buffer just before
-    // the next click. Resample only when the handle's coordinate changes.
+    // the next click. This overlay reuses its bounded initial height samples;
+    // committing a changed handle rebuilds the overlay and its height cache.
     const surfaceHeight=()=>sample(coordinate);
     let height=surfaceHeight();
     const refresh=()=>{

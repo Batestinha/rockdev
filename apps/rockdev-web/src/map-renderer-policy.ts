@@ -1,6 +1,7 @@
 import type {Map3DConfiguration,Map3DProvider} from '@topomare/rockdev-contracts';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewMode} from './map-view-policy.js';
+import {GOOGLE_ACCESS_CAPABILITY_REASON,googleAccessOverlaySupported} from './access-line-pieces.js';
 export type Map3DProviderPreference='automatic'|Map3DProvider;
 export const providerMode=(provider:Map3DProvider):MapViewMode=>provider==='cesium-ion'?'CESIUM_3D':'GOOGLE_3D';
 export function canStart3D(configuration:Map3DConfiguration|undefined,provider:Map3DProvider){
@@ -22,8 +23,9 @@ export function choosePreferred3DProvider(configuration:Map3DConfiguration|undef
   if(preference==='automatic')return choose3DProvider(configuration,admitted,previous,exclude);
   return preference!==exclude&&(admitted[preference]||canStart3D(configuration,preference))?preference:undefined;
 }
-export function googleUnsupportedReason(props:Pick<WorkspaceMapProps,'rasterStates'|'geometryDraft'|'approachDraft'|'trailDraft'|'sketchDraft'|'selectingScanCells'>):string|undefined {
+export function googleUnsupportedReason(props:Pick<WorkspaceMapProps,'rasterStates'|'geometryDraft'|'approachDraft'|'trailDraft'|'sketchDraft'|'selectingScanCells'|'accessOverlay'>):string|undefined {
   if(props.rasterStates?.some(state=>state.visible&&state.opacity>0))return 'Google 3D cannot drape DGT or geology raster layers. This layer opens in MapLibre; the 3D map stays loaded.';
   if(props.geometryDraft||props.approachDraft||props.trailDraft||props.sketchDraft)return 'Terrain-aware vertex dragging is unavailable in Google 3D. Continue editing in MapLibre; your draft and 3D map are retained.';
   if(props.selectingScanCells)return 'Drag-box selection is unavailable in Google 3D. Continue in MapLibre; the 3D map stays loaded.';
+  if(props.accessOverlay&&!googleAccessOverlaySupported(props.accessOverlay.lines,props.accessOverlay.parkings.length))return GOOGLE_ACCESS_CAPABILITY_REASON;
 }

@@ -1,6 +1,8 @@
 import {createContext,useContext,useEffect,useMemo,useRef,useState,type ComponentProps} from 'react';
 import {Alert,Button,Card,Modal,Space,Typography} from 'antd';
 import {type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
+import {presentApproachSections} from '@topomare/rockexplorer/climbing/access-presentation';
+import {accessLinePieces} from './access-line-pieces.js';
 import {approachPointNumbers} from './approach-point-numbers.js';
 import type {ApproachDrawing} from './approach-drawing.js';
 import {approachSnapRadiusRing} from './approach-drawing.js';
@@ -33,12 +35,17 @@ export function approachMapDraft(state:ApproachMapState):{data:GeoJSON.FeatureCo
   const line=(kind:string,coordinates:ApproachCoordinate[],mode='FREE',color?:string,source?:string)=>{if(coordinates.length>=2)features.push({type:'Feature',properties:{kind,mode,...(color?{color}:{}),...(source?{source}:{})},geometry:{type:'LineString',coordinates}});};
   const existing=new Set(state.existing??[]);
   // One presentation for the complete edited path; provenance stays in the panel.
-  state.drawing?.sections.forEach(section=>{
-    const source=drawingSource(section,existing).toLowerCase();line('section',section.coordinates,section.mode,'#ff9e3d',source);
-    if(state.editing&&source==='connector')features.push({type:'Feature',properties:{kind:'connector-end'},geometry:{type:'Point',coordinates:section.coordinates.at(-1)!}});
-  });
+  const sectionLine=(kind:string,section:ApproachSection)=>{
+    const presented=presentApproachSections([[section]]);if(!presented)return;
+    const source=drawingSource(section,existing).toLowerCase();
+    for(const piece of accessLinePieces(presented)){
+      line(kind,piece.coordinates,section.mode,'#ff9e3d',piece.connector?'connector':source);
+      if(state.editing&&piece.connector)features.push({type:'Feature',properties:{kind:'connector-end'},geometry:{type:'Point',coordinates:piece.coordinates.at(-1)!}});
+    }
+  };
+  state.drawing?.sections.forEach(section=>sectionLine('section',section));
   if(state.drawing&&state.free)line('anchors',state.drawing.anchors,'FREE','#ff9e3d','new');
-  if(state.candidate)line('candidate',state.candidate.coordinates,state.candidate.mode,'#ff9e3d');
+  if(state.candidate)sectionLine('candidate',state.candidate);
   for(const coordinates of state.comparisonPaths??[])line('candidate',coordinates);
   for(const link of state.snapLinks??[])line('snap-link',link);
   if(state.footprint)features.push({type:'Feature',properties:{kind:'sector'},geometry:state.footprint});

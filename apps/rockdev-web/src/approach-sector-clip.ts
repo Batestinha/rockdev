@@ -1,5 +1,35 @@
-import {approachSectorArrival,clipLineAtArrival,lineMetres,withoutSpurs,type SectorPolygon} from '@topomare/rockexplorer/map/approach-clip';
-import type {ApproachCoordinate,ApproachPathRecordV3} from '@topomare/rockdev-contracts';
+import {approachSectorArrival,clipLineAtArrival,lineMetres,type SectorPolygon} from '@topomare/rockexplorer/map/approach-clip';
+import {presentApproachSections} from '@topomare/rockexplorer/climbing/access-presentation';
+import type {ApproachCoordinate,ApproachPathRecordV3,ApproachRecordV3,ApproachSection} from '@topomare/rockdev-contracts';
+
+/** One owner algorithm supplies both complete geometry and ranges indexed into that geometry. */
+export function approachPathPresentation(approach:Pick<ApproachRecordV3,'segments'>,path:ApproachPathRecordV3){
+  const parts:ApproachSection[][]=[];
+  for(const id of path.segmentIds){const segment=approach.segments.find(value=>value.segmentId===id&&!value.retiredAt);
+    if(!segment)return undefined;parts.push(segment.sections);
+  }
+  return presentApproachSections(parts,path.terminal);
+}
+
+/** Retain shared-part selection by slicing the resolved line at existing segment boundaries.
+ * No point is removed or moved; terminal cuts and connector indexing belong to the shared resolver. */
+export function approachOverlayPieces(approach:Pick<ApproachRecordV3,'segments'>,path:ApproachPathRecordV3){
+  const presented=approachPathPresentation(approach,path);if(!presented)return [];
+  const {coordinates,connectorRanges}=presented,boundaries=new Set<string>();
+  for(const id of path.segmentIds){const segment=approach.segments.find(value=>value.segmentId===id&&!value.retiredAt)!;
+    const first=segment.sections[0]?.coordinates[0],last=segment.sections.at(-1)?.coordinates.at(-1);
+    if(first)boundaries.add(first.join(','));if(last)boundaries.add(last.join(','));
+  }
+  for(const join of path.terminal?.adoptedJoins??[])boundaries.add(join.at.join(','));
+  const cuts=[0,...coordinates.flatMap((point,index)=>index>0&&index<coordinates.length-1&&boundaries.has(point.join(','))?[index]:[]),coordinates.length-1];
+  return cuts.slice(1).map((to,index)=>{const from=cuts[index]!;
+    return {coordinates:coordinates.slice(from,to+1),connectorRanges:connectorRanges.flatMap(([a,b]):[number,number][]=>{
+      const left=Math.max(from,a),right=Math.min(to,b);return right>left?[[left-from,right-from]]:[];
+    })};
+  });
+}
+
+export const approachOverlaySignature=(line:{coordinates:ApproachCoordinate[];connectorRanges:[number,number][]})=>JSON.stringify([line.coordinates,line.connectorRanges]);
 
 /** The sector outline the map draws (the owner's current outline), when known. */
 export type SectorOutline=SectorPolygon|null|undefined;
@@ -19,14 +49,15 @@ export function sectorEnding(walk:readonly ApproachCoordinate[],outline:SectorOu
   return crossing?{arrival:crossing.coordinate}:{};
 }
 
-/** The path as presented for one sector: snapping hooks at its ends are not part of the walk, and it ends on the
- * sector's displayed border (see sectorEnding). The authored geometry stays as stored; only its presentation and the
- * length shown follow the current outline. */
-export function sectorPresentedPath(path:ApproachPathRecordV3,sectorId:string,outline?:SectorOutline):ApproachPathRecordV3{
-  // The owner's stored line: cut at its first crossing, or extended onto the outline (Rockexplorer approachGeometry).
-  const stored=path.presentedCoordinates;
-  if(stored&&stored.length>=2){const distanceMetres=lineMetres(stored);return distanceMetres>0?{...path,coordinates:stored.map(([x,y])=>[x,y] as [number,number]),distanceMetres}:path;}
-  const walk=withoutSpurs(path.coordinates);
+/** Cards, exports and maps resolve the same stored sections. Legacy snapshots without sections retain every
+ * vertex and may use their stored arrival binding; no presentation heuristic removes a mapped bend. */
+export function sectorPresentedPath(path:ApproachPathRecordV3,sectorId:string,outline?:SectorOutline,approach?:Pick<ApproachRecordV3,'segments'>):ApproachPathRecordV3|undefined{
+  const resolved=approach?approachPathPresentation(approach,path):undefined;
+  if(approach&&!resolved)return undefined;
+  const stored=resolved?.coordinates??path.presentedCoordinates;
+  if(stored&&stored.length>=2){const distanceMetres=lineMetres(stored),coordinates=stored.map(([x,y])=>[x,y] as [number,number]);
+    return distanceMetres>0?{...path,coordinates,...(resolved?{presentedCoordinates:coordinates}:{}),distanceMetres}:resolved?undefined:path;}
+  const walk=path.coordinates.map(([x,y])=>[x,y] as [number,number]);
   const ending=sectorEnding(walk,outline,sectorArrival(path,sectorId));
   let coordinates:[number,number][]=walk;
   if(ending.arrival){const clipped=clipLineAtArrival(walk,ending.arrival);if(clipped.reached)coordinates=clipped.coordinates;}
@@ -39,26 +70,4 @@ export function sectorPresentedPath(path:ApproachPathRecordV3,sectorId:string,ou
 export function generatedEnd(path:ApproachPathRecordV3,segments:readonly {segmentId:string;generated?:boolean|undefined}[]):string|undefined{
   const id=path.terminal?.extensionId;
   return id&&path.segmentIds.at(-1)===id&&segments.some(segment=>segment.segmentId===id&&segment.generated)?id:undefined;
-}
-
-/** One segment's coordinates without snapping hooks, with its connector ranges moved to the vertices it keeps. */
-export function segmentWithoutSpurs(coordinates:readonly ApproachCoordinate[],ranges:readonly [number,number][]){
-  const kept=withoutSpurs(coordinates),index:number[]=[];
-  for(let from=0,i=0;i<kept.length;i++){
-    while(from<coordinates.length&&(coordinates[from]![0]!==kept[i]![0]||coordinates[from]![1]!==kept[i]![1]))from++;
-    index.push(from);from++;
-  }
-  const at=(vertex:number,up:boolean)=>{const found=up?index.findIndex(value=>value>=vertex):index.findLastIndex(value=>value<=vertex);return found;};
-  const moved=ranges.flatMap(([from,to]):[number,number][]=>{const a=at(from,true),b=at(to,false);return a>=0&&b>a?[[a,b]]:[];});
-  return {coordinates:kept,ranges:moved};
-}
-
-/** Clip one segment of a sector's path. Returns undefined once the arrival lies in an earlier segment, so
- * later segments are not drawn; connector ranges are trimmed to the kept vertices. */
-export function clipSegmentAtArrival(coordinates:readonly ApproachCoordinate[],ranges:readonly [number,number][],arrival:ApproachCoordinate|undefined){
-  if(!arrival)return {coordinates:[...coordinates],ranges:[...ranges],reached:false};
-  const clipped=clipLineAtArrival(coordinates,arrival);
-  if(!clipped.reached)return {coordinates:[...coordinates],ranges:[...ranges],reached:false};
-  const kept=ranges.flatMap(([from,to]):[number,number][]=>from>=clipped.lastVertex?[]:[[from,Math.min(to,clipped.lastVertex)]]);
-  return {coordinates:clipped.coordinates,ranges:kept,reached:true};
 }
