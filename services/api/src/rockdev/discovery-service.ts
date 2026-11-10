@@ -579,6 +579,11 @@ export class DiscoveryService {
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
+        -- A NEGATIVE canary cell is boulder-free by choice: its candidates measure the scanner's
+        -- false-positive density for the health card, and are not leads for review.
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_canary_cells canary WHERE canary.kind='NEGATIVE'
+          AND canary.cell_x=floor(ST_X(ST_Transform(discovery_candidates.location,3763))/512)::int
+          AND canary.cell_y=floor(ST_Y(ST_Transform(discovery_candidates.location,3763))/512)::int)
       ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1,q.kind??null])).rows;
     const examined=batch.slice(0,q.limit),ids=examined.map(r=>r.id);
     const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>}>(`
