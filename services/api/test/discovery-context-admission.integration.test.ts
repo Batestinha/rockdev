@@ -104,6 +104,8 @@ describe.skipIf(!file)('context admission identities (isolated PostGIS)',()=>{
       // every target, not merely a slow index lookup.
       await c.query('SET LOCAL ROLE rockdev_api');await c.query("SET LOCAL statement_timeout='1500ms'");
       for(let n=0;n<3;n++)expect(await pendingDiscoveryContextRefresh(c)).toBe(false);
+      // The key comparison gets room in memory for this transaction only (temp-file spills, 2026-11-10).
+      expect((await c.query<{work_mem:string}>('SHOW work_mem')).rows[0]!.work_mem).toBe('32MB');
       expect((await refreshDiscoveryContexts(c,{limit:1})).refreshed).toBe(0);
       await c.query('RESET ROLE');await c.query("SET LOCAL statement_timeout='0'");
       await c.query('ANALYZE rockdev.discovery_candidates');await c.query('ANALYZE rockdev.discovery_context_assessments');

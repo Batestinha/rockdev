@@ -18,7 +18,15 @@ type Target={candidate_id:string;object_id:string;observation_id:string|null;act
   context_epoch:string;kind:DiscoveryKind;location:unknown;footprint:unknown;native_crs:string|null;payload:{sourceFace?:unknown;base?:unknown;reviewFlags?:string[];exclusionReasons?:string[]}};
 
 /** Admission is read-only: no epoch, receipt, source download or worker job is created. */
+// The EXCEPT hashes every current context key (about 41k rows). At the default 4 MB work_mem it spilled
+// 3-6 MB of temporary files on every probe: the heavy-work scheduler asks about once a minute, which was
+// about 35 GB a day of SSD writes for a yes/no answer (2026-11-10). The key set is a few MB, so give these
+// statements room in memory. SET LOCAL only lasts for the caller's transaction.
+const CONTEXT_KEYS_WORK_MEM="SET LOCAL work_mem='32MB'";
+
+/** Call inside a transaction (discoveryTransaction), so SET LOCAL can raise work_mem for the probe only. */
 export async function pendingDiscoveryContextRefresh(db:DiscoveryDatabase):Promise<boolean> {
+  await db.query(CONTEXT_KEYS_WORK_MEM);
   return (await db.query<{pending:boolean}>(`SELECT EXISTS(
     SELECT candidate_id,observation_id,context_epoch FROM rockdev.discovery_context_target_ids
     EXCEPT ${assessed}) pending`)).rows[0]!.pending;
@@ -31,6 +39,7 @@ export async function pendingDiscoveryContextRefresh(db:DiscoveryDatabase):Promi
 export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:number;objectIds?:string[]}={}) {
   const options=Options.parse(raw);
   await client.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('rockdev:discovery-context-sources',0))");
+  await client.query(CONTEXT_KEYS_WORK_MEM);
   const epoch=(await client.query<{epoch:string}>("SELECT epoch FROM rockdev.discovery_context_epochs ORDER BY epoch DESC LIMIT 1")).rows[0]!.epoch;
   const rows=await client.query<Target>(`WITH missing AS MATERIALIZED (
     SELECT candidate_id,observation_id,context_epoch FROM rockdev.discovery_context_target_ids
