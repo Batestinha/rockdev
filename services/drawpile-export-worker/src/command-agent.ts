@@ -16,6 +16,15 @@ import type { DrawpileExportFreezeClaim } from "./database.js";
 const MAXIMUM_RESPONSE_BYTES = 65_536;
 
 export class DrawpileExportCommandUnavailableError extends Error {}
+/** The agent refused a revision for a reason that will not change on retry (its session no longer matches the
+ * drawing's contract, or the document is gone): terminal for this request (2026-11-10: an archived E2E drawing's
+ * retirement capture was retried with growing backoff on session_contract_mismatch). */
+export class DrawpileRevisionRefusedError extends Error {
+  constructor(readonly step: string, readonly code: string, readonly drawingDocumentId: string) {
+    super(`revision ${step} refused for drawing ${drawingDocumentId} (409: ${code})`);
+  }
+}
+const TERMINAL_REVISION_REFUSALS = new Set(["session_contract_mismatch", "document_unavailable"]);
 export class DrawpileExportCommandRejectedError extends Error {
   constructor(readonly code: DrawpileCommandAgentRejectionCode) {
     super("Drawpile export freeze was rejected");
@@ -115,7 +124,7 @@ export class DrawpileExportCommandClient {
       },
       body: JSON.stringify(input),
     });
-    if (response.status !== 200) throw await refused("checkpoint", response);
+    if (response.status !== 200) throw await refused("checkpoint", response, input.drawingDocumentId);
     const checkpoint = DrawingRevisionCheckpointSchema.parse(await boundedJson(response,2_097_152));
     if (checkpoint.idempotencyKey !== input.idempotencyKey ||
         checkpoint.drawingDocumentId !== input.drawingDocumentId ||
@@ -138,7 +147,7 @@ export class DrawpileExportCommandClient {
       },
       body: JSON.stringify({ schemaVersion: 1, request: input, checkpointNonce }),
     });
-    if (response.status !== 200) throw await refused("release", response);
+    if (response.status !== 200) throw await refused("release", response, input.drawingDocumentId);
     const released = DrawingRevisionReleaseResponseSchema.parse(await boundedJson(response));
     if (released.idempotencyKey !== input.idempotencyKey ||
         released.checkpointNonce !== checkpointNonce) {
@@ -165,16 +174,19 @@ export class DrawpileExportCommandClient {
 
 /** A refused revision command still names why: the agent's status and error code
  * reach the producer's failure log instead of a blank "unavailable". */
-async function refused(step: string, response: Response): Promise<DrawpileExportCommandUnavailableError> {
+async function refused(step: string, response: Response, drawingDocumentId: string): Promise<Error> {
   let code = "";
   try {
     const body = await boundedJson(response);
-    const error = (body as { error?: unknown } | null)?.error;
-    if (typeof error === "string" && /^[a-z0-9_.-]{1,80}$/u.test(error)) code = `: ${error}`;
+    const error = (body as { error?: unknown; code?: unknown } | null)?.error;
+    const named = (body as { code?: unknown } | null)?.code;
+    if (typeof error === "string" && /^[a-z0-9_.-]{1,80}$/u.test(error)) code = error;
+    if (typeof named === "string" && /^[a-z0-9_.-]{1,80}$/u.test(named)) code = named;
   } catch {
     await response.body?.cancel().catch(() => undefined);
   }
-  return new DrawpileExportCommandUnavailableError(`revision ${step} refused (${response.status}${code})`);
+  if (response.status === 409 && TERMINAL_REVISION_REFUSALS.has(code)) return new DrawpileRevisionRefusedError(step, code, drawingDocumentId);
+  return new DrawpileExportCommandUnavailableError(`revision ${step} refused for drawing ${drawingDocumentId} (${response.status}${code ? `: ${code}` : ""})`);
 }
 
 async function boundedJson(response: Response,maximumBytes=MAXIMUM_RESPONSE_BYTES): Promise<unknown> {

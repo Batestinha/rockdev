@@ -1,3 +1,4 @@
+import { DrawpileRevisionRefusedError } from "./command-agent.js";
 import { createHash, timingSafeEqual } from "node:crypto";
 import { DrawingRevisionRequestSchema } from "@topomare/rockdev-contracts";
 import Fastify, { LogController, type FastifyInstance, type FastifyRequest } from "fastify";
@@ -42,8 +43,15 @@ export function createDrawingRevisionProducerServer(input: {
       return reply.code(401).send({ error: "unauthorized" });
     }
     if (error instanceof ZodError) return reply.code(400).send({ error: "invalid_request" });
+    const drawing = (_request.body as { drawingDocumentId?: unknown } | undefined)?.drawingDocumentId;
+    if (error instanceof DrawpileRevisionRefusedError) {
+      process.stderr.write(JSON.stringify({ event: "drawing_revision_refused", step: error.step, code: error.code,
+        drawingDocumentId: error.drawingDocumentId }) + "\n");
+      return reply.code(422).send({ error: "revision_refused", code: error.code });
+    }
     process.stderr.write(JSON.stringify({ event: "drawing_revision_producer_failure",
       error: error instanceof Error ? error.message : "unknown_error",
+      ...(typeof drawing === "string" ? { drawingDocumentId: drawing } : {}),
       // The verifier's message is generic; its code names the check that failed.
       ...(error instanceof DrawpileExportVerificationError ? { failureCode: error.failureCode } : {}),
       ...(error instanceof Error && !error.message ? { errorName: error.name } : {}) }) + "\n");
