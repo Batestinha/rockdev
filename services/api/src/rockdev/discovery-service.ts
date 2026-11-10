@@ -188,7 +188,7 @@ export class DiscoveryService {
     if(await pendingPolygonReplacements(this.pool))return true;
     if(await pendingSettlementRescan(this.pool))return true;
     if(await pendingPhysicalPlaceMatches(this.pool)||await pendingUseFeedback(this.pool)||await pendingPriorityInputRefresh(this.pool))return true;
-    if(await pendingDiscoveryContextRefresh(this.pool))return true;
+    if(await discoveryTransaction(this.pool,client=>pendingDiscoveryContextRefresh(client)))return true;
     if(await pendingManualDiscoveryScans(this.pool))return true;
     if(await pendingHumanFindSources(this.pool)||await pendingDiscoveryReconciliation(this.pool)||await this.learning.pending())return true;
     return await pendingScratchRetention(this.pool)||await pendingTemporaryArtifacts(this.pool);
