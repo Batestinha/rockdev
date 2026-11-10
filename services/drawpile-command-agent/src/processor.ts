@@ -1,11 +1,14 @@
 import {
   DrawpileCommandAgentRejectionSchema,
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileDocumentRetireAgentResponseSchema,
   DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
   DrawpileRouteLayerRenameAgentResponseSchema,
   DrawpileTopoContributionAgentResponseSchema,
   type DrawpileCommandAgentRejectionCode,
+  type DrawpileDocumentRetireAgentRequest,
+  type DrawpileSessionRetirementDeferral,
 } from "@topomare/rockdev-contracts";
 import { z } from "zod";
 import {
@@ -23,6 +26,11 @@ import {
 } from "./recording.js";
 import type { DrawpileNativeRunner } from "./native-runner.js";
 import {
+  SessionIdentityMismatchError,
+  SessionRetirementDeferredError,
+  type DrawpileSessionAdmin,
+} from "./session-admin.js";
+import {
   DurableCommandStore,
   IdempotencyConflictError,
   type StoredCommand,
@@ -30,6 +38,7 @@ import {
 
 const CommandResultSchema = z.union([
   DrawpileDocumentProvisionAgentResponseSchema,
+  DrawpileDocumentRetireAgentResponseSchema,
   DrawpileExportFreezeAgentResponseSchema,
   DrawpileRouteLayerAgentResponseSchema,
   DrawpileRouteLayerRenameAgentResponseSchema,
@@ -65,6 +74,14 @@ export class CommandExecutionUnavailableError extends Error {
   }
 }
 
+// The command is valid but must wait (an editor is connected, a revision cut is
+// not released, ...). Nothing is recorded as a result; the caller retries later.
+export class CommandDeferredError extends Error {
+  constructor(readonly reason: DrawpileSessionRetirementDeferral) {
+    super("command execution is deferred");
+  }
+}
+
 export { IdempotencyConflictError };
 
 export interface CommandProcessor {
@@ -84,6 +101,7 @@ export class DrawpileCommandProcessor implements CommandProcessor {
     private readonly runner: DrawpileNativeRunner,
     private readonly maximumConcurrentExecutions: number,
     private readonly hooks: CommandProcessorHooks = {},
+    private readonly sessionAdmin?: DrawpileSessionAdmin,
   ) {
     if (
       !Number.isInteger(maximumConcurrentExecutions) ||
@@ -169,6 +187,14 @@ export class DrawpileCommandProcessor implements CommandProcessor {
   async #executeLocked(identity: VerifiedCommandIdentity): Promise<CommandHttpResult> {
     try {
       let result: z.infer<typeof CommandResultSchema>;
+      if (identity.request.commandTopic === "drawpile.document.retire") {
+        return await this.#retire(identity, identity.request);
+      }
+      if (identity.request.commandTopic !== "drawpile.document.provision" &&
+          this.store.isSessionRetired(identity.request.drawingDocumentId, identity.request.drawpileSessionUlid)) {
+        result = rejection(identity, "document_unavailable");
+        return await this.#complete(identity, 409, result);
+      }
       if (identity.request.commandTopic === "drawpile.document.provision") {
         let background;
         try {
@@ -269,9 +295,56 @@ export class DrawpileCommandProcessor implements CommandProcessor {
       assertResultIdentity(identity, result);
       return await this.#complete(identity, result.status === "succeeded" ? 200 : 409, result);
     } catch (error) {
-      if (error instanceof CommandExecutionUnavailableError) throw error;
+      if (error instanceof CommandExecutionUnavailableError || error instanceof CommandDeferredError) throw error;
       throw new CommandExecutionUnavailableError();
     }
+  }
+
+  async #retire(
+    identity: VerifiedCommandIdentity,
+    request: DrawpileDocumentRetireAgentRequest,
+  ): Promise<CommandHttpResult> {
+    const evidence = this.store.findProvisionEvidence(
+      request.drawingDocumentId,
+      request.drawpileSessionUlid,
+    );
+    if (!evidence) {
+      return this.#complete(identity, 409, rejection(identity, "document_unavailable"));
+    }
+    if (this.store.hasUnreleasedRevision(request.drawingDocumentId, request.drawpileSessionUlid)) {
+      throw new CommandDeferredError("revision_checkpoint_unreleased");
+    }
+    if (!this.sessionAdmin) throw new CommandExecutionUnavailableError();
+    let retired;
+    try {
+      retired = await this.sessionAdmin.retireSession(request.drawpileSessionUlid, evidence.sessionAlias);
+    } catch (error) {
+      if (error instanceof SessionRetirementDeferredError) throw new CommandDeferredError(error.reason);
+      if (error instanceof SessionIdentityMismatchError) {
+        return this.#complete(identity, 409, rejection(identity, "session_contract_mismatch"));
+      }
+      throw new CommandExecutionUnavailableError();
+    }
+    const result = DrawpileDocumentRetireAgentResponseSchema.parse({
+      schemaVersion: 1,
+      status: "succeeded",
+      commandTopic: request.commandTopic,
+      idempotencyKey: request.idempotencyKey,
+      payloadSha256: request.payloadSha256,
+      drawingDocumentId: request.drawingDocumentId,
+      drawpileSessionUlid: request.drawpileSessionUlid,
+      sessionAlias: evidence.sessionAlias,
+      sessionPresent: retired.sessionPresent,
+      verification: {
+        serverRelease: "2.3.0",
+        protocolVersion: "25.1",
+        terminationMethod: "WEB_ADMIN_DELETE_SESSION",
+        serverArchiveMode: false,
+        editorsConnected: false,
+        sessionAbsentAfterRetire: true,
+      },
+    });
+    return this.#complete(identity, 200, result);
   }
 
   async #complete(
@@ -386,6 +459,13 @@ function assertResultIdentity(
       result.semanticLayerId !== request.semanticLayerId ||
       result.stableCode !== request.stableCode ||
       result.layerName !== request.layerName)
+  ) {
+    throw new CommandIdentityError();
+  }
+  if (
+    request.commandTopic === "drawpile.document.retire" &&
+    (result.commandTopic !== "drawpile.document.retire" ||
+      result.drawpileSessionUlid !== request.drawpileSessionUlid)
   ) {
     throw new CommandIdentityError();
   }

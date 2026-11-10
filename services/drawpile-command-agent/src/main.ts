@@ -8,6 +8,7 @@ import { DurableCommandStore } from "./store.js";
 import { DrawpileRevisionCoordinator } from "./revision-coordinator.js";
 import { EditorActivityReporter, loadEditorActivityConfig } from "./editor-activity.js";
 import { DrawpileSessionCapacitySchema, waitForDrawpileSessionCapacity } from "./session-capacity.js";
+import { WebAdminSessionAdmin } from "./session-admin.js";
 
 process.umask(0o077);
 
@@ -48,6 +49,8 @@ async function main(): Promise<void> {
     recordingReader,
     runner,
     config.maximumConcurrentCommands,
+    {},
+    activityConfig ? new WebAdminSessionAdmin(activityConfig) : undefined,
   );
   const server = createDrawpileCommandAgentServer({
     config,

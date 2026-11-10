@@ -26,7 +26,8 @@ try{
   const context=await browser.newContext({locale:'en-GB'});
   const page=await context.newPage(),errors=[];
   page.on('pageerror',error=>errors.push(String(error)));
-  await page.route('**/platform-api/v1/auth/session',route=>route.fulfill({status:401}));
+  // Signed out explicitly: the sign-in screen (with its language selector) stays.
+  await page.route('**/platform-api/v1/auth/session',route=>route.fulfill({status:401,json:{error:'session_signed_out'}}));
   await page.goto(base);
   await page.getByText('Iniciar sessão no Topomare').waitFor();
   await page.getByText('Português',{exact:true}).click();
@@ -54,6 +55,24 @@ try{
   await workspace.getByRole('button',{name:'Sign out'}).waitFor();
   assert.deepEqual(workspaceErrors,[]);
   await signedIn.close();
+  // No Rockdev session yet: go straight to the Topomare sign-in (it answers at once
+  // when the Topomare session exists). A second 401 within two minutes shows the
+  // screen instead of looping.
+  const anonymous=await browser.newContext({locale:'pt-PT'});
+  const fresh=await anonymous.newPage(),freshErrors=[],logins=[];
+  fresh.on('pageerror',error=>freshErrors.push(String(error)));
+  await fresh.route('**/platform-api/v1/auth/session',route=>route.fulfill({status:401,json:{error:'authentication_required'}}));
+  await fresh.route('**/platform-api/v1/auth/login?*',route=>{logins.push(new URL(route.request().url()));
+    return route.fulfill({contentType:'text/html',body:'<!doctype html><title>login</title><p>login stub</p>'});});
+  await fresh.goto(`${base}/?view=map#sector`);
+  await fresh.getByText('login stub').waitFor();
+  assert.equal(logins.length,1);
+  assert.equal(logins[0].searchParams.get('returnTo'),'/?view=map#sector');
+  await fresh.goto(base);
+  await fresh.getByText('Iniciar sessão no Topomare').waitFor();
+  assert.equal(logins.length,1);
+  assert.deepEqual(freshErrors,[]);
+  await anonymous.close();
   console.log(JSON.stringify({passed:true,checks:['built app switches language before sign-in','preference persists after reload',
-    'authenticated shell and sign-out switch in place']}));
+    'authenticated shell and sign-out switch in place','no session signs in automatically','repeat 401 shows the screen instead of looping']}));
 }finally{await browser.close();await new Promise(resolve=>server.close(resolve));}

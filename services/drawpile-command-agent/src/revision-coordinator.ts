@@ -29,6 +29,9 @@ export class DrawpileRevisionCoordinator {
   checkpoint(input: unknown): Promise<DrawingRevisionCheckpoint> {
     const request = DrawingRevisionRequestSchema.parse(input);
     return this.#withDocumentLock(request.drawingDocumentId, async () => {
+      if (this.store.isSessionRetired(request.drawingDocumentId, request.drawpileSessionUlid)) {
+        throw new RevisionCheckpointRejectedError("session_retired");
+      }
       const stored = this.store.recordOrLoadRevision(request);
       if (stored.state === "RELEASED") {
         throw new RevisionCheckpointRejectedError("checkpoint_already_released");

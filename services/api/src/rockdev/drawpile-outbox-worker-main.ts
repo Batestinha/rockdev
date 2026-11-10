@@ -10,6 +10,11 @@ import { loadDrawpileOutboxWorkerConfig } from "./drawpile-outbox-worker-config.
 import { DrawpileOutboxWorker } from "./drawpile-outbox-worker.js";
 import { assertDrawpileWorkerDatabaseContract } from "./drawpile-worker-database-contract.js";
 import {DrawpileWorkerWake} from './drawpile-worker-wake.js';
+import { DrawpileSessionRetirementWorker } from "./drawpile-session-retirement-worker.js";
+
+// One live-session retirement per interval at most; provisioning and drawing
+// commands always run first (the backlog of ~300 sessions drains in about an hour).
+const SESSION_RETIREMENT_INTERVAL_SECONDS = 10;
 
 const READINESS_PATH = "/tmp/rockdev-drawpile-worker-ready";
 let startupPhase: "CONFIGURATION" | "DEPENDENCIES" | "DATABASE_CONTRACT" | "AGENT_CONTRACT" | "READINESS" = "CONFIGURATION";
@@ -45,6 +50,15 @@ async function main(): Promise<void> {
       retryBaseSeconds: config.retryBaseSeconds,
       retryMaxSeconds: config.retryMaxSeconds,
       minimumReadAuthorizationLifetimeMs: config.minimumReadAuthorizationLifetimeMs,
+    });
+
+    const retirements = new DrawpileSessionRetirementWorker(pool, agent, {
+      workerInstanceId: config.workerInstanceId,
+      recoveryAfterSeconds: config.recoveryAfterSeconds,
+      minimumIntervalSeconds: SESSION_RETIREMENT_INTERVAL_SECONDS,
+      maxAttempts: config.maxAttempts,
+      retryBaseSeconds: config.retryBaseSeconds,
+      retryMaxSeconds: config.retryMaxSeconds,
     });
 
     startupPhase = "DATABASE_CONTRACT";
@@ -86,6 +100,14 @@ async function main(): Promise<void> {
               ...result,
             })}\n`,
           );
+        } else {
+          const retirement = await retirements.runOnce();
+          if (retirement.status !== "IDLE") {
+            drained = true;
+            process.stdout.write(
+              `${JSON.stringify({ event: "topomare.drawpile.session.retirement", ...retirement })}\n`,
+            );
+          }
         }
       } catch (error) {
         process.stderr.write(

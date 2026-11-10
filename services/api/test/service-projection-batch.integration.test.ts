@@ -166,21 +166,23 @@ describe.skipIf(!file)("v6 service projection batches against PostGIS",()=>{
       const x1=await f.enqueue(f.snapshot("BOULDER",x,"X first",1),{origin:"FIELD_MUTATION",target:null});
       const x2=await f.enqueue(f.snapshot("BOULDER",x,"X second",2));
       const yOnly=await f.enqueue(f.snapshot("BOULDER",y,"Y",1));
-      // An earlier entry of Z that is backing off, and of W that failed, hold back their later entries.
+      // An earlier entry of Z that is backing off holds back its later entry. W's failed entry is terminal:
+      // its later snapshot is the complete state and publishes.
       const z1=await f.enqueue(f.snapshot("BOULDER",z,"Z first",1),{origin:"FIELD_MUTATION",target:null,
         nextAttemptAt:new Date(Date.now()+3_600_000).toISOString()});
       const z2=await f.enqueue(f.snapshot("BOULDER",z,"Z second",2));
       const w1=await f.enqueue(f.snapshot("BOULDER",w,"W first",1),{origin:"FIELD_MUTATION",target:null,state:"FAILED"});
       const w2=await f.enqueue(f.snapshot("BOULDER",w,"W second",2));
-      expect(await f.run()).toEqual({status:"VERIFIED",mutationId:yOnly,projectVersion:3,batchSize:3});
+      expect(await f.run()).toEqual({status:"VERIFIED",mutationId:yOnly,projectVersion:3,batchSize:4});
       const state=Object.fromEntries((await f.rows()).map(row=>[row.mutation_id,[row.state,row.publication_batch_ordinal]]));
       // Y (structural) first; X's field entry before X's later structural entry, as one-at-a-time would.
-      expect(state).toEqual({[x1]:["VERIFIED",1],[x2]:["VERIFIED",2],[yOnly]:["VERIFIED",0],
-        [z1]:["PENDING",null],[z2]:["PENDING",null],[w1]:["FAILED",null],[w2]:["PENDING",null]});
+      // W's later entry is structural like Y and is claimed directly, ahead of X's chained pair.
+      expect(state).toEqual({[x1]:["VERIFIED",2],[x2]:["VERIFIED",3],[yOnly]:["VERIFIED",0],
+        [z1]:["PENDING",null],[z2]:["PENDING",null],[w1]:["FAILED",null],[w2]:["VERIFIED",1]});
       // The version holds X's later snapshot, and its echo replays Y, X first, X second.
       expect(f.fieldRow(3,"SELECT name,aggregate_revision FROM development_places WHERE id=?",x))
         .toEqual({name:"X second",aggregate_revision:2});
-      expect(await f.run()).toEqual({status:"ECHO_VERIFIED",mutationId:yOnly,projectVersion:3,batchSize:3});
+      expect(await f.run()).toEqual({status:"ECHO_VERIFIED",mutationId:yOnly,projectVersion:3,batchSize:4});
     });
   },60_000);
 
@@ -231,13 +233,14 @@ describe.skipIf(!file)("v6 service projection batches against PostGIS",()=>{
       const good=await f.enqueue(f.snapshot("BOULDER",randomUUID(),"Good"));
       const orphan=await f.enqueue(f.snapshot("PROBLEM",randomUUID(),"No boulder",1,randomUUID()));
       const also=await f.enqueue(f.snapshot("BOULDER",randomUUID(),"Also good"));
-      expect(await f.run()).toMatchObject({status:"RETRY",mutationId:orphan,batchSize:3});
+      // A problem whose boulder the field package does not hold is refused by its foreign key on
+      // every attempt: it fails for good and the rest of the batch publishes.
+      expect(await f.run()).toMatchObject({status:"FAILED",mutationId:orphan,batchSize:3,failureCode:"field_schema_rejected"});
       expect(f.mergin.state.pushes).toBe(0);
       const state=Object.fromEntries((await f.rows()).map(row=>[row.mutation_id,[row.state,row.attempt_count,row.failure_code]]));
       expect(state[good]).toEqual(["PENDING",0,"batch_member_released"]);
       expect(state[also]).toEqual(["PENDING",0,"batch_member_released"]);
-      expect(state[orphan]![0]).toBe("PENDING");
-      expect(state[orphan]![1]).toBe(1);
+      expect(state[orphan]).toEqual(["FAILED",1,"field_schema_rejected"]);
       expect(await f.run()).toEqual({status:"VERIFIED",mutationId:good,projectVersion:3,batchSize:2});
     });
   },60_000);

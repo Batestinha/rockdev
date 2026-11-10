@@ -20,6 +20,10 @@ await ready();
 const heartbeat=setInterval(()=>{void ready().catch(()=>undefined);},30000);heartbeat.unref();
 let progressed=false;
 let stopped = false;
+let idle = 0;
+// A pipeline member with nothing to scan backs off (5 s doubling to 60 s): each idle
+// poll runs the API's scan planning queries. Work found resets the wait.
+const idleWait=(ticks:number)=>Math.min(60_000,5_000*2**Math.max(0,ticks-1));
 const stop = () => { stopped = true; worker.requestStop(); };
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
@@ -29,7 +33,12 @@ while (!stopped&&(!runOnce||performance.now()<deadline)) {
   const worked = await worker.runOnce();
   progressed=progressed||worked;await ready();
   if(runOnce&&!pipeline)break;
-  if(!worked||worker.waitingForResources)await new Promise(resolve=>setTimeout(resolve,pipeline?5000:config.pollMilliseconds));
+  idle=worked?0:idle+1;
+  if(!worked||worker.waitingForResources){
+    const until=performance.now()+(!pipeline?config.pollMilliseconds:worker.waitingForResources?5000:idleWait(idle));
+    while(!stopped&&performance.now()<until&&(!runOnce||performance.now()<deadline))
+      await new Promise(resolve=>setTimeout(resolve,Math.min(1000,until-performance.now())));
+  }
 }
 
 clearInterval(heartbeat);

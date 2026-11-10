@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { CharacteristicMutationValueSchema, RockdevLineColorSchema, IsoDateTimeSchema, UuidSchema, canonicalJson } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
+import { keepPublishedParentForDeletion } from "./field-deletion-parent.js";
 import type { DatabasePool } from "../database.js";
 import {ServiceProjectionSnapshotV6Schema,serviceProjectionMarkerBytes} from "./service-projection-v6.js";
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
@@ -27,6 +28,13 @@ export type FieldTarget = z.infer<typeof Target>;
 const problemFields = new Set(["PROBLEM_NAME", "GRADE_VALUE", "DESCRIPTION", "LINE_COLOR",
   "CHARACTERISTIC_LANDING", "CHARACTERISTIC_HIGHBALL", "CHARACTERISTIC_TIDE_DEPENDENT"]);
 const placeFields = new Set(["NAME", "CHARACTERISTIC_TIDE_DEPENDENT"]);
+
+/** The field package's code for a problem without a drawn topo line (R### like every topo line, from the
+ * same allocator). Allocated on first projection and kept, so the problem keeps its code on every device. */
+async function retainedFieldProblemCode(client:PoolClient,problemId:string):Promise<string>{
+  await client.query('INSERT INTO rockdev.field_problem_codes(problem_id) VALUES($1) ON CONFLICT (problem_id) DO NOTHING',[problemId]);
+  return (await client.query<{stable_code:string}>('SELECT stable_code FROM rockdev.field_problem_codes WHERE problem_id=$1',[problemId])).rows[0]!.stable_code;
+}
 
 export class CollaborationError extends Error {
   constructor(readonly code: "record_not_found" | "field_invalid" | "field_locked" | "lease_expired" |
@@ -403,15 +411,15 @@ export class CollaborationService {
         lifecycle:core.stage,aggregate_revision:core.revision,geometry_revision:core.revision,
         location:core.spatial.point,updated_at:new Date().toISOString(),deleted:core.stage==='ARCHIVED'||retained?.available===false,
         ...(physical?{notes:core.description,feature_kind:core.kind}:{}),
-        ...(core.kind==='PROBLEM'?{stable_code:(await client.query('SELECT stable_code FROM rockdev.topo_lines WHERE id=$1',[target.recordId])).rows[0]?.stable_code??core.id,
+        ...(core.kind==='PROBLEM'?{stable_code:(await client.query('SELECT stable_code FROM rockdev.topo_lines WHERE id=$1',[target.recordId])).rows[0]?.stable_code??await retainedFieldProblemCode(client,core.id),
           problem_name:core.name,grade_system:core.grade?.system??null,grade_value:core.grade?.value??null,
           metadata_revision:core.revision,boulder_id:core.parentId,boulder_source_feature_id:feature.get(core.parentId!)??core.parentId}:{})};
     }else if(located.undrawn){
-      record=(await client.query(`SELECT problem.id,problem.id::text stable_code,problem.name problem_name,
+      record=(await client.query(`SELECT problem.id,$2::text stable_code,problem.name problem_name,
         CASE WHEN problem.grade IS NULL THEN NULL ELSE 'Font' END grade_system,problem.grade grade_value,
         problem.description,problem.revision metadata_revision,coalesce(boulder.source_feature_id,boulder.id) boulder_source_feature_id,
         problem.updated_at,(problem.archived_at IS NOT NULL) deleted FROM rockdev.undrawn_problems problem
-        LEFT JOIN rockdev.boulders boulder ON boulder.id=problem.boulder_id WHERE problem.id=$1`,[target.recordId])).rows[0]!;
+        LEFT JOIN rockdev.boulders boulder ON boulder.id=problem.boulder_id WHERE problem.id=$1`,[target.recordId,await retainedFieldProblemCode(client,target.recordId)])).rows[0]!;
     }else if(subject==="CONTAINER_PLACE"){
       record=(await client.query<Record<string,unknown>>(`SELECT place.id,place.kind,place.parent_id,
         coalesce(parent.source_feature_id,parent.id) AS parent_feature_id,place.name,place.lifecycle,
@@ -573,13 +581,26 @@ export class CollaborationService {
       const mutationId=randomUUID();
       const {snapshot,aggregateRevision}=await this.projectionSnapshot(client,target,located,
         dirty.actor_user_id,mutationId,1);
-      const existing=(await client.query<{present:boolean}>(`SELECT EXISTS(SELECT 1
-        FROM rockdev.service_projection_ledger_v6 WHERE record_kind=$1 AND record_id=$2
-          AND (target_project_id=$3 OR target_project_id IS NULL)
-          AND aggregate_revision=$4 AND state<>'FAILED') AS present`,
-      [dirty.record_kind,dirty.record_id,project.project_id,aggregateRevision])).rows[0]?.present;
-      if(!existing){
-        const normalized=ServiceProjectionSnapshotV6Schema.parse(snapshot);
+      // Archiving or restoring a problem does not move its metadata revision, so "already queued"
+      // compares the latest live entry's revision and existence, not just any entry at this revision
+      // (2026-11-09: 317 archived problems never left field devices).
+      const existing=(await client.query<{present:boolean}>(`SELECT coalesce((SELECT latest.aggregate_revision=$4
+          AND coalesce(latest.snapshot->'record'->>'deleted','false')=$5
+        FROM rockdev.service_projection_ledger_v6 latest WHERE latest.record_kind=$1 AND latest.record_id=$2
+          AND (latest.target_project_id=$3 OR latest.target_project_id IS NULL) AND latest.state<>'FAILED'
+        ORDER BY latest.enqueue_order DESC LIMIT 1),false) AS present`,
+      [dirty.record_kind,dirty.record_id,project.project_id,aggregateRevision,
+        String((snapshot.record as {deleted?:unknown}).deleted===true)])).rows[0]?.present;
+      const normalized=ServiceProjectionSnapshotV6Schema.parse(
+        await keepPublishedParentForDeletion(client,dirty.record_kind,dirty.record_id,project.project_id,snapshot));
+      // A deleted record the field package never held needs nothing published. Deleted E2E test
+      // places under never-published sectors otherwise failed the GeoPackage foreign key on every
+      // attempt (2026-11-09).
+      const unpublishedDeletion=(normalized.record as {deleted?:unknown}).deleted===true&&
+        !(await client.query(`SELECT 1 FROM rockdev.service_projection_ledger_v6 WHERE record_kind=$1
+          AND record_id=$2 AND target_project_id=$3 AND state='VERIFIED' LIMIT 1`,
+        [dirty.record_kind,dirty.record_id,project.project_id])).rows.length;
+      if(!existing&&!unpublishedDeletion){
         await client.query(`INSERT INTO rockdev.service_projection_ledger_v6
           (mutation_id,record_kind,record_id,place_id,target_project_id,aggregate_revision,
             actor_user_id,origin,snapshot,snapshot_sha256,marker,marker_sha256)

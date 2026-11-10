@@ -1,12 +1,14 @@
 import { createHash } from "node:crypto";
 import {
   DrawpileDocumentProvisionAgentRequestSchema,
+  DrawpileDocumentRetireAgentRequestSchema,
   DrawpileExportFreezeAgentRequestSchema,
   DrawpileRouteLayerAgentRequestSchema,
   DrawpileRouteLayerRenameAgentRequestSchema,
   DrawpileTopoContributionAgentRequestSchema,
   canonicalJson,
   type DrawpileDocumentProvisionAgentRequest,
+  type DrawpileDocumentRetireAgentRequest,
   type DrawpileExportFreezeAgentRequest,
   type DrawpileRouteLayerAgentRequest,
   type DrawpileRouteLayerRenameAgentRequest,
@@ -18,7 +20,8 @@ export type DrawpileAgentRequest =
   | DrawpileRouteLayerRenameAgentRequest
   | DrawpileRouteLayerAgentRequest
   | DrawpileTopoContributionAgentRequest
-  | DrawpileExportFreezeAgentRequest;
+  | DrawpileExportFreezeAgentRequest
+  | DrawpileDocumentRetireAgentRequest;
 
 export type ProvisionIdentityRequest = Omit<
   DrawpileDocumentProvisionAgentRequest,
@@ -34,7 +37,8 @@ export type CommandIdentityRequest =
   | DrawpileRouteLayerRenameAgentRequest
   | DrawpileRouteLayerAgentRequest
   | ContributionIdentityRequest
-  | DrawpileExportFreezeAgentRequest;
+  | DrawpileExportFreezeAgentRequest
+  | DrawpileDocumentRetireAgentRequest;
 
 export interface VerifiedCommandIdentity {
   request: DrawpileAgentRequest;
@@ -99,7 +103,11 @@ export function verifyCommandIdentity(input: unknown): VerifiedCommandIdentity {
       ? parsedRoute.data
       : parsedContribution.success
         ? parsedContribution.data
-        : parsedRename.success ? parsedRename.data : DrawpileExportFreezeAgentRequestSchema.parse(input);
+        : parsedRename.success
+          ? parsedRename.data
+          : (input as { commandTopic?: unknown } | null)?.commandTopic === "drawpile.document.retire"
+            ? DrawpileDocumentRetireAgentRequestSchema.parse(input)
+            : DrawpileExportFreezeAgentRequestSchema.parse(input);
 
   let identityRequest: CommandIdentityRequest;
   let outboxPayload: Record<string, unknown>;
@@ -164,6 +172,13 @@ export function verifyCommandIdentity(input: unknown): VerifiedCommandIdentity {
       drawingDocumentId: request.drawingDocumentId,
       lineId: request.lineId,
       contributionId: request.contributionId,
+      idempotencyKey: request.idempotencyKey,
+    };
+  } else if (request.commandTopic === "drawpile.document.retire") {
+    identityRequest = request;
+    outboxPayload = {
+      drawingDocumentId: request.drawingDocumentId,
+      drawpileSessionUlid: request.drawpileSessionUlid,
       idempotencyKey: request.idempotencyKey,
     };
   } else {

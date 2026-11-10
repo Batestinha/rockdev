@@ -232,6 +232,26 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       await owner.query('RESET ROLE');
       expect((await owner.query('SELECT processed_at FROM rockdev.service_projection_dirty_v6 WHERE record_id=$1',[orphan])).rows[0].processed_at).not.toBeNull();
       expect((await owner.query('SELECT count(*)::int n FROM rockdev.service_projection_ledger_v6 WHERE record_id=$1',[orphan])).rows[0].n).toBe(0);
+      // An owner problem on a boulder without a drawn topo line takes an R### field code from the topo-line
+      // allocator, never its UUID (the field-v5 GeoPackage rejects anything else), and keeps it.
+      const undrawn=randomUUID();
+      const undrawnRecord=ClimbingRecordSchema.parse({...record,id:undrawn,name:'Undrawn owner problem',parentId:place.placeId});
+      await owner.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record,owner_provenance) VALUES($1,1,true,$2,$3,$4)`,
+        [undrawn,[undrawn],JSON.stringify(undrawnRecord),JSON.stringify({...change,mutationId:randomUUID()})]);
+      const projectUndrawn=async()=>{
+        await owner.query(`INSERT INTO rockdev.service_projection_dirty_v6(record_kind,record_id,place_id,actor_user_id,aggregate_revision)
+          VALUES('PROBLEM',$1,$2,$3,1) ON CONFLICT(record_kind,record_id) DO UPDATE SET processed_at=NULL`,[undrawn,place.placeId,actor]);
+        await owner.query('SET LOCAL ROLE rockdev_mergin_worker');
+        while(await collaboration.enqueueNextStructuralProjection()){/* drain */}
+        await owner.query('RESET ROLE');
+        return (await owner.query<{code:string}>(`SELECT snapshot#>>'{record,stable_code}' code FROM rockdev.service_projection_ledger_v6
+          WHERE record_id=$1 ORDER BY enqueue_order`,[undrawn])).rows.map(row=>row.code);
+      };
+      const [code]=await projectUndrawn();
+      expect(code).toMatch(/^R[0-9]{3,}$/u);
+      expect((await owner.query('SELECT stable_code FROM rockdev.field_problem_codes WHERE problem_id=$1',[undrawn])).rows).toEqual([{stable_code:code}]);
+      await owner.query(`UPDATE rockdev.climbing_cache SET revision=2,record=jsonb_set(record,'{revision}','2') WHERE id=$1`,[undrawn]);
+      expect(await projectUndrawn()).toEqual([code,code]);
       // A landmark the owner keeps (kind PLACE) is listed, not published: its marker is consumed without a snapshot.
       const landmark=randomUUID();
       const landmarkRecord=ClimbingRecordSchema.parse({...record,id:landmark,kind:'PLACE',name:'Hotel da Penha',parentId:null});

@@ -30,6 +30,17 @@ const needsInputPreparation=`j.kind='REGISTER_SOURCE' AND j.state='QUEUED'
   AND NOT EXISTS(SELECT 1 FROM rockdev.national_processing_control WHERE territory=j.territory AND paused)
   AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_registration_input_preparations p WHERE p.job_id=j.id)`;
 
+// advance() changes a DOWNLOAD cell only when its job was retired, already has a receipt, is
+// missing, or stopped (FAILED/CANCELLED). While the files are still being fetched, or a native
+// job waits for the detector's next file frontier, that work belongs to the DGT network probe.
+// Counting every DOWNLOAD cell re-admitted a no-op acquisition run every ~6 s (2026-11-09).
+const downloadNeedsAdvance=(cell:string)=>`(${cell}.state='DOWNLOAD' AND (
+  NOT EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_jobs job WHERE job.id=${cell}.acquisition_job_id)
+  OR EXISTS(SELECT 1 FROM rockdev.scanning_work_retirements retired WHERE retired.kind='ACQUISITION' AND retired.job_id=${cell}.acquisition_job_id)
+  OR EXISTS(SELECT 1 FROM rockdev.dgt_acquisition_receipts receipt WHERE receipt.job_id=${cell}.acquisition_job_id)
+  OR (SELECT event.state FROM rockdev.dgt_acquisition_job_events event WHERE event.job_id=${cell}.acquisition_job_id
+    ORDER BY event.occurred_at DESC,event.recorded_at DESC,event.id DESC LIMIT 1) IN ('FAILED','CANCELLED')))`;
+
 export class NationalAcquisitionService {
   constructor(private readonly pool:DatabasePool,private readonly dgt=new RockdevDgtAcquisitionService(pool)) {}
   async start(actor:string,input:unknown) {
@@ -97,7 +108,7 @@ export class NationalAcquisitionService {
       return (await db.query<{pending:boolean}>(`${scanningEligibleAcquisitionIdsCtes}
         SELECT EXISTS(SELECT 1 FROM eligible_ids eligible JOIN rockdev.national_acquisition_cells cell ON cell.id=eligible.id
           WHERE cell.retry_after<=clock_timestamp() AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp())
-            AND (cell.state IN ('PREVIEW','DOWNLOAD') OR (cell.state='QUEUED' AND NOT EXISTS (
+            AND (cell.state='PREVIEW' OR ${downloadNeedsAdvance('cell')} OR (cell.state='QUEUED' AND NOT EXISTS (
               SELECT 1 FROM eligible_ids active_eligible JOIN rockdev.national_acquisition_cells active ON active.id=active_eligible.id
               WHERE active.state IN ('PREVIEW','DOWNLOAD','REGISTER'))))) pending`)).rows[0]!.pending;
     }
@@ -107,7 +118,8 @@ export class NationalAcquisitionService {
       // A national plan can cover hundreds of thousands of geographic cells.
       // Probe in-flight states first; the ordered frontier below decides which
       // queued automatic cell can advance after the backlog check.
-      const active=(await db.query<{state:'PREVIEW'|'DOWNLOAD'|'REGISTER'}>(`SELECT cell.state FROM rockdev.national_acquisition_cells cell
+      const active=(await db.query<{state:'PREVIEW'|'DOWNLOAD'|'REGISTER';needs:boolean}>(`SELECT cell.state,
+          (cell.state='PREVIEW' OR ${downloadNeedsAdvance('cell')}) needs FROM rockdev.national_acquisition_cells cell
         JOIN rockdev.national_processing_control p ON p.territory='MAINLAND'
         WHERE cell.state IN ('PREVIEW','DOWNLOAD','REGISTER') AND NOT p.paused
           AND cell.retry_after<=clock_timestamp() AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp())
@@ -117,7 +129,7 @@ export class NationalAcquisitionService {
       // advertised by pending(true) to the discovery worker, which queues the
       // registration job. Returning here also avoids evaluating the much
       // larger queued frontier while an active registration blocks it.
-      if(active)return active.state!=='REGISTER';
+      if(active)return active.state!=='REGISTER'&&Boolean(active.needs);
       const manualWork=(await db.query<{pending:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.discovery_manual_scan_cells
         WHERE state IN ('WAITING_DATA','QUEUED','RUNNING')) OR EXISTS(SELECT 1 FROM rockdev.scanning_manual_cells
         WHERE state IN ('PENDING','BLOCKED')) pending`)).rows[0]!.pending;
@@ -138,7 +150,7 @@ export class NationalAcquisitionService {
       JOIN rockdev.national_acquisition_plans plan ON plan.id=cell.plan_id
       JOIN rockdev.national_processing_control p ON p.territory='MAINLAND' WHERE rockdev.scanning_acquisition_allowed(cell.cell_x,cell.cell_y,cell.plan_id) AND NOT p.paused AND cell.retry_after<=clock_timestamp()
       AND (rockdev.discovery_automatic_scanning() OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y) OR cell.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
-      AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp()) AND ${bridge?needsRegistration:`(cell.state IN ('PREVIEW','DOWNLOAD') OR
+      AND (cell.lease_until IS NULL OR cell.lease_until<clock_timestamp()) AND ${bridge?needsRegistration:`(cell.state='PREVIEW' OR ${downloadNeedsAdvance('cell')} OR
         (cell.state='QUEUED' AND NOT EXISTS(SELECT 1 FROM rockdev.national_acquisition_cells a WHERE rockdev.scanning_acquisition_allowed(a.cell_x,a.cell_y,a.plan_id) AND a.state IN ('PREVIEW','DOWNLOAD','REGISTER'))
           AND ((SELECT count(*) FROM rockdev.discovery_jobs j WHERE rockdev.scanning_job_selected(j) AND j.territory='MAINLAND' AND j.state IN ('QUEUED','RUNNING'))
             <(plan.configuration->>'maximumQueuedCells')::integer OR rockdev.discovery_manual_acquisition(cell.cell_x,cell.cell_y))))`}) pending`)).rows[0]!.pending;

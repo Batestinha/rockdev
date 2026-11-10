@@ -65,6 +65,19 @@ export type ServiceProjectionBatchPublication=
   // A marker of the same path with other bytes is already in the project.
   |{status:"CONFLICT";conflicts:string[]}
   |{status:"RETAINED";retained:string[]};
+// A snapshot the field GeoPackage's own schema refuses (a CHECK, NOT NULL or foreign-key
+// constraint, including the GeoPackage's trigger-enforced keys) fails for good instead of
+// retrying, so it cannot hold back every batch it lands in (2026-11-09: 780 owner problems with
+// UUID stable codes; deleted E2E places under never-published sectors). A later snapshot of the
+// same record is a new entry.
+const FIELD_SCHEMA_CONSTRAINTS=new Set([275,787,1299,1811]); // CHECK, FOREIGNKEY, NOTNULL, TRIGGER
+export function fieldSchemaRejection(error:unknown):unknown{
+  const errcode=(error as {errcode?:unknown}|null)?.errcode;
+  return (error as {code?:unknown}|null)?.code==="ERR_SQLITE_ERROR"&&
+    typeof errcode==="number"&&FIELD_SCHEMA_CONSTRAINTS.has(errcode)?
+    new TerminalPublicationError("field_schema_rejected",
+      `The field GeoPackage schema refuses this snapshot: ${(error as Error).message}`.slice(0,500)):error;
+}
 function serviceProjectionMember(snapshot:unknown):ServiceProjectionMember{
   const projection=ServiceProjectionSnapshotV6Schema.parse(snapshot);
   return {projection,path:serviceProjectionMarkerPath(projection.mutationId),marker:serviceProjectionMarkerBytes(projection)};
@@ -983,7 +996,7 @@ export class MerginCeOfflinePublisherTransport implements
         // the rest still apply, so a single pass names every snapshot that cannot be published.
         for(const member of members){
           try{applyServiceProjectionV6(database,member.projection);}
-          catch(error){rejected.push({mutationId:member.projection.mutationId,error});}
+          catch(error){rejected.push({mutationId:member.projection.mutationId,error:fieldSchemaRejection(error)});}
         }
       }finally{database.close();}
       if(rejected.length)return {status:"REJECTED",rejected};

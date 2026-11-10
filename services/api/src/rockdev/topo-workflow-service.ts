@@ -456,6 +456,11 @@ export class RockdevTopoWorkflowService {
       if (target.archived_at || target.document_state !== "ACTIVE" || !target.drawpile_session_ulid || !target.drawpile_layer_id) {
         throw new RockdevPhotoPolicyError("drawing_unavailable", "Problem layer is not ready for editing");
       }
+      // The live session of an archived photo may already be closed (migration 399).
+      if ((await client.query(`SELECT 1 FROM rockdev.drawpile_session_retirements
+          WHERE drawing_document_id=$1 AND state IN ('CLAIMED','RETIRED')`, [target.drawing_document_id])).rowCount)
+        throw new RockdevPhotoPolicyError("drawing_unavailable",
+          "This photo was archived and its live drawing session was closed; its drawings are kept but can no longer be edited");
       const preset = nextEditorPreset(target.width, target.canvas_width, target.canvas_height);
       const launch = (await client.query<{ id: string; expires_at: Date }>(`
         INSERT INTO rockdev.topo_editor_launches(actor_user_id,actor_display_name,drawing_document_id,

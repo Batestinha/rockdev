@@ -567,7 +567,9 @@ export class MerginServiceProjectionPublisher {
 
   // Every ready pending entry of the head entry's project that today's one-at-a-time claim
   // could take, in the order it would take them: an entry joins only when each earlier
-  // unpublished entry of its record (pending, publishing or failed) is itself in the batch.
+  // unpublished entry of its record (pending or publishing) is itself in the batch. A FAILED entry is
+  // terminal and every snapshot is the record's complete state, so it never holds back a later one
+  // (2026-11-09: 678 corrected problems sat behind schema-rejected priors until superseded by hand).
   private async freshBatch(client:PoolClient):Promise<Claim|undefined>{
     const direct=(await client.query<CandidateRow>(`SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_SOURCE}
       WHERE ledger.state='PENDING' AND ledger.next_attempt_at<=clock_timestamp() AND ledger.publication_batch_id IS NULL
@@ -578,7 +580,7 @@ export class MerginServiceProjectionPublisher {
           WHERE (prior.target_project_id=project.id OR prior.target_project_id IS NULL)
             AND prior.record_kind=ledger.record_kind AND prior.record_id=ledger.record_id
             AND prior.enqueue_order<ledger.enqueue_order
-            AND prior.state IN ('PENDING','PUBLISHING','FAILED'))
+            AND prior.state IN ('PENDING','PUBLISHING'))
       ORDER BY priority,depth_order NULLS LAST,ledger.enqueue_order
       FOR UPDATE OF ledger SKIP LOCKED LIMIT $1`,[BATCH_MAXIMUM])).rows;
     const head=direct[0];
@@ -595,7 +597,7 @@ export class MerginServiceProjectionPublisher {
             WHERE (prior.target_project_id=project.id OR prior.target_project_id IS NULL)
               AND prior.record_kind=ledger.record_kind AND prior.record_id=ledger.record_id
               AND prior.enqueue_order<ledger.enqueue_order
-              AND prior.state IN ('PENDING','PUBLISHING','FAILED')
+              AND prior.state IN ('PENDING','PUBLISHING')
               AND prior.mutation_id<>ALL($2::uuid[]))
         ORDER BY ledger.enqueue_order FOR UPDATE OF ledger SKIP LOCKED`,
       [head.target_project_id,candidates.map(row=>row.mutation_id),candidates.map(row=>row.record_kind),
