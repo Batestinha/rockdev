@@ -15,6 +15,15 @@ import { z } from "zod";
 import type { DatabasePool } from "../database.js";
 
 /** How long a new render request waits so that a burst of triggers renders once. */
+/** rockdev.outbox_revision_max_attempts() (migration 400), which the worker role may not execute. */
+const REVISION_MAX_ATTEMPTS = 20;
+/** The producer refused this revision terminally (HTTP 422); retrying cannot succeed. */
+export class DrawingRevisionRefusedError extends Error {
+  constructor(readonly drawingDocumentId: string, readonly code: string) {
+    super(`terminal refusal, not retried: drawing ${drawingDocumentId} revision_refused (${code})`);
+  }
+}
+
 export const RENDER_COALESCE_SECONDS = 30;
 
 export interface DrawingRevisionProducer {
@@ -71,6 +80,15 @@ export class HttpDrawingRevisionProducer implements DrawingRevisionProducer {
       });
     } catch {
       throw new Error("drawing revision producer is unavailable");
+    }
+    if (response.status === 422) {
+      // The producer's agent refused for a reason a retry cannot change (session contract mismatch, document gone).
+      let code = "unknown";
+      try {
+        const named = ((await response.json()) as { code?: unknown } | null)?.code;
+        if (typeof named === "string" && /^[a-z0-9_.-]{1,80}$/u.test(named)) code = named;
+      } catch { /* keep "unknown" */ }
+      throw new DrawingRevisionRefusedError(input.drawingDocumentId, code);
     }
     if (!response.ok || response.headers.get("content-type")?.split(";", 1)[0]?.trim() !== "application/json") {
       await response.body?.cancel().catch(() => undefined);
@@ -208,12 +226,16 @@ export class DrawingRevisionWorker {
     } catch (error) {
       if (prepared) {
         const detail = error instanceof Error ? error.message.slice(0, 2_000) : "drawing revision failed";
+        // A terminal refusal jumps straight to the retry ceiling, so the settlement trigger ends the row now
+        // (FAILED_TERMINAL, or ABANDONED_TARGET_ARCHIVED for an archived drawing) instead of 20 backoff rounds.
+        const terminal = error instanceof DrawingRevisionRefusedError;
         await this.pool.query(`WITH failed AS (
           UPDATE rockdev.drawing_revision_attempts SET state='FAILED',last_error=$3,updated_at=clock_timestamp()
           WHERE outbox_id=$1::bigint AND claim_token=$2::uuid AND state='PROCESSING' RETURNING outbox_id)
-          UPDATE rockdev.outbox SET attempts=attempts+1,last_error=$3
+          UPDATE rockdev.outbox SET attempts=CASE WHEN $4::boolean
+              THEN greatest(attempts+1,$5::integer) ELSE attempts+1 END,last_error=$3
           WHERE id IN (SELECT outbox_id FROM failed) AND delivered_at IS NULL`,
-        [prepared.outbox.id, prepared.claimToken, detail]).catch(() => undefined);
+        [prepared.outbox.id, prepared.claimToken, detail, terminal, REVISION_MAX_ATTEMPTS]).catch(() => undefined);
       }
       return { status: "FAILED", ...(prepared ? { outboxId: prepared.outbox.id } : {}) };
     }

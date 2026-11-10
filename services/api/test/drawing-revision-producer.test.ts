@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { DrawingRevisionRequest } from "@topomare/rockdev-contracts";
 import {
+  DrawingRevisionRefusedError,
   HttpDrawingRevisionProducer,
   startDrawingRevisionWorker,
 } from "../src/rockdev/drawing-revision-worker.js";
@@ -60,6 +61,18 @@ describe("drawing revision producer boundary", () => {
       renderedPngSha256: "b".repeat(64),
     });
     expect(fetchImplementation).toHaveBeenCalledOnce();
+  });
+
+  it("a 422 refusal is terminal and names its code; other failures stay retryable", async () => {
+    const producer = (status: number, body: unknown) => new HttpDrawingRevisionProducer(
+      "https://revision-producer.test.invalid", "revision-producer-token-that-is-at-least-32-bytes", 5_000,
+      vi.fn<typeof fetch>(async () => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })));
+    const refused = await producer(422, { error: "revision_refused", code: "session_contract_mismatch" }).reconcile(request)
+      .catch((error: unknown) => error);
+    expect(refused).toBeInstanceOf(DrawingRevisionRefusedError);
+    expect(refused).toMatchObject({ code: "session_contract_mismatch", drawingDocumentId: request.drawingDocumentId });
+    const unavailable = await producer(503, { error: "revision_producer_unavailable" }).reconcile(request).catch((error: unknown) => error);
+    expect(unavailable).not.toBeInstanceOf(DrawingRevisionRefusedError);
   });
 
   it("stops a polling loop only after its in-flight cycle settles", async () => {
