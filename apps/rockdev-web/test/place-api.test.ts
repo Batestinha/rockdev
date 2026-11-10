@@ -33,7 +33,9 @@ describe("current place browsing transport", () => {
     const query={west:-10,south:37,east:-8,north:39,zoom:15},page=owner.page({...query,view:'VIEWPORT'},v=>createHash('sha256').update(JSON.stringify(v)).digest('hex'));
     api.mockResolvedValueOnce(response(page));
     const viewport=await loadMapNodeViewport(query);
-    expect(filterMapPlaces<RockdevPlaceV5>(viewport.places,mapVectorKinds,defaultMapVectorStages).map(p=>p.placeId)).toEqual([record.id]);
+    // A generic PLACE is not a map vector kind since 46aa7fd8 (2026-11-07); it loads with its stage but is not drawn.
+    expect(viewport.places.map(p=>[p.placeId,p.lifecycle])).toEqual([[record.id,'SCOUTED']]);
+    expect(filterMapPlaces<RockdevPlaceV5>(viewport.places,mapVectorKinds,defaultMapVectorStages)).toEqual([]);
     api.mockResolvedValueOnce(response(owner.page({view:'CHILDREN'},v=>String(v))));
     expect((await loadMapChildrenPage({cursor:'opaque%7Bcursor%7D'})).places).toHaveLength(1);
     expect(new URL(api.mock.calls.at(-1)![0],'https://example.invalid').searchParams.get('cursor')).toBe('opaque%7Bcursor%7D');

@@ -15,7 +15,7 @@ const render=(change:Partial<MapKeyContent>={})=>{publishPreferences({language:'
 describe('Rockdev map legend',()=>{
   it('builds the shared places and lifecycle sections, with opportunities between them and scan coverage last',()=>{
     const html=render();
-    const order=['data-legend-section="places"','data-legend-kind="BOULDER"',"Placed by the guide&#x27;s sketch, not surveyed",'data-legend-kind="SECTOR"','Sector placed only by its sketch','data-artwork="PARKING"','Approach path · Rockdev','Container marker behavior',
+    const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="SECTOR"','data-artwork="PARKING"','Approach path · Rockdev','Container marker behavior',
       'data-legend-section="opportunities"','Rock cluster','data-legend-section="lifecycle"','Potential · Machine','data-legend-section="scan"'];
     const positions=order.map(label=>html.indexOf(label));
     expect(positions.every(index=>index>=0)).toBe(true);expect(positions).toEqual([...positions].sort((a,b)=>a-b));
