@@ -16,3 +16,15 @@ describe('topo problems carry the main problem their owner record names',()=>{
     expect(query).not.toHaveBeenCalled();
   });
 });
+
+describe('undrawn variants of a drawn main problem',()=>{
+  it('lists a variant without its own drawing after the topo that draws its main problem, and not one already drawn',async()=>{
+    const query=vi.fn(async()=>({rows:[
+      {id:'stand',variant_of:'main',name:'Karma da Serra (stand start)',grade:'7A+'},
+      {id:'drawn-variant',variant_of:'main',name:'Karma (exit 2)',grade:'7B'}]}));
+    const media={photos:[{drawing:{problems:[{id:'main'},{id:'drawn-variant'}]}}]};
+    const result=await withProblemVariants({query} as never,media) as {photos:{drawing:{problems:{id:string;variantOfId?:string}[];undrawnVariants?:unknown[]}}[]};
+    expect(result.photos[0]!.drawing.undrawnVariants).toEqual([{id:'stand',name:'Karma da Serra (stand start)',grade:'7A+',variantOfId:'main'}]);
+    expect(result.photos[0]!.drawing.problems[1]).toEqual({id:'drawn-variant',variantOfId:'main'});
+  });
+});

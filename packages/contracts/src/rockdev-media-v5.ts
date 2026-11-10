@@ -22,8 +22,14 @@ export const RockdevProblemRecordV3Schema=RockdevProblemRecordV2Schema.innerType
     context.addIssue({code:'custom',path:['archiveState'],message:'Archived problems require retained archive metadata'});
 });
 export type RockdevProblemRecordV3=z.infer<typeof RockdevProblemRecordV3Schema>;
+/** A variant (sit or stand start, another finish) that shares its main problem's drawn line and has no drawing of its
+ * own: listed after its main problem, read from the owner record (Rockexplorer PROBLEM.variantOfId). */
+export const RockdevUndrawnVariantSchema=z.object({id:z.string().min(1).max(512),name:z.string().min(1).max(500),
+  grade:z.string().min(1).max(64).nullable(),variantOfId:z.string().min(1).max(512)}).strict();
+export type RockdevUndrawnVariant=z.infer<typeof RockdevUndrawnVariantSchema>;
 export const RockdevDrawingRecordV3Schema=RockdevDrawingRecordV2Schema.extend({
   problems:z.array(RockdevProblemRecordV3Schema).max(1000),
+  undrawnVariants:z.array(RockdevUndrawnVariantSchema).max(1000).optional(),
   completedProblemCount:z.number().int().nonnegative().safe(),draftProblemCount:z.number().int().nonnegative().safe(),
 }).strict().refine(d=>d.completedProblemCount===d.problems.filter(p=>p.archiveState==='ACTIVE'&&p.complete).length&&
   d.draftProblemCount===d.problems.filter(p=>p.archiveState==='ACTIVE'&&!p.complete).length,'Problem counts must distinguish drafts');
