@@ -1,5 +1,7 @@
 import {describe,it,expect,vi} from 'vitest';
+import {readFileSync} from 'node:fs';
 import type {PoolClient} from 'pg';
+import {ApproachRecordV3Schema} from '@topomare/rockdev-contracts';
 import type {ClimbingReplica} from '@topomare/rockexplorer/climbing/replica';
 import {applyClimbingReplica} from '../src/rockdev/climbing-cache.js';
 import {ownerFixture} from './climbing-owner-fixture.js';
@@ -16,6 +18,13 @@ function fixture(visibility:'PUBLIC'|'MEMBERS'|'PRIVATE'='MEMBERS'){
 }
 
 describe('approach terminal reader compatibility',()=>{
+  it('accepts the core projected start, adopted join and cut extension through the editor access contract',()=>{
+    const fixture=JSON.parse(readFileSync(new URL('./fixtures/reader-terminal-fixture.json',import.meta.url),'utf8'));
+    const approach=ApproachRecordV3Schema.parse(fixture.access.approaches[0]);
+    expect(approach.paths[0]?.terminal).toEqual(fixture.terminal);
+    expect(approach.paths[0]?.presentedCoordinates).toEqual(fixture.access.approaches[0].paths[0].presentedCoordinates);
+  });
+
   it('preserves owner start and adopted joins through the editor client',async()=>{
     const owner=fixture(),record=await owner.client.record('original-human-credential',owner.record.id);
     expect(record.approachTerminal).toEqual(owner.record.approachTerminal);
