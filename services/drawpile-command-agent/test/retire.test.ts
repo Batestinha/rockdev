@@ -213,6 +213,44 @@ describe("drawpile.document.retire command processing", () => {
     store.close();
   });
 
+  it("an unreadable unreleased checkpoint holds back only the drawing its key names", async () => {
+    // Before 2026-11-10 one damaged row counted for every drawing and would have stopped every retirement.
+    const admin = { retireSession: vi.fn(async () => ({ sessionPresent: true })) };
+    const { store, processor, root } = await provisioned(admin);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const raw = new DatabaseSync(join(root, "commands.sqlite"));
+    const insert = raw.prepare(`INSERT INTO revision_checkpoints(idempotency_key,request_sha256,request_json,state,created_at)
+      VALUES(?,?,?,'PENDING',?)`);
+    const other = "drawing-revision:11111111-2222-4333-8444-555555555555:3";
+    insert.run(other, "0".repeat(64), "{damaged", "2026-10-13T15:35:04.769Z");
+    insert.run("orphan-checkpoint", "1".repeat(64), "null", "2026-10-13T15:35:05.000Z");
+    expect(store.unreadableRevisionCheckpoints()).toEqual([other, "orphan-checkpoint"]);
+    await expect(processor.process(retireRequest())).resolves.toMatchObject({ statusCode: 200 });
+    expect(admin.retireSession).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls.map(([line]) => JSON.parse(String(line)))).toEqual([
+      { event: "drawpile-revision-checkpoint-unreadable", idempotencyKey: other },
+      { event: "drawpile-revision-checkpoint-unreadable", idempotencyKey: "orphan-checkpoint" },
+    ]);
+    raw.close();
+    warn.mockRestore();
+    store.close();
+  });
+
+  it("an unreadable unreleased checkpoint keyed to this drawing still defers its retirement", async () => {
+    const admin = { retireSession: vi.fn(async () => ({ sessionPresent: true })) };
+    const { store, processor, root } = await provisioned(admin);
+    const raw = new DatabaseSync(join(root, "commands.sqlite"));
+    raw.prepare(`INSERT INTO revision_checkpoints(idempotency_key,request_sha256,request_json,state,created_at)
+      VALUES(?,?,?,'PENDING',?)`).run(`drawing-revision:${drawingDocumentId}:4`, "2".repeat(64), "{damaged",
+      "2026-10-13T15:35:04.769Z");
+    raw.close();
+    const error = await processor.process(retireRequest()).catch((caught: unknown) => caught);
+    expect(error).toBeInstanceOf(CommandDeferredError);
+    expect((error as CommandDeferredError).reason).toBe("revision_checkpoint_unreleased");
+    expect(admin.retireSession).not.toHaveBeenCalled();
+    store.close();
+  });
+
   it("passes server deferrals and outages through as retryable, then completes on retry", async () => {
     const admin = { retireSession: vi.fn<DrawpileSessionAdmin["retireSession"]>()
       .mockRejectedValueOnce(new SessionRetirementDeferredError("editor_connected"))

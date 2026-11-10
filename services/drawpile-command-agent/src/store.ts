@@ -78,6 +78,7 @@ export class IdempotencyConflictError extends Error {
 export class DurableCommandStore {
   readonly #database: DatabaseSync;
   readonly #instanceLock: DatabaseSync;
+  readonly #reportedCheckpoints = new Set<string>();
 
   private constructor(database: DatabaseSync, instanceLock: DatabaseSync) {
     this.#database = database;
@@ -418,18 +419,36 @@ export class DurableCommandStore {
   // the server's session directory and its revision is not yet delivered.
   hasUnreleasedRevision(drawingDocumentId: string, drawpileSessionUlid: string): boolean {
     const rows = this.#database.prepare(
-      "SELECT request_json FROM revision_checkpoints WHERE state <> 'RELEASED'",
-    ).all() as Array<{ request_json?: unknown }>;
+      "SELECT idempotency_key,request_json FROM revision_checkpoints WHERE state <> 'RELEASED'",
+    ).all() as Array<{ idempotency_key?: unknown; request_json?: unknown }>;
     return rows.some((row) => {
-      if (typeof row.request_json !== "string") return true;
-      try {
-        const request = JSON.parse(row.request_json) as { drawingDocumentId?: unknown; drawpileSessionUlid?: unknown };
+      const request = readRevisionRequest(row.request_json);
+      if (request) {
         return request.drawingDocumentId === drawingDocumentId ||
           request.drawpileSessionUlid === drawpileSessionUlid;
-      } catch {
-        return true;
       }
+      // An unreadable checkpoint holds back only the drawing its key names. It used to count for
+      // every drawing, so one damaged row would have stopped every session retirement.
+      const key = typeof row.idempotency_key === "string" ? row.idempotency_key : "";
+      if (key.includes(drawingDocumentId) || key.includes(drawpileSessionUlid)) return true;
+      this.#reportUnreadableCheckpoint(key);
+      return false;
     });
+  }
+
+  /** Idempotency keys of unreleased revision checkpoints whose request cannot be read. */
+  unreadableRevisionCheckpoints(): string[] {
+    const rows = this.#database.prepare(
+      "SELECT idempotency_key,request_json FROM revision_checkpoints WHERE state <> 'RELEASED' ORDER BY idempotency_key",
+    ).all() as Array<{ idempotency_key?: unknown; request_json?: unknown }>;
+    return rows.filter((row) => !readRevisionRequest(row.request_json))
+      .map((row) => typeof row.idempotency_key === "string" ? row.idempotency_key : "");
+  }
+
+  #reportUnreadableCheckpoint(key: string): void {
+    if (this.#reportedCheckpoints.has(key)) return;
+    this.#reportedCheckpoints.add(key);
+    console.warn(JSON.stringify({ event: "drawpile-revision-checkpoint-unreadable", idempotencyKey: key.slice(0, 255) }));
   }
 
   hasRevisionLayerEvidence(request: DrawingRevisionRequest): boolean {
@@ -697,5 +716,18 @@ export class DurableCommandStore {
       this.#database.exec("ROLLBACK");
       throw error;
     }
+  }
+}
+
+/** The drawing and session a stored revision request names, or undefined when the row cannot be read. */
+function readRevisionRequest(value: unknown): { drawingDocumentId?: unknown; drawpileSessionUlid?: unknown } | undefined {
+  if (typeof value !== "string") return undefined;
+  try {
+    const request = JSON.parse(value) as unknown;
+    return request !== null && typeof request === "object" && !Array.isArray(request)
+      ? request as { drawingDocumentId?: unknown; drawpileSessionUlid?: unknown }
+      : undefined;
+  } catch {
+    return undefined;
   }
 }
