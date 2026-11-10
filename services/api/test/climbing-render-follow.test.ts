@@ -51,7 +51,12 @@ describe('a photo follows its problems to the boulder the owner keeps',()=>{
     rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'3'}];fail=true;
     await expect(sync.poll(at+3)).rejects.toThrow('render failed');
     fail=false;await sync.poll(at+4);expect(rendered.at(-1)).toBe('b');
-    rendered.length=0;await sync.poll(at+RENDER_RECHECK_MS);expect(rendered).toEqual(['a']);
-    rendered.length=0;await sync.poll(at+4+RENDER_RECHECK_MS);expect(rendered).toEqual(['b']);
+    // After the recheck interval every place is checked again. The check only reads; a place whose committed render
+    // still matches its inputs is not rendered (that is, locked) again, and is next checked one interval later.
+    const checked:string[]=[];let stale=new Set<string>();
+    (sync as unknown as {unchanged:(id:string)=>Promise<boolean>}).unchanged=async id=>{checked.push(id);return !stale.has(id);};
+    rendered.length=0;await sync.poll(at+RENDER_RECHECK_MS);expect(checked).toEqual(['a']);expect(rendered).toEqual([]);
+    await sync.poll(at+RENDER_RECHECK_MS+1);expect(checked).toEqual(['a']);
+    stale=new Set(['b']);await sync.poll(at+4+RENDER_RECHECK_MS);expect(checked).toEqual(['a','b']);expect(rendered).toEqual(['b']);
   });
 });
