@@ -1,0 +1,520 @@
+{
+  "terminal": {
+    "outcome": "EXTENDED",
+    "start": {
+      "segment": 0,
+      "at": [
+        0.0001,
+        0
+      ]
+    },
+    "cut": {
+      "segment": 1,
+      "at": [
+        0.0018,
+        0
+      ]
+    },
+    "extensionId": "00000000-0000-4000-8000-000000000006",
+    "adoptedIds": [
+      "00000000-0000-4000-8000-000000000005"
+    ],
+    "adoptedJoins": [
+      {
+        "segment": 0,
+        "nextSegment": 1,
+        "at": [
+          0.001,
+          0
+        ]
+      }
+    ],
+    "route": "FREE",
+    "gapMetres": 20,
+    "outlineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "records": [
+    {
+      "id": "00000000-0000-4000-8000-000000000001",
+      "revision": 1,
+      "kind": "REGION",
+      "name": "Reader fixture",
+      "description": "",
+      "parentId": null,
+      "visibility": "PUBLIC",
+      "stage": "DEVELOPMENT_ADVANCED",
+      "generated": false,
+      "spatial": {
+        "point": null,
+        "footprint": null,
+        "horizontalUncertaintyMetres": null,
+        "precision": "UNKNOWN",
+        "evidenceIds": []
+      },
+      "sources": [],
+      "characteristics": [],
+      "media": [],
+      "establishment": [],
+      "grade": null,
+      "sectorIds": [],
+      "sectorId": null,
+      "parkingId": null,
+      "segmentIds": [],
+      "line": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000002",
+      "revision": 1,
+      "kind": "AREA",
+      "name": "Reader fixture",
+      "description": "",
+      "parentId": "00000000-0000-4000-8000-000000000001",
+      "visibility": "PUBLIC",
+      "stage": "DEVELOPMENT_ADVANCED",
+      "generated": false,
+      "spatial": {
+        "point": null,
+        "footprint": null,
+        "horizontalUncertaintyMetres": null,
+        "precision": "UNKNOWN",
+        "evidenceIds": []
+      },
+      "sources": [],
+      "characteristics": [],
+      "media": [],
+      "establishment": [],
+      "grade": null,
+      "sectorIds": [],
+      "sectorId": null,
+      "parkingId": null,
+      "segmentIds": [],
+      "line": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000003",
+      "revision": 1,
+      "kind": "SECTOR",
+      "name": "Reader fixture",
+      "description": "",
+      "parentId": "00000000-0000-4000-8000-000000000002",
+      "visibility": "PUBLIC",
+      "stage": "DEVELOPMENT_ADVANCED",
+      "generated": false,
+      "spatial": {
+        "point": null,
+        "footprint": null,
+        "horizontalUncertaintyMetres": null,
+        "precision": "UNKNOWN",
+        "evidenceIds": []
+      },
+      "sources": [],
+      "characteristics": [],
+      "media": [],
+      "establishment": [],
+      "grade": null,
+      "sectorIds": [],
+      "sectorId": null,
+      "parkingId": null,
+      "segmentIds": [],
+      "line": null
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000004",
+      "revision": 1,
+      "kind": "PATH_SEGMENT",
+      "name": "Reader fixture",
+      "description": "",
+      "parentId": "00000000-0000-4000-8000-000000000002",
+      "visibility": "PUBLIC",
+      "stage": "DEVELOPMENT_ADVANCED",
+      "generated": false,
+      "spatial": {
+        "point": null,
+        "footprint": null,
+        "horizontalUncertaintyMetres": null,
+        "precision": "UNKNOWN",
+        "evidenceIds": []
+      },
+      "sources": [],
+      "characteristics": [],
+      "media": [],
+      "establishment": [],
+      "grade": null,
+      "sectorIds": [],
+      "sectorId": null,
+      "parkingId": null,
+      "segmentIds": [],
+      "line": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0,
+            0
+          ],
+          [
+            0.001,
+            0
+          ],
+          [
+            0.0011,
+            0.0001
+          ]
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000005",
+      "revision": 1,
+      "kind": "PATH_SEGMENT",
+      "name": "Reader fixture",
+      "description": "",
+      "parentId": "00000000-0000-4000-8000-000000000002",
+      "visibility": "PUBLIC",
+      "stage": "DEVELOPMENT_ADVANCED",
+      "generated": false,
+      "spatial": {
+        "point": null,
+        "footprint": null,
+        "horizontalUncertaintyMetres": null,
+        "precision": "UNKNOWN",
+        "evidenceIds": []
+      },
+      "sources": [],
+      "characteristics": [],
+      "media": [],
+      "establishment": [],
+      "grade": null,
+      "sectorIds": [],
+      "sectorId": null,
+      "parkingId": null,
+      "segmentIds": [],
+      "line": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0.001,
+            0
+          ],
+          [
+            0.002,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000006",
+      "revision": 1,
+      "kind": "PATH_SEGMENT",
+      "name": "Reader fixture",
+      "description": "",
+      "parentId": "00000000-0000-4000-8000-000000000002",
+      "visibility": "PUBLIC",
+      "stage": "DEVELOPMENT_ADVANCED",
+      "generated": true,
+      "spatial": {
+        "point": null,
+        "footprint": null,
+        "horizontalUncertaintyMetres": null,
+        "precision": "UNKNOWN",
+        "evidenceIds": []
+      },
+      "sources": [],
+      "characteristics": [],
+      "media": [],
+      "establishment": [],
+      "grade": null,
+      "sectorIds": [],
+      "sectorId": null,
+      "parkingId": null,
+      "segmentIds": [],
+      "line": {
+        "type": "LineString",
+        "coordinates": [
+          [
+            0.0018,
+            0
+          ],
+          [
+            0.0022,
+            0
+          ]
+        ]
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000000007",
+      "revision": 1,
+      "kind": "APPROACH",
+      "name": "Reader fixture",
+      "description": "",
+      "parentId": "00000000-0000-4000-8000-000000000002",
+      "visibility": "PUBLIC",
+      "stage": "DEVELOPMENT_ADVANCED",
+      "generated": false,
+      "spatial": {
+        "point": null,
+        "footprint": null,
+        "horizontalUncertaintyMetres": null,
+        "precision": "UNKNOWN",
+        "evidenceIds": []
+      },
+      "sources": [],
+      "characteristics": [],
+      "media": [],
+      "establishment": [],
+      "grade": null,
+      "sectorIds": [],
+      "sectorId": "00000000-0000-4000-8000-000000000003",
+      "parkingId": null,
+      "segmentIds": [
+        "00000000-0000-4000-8000-000000000004",
+        "00000000-0000-4000-8000-000000000005",
+        "00000000-0000-4000-8000-000000000006"
+      ],
+      "line": null,
+      "approachTerminal": {
+        "outcome": "EXTENDED",
+        "start": {
+          "segment": 0,
+          "at": [
+            0.0001,
+            0
+          ]
+        },
+        "cut": {
+          "segment": 1,
+          "at": [
+            0.0018,
+            0
+          ]
+        },
+        "extensionId": "00000000-0000-4000-8000-000000000006",
+        "adoptedIds": [
+          "00000000-0000-4000-8000-000000000005"
+        ],
+        "adoptedJoins": [
+          {
+            "segment": 0,
+            "nextSegment": 1,
+            "at": [
+              0.001,
+              0
+            ]
+          }
+        ],
+        "route": "FREE",
+        "gapMetres": 20,
+        "outlineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  ],
+  "access": {
+    "approaches": [
+      {
+        "approachId": "00000000-0000-4000-8000-000000000007",
+        "name": "Reader fixture",
+        "parkingId": null,
+        "identityRevision": 1,
+        "membershipRevision": 1,
+        "segments": [
+          {
+            "segmentId": "00000000-0000-4000-8000-000000000004",
+            "sections": [
+              {
+                "mode": "FREE",
+                "coordinates": [
+                  [
+                    0,
+                    0
+                  ],
+                  [
+                    0.001,
+                    0
+                  ],
+                  [
+                    0.0011,
+                    0.0001
+                  ]
+                ]
+              }
+            ],
+            "revision": 1,
+            "generated": false
+          },
+          {
+            "segmentId": "00000000-0000-4000-8000-000000000005",
+            "sections": [
+              {
+                "mode": "FREE",
+                "coordinates": [
+                  [
+                    0.001,
+                    0
+                  ],
+                  [
+                    0.002,
+                    0
+                  ]
+                ]
+              }
+            ],
+            "revision": 1,
+            "generated": false
+          },
+          {
+            "segmentId": "00000000-0000-4000-8000-000000000006",
+            "sections": [
+              {
+                "mode": "FREE",
+                "coordinates": [
+                  [
+                    0.0018,
+                    0
+                  ],
+                  [
+                    0.0022,
+                    0
+                  ]
+                ]
+              }
+            ],
+            "revision": 1,
+            "generated": true
+          }
+        ],
+        "paths": [
+          {
+            "pathId": "00000000-0000-4000-8000-000000000007",
+            "segmentIds": [
+              "00000000-0000-4000-8000-000000000004",
+              "00000000-0000-4000-8000-000000000005",
+              "00000000-0000-4000-8000-000000000006"
+            ],
+            "notes": "",
+            "geometryRevision": 1,
+            "notesRevision": 1,
+            "characteristicsRevision": 1,
+            "coordinates": [
+              [
+                0,
+                0
+              ],
+              [
+                0.0001,
+                0
+              ],
+              [
+                0.001,
+                0
+              ],
+              [
+                0.0018,
+                0
+              ],
+              [
+                0.0022,
+                0
+              ]
+            ],
+            "distanceMetres": 244.62917651377242,
+            "characteristics": [],
+            "sectorBindings": [
+              {
+                "sectorId": "00000000-0000-4000-8000-000000000003",
+                "geometryRevision": 1,
+                "coordinate": [
+                  0.0022,
+                  0
+                ],
+                "status": "NEEDS_REVIEW"
+              }
+            ],
+            "presentedCoordinates": [
+              [
+                0,
+                0
+              ],
+              [
+                0.0001,
+                0
+              ],
+              [
+                0.001,
+                0
+              ],
+              [
+                0.0018,
+                0
+              ],
+              [
+                0.0022,
+                0
+              ]
+            ],
+            "terminal": {
+              "outcome": "EXTENDED",
+              "start": {
+                "segment": 0,
+                "at": [
+                  0.0001,
+                  0
+                ]
+              },
+              "cut": {
+                "segment": 1,
+                "at": [
+                  0.0018,
+                  0
+                ]
+              },
+              "extensionId": "00000000-0000-4000-8000-000000000006",
+              "adoptedIds": [
+                "00000000-0000-4000-8000-000000000005"
+              ],
+              "adoptedJoins": [
+                {
+                  "segment": 0,
+                  "nextSegment": 1,
+                  "at": [
+                    0.001,
+                    0
+                  ]
+                }
+              ],
+              "route": "FREE",
+              "gapMetres": 20,
+              "outlineSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        ],
+        "owners": [
+          {
+            "sectorId": "00000000-0000-4000-8000-000000000003",
+            "approachId": "00000000-0000-4000-8000-000000000007",
+            "pathId": "00000000-0000-4000-8000-000000000007",
+            "membershipRevision": 1,
+            "preferenceTier": null,
+            "preferenceRevision": 1,
+            "preferred": false
+          }
+        ]
+      }
+    ],
+    "parkings": [],
+    "unmapped": {
+      "parkings": [],
+      "approaches": []
+    },
+    "ownerContext": [
+      {
+        "sectorId": "00000000-0000-4000-8000-000000000003",
+        "approachId": "00000000-0000-4000-8000-000000000007",
+        "pathId": "00000000-0000-4000-8000-000000000007",
+        "geometryRevision": 1,
+        "membershipRevision": 1,
+        "preferenceRevision": 1
+      }
+    ]
+  }
+}
