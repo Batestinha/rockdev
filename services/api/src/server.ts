@@ -1,3 +1,4 @@
+import {withProblemVariants} from "./rockdev/problem-variants.js";
 import {SourceMapUnavailableError} from "./rockdev/source-map-bytes.js";
 import {RockdevMapNodeViewportQuerySchema,RockdevPlaceInventoryQuerySchema} from '@topomare/rockdev-contracts';
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
@@ -1920,7 +1921,7 @@ export function createServer(input: {
     authorized(request,reply,'rockdev.view',async actor=>{
       if(!input.featureFlags?.spatialEpoch)return reply.code(503).send({error:'spatial_epoch_disabled'});
       const {placeId}=PlaceParamsSchema.parse(request.params) as {placeId:string};
-      try{return await topoWorkflows.listPlaceMedia(actor.topomareUserId,placeId,RockdevPlaceMediaQueryV4Schema.parse(request.query),5);}
+      try{return await withProblemVariants(input.pool,await topoWorkflows.listPlaceMedia(actor.topomareUserId,placeId,RockdevPlaceMediaQueryV4Schema.parse(request.query),5));}
       catch(error){return domainError(error,reply);}
     }));
 
