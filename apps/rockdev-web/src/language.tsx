@@ -220,6 +220,7 @@ const portuguese: Record<string, string> = {
   "Place summary": "Resumo do local",
   "Guide maps": "Mapas do guia",
   "Variant": "Variante",
+  "No line of its own": "Sem linha própria",
   "Generated end": "Fim gerado",
   "The last part of this approach was drawn by Rockexplorer to reach the sector border. Edit it to make it yours.": "A parte final desta aproximação foi desenhada pelo Rockexplorer até ao limite do setor. Edite-a para a tornar sua.",
   "Manage": "Gerir",

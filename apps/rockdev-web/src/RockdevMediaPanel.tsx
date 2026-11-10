@@ -404,11 +404,14 @@ export function RockdevMediaPanel({
                   <TopoPreview photoId={photo.id} alt={t("Topo preview for {name}",{name:boulder.name})}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
                     problems={groupProblemVariants((photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[])
-                      .map(problem=>({...problem,variantOfId:problem.variantOfId??null}))).map(({problem,variant})=>problemDetails({
+                      .map(problem=>({...problem,variantOfId:problem.variantOfId??null}))).flatMap(({problem,variant})=>[problemDetails({
                       problem,variant,references:referencesForPhoto(photo.id),onReference:openReference,busy,t,
                       onEdit:()=>openProblem(photo.id,photo.drawing!,problem),onResume:()=>void launchEditor(problem.id,photo.id),
                       onArchive:()=>setArchiveTarget({id:problem.id,restore:false,revision:problem.metadataRevision}),onRestore:()=>setArchiveTarget({id:problem.id,restore:true,revision:problem.metadataRevision}),
-                    }))}
+                    }),
+                      // A variant sharing this line (a sit or stand start) with no drawing of its own, from its owner record.
+                      ...(photo.drawing?.undrawnVariants??[]).filter(other=>other.variantOfId===problem.id).map(other=>({id:other.id,name:other.name,
+                        ...(other.grade?{grade:other.grade}:{}),badges:<><Tag>{t('Variant')}</Tag><Tag>{t('No line of its own')}</Tag></>}))])}
                     updating={photo.drawing?.previewUpdating ?? false}
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
                       photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")}
