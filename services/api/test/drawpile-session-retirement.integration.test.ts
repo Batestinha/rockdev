@@ -56,6 +56,17 @@ async function boulderFixture(owner: PoolClient, actor: string, name: string): P
   return boulder;
 }
 
+// A stored revision of the drawing (what the revision worker records once the producer has kept its raw recording).
+async function storeRevision(owner: PoolClient, drawing: string, session: string, requestedAt = "now") {
+  const digest = createHash("sha256").update(randomUUID()).digest("hex");
+  await owner.query(`INSERT INTO rockdev.drawing_revisions(drawing_document_id,revision_number,cut_session_ulid,cut_reset_start_id,
+    cut_history_position,recording_prefix_sha256,snapshot_sha256,active_line_mapping,metadata_revision,rendered_object_key,
+    rendered_png_sha256,rendered_png_byte_size,verification_result,verified,requested_at,verified_at)
+    SELECT $1,coalesce(max(revision_number),0)+1,$2,0,coalesce(max(revision_number),0)+1,$3,$3,'[]'::jsonb,1,$4,$3,2048,'{}'::jsonb,
+      true,CASE WHEN $5='now' THEN clock_timestamp() ELSE $5::timestamptz END,clock_timestamp()
+    FROM rockdev.drawing_revisions WHERE drawing_document_id=$1`, [drawing, session, digest, `sha256/${digest.slice(0, 2)}/${digest}`, requestedAt]);
+}
+
 const retirementRow = (owner: PoolClient, drawing: string) => owner.query(
   `SELECT state, origin, archive_reason, attempt, deferrals, last_blocker, payload, payload_sha256, session_present
    FROM rockdev.drawpile_session_retirements WHERE drawing_document_id=$1`, [drawing]).then((result) => result.rows[0]);
@@ -99,6 +110,7 @@ describe.skipIf(!file)("Drawpile session retirement against PostgreSQL (migratio
       await owner.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Replaced by a newer photo' WHERE id=$1",
         [second.submissionId, actor]);
       await owner.query("ALTER TABLE rockdev.photo_submissions ENABLE TRIGGER drawpile_retire_on_submission_archive");
+      await storeRevision(owner, second.drawingId, second.session);
       const plan = async (apply: boolean, rows: number) => (await owner.query(
         "SELECT category, archive_reason, blocked_reason, sessions::int, recorded::int FROM rockdev.plan_drawpile_session_retirements($1,$2)",
         [apply, rows])).rows;
@@ -135,6 +147,7 @@ describe.skipIf(!file)("Drawpile session retirement against PostgreSQL (migratio
         last_blocker: "REVISION_UNDELIVERED" });
 
       await owner.query("UPDATE rockdev.outbox SET delivered_at=clock_timestamp() WHERE id=$1", [revision]);
+      await storeRevision(owner, first.drawingId, first.session);
       await owner.query("UPDATE rockdev.drawpile_session_retirements SET next_attempt_at=clock_timestamp() WHERE drawing_document_id=$1", [first.drawingId]);
       expect(await retirements.runOnce()).toMatchObject({ status: "RETIRED", drawingDocumentId: first.drawingId,
         drawpileSessionUlid: first.session, sessionPresent: true, attempt: 1 });
@@ -193,6 +206,80 @@ describe.skipIf(!file)("Drawpile session retirement against PostgreSQL (migratio
       await owner.query("UPDATE rockdev.protected_photos SET deleted_at=clock_timestamp(),deleted_by=$2,deletion_reason='fixture' WHERE id=$1",
         [drawing.photoId, actor]);
       expect(await retirementRow(owner, drawing.drawingId)).toMatchObject({ state: "PENDING", archive_reason: "PHOTO_DELETED" });
+    });
+  }, 60000);
+
+  it("saves the strokes before retiring: requests one capture revision, waits for it, and waits on a failed capture", async () => {
+    await discoveryDatabaseFixture(file!, async (owner, pool) => {
+      const actor = randomUUID(), sha = "a".repeat(64);
+      await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-retire-fixture',$2::uuid) WHERE NOT EXISTS (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)", [sha, actor]);
+      const boulder = await boulderFixture(owner, actor, "Capture fixture boulder");
+      const drawing = await provisionedDrawing(owner, pool, actor, boulder, 0);
+      await owner.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Replaced by a newer photo' WHERE id=$1",
+        [drawing.submissionId, actor]);
+      const calls: unknown[] = [];
+      const agent = { retireDocument: async (request: any) => { calls.push(request); return retireReceipt(request, true) as never; } };
+      const retirements = new DrawpileSessionRetirementWorker(pool as never, agent, { workerInstanceId: "retire-test",
+        recoveryAfterSeconds: 30, minimumIntervalSeconds: 0, maxAttempts: 3, retryBaseSeconds: 1, retryMaxSeconds: 10 });
+      const due = () => owner.query("UPDATE rockdev.drawpile_session_retirements SET next_attempt_at=clock_timestamp() WHERE drawing_document_id=$1", [drawing.drawingId]);
+      const captures = async () => (await owner.query(`SELECT id, payload->>'idempotencyKey' key, payload->>'reason' reason
+        FROM rockdev.outbox WHERE topic='drawing.revision.reconcile' AND aggregate_id=$1 AND payload->>'idempotencyKey' LIKE 'retirement-capture:%'
+        ORDER BY id`, [drawing.drawingId])).rows;
+
+      // No stored revision: the session's strokes exist nowhere else, so a capture is requested and nothing is retired.
+      expect(await retirements.runOnce()).toEqual({ status: "IDLE" });
+      expect(await retirementRow(owner, drawing.drawingId)).toMatchObject({ state: "PENDING", attempt: 0, last_blocker: "FINAL_REVISION_PENDING" });
+      expect(await captures()).toMatchObject([{ key: `retirement-capture:${drawing.drawingId}:1`, reason: "LIFECYCLE_CHANGED" }]);
+      expect((await owner.query(`SELECT count(*)::int n FROM rockdev.audit_events WHERE action='rockdev.drawpile.retirement_capture_requested'
+        AND target_id=$1`, [drawing.drawingId])).rows[0].n).toBe(1);
+      // While it is pending nothing more is requested.
+      await due();
+      expect(await retirements.runOnce()).toEqual({ status: "IDLE" });
+      expect(await retirementRow(owner, drawing.drawingId)).toMatchObject({ last_blocker: "REVISION_UNDELIVERED" });
+      expect(await captures()).toHaveLength(1);
+
+      // A capture that ended without a revision blocks the retirement; it is not requested again.
+      const [capture] = await captures();
+      await owner.query(`UPDATE rockdev.outbox SET settled_at=clock_timestamp(),settlement='FAILED_TERMINAL',
+        settlement_reason='fixture: export failed' WHERE id=$1`, [capture.id]);
+      await due();
+      expect(await retirements.runOnce()).toEqual({ status: "IDLE" });
+      expect(await retirementRow(owner, drawing.drawingId)).toMatchObject({ state: "PENDING", last_blocker: "FINAL_REVISION_FAILED" });
+      expect(await captures()).toHaveLength(1);
+
+      // A revision from before the export store kept raw recordings does not count.
+      await storeRevision(owner, drawing.drawingId, drawing.session, "2026-11-09T12:00:00Z");
+      await due();
+      expect(await retirements.runOnce()).toEqual({ status: "IDLE" });
+      expect(calls).toEqual([]);
+
+      // A stored revision requested after the last stroke lets the retirement proceed.
+      await storeRevision(owner, drawing.drawingId, drawing.session);
+      await due();
+      expect(await retirements.runOnce()).toMatchObject({ status: "RETIRED", drawingDocumentId: drawing.drawingId });
+      expect(calls).toHaveLength(1);
+    });
+  }, 60000);
+
+  it("a stroke after the stored revision needs a new capture", async () => {
+    await discoveryDatabaseFixture(file!, async (owner, pool) => {
+      const actor = randomUUID(), sha = "a".repeat(64);
+      await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-retire-fixture',$2::uuid) WHERE NOT EXISTS (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)", [sha, actor]);
+      const boulder = await boulderFixture(owner, actor, "Late stroke fixture boulder");
+      const drawing = await provisionedDrawing(owner, pool, actor, boulder, 0);
+      await storeRevision(owner, drawing.drawingId, drawing.session);
+      const captured = async () => (await owner.query("SELECT rockdev.drawpile_retirement_strokes_captured($1) ok", [drawing.drawingId])).rows[0].ok;
+      expect(await captured()).toBe(true);
+      // Provisioning draws no strokes; a route-layer command after that revision does.
+      // (Fixture only: the row skips the payload checks that tie a real route layer to its line.)
+      await owner.query("SET LOCAL session_replication_role = replica");
+      const rename = randomUUID();
+      await owner.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload,delivered_at) VALUES('drawpile.route_layer.rename',$1,
+        jsonb_build_object('drawingDocumentId',$1::uuid,'lineId',$2::uuid,'renameId',$2::uuid,'stableCode','R000001',
+          'semanticLayerId',$2::uuid,'label','1','newLabel','2','layerName','R000001','newLayerName','R000001',
+          'idempotencyKey','drawpile-rename:'||$2::text),clock_timestamp()+interval '1 minute')`, [drawing.drawingId, rename]);
+      await owner.query("SET LOCAL session_replication_role = origin");
+      expect(await captured()).toBe(false);
     });
   }, 60000);
 });
