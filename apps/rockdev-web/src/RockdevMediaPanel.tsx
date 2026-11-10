@@ -1,5 +1,6 @@
 import type {ProblemReference,TopoProblemDetails} from '@topomare/rockexplorer';
 import {TopoCard,MediaGroups} from '@topomare/rockexplorer';
+import {groupProblemVariants} from '@topomare/rockexplorer/climbing/problem-variants';
 import {ExistingProblemPicker} from './ExistingProblemPicker.js';
 import {PhotoOrderEditor} from './PhotoOrderEditor.js';
 import {WorkflowHeading} from './WorkflowSurface.js';
@@ -77,15 +78,15 @@ function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boul
   </Card>;
 }
 
-function problemDetails({problem,references,onReference,busy,onEdit,onResume,onArchive,onRestore,t}:{
-  problem:RockdevProblemRecordV3;references:readonly ProblemReference[];onReference:(id:string)=>void;busy:boolean;
+function problemDetails({problem,variant=false,references,onReference,busy,onEdit,onResume,onArchive,onRestore,t}:{
+  problem:RockdevProblemRecordV3;variant?:boolean;references:readonly ProblemReference[];onReference:(id:string)=>void;busy:boolean;
   onEdit:()=>void;onResume:()=>void;onArchive:()=>void;onRestore:()=>void;t:ReturnType<typeof useLanguage>['t'];
 }):TopoProblemDetails{
   return {id:problem.id,name:problem.presentationName,number:problem.archiveState==='ACTIVE'?problem.number:undefined,
     label:problem.archiveState==='ACTIVE'?problem.label:undefined,
     grade:problem.gradeValue??undefined,description:problem.description,
     references,onReference,characteristics:problem.characteristics,
-    badges:<>{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
+    badges:<>{variant?<Tag>{t('Variant')}</Tag>:null}{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
       {problem.archiveState==='ACTIVE'&&!problem.complete?<Tag color="warning">{t('Draft')}</Tag>:null}
       {problem.catalogState==='ATTENTION_REQUIRED'?<Tag color="warning">{t('Sync needs curator attention')}</Tag>:null}</>,
     notice:problem.editorLease.state==='HELD'?<Typography.Text type="secondary">{t('{name} is editing this problem.',{name:problem.editorLease.editorDisplayName??t('Another person')})}</Typography.Text>:null,
@@ -402,8 +403,9 @@ export function RockdevMediaPanel({
                     description={t("Shown as printed until its cleaned photo is ready. Its lines can be edited then.")}/>:null}
                   <TopoPreview photoId={photo.id} alt={t("Topo preview for {name}",{name:boulder.name})}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
-                    problems={photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true})).map(problem=>problemDetails({
-                      problem,references:referencesForPhoto(photo.id),onReference:openReference,busy,t,
+                    problems={groupProblemVariants((photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[])
+                      .map(problem=>({...problem,variantOfId:problem.variantOfId??null}))).map(({problem,variant})=>problemDetails({
+                      problem,variant,references:referencesForPhoto(photo.id),onReference:openReference,busy,t,
                       onEdit:()=>openProblem(photo.id,photo.drawing!,problem),onResume:()=>void launchEditor(problem.id,photo.id),
                       onArchive:()=>setArchiveTarget({id:problem.id,restore:false,revision:problem.metadataRevision}),onRestore:()=>setArchiveTarget({id:problem.id,restore:true,revision:problem.metadataRevision}),
                     }))}

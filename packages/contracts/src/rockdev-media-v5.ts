@@ -11,6 +11,8 @@ export const RockdevProblemRecordV3Schema=RockdevProblemRecordV2Schema.innerType
   /** The guide's printed number, shown in place of `number` where the boulder is numbered as its guide does. */
   label:z.string().min(1).max(24).optional(),
   description:z.string().max(10_000),drawingStatus:RockdevProblemDrawingStatusSchema,complete:z.boolean(),
+  /** The main problem this one is a variant of, read from its owner record (Rockexplorer PROBLEM.variantOfId). */
+  variantOfId:z.string().min(1).max(512).nullable().optional(),
 }).strict().superRefine((problem,context)=>{
   if(problem.complete!==rockdevProblemComplete(problem.description,problem.drawingStatus))
     context.addIssue({code:'custom',path:['complete'],message:'Completion requires text and verified visible problem drawing'});
