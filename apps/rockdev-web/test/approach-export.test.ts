@@ -25,8 +25,8 @@ describe('local walking path export',()=>{
     expect(xml).toContain('version="1.1"');expect(xml).toContain('Capitão &amp; Caminho');
     expect(xml).toContain('Keep &lt;left&gt;\nThen climb.');
     const vertices=[...xml.matchAll(/<trkpt lat="([^"]+)" lon="([^"]+)"\/>/gu)].map(m=>[Number(m[2]),Number(m[1])]);
-    // The walk as drawn: the authored vertices in order, a repeated vertex (a zero-length step) once.
-    expect(vertices).toEqual(f.approach.paths[0]!.coordinates.filter((c,i,all)=>!i||c[0]!==all[i-1]![0]||c[1]!==all[i-1]![1]));
+    // The exact stored traversal, including harmless repeated vertices; export never applies spur smoothing.
+    expect(vertices).toEqual(f.approach.paths[0]!.coordinates);
     expect(xml.match(/<wpt /gu)).toHaveLength(2);
     expect(xml).toContain('<wpt lat="38" lon="-9"><name>Parking &amp; meeting</name></wpt>');
     expect(xml).toContain('<wpt lat="38" lon="-8.998"><name>Capitão &amp; Caminho arrival</name></wpt>');
@@ -45,6 +45,13 @@ describe('local walking path export',()=>{
     expect(Object.fromEntries(google.searchParams)).toEqual({api:'1',destination:'38.4450001,-9.0850001',travelmode:'driving'});
     expect(apple.origin).toBe('https://maps.apple.com');
     expect(Object.fromEntries(apple.searchParams)).toEqual({daddr:'38.4450001,-9.0850001',dirflg:'d'});
+  });
+  it('rejects an unresolved route instead of exporting its stale stored projection',()=>{
+    const f=fixture(),points=f.coordinates;
+    f.approach.segments[0]!.sections=[{mode:'FOLLOW',coordinates:points,anchors:[points[0]!,points.at(-1)!],
+      network:{releaseId:'retained-fixture',manifestSha256:'a'.repeat(64)},radiusMetres:10,steps:[],
+      connectors:[{mode:'FREE',coordinates:[points[0]!,[-8,39]]}]}];
+    expect(()=>exportApproachGpx(f.approach,f.sectorId,f.pathId,f.parking)).toThrow('complete current Sector');
   });
   it('shares files where supported and downloads after unsupported or failed sharing',async()=>{
     const f=fixture(),file=exportApproachGpx(f.approach,f.sectorId,f.pathId,f.parking),click=vi.fn(),share=vi.fn();

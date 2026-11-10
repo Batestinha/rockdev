@@ -2,6 +2,16 @@ import {describe,it,expect} from 'vitest';
 import {approachMapDraft} from './workspace-approach-map.js';
 
 describe('main-map access editing geometry',()=>{
+  it('shows explicit FREE connectors inside a FOLLOW section as separate pieces without dropping its bends',()=>{
+    const coordinates:[number,number][]=[[-9,38],[-8.9999,38],[-8.9999,38.00003],[-8.99995,38.00003],[-8.9999,38.0001]];
+    const section={mode:'FOLLOW' as const,coordinates,anchors:[coordinates[0]!,coordinates.at(-1)!],radiusMetres:10,
+      network:{releaseId:'retained-fixture',manifestSha256:'a'.repeat(64)},steps:[],connectors:[{mode:'FREE' as const,coordinates:coordinates.slice(0,2)}]};
+    for(const state of [{drawing:{sections:[section],anchors:[]}},{candidate:section}]){
+      const value=approachMapDraft({center:coordinates[0]!,...state});
+      expect(value.data.features.map(feature=>feature.properties?.source)).toEqual(['connector','osm']);
+      expect(value.data.features.map(feature=>(feature.geometry as GeoJSON.LineString).coordinates)).toEqual([coordinates.slice(0,2),coordinates.slice(1)]);
+    }
+  });
   it('keeps paths open, endpoints exact and interior Free vertices editable',()=>{
     const value=approachMapDraft({editing:true,center:[-9,38],free:true,endpoints:[{id:'parking',name:'Parking',coordinate:[-9,38]},{id:'entry',name:'Entry',coordinate:[-8.99,38]}],
       drawing:{sections:[{mode:'FREE',coordinates:[[-9,38],[-8.995,38.001],[-8.99,38]]}],anchors:[[-8.99,38]]}});

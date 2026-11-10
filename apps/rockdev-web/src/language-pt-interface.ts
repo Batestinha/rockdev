@@ -1,5 +1,7 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  'This approach cannot be displayed from its saved sections. Refresh access or edit its geometry.':'Não é possível apresentar este acesso a partir dos troços guardados. Atualize os acessos ou edite a geometria.',
+  'This approach view is too detailed to draw accurately in Google 3D. Continue in 2D or choose Cesium to preserve every path section.':'Esta vista dos acessos é demasiado detalhada para ser desenhada com precisão no Google 3D. Continue em 2D ou escolha Cesium para preservar todos os troços do caminho.',
   'Regions':'Regiões',
   'Sectors':'Setores',
   'Place hierarchy':'Hierarquia do local',

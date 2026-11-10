@@ -25,7 +25,7 @@ function attrs(position:ApproachCoordinate){ApproachCoordinateSchema.parse(posit
 export function exportApproachGpx(record:ApproachRecordV3,sectorId:string,pathId:string,parking?:Parking,outline?:SectorOutline){
   const a=ApproachRecordV3Schema.parse(record),p=parking?RockdevParkingRecordSchema.parse(parking):undefined;
   const owner=a.owners.find(o=>o.sectorId===sectorId&&o.pathId===pathId&&!o.retiredAt),
-    found=owner&&a.paths.find(p=>p.pathId===pathId&&!p.retiredAt),path=found&&sectorPresentedPath(found,sectorId,outline),arrival=path?.coordinates.at(-1);
+    found=owner&&a.paths.find(p=>p.pathId===pathId&&!p.retiredAt),path=found&&sectorPresentedPath(found,sectorId,outline,a),arrival=path?.coordinates.at(-1);
   if(a.retiredAt||!path||!arrival||a.parkingId&&(!p||p.tombstonedAt||p.parkingId!==a.parkingId||
     path.coordinates[0]![0]!==p.location.coordinates[0]||path.coordinates[0]![1]!==p.location.coordinates[1]))
     throw Error('Choose a complete current Sector path with its exact parking start.');

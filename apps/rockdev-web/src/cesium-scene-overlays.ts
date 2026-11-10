@@ -1,4 +1,5 @@
 import {authoredTrailHit} from './trail-map.js';
+import {accessLinePieces} from './access-line-pieces.js';
 import {CesiumRockPatternFills,isRockPatternFeature} from './cesium-rock-patterns.js';
 import {rockPatternMeanColor} from './rock-type-pattern.js';
 import {osmMakiSvg} from './osm-label-rendering.js';
@@ -323,7 +324,7 @@ export class CesiumSceneOverlays {
         const p=feature.properties??{},g=feature.geometry,key='geometry:'+i,stroke=typeof p.color==='string'?p.color:p.kind==='candidate'?'#eab308':p.kind==='radius'?'#06b6d4':'#7c3aed';
         if(g.type==='Point')this.marker(source,key,g.coordinates,String(p.name??p.kind),this.glyph(
           p.index===undefined?'•':String(Number(p.index)+1),p.selected?'#facc15':'#fffdf7'),p.selected?28:22);
-        else if(g.type==='LineString')this.line(source,key,g.coordinates,stroke,3,p.kind==='candidate');
+        else if(g.type==='LineString')this.line(source,key,g.coordinates,stroke,3,p.source==='connector'?[1,2]:p.kind==='candidate');
         else if(g.type==='Polygon'||g.type==='MultiPolygon')this.area(source,key,g,stroke,.12,2);
       });
       this.line(source,'profile',profile,'#d4380d',3,true);
@@ -331,11 +332,15 @@ export class CesiumSceneOverlays {
         const overlay=props.accessOverlay;
         const hits=accessMapHits(overlay);
         for(const line of overlay.lines){
-          const key='access:'+line.lineId;this.line(source,key,line.coordinates,line.preferred?'#15803d':'#64748b',line.preferred?6:4);
+          const key='access:'+line.lineId,pieces=accessLinePieces(line);
+          const action={priority:150,hits:()=>hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),run:()=>overlay.onPaths(line.choices)};
+          pieces.forEach((piece,index)=>{const pieceKey=key+':'+index;
+            this.line(source,pieceKey,piece.coordinates,line.preferred?'#15803d':'#64748b',line.preferred?6:4,piece.connector?[1,2]:false);
+            if(!props.approachDraft)this.actions.set(pieceKey,action);
+          });
           const labelKey=key+':label';this.marker(source,labelKey,line.coordinates[Math.floor(line.coordinates.length/2)]!,
             [...new Set(line.choices.map(choice=>choice.name))].join(' / '),this.glyph('·','#15803d'),8,true);
-          if(!props.approachDraft)this.actions.set(key,{priority:150,hits:()=>hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),run:()=>overlay.onPaths(line.choices)});
-          if(!props.approachDraft)this.actions.set(labelKey,this.actions.get(key)!);
+          if(!props.approachDraft)this.actions.set(labelKey,action);
         }
         for(const parking of overlay.parkings){
           // The shared parking pin, the artwork the legend shows; it stands on its tip.

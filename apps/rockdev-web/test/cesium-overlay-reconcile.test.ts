@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {Event as CesiumEvent,Color,JulianDate} from 'cesium';
+import {Event as CesiumEvent,Color,JulianDate,Cartographic} from 'cesium';
 import {CesiumSceneOverlays} from '../src/cesium-scene-overlays.js';
 import type {OsmSceneFeature} from '../src/osm-overlay-features.js';
 import {outdoorWayFacts,outdoorDashMask} from '@topomare/rockdev-contracts';
@@ -15,6 +15,23 @@ function setup(){
 const features=(count:number):OsmSceneFeature[]=>Array.from({length:count},(_,i)=>({key:String(i),kind:'LABEL',
   geometry:{type:'Point',coordinates:[-9+i*.00001,39]},properties:{name:'City street '+i}}));
 describe('incremental OSM entities',()=>{
+  it('preserves every followed vertex and dashes only shared connector ranges',()=>{
+    const {overlays}=setup(),onPaths=vi.fn(),time=JulianDate.now();
+    vi.spyOn(overlays as unknown as {glyph:()=>HTMLCanvasElement},'glyph').mockReturnValue({} as HTMLCanvasElement);
+    const coordinates:[number,number][]=[[-9,38],[-8.9999,38],[-8.9999,38.00003],[-8.99995,38.00003],[-8.9999,38.0001]];
+    const choices=[{approachId:'a',pathId:'p',name:'Route',preferred:false,preferenceTier:null}];
+    const accessOverlay={sectorId:'s',parkings:[],onParking:vi.fn(),onPaths,lines:[{lineId:'route',coordinates,connectorRanges:[[0,1]],preferred:false,choices}]};
+    try{
+      overlays.sync({hierarchyPlaces:[],accessOverlay} as never,{west:-10,east:-8,south:37,north:39,zoom:18});
+      const connector=overlays.data.entities.getById('access:route:0')!,followed=overlays.data.entities.getById('access:route:1')!;
+      expect(connector.polyline!.material!.getValue(time).dashPattern).toBe(outdoorDashMask([1,2]));
+      expect(followed.polyline!.material!.getValue(time).dashPattern).toBeUndefined();
+      const points=(followed.polyline!.positions!.getValue(time) as import('cesium').Cartesian3[]).map(point=>Cartographic.fromCartesian(point));
+      expect(points).toHaveLength(4);
+      points.forEach((point,i)=>{expect(point.longitude*180/Math.PI).toBeCloseTo(coordinates[i+1]![0],10);expect(point.latitude*180/Math.PI).toBeCloseTo(coordinates[i+1]![1],10);});
+      overlays.action([{id:connector}])?.run();expect(onPaths).toHaveBeenCalledExactlyOnceWith(choices);
+    }finally{overlays.destroy();}
+  });
   it('shows only the selected candidate polygon, preserving holes and clustered markers',()=>{
     const {overlays}=setup(),onDetectorCandidateSelect=vi.fn();
     // Artwork rasterization needs a browser canvas; exercise real Cesium entities and clustering here.

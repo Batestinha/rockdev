@@ -4,7 +4,6 @@ import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
 import type {RockdevPlaceKind as CreatablePlaceKind,RockdevPlaceLifecycle as NativeLifecycle} from '@topomare/rockdev-contracts';
 import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
-import {approachConnectorRanges} from '@topomare/rockdev-contracts';
 const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
@@ -70,7 +69,7 @@ import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft,type DraftTaskKind} from './workspace-draft-registry.js';
 import {approachPreferenceKey,useAutomaticApproachPreference} from './approach-preference.js';
-import {sectorPresentedPath} from './approach-sector-clip.js';
+import {sectorPresentedPath,approachOverlayPieces,approachOverlaySignature} from './approach-sector-clip.js';
 import {useMapLocation} from './use-map-location.js';
 import {useThematicLayers} from './use-thematic-layers.js';
 
@@ -88,7 +87,7 @@ import {browserLocalStorage} from './browser-storage.js';
 
 import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
-import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,SEARCH_AREA_RADIUS_DEFAULT_METRES,SEARCH_AREA_RADIUS_MAX_METRES,SEARCH_AREA_RADIUS_MIN_METRES,SearchAreaRadiusMetresSchema,ROCKDEV_ACCESS_V3_CONTRACT,joinApproachCoordinates} from '@topomare/rockdev-contracts';
+import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,SEARCH_AREA_RADIUS_DEFAULT_METRES,SEARCH_AREA_RADIUS_MAX_METRES,SEARCH_AREA_RADIUS_MIN_METRES,SearchAreaRadiusMetresSchema,ROCKDEV_ACCESS_V3_CONTRACT} from '@topomare/rockdev-contracts';
 import {RockdevPlaceV5Schema} from './current-places.js';
 import {type MapNodeV1} from './current-places.js';
 import type {DiscoveryCandidate,DiscoveryScannerHistory,DiscoveryScanCoverageProperties as DiscoveryCoverageProperties,DiscoveryStatus,RockdevCurrentMapCatalog,RockdevBootstrapV5,RockdevPlaceActionCapability,CharacteristicFilterQueryV2,RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
@@ -173,7 +172,6 @@ import { BoulderPositionEditor, type PositionDraft } from "./BoulderPositionEdit
 import {SketchClusterEditor,isSketchBoulder,type SketchBoulder,type SketchClusterIntent} from './SketchClusterEditor.js';
 import { ContainerGeometryEditor, type ContainerGeometryIntent, type GeometryDraft } from "./ContainerGeometryEditor.js";
 import { PlaceSearchResults, geographicResultContext } from "./PlaceSearchResults.js";
-import {clipSegmentAtArrival,sectorArrival,sectorEnding,segmentWithoutSpurs} from './approach-sector-clip.js';
 import { visibleOfflinePlaces } from "./hierarchy-model.js";
 import {PlaceInventory} from "./PlaceInventory.js";
 import {CharacteristicFilterControl} from "./CharacteristicFilterControl.js";
@@ -935,9 +933,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         'No verified 3D budget is available. Check Administration → Providers and diagnostics.':
         'The selected provider is unavailable or has no verified budget. Choose Automatic or another provider in Administration → Providers and diagnostics.'):'Checking 3D budgets…');
   const effectiveViewMode = !offline.online||navigation.state.phase!=='IDLE' ? 'DGT_2D' : viewMode;
-  const googleFeatureFallback=googleUnsupportedReason({
-    ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{}),selectingScanCells});
-  useEffect(()=>{if(viewMode==='GOOGLE_3D'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');}},[viewMode,googleFeatureFallback]);
   // Editing uses either renderer; all draft state remains in the workspace.
   useEffect(()=>{if(accessMap){setMainView('map');setCanvasTool('BROWSE');setTerrainTool('NONE');
     setPanelOpen(true);if(compactLayout)setSheetDetent('intermediate');}},[Boolean(accessMap)]);
@@ -1376,8 +1371,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     else if(sector){selectMapPlace(sector.placeId);setPlaceTab('access');}
   },[contextPlaces,selectedPlace?.placeId,selectMapPlace]);
   const preferenceInputs=useMemo(()=>mapAccess.values.flatMap(access=>access.approaches.filter(approach=>!approach.retiredAt).flatMap(approach=>approach.owners.filter(owner=>owner.sectorId===access.placeId&&!owner.retiredAt).flatMap(owner=>{
-    const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);
-    return path?[{sectorId:access.placeId,approach,path:sectorPresentedPath(path,access.placeId,sectorOutline(access.placeId)),ranked:owner.preferenceTier!==null}]:[];}))),[mapAccess.values,sectorOutline]);
+    const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt),presented=path&&sectorPresentedPath(path,access.placeId,sectorOutline(access.placeId),approach);
+    return presented?[{sectorId:access.placeId,approach,path:presented,ranked:owner.preferenceTier!==null}]:[];}))),[mapAccess.values,sectorOutline]);
   const automaticPreference=useAutomaticApproachPreference(preferenceInputs,mapCatalog,offline.online);
   const [parkingVisible,setParkingVisible]=useState(()=>{try{return localStorage.getItem('rockdev-parking-visible')!=='false';}catch{return true;}});
   const changeParkingVisible=useCallback((visible:boolean)=>{setParkingVisible(visible);try{localStorage.setItem('rockdev-parking-visible',String(visible));}catch{/* Storage may be disabled. */}},[]);
@@ -1394,22 +1389,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
         const preferred=owner.preferred||automaticPreference.has(approachPreferenceKey(sectorId,approach.approachId,path.pathId));
         const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred,preferenceTier:owner.preferenceTier};
-        // Draw the path only up to where it first reaches this sector; later segments stay hidden.
-        // Snapping hooks are not drawn; the path ends where the owner stored its ending (on the sector's outline).
-        const pieces=path.segmentIds.flatMap(segmentId=>{const segment=approach.segments.find(value=>value.segmentId===segmentId&&!value.retiredAt);
-          return segment?[{segmentId,...segmentWithoutSpurs(joinApproachCoordinates(segment.sections.map(section=>section.coordinates)),approachConnectorRanges(segment.sections))}]:[];});
-        const walk=pieces.flatMap((piece,index)=>index?piece.coordinates.slice(1):piece.coordinates);
-        // The owner's stored ending: cut where the walk first enters the sector; a generated extension is already the
-        // path's last segment. Without one, the walk ends at its first crossing or where it was authored.
-        const ending=path.terminal?(path.terminal.cut?{arrival:path.terminal.cut.at}:{}):sectorEnding(walk,sectorOutline(sectorId),sectorArrival(path,sectorId));let arrived=false;
-        const add=(lineId:string,coordinates:[number,number][],connectorRanges:[number,number][])=>{
-          const signature=JSON.stringify(coordinates),retained=lines.get(signature);
-          if(retained){retained.preferred||=preferred;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId))retained.choices.push(choice);}
-          else lines.set(signature,{lineId,coordinates,connectorRanges,preferred,choices:[choice]});};
-        for(const piece of pieces){if(arrived)break;
-          const clipped=clipSegmentAtArrival(piece.coordinates,piece.ranges,ending.arrival);arrived=clipped.reached;
-          add(`access-line-${piece.segmentId}${clipped.reached?`-${sectorId}`:''}`,clipped.coordinates as [number,number][],clipped.ranges);
-        }
+        // The shared owner resolver handles start, cut and adopted joins once. Presentation only slices
+        // its exact result at retained part boundaries, keeping shared-route selection and dash semantics.
+        approachOverlayPieces(approach,path).forEach((piece,index)=>{
+          const signature=approachOverlaySignature(piece),retained=lines.get(signature);
+          if(retained){retained.preferred||=preferred;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
+          else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,choices:[choice]});
+        });
       }
     }
     return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:[...lines.values()],
@@ -1417,6 +1403,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
   },[parkingVisible,automaticPreference,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,sectorOutline,t]);
+  const googleFeatureFallback=useMemo(()=>googleUnsupportedReason({
+    ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{}),
+    ...(accessOverlay?{accessOverlay}:{}),selectingScanCells}),[editorMap,accessOverlay,selectingScanCells]);
+  useEffect(()=>{if(viewMode==='GOOGLE_3D'&&googleFeatureFallback){setCesiumError(googleFeatureFallback);setViewMode('DGT_2D');}},[viewMode,googleFeatureFallback]);
   const searchAreaDraft=useMemo(()=>{
     if(createOpen&&!createdInline&&!queuedInline&&createKind==="SEARCH_AREA"){
       const radius=SearchAreaRadiusMetresSchema.safeParse(createRadius);
@@ -2318,7 +2308,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>}/>:null}
                   {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message={t("Place hierarchy feed is unavailable")} description={placeFeedError}/>:null}
                   {hierarchy.error&&view==='MAP'?<Alert type="warning" message={t('Map context is incomplete')} description={hierarchy.error}/>:null}
-                  {cesiumError&&!cesiumNoticeExpired?<Alert type="info" className="google-map-error" message={cesiumError}/>:null}
+                  {cesiumError&&!cesiumNoticeExpired?<Alert type="info" className="google-map-error" message={tm(cesiumError)}/>:null}
                 </div>
               </div>
               {terrainMeasurement ? (

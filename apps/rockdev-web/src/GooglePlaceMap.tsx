@@ -16,7 +16,8 @@ import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera
 import {placeNameOnMap} from './map-overlay-policy.js';
 import { GoogleMapSession } from "./google-map-session.js";
 import {createGoogleParkingMarker} from './google-parking-marker.js';
-import {createGoogleAccessLine,createGoogleAccessLabel} from './google-access-line.js';
+import {createGoogleAccessLines,createGoogleAccessLabel} from './google-access-line.js';
+import {googleAccessOverlaySupported} from './access-line-pieces.js';
 import type {Google3DObservation} from '@topomare/rockdev-contracts';
 import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type GoogleMarkerElement,
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
@@ -541,12 +542,12 @@ export function GooglePlaceMap(props: Props) {
   useEffect(()=>{
     for(const element of accessElements.current)element.remove();accessElements.current=[];
     const instance=map.current,sdk=library.current,overlay=props.accessOverlay;
-    if(!instance||!sdk||!props.active||!overlay)return;
+    if(!instance||!sdk||!props.active||!overlay||!googleAccessOverlaySupported(overlay.lines,overlay.parkings.length))return;
     const created:HTMLElement[]=[];
     const hits=accessMapHits(overlay);
-    for(const line of overlay.lines){const element=createGoogleAccessLine(sdk,line,props.approachDraft?undefined:overlay.onPaths,
+    for(const line of overlay.lines){const elements=createGoogleAccessLines(sdk,line,props.approachDraft?undefined:overlay.onPaths,
       props.onMapHits?event=>dispatchGoogleHits(event,hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),line.coordinates[0]):undefined);
-      if(element)created.push(element);
+      created.push(...elements);
       created.push(createGoogleAccessLabel(sdk,line,props.approachDraft?undefined:overlay.onPaths,
         props.onMapHits?event=>dispatchGoogleHits(event,hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),line.coordinates[Math.floor(line.coordinates.length/2)]):undefined));}
     for(const parking of overlay.parkings){const element=createGoogleParkingMarker(sdk,parking,props.frameWindow??window);
