@@ -225,7 +225,7 @@ export class PlacePublicationService{
     if(can.topo)for(const r of take((await c.query(`SELECT o.id,o.aggregate_id,o.created_at,o.attempts,o.last_error,s.boulder_id,p.id photo_id
       FROM rockdev.outbox o JOIN rockdev.drawing_documents d ON d.id=o.aggregate_id JOIN rockdev.protected_photos p ON p.id=d.photo_id
         JOIN rockdev.photo_submissions s ON s.id=p.submission_id
-      WHERE ($3::text[] IS NULL OR s.boulder_id::text=ANY($3)) AND o.delivered_at IS NULL AND o.topic='drawing.revision.reconcile' AND o.payload->>'requestedBy'=$1::text ORDER BY o.id DESC LIMIT $2`,[actor,per+1,workspace?[...aliases.keys()]:null])).rows))
+      WHERE ($3::text[] IS NULL OR s.boulder_id::text=ANY($3)) AND o.delivered_at IS NULL AND o.settled_at IS NULL AND o.topic='drawing.revision.reconcile' AND o.payload->>'requestedBy'=$1::text ORDER BY o.id DESC LIMIT $2`,[actor,per+1,workspace?[...aliases.keys()]:null])).rows))
       items.push({id:`drawing:${r.id}`,kind:'DRAWING_VERIFICATION',status:r.attempts>0&&r.last_error?'NEEDS_ATTENTION':'RUNNING',title:'Drawing verification',
         detail:r.attempts>0&&r.last_error?'Verification is retrying':'Verifying the latest drawing',updatedAt:new Date(r.created_at).toISOString(),
         resume:resume({place:r.boulder_id,tab:'media',photo:r.photo_id})});

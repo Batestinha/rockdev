@@ -227,7 +227,7 @@ export class DrawingRevisionWorker {
         SELECT pending.id::text,pending.aggregate_id,pending.payload,pending.created_at
         FROM rockdev.outbox pending
         LEFT JOIN rockdev.drawing_revision_attempts attempt ON attempt.outbox_id=pending.id
-        WHERE pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL
+        WHERE pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL AND pending.settled_at IS NULL
           AND (attempt.outbox_id IS NOT NULL OR (
             EXISTS(SELECT 1 FROM rockdev.drawing_documents document
               WHERE document.id=pending.aggregate_id AND document.state IN ('ACTIVE','ARCHIVED')
@@ -440,7 +440,7 @@ export class DrawingRevisionWorker {
           WHERE lease.drawing_document_id=$1::uuid AND lease.released_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
             WHERE pending.topic='drawing.revision.reconcile' AND pending.aggregate_id=$1::uuid
-              AND pending.delivered_at IS NULL)`, [request.drawingDocumentId,requestedBy,followupDigest]);
+              AND pending.delivered_at IS NULL AND pending.settled_at IS NULL)`, [request.drawingDocumentId,requestedBy,followupDigest]);
     }
     return inserted.id;
   }

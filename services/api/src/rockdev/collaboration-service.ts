@@ -379,7 +379,7 @@ export class CollaborationService {
             WHERE lease.drawing_document_id=line.drawing_document_id AND lease.released_at IS NULL)
           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending
             WHERE pending.topic='drawing.revision.reconcile'
-              AND pending.aggregate_id=line.drawing_document_id AND pending.delivered_at IS NULL)`,
+              AND pending.aggregate_id=line.drawing_document_id AND pending.delivered_at IS NULL AND pending.settled_at IS NULL)`,
       [target.recordId,actorId]);
     }
   }
