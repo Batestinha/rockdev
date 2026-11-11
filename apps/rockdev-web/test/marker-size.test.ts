@@ -4,13 +4,13 @@ import {legendArtworkBadge,machineCandidateBadge,humanPotentialBadge} from '../s
 import {candidateStatusPresentation,lifecyclePresentation} from '../src/presentation-registry.js';
 
 describe('marker sizes',()=>{
-  it('shrinks from the region size to the detail size and keeps selected markers 20% larger',()=>{
-    expect([8,11,13,15,16,18,20].map(zoom=>markerDisplaySize(zoom))).toEqual([53,53,48,42,39,34,34]);
-    expect([11,18].map(zoom=>markerDisplaySize(zoom,true))).toEqual([64,41]);
+  it('matches the legend at every map zoom and keeps selected markers 20% larger',()=>{
+    expect([8,11,13,15,16,18,20].map(zoom=>markerDisplaySize(zoom))).toEqual(Array(7).fill(LEGEND_SYMBOL_SIZE));
+    expect([11,18].map(zoom=>markerDisplaySize(zoom,true))).toEqual(Array(2).fill(Math.round(LEGEND_SYMBOL_SIZE*1.2)));
   });
   it('draws marker images large enough that no displayed size upscales them much',()=>{
     expect(markerDisplaySize(22,true)/MARKER_IMAGE_CSS_PIXELS).toBeLessThan(1.05);
-    expect(LEGEND_SYMBOL_SIZE).toBe(48);
+    expect(LEGEND_SYMBOL_SIZE).toBe(64);
   });
 });
 
