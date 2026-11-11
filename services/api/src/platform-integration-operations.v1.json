@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "b2069ad0604798a89e19f9a720afe2727ca88fc5980059b34e256ac9f084d26b",
+  "catalogueSha256": "d39af7e3f8ede55c6ceb078670a3832bc10fe2b541ac2be24427cbb9c2bdd6ac",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3513,6 +3513,16 @@
       "method": "POST",
       "routeTemplate": "/v5/rockdev/detector/canaries/scan",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.places.by-placeId.source-maps.by-assetId.by-sha256",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/places/:placeId/source-maps/:assetId/:sha256",
+      "parameterPatterns": {
+        "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "assetId": "(?:[-_.:A-Za-z0-9]|%3[Aa]){1,200}",
+        "sha256": "[0-9a-f]{64}"
+      }
     }
   ]
 }
