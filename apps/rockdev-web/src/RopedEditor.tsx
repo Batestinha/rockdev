@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Typography} from 'antd';
-import {RopedDetails} from '@topomare/rockexplorer';
+import {RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
 import {type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -44,7 +44,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
   const v=record.roped??emptyRopedClimb(),set=(patch:Partial<typeof v>)=>change({roped:{...v,...patch}}),grade=record.grade,converted=grade?convertRouteGrade(grade):null;
   return <>
    {field('Protection',<Select aria-label={t('Protection')} value={v.protectionStyle} onChange={protectionStyle=>set({protectionStyle})}
-    options={['SPORT','TRAD','MIXED','UNKNOWN'].map(value=>({value,label:t({SPORT:'Sport',TRAD:'Trad',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[value]!)}))}/>)}
+    options={['SPORT','TRAD','MIXED','UNKNOWN'].map(value=>({value,label:<Space><RopedSymbol protectionStyle={value} size={32}/>{t({SPORT:'Sport',TRAD:'Trad',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[value]!)}</Space>}))}/>)}
    {field('Source grade',<Space.Compact style={{width:'100%'}}><Select aria-label={t('Grade system')} value={grade?.system??'FRENCH'} style={{minWidth:150}}
     options={ROUTE_GRADE_SYSTEMS.map(value=>({value,label:value}))} onChange={system=>change({grade:{system,value:grade?.value??''}})}/>
     <Input aria-label={t('Source grade')} value={grade?.value??''} maxLength={100} onChange={e=>change({grade:e.target.value?{system:grade?.system??'FRENCH',value:e.target.value}:null})}/></Space.Compact>)}
