@@ -19,7 +19,7 @@ try{
  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Two pitch trad route');
  await page.getByRole('textbox',{name:'Source grade',exact:true}).first().fill('6b/6b+');
  await page.getByRole('combobox',{name:'Protection',exact:true}).first().press('ArrowDown');
- await page.getByText('Trad',{exact:true}).click();
+ await page.getByText('Traditional',{exact:true}).click();
  assert.equal(await page.locator('.ant-select-selection-item [data-artwork="TRAD_ROUTE"]').count(),1,'The selected protection must show the supplied cam over the cliff');
  await page.getByRole('button',{name:'Add pitch',exact:true}).click();
  await page.getByRole('button',{name:'Add pitch',exact:true}).click();
