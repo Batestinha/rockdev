@@ -1,21 +1,28 @@
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {describe,expect,it} from 'vitest';
+import {ExplorerProvider} from '@topomare/rockexplorer';
+import type {DiscoverySources} from '@topomare/rockdev-contracts';
 import {MapKey,type MapKeyContent} from '../src/MapKey.js';
-import {LanguageProvider} from '../src/language.js';
+import {LanguageProvider,useLanguage} from '../src/language.js';
 import {mapVectorKinds,mapVectorStages} from '../src/map-vector-filter.js';
 import {publishPreferences} from '../src/workspace-preferences.js';
 
 const content:MapKeyContent={places:true,candidates:true,kinds:mapVectorKinds,stages:mapVectorStages,approaches:true,osmTrails:false,rockdevTrails:false,roads:false,viaFerratas:false,officialRoutes:false,
   outdoor:false,pois:false,rasters:[],scanCoverage:true,containerColors:{REGION:'#A855F7',AREA:'#22D3EE',SECTOR:'#F4511E'},
   onKinds:()=>{},onStages:()=>{},parkingToggle:{checked:true,onChange(){}},approachesToggle:{checked:false,onChange(){}}};
-const render=(change:Partial<MapKeyContent>={})=>{publishPreferences({language:'en'});
-  return renderToStaticMarkup(createElement(LanguageProvider,{children:createElement(MapKey,{open:true,onOpenChange(){},content:{...content,...change}})}));};
+const sources={schemaVersion:1,sources:[{key:'LIDAR_SCANNER',label:'Scanner',enabled:true,candidateClasses:['MACHINE_CLIFF']}]} as DiscoverySources;
+function LocalizedKey({change}:{change:Partial<MapKeyContent>}){
+  const {t,dateLocale}=useLanguage();
+  return createElement(ExplorerProvider,{t,locale:dateLocale,children:createElement(MapKey,{open:true,onOpenChange(){},content:{...content,sources,...change}})});
+}
+const render=(change:Partial<MapKeyContent>={},language:'en'|'pt'='en')=>{publishPreferences({language});
+  return renderToStaticMarkup(createElement(LanguageProvider,{children:createElement(LocalizedKey,{change})}));};
 
 describe('Rockdev map legend',()=>{
   it('builds the shared places and lifecycle sections, with opportunities between them and scan coverage last',()=>{
     const html=render();
-    const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="SECTOR"','data-artwork="PARKING"','Approach path · Rockdev','Container marker behavior',
+    const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="CLIFF"','data-artwork="SPORT_ROUTE"','data-artwork="TRAD_ROUTE"','data-legend-kind="SECTOR"','data-artwork="PARKING"','Approach path · Rockdev','Container marker behavior',
       'data-legend-section="opportunities"','Rock cluster','data-legend-section="lifecycle"','Potential · Machine','data-legend-section="scan"'];
     const positions=order.map(label=>html.indexOf(label));
     expect(positions.every(index=>index>=0)).toBe(true);expect(positions).toEqual([...positions].sort((a,b)=>a-b));
@@ -26,5 +33,19 @@ describe('Rockdev map legend',()=>{
     const html=render({candidates:false});
     expect(html).not.toContain('data-legend-section="opportunities"');expect(html).not.toContain('Potential · Machine');
     expect(html).toContain('data-legend-section="places"');expect(html).toContain('data-legend-section="lifecycle"');
+  });
+  it.each(['en','pt'] as const)('shows the cliff and protection icons in %s even when cliff markers are filtered out or offline',language=>{
+    for(const candidates of [true,false]){
+      const html=render({candidates,kinds:mapVectorKinds.filter(kind=>kind!=='CLIFF')},language);
+      for(const artwork of ['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE'])expect(html).toContain(`data-artwork="${artwork}"`);
+      for(const label of language==='pt'?['Falésia','Desportiva','Clássica','Proteção mista']:['Cliff','Sport','Traditional','Mixed protection'])expect(html).toContain(label);
+      expect(html).toContain(language==='pt'?'aria-label="Mostrar Falésia"':'aria-label="Show Cliff"');
+    }
+  });
+  it('translates the full cliff opportunity label and evidence explanation into Portuguese',()=>{
+    const html=render({},'pt');
+    expect(html).toContain('Falésia · LiDAR');expect(html).not.toContain('Cliff');
+    expect(html).toContain('Candidatos de falésia');
+    expect(html).toContain('A qualidade da rocha, a proteção e os acessos exigem verificação no terreno.');
   });
 });

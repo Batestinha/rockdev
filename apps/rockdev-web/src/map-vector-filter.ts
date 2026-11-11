@@ -24,7 +24,7 @@ export type MapVectorKind = (typeof mapVectorKinds)[number] | 'PLACE';
 export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
   {id:'BOULDER',label:'Boulder',kinds:['BOULDER']},
   {id:'CLIFF',label:'Cliff',kinds:['CLIFF']},
-  {id:'MACHINE_CLIFF',label:'Cliff candidates',kinds:['MACHINE_CLIFF']},
+  {id:'MACHINE_CLIFF',label:'Cliff',kinds:['MACHINE_CLIFF']},
   {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
   {id:'AREA',label:'Area',kinds:['AREA']},
   {id:'REGION',label:'Region',kinds:['REGION']},

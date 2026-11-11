@@ -27,7 +27,7 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
     return content.onKinds?{checked:members.some(kind=>content.kinds.includes(kind)),onChange:on=>content.onKinds!(toggleMapVectorGroup(content.kinds,members,on))}:undefined;};
   const kindToggle=(kind:LegendPlaceKind):LegendToggle|undefined=>{const group=mapVectorKindGroups.find(item=>item.id===kind);
     return content.onKinds&&group?{checked:group.kinds.some(member=>content.kinds.includes(member)),onChange:on=>content.onKinds!(toggleMapVectorGroup(content.kinds,group.kinds,on))}:undefined;};
-  const placeKinds=(mapVectorSections.find(section=>section.title===PLACES_SECTION)?.kinds??[]).filter((kind):kind is LegendPlaceKind=>kind==='BOULDER'||kind==='SECTOR'||kind==='AREA'||kind==='REGION');
+  const placeKinds=(mapVectorSections.find(section=>section.title===PLACES_SECTION)?.kinds??[]).filter((kind):kind is LegendPlaceKind=>kind==='BOULDER'||kind==='CLIFF'||kind==='SECTOR'||kind==='AREA'||kind==='REGION');
   const stages=Object.entries(content.candidates?candidateStatusPresentation:lifecyclePresentation).map(([key,item])=>({key,label:item.label,color:item.color,glyph:item.glyph as ReactNode}));
   const stageToggle=(stage:string):LegendToggle|undefined=>content.onStages&&(mapVectorStages as readonly string[]).includes(stage)?{checked:content.stages.includes(stage as MapVectorStage),
     onChange:on=>content.onStages!(on?mapVectorStages.filter(value=>value===stage||content.stages.includes(value)):content.stages.filter(value=>value!==stage))}:undefined;
