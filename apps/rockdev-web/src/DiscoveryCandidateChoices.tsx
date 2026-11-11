@@ -40,6 +40,6 @@ export function DiscoveryCandidateChoices({ choice, candidates, places=[], onSel
           <small>{candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)}</small></span>
       </button>
     </li>)}{nearbyPlaces.map(place=><li key={'place:'+place.placeId}><button type="button" onClick={()=>onSelectPlace?.(place.placeId)}>
-      <PlaceSymbol kind={place.kind} lifecycle={place.lifecycle}/><span>{place.name}</span></button></li>)}</ul>
+      <PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle}/><span>{place.name}</span></button></li>)}</ul>
   </section>;
 }
