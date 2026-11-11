@@ -10,13 +10,13 @@ describe("root Boulder media", () => {
     const query = vi.fn(async (statement: string, values?: unknown[]) => {
       if (statement.includes("AS scope_kind")) return { rows: values?.[1] === true
         ? [{ scope_kind: "BOULDER", available: false }] : [] };
-      if (statement.includes("FROM rockdev.boulders AS boulder")) {
+      if (statement.includes("FROM rockdev.media_boulders AS boulder")) {
         expect(values?.[3]).toBe(true);
         return { rows: [{ id: boulderId, parent_place_id: null, name: "Archived root", notes: null,
           source_kind: "DIRECT", created_at: new Date("2026-09-19T12:00:00Z"), archived_at: new Date() }] };
       }
       if (statement.includes("FROM rockdev.photo_submissions AS submission") ||
-          statement.includes("FROM rockdev.subject_characteristics")) return { rows: [] };
+          statement.includes("FROM rockdev.media_characteristics")) return { rows: [] };
       throw new Error(`unexpected query: ${statement}`);
     });
     const service = new RockdevPhotoService({ query } as never,
@@ -31,15 +31,15 @@ describe("root Boulder media", () => {
   it("lists a parentless Boulder with a boolean availability", async () => {
     const query = vi.fn(async (statement: string) => {
       if (statement.includes("AS scope_kind")) {
-        expect(statement).toMatch(/boulder\.parent_place_id IS NULL\s+OR NOT rockdev\.v2_place_has_blocked_ancestor/u);
+        expect(statement).toMatch(/rockdev\.lock_current_media_boulder\(boulder\.id\)/u);
         return { rows: [{ scope_kind: "BOULDER", available: true }] };
       }
-      if (statement.includes("FROM rockdev.boulders AS boulder")) return { rows: [{
+      if (statement.includes("FROM rockdev.media_boulders AS boulder")) return { rows: [{
         id: boulderId, parent_place_id: null, name: "Root Boulder", notes: null,
         source_kind: "DIRECT", created_at: new Date("2026-09-19T12:00:00Z"),
       }] };
       if (statement.includes("FROM rockdev.photo_submissions AS submission")) return { rows: [] };
-      if (statement.includes("FROM rockdev.subject_characteristics")) return { rows: [] };
+      if (statement.includes("FROM rockdev.media_characteristics")) return { rows: [] };
       throw new Error(`unexpected query: ${statement}`);
     });
     const service = new RockdevPhotoService(
@@ -57,7 +57,7 @@ describe("root Boulder media", () => {
   it("authorizes reading a photo on a parentless Boulder", async () => {
     const query = vi.fn(async (statement: string) => {
       if (statement.includes("SELECT blob.object_key")) {
-        expect(statement).toMatch(/boulder\.parent_place_id IS NULL\s+OR NOT rockdev\.v2_place_has_blocked_ancestor/u);
+        expect(statement).toMatch(/rockdev\.lock_current_media_boulder\(boulder\.id\)/u);
         return { rows: [{ object_key: "protected/photo.jpg", sha256: "a".repeat(64) }] };
       }
       return { rows: [] };

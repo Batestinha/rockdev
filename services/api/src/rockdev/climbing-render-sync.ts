@@ -85,7 +85,7 @@ async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean)
   const core=(await c.query(`SELECT record FROM rockdev.climbing_cache WHERE id=$1${lock?' FOR SHARE':''}`,[id])).rows[0];
   if(!core)return null;
   const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
-    WHERE record->>'parentId'=$1 AND record->>'kind'='PROBLEM' ORDER BY id LIMIT 4097`,[id])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
+    WHERE (record->>'parentId'=$1 OR id=ANY($2::text[])) AND record->>'kind' IN('PROBLEM','ROUTE','PITCH') ORDER BY id LIMIT 4097`,[id,place.route?.pitchIds??[]])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
   if(problems.length>4096)throw Error('Native render exceeds its problem bound');
   const photos=(await c.query<{photo_id:string;drawing_id:string|null}>(`SELECT p.id photo_id,d.id drawing_id FROM rockdev.climbing_media_bindings binding
     JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
@@ -119,7 +119,7 @@ export const RENDER_FINGERPRINTS_SQL=`WITH places AS (SELECT DISTINCT binding.ca
   lines AS (SELECT photo.place,string_agg(l.id||':'||l.stable_code||':'||l.metadata_revision||':'||coalesce(l.canonical_problem_id,''),',' ORDER BY l.id) f
     FROM photo JOIN rockdev.topo_lines l ON l.drawing_document_id=photo.drawing AND l.state='ACTIVE' AND l.archived_at IS NULL GROUP BY photo.place),
   problems AS (SELECT c.record->>'parentId' place,string_agg(c.id||':'||c.revision,',' ORDER BY c.id) f FROM rockdev.climbing_cache c
-    WHERE c.record->>'kind'='PROBLEM' AND c.record->>'parentId' IN (SELECT place FROM places) GROUP BY 1)
+    WHERE c.record->>'kind' IN('PROBLEM','ROUTE','PITCH') AND c.record->>'parentId' IN (SELECT place FROM places) GROUP BY 1)
 SELECT places.place id,md5(coalesce(photos.f,'')||'|'||coalesce(lines.f,'')||'|'||coalesce(problems.f,'')||'|'||coalesce(core.revision::text,'')) fingerprint
 FROM places LEFT JOIN photos USING(place) LEFT JOIN lines USING(place) LEFT JOIN problems USING(place)
 LEFT JOIN rockdev.climbing_cache core ON core.id=places.place ORDER BY places.place`;

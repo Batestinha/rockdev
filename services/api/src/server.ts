@@ -1287,7 +1287,7 @@ export function createServer(input: {
 
   }
 
-  registerDiscoveryRoutes({server,pool:input.pool,...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),places,authorize:authorized,domainError,
+  registerDiscoveryRoutes({server,pool:input.pool,...(input.sharedClimbing?{sharedClimbing:input.sharedClimbing,climbingCredential}:{}),...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),places,authorize:authorized,domainError,
     service:discovery,mediaGateway:input.rockdevMediaGateway,
     serviceAuthorized:request=>Boolean(input.discoveryWorker&&tokenMatches(request.headers.authorization,input.discoveryWorker.token))});
 

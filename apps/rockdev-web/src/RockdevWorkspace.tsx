@@ -1,3 +1,4 @@
+import {RopedRoutesPanel} from './RopedEditor.js';
 import {AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews} from '@topomare/rockexplorer';
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
@@ -1092,7 +1093,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     // Candidate types are filtered client-side; the map read is not narrowed by kind.
-    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="PLACE"&&kind!=="MANUAL_SEARCH_AREA");
+    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="CLIFF"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="PLACE"&&kind!=="MANUAL_SEARCH_AREA");
     const candidateStages=visibleVectorStages.filter(stage=>stage!=='SCOUTED'&&stage!=='ARCHIVED');
     if(candidateKinds.length===0||candidateStages.length===0) {
       setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
@@ -1151,7 +1152,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
   useEffect(()=>{
     if(!selectedPlace)return;
-    if(placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selectedPlace.kind)||placeTab==='media'&&selectedPlace.kind!=='SECTOR'&&selectedPlace.kind!=='BOULDER')
+    if(placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selectedPlace.kind)||placeTab==='media'&&!['SECTOR','BOULDER','CLIFF'].includes(selectedPlace.kind))
       setPlaceTab('overview');
   },[placeTab,selectedPlace?.kind,selectedPlace?.placeId]);
   const selectedFootprint=selectedPlace&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
@@ -2718,6 +2719,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {'record' in selectedPlace&&selectedPlace.record?<SourceMaps title={t('Guide maps')} maps={sourceMapViews(
               (selectedPlace.record.media??[]).filter(reference=>reference.kind==='SOURCE_MAP'),
               reference=>reference.sha256?`/api/v1/rockdev/places/${encodeURIComponent(selectedPlace.placeId)}/source-maps/${encodeURIComponent(reference.assetId)}/${reference.sha256}`:undefined)}/>:null}
+            {placeTab==='overview'&&['SECTOR','CLIFF'].includes(selectedPlace.kind)?<RopedRoutesPanel placeId={selectedPlace.placeId} kind={selectedPlace.kind} online={offline.online} onChanged={refreshPlaces}/>:null}
             <PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>
             {selectedPlace.source==='CATALOG'?<CatalogSourceDetails recordId={selectedPlace.placeId} online={offline.online}/>:null}
             <PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={selectDetectorCandidate}/>
@@ -2748,12 +2750,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </Space>}]}/>
             </>:null}
             {placeTab==="rockdb"?<PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion}/>:null}
-            {placeTab==="media" && (selectedPlace.kind === "SECTOR" || selectedPlace.kind === "BOULDER") ? (
+            {placeTab==="media" && ['SECTOR','BOULDER','CLIFF'].includes(selectedPlace.kind) ? (
               <RockdevMediaPanel
                 key={selectedPlace.placeId}
                 active={detailsOpen&&!offlinePanelOpen}
                 refreshVersion={reloadVersion}
                 placeId={selectedPlace.placeId}
+                roped={selectedPlace.kind==='CLIFF'}
                 includeArchived={includeArchived}
                 {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
                 {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}

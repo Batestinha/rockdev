@@ -7,6 +7,8 @@ import {candidateArtwork,placeArtwork,placeProspect,type PlaceArtworkKey} from "
  * people drew themselves are separate from candidate areas. */
 export const mapVectorKinds = [
   "BOULDER",
+  "CLIFF",
+  "MACHINE_CLIFF",
   "MACHINE_BOULDER",
   "COMPLEX_CLUSTER",
   "ROCKFALL_RECEIVING",
@@ -21,6 +23,8 @@ export type MapVectorKind = (typeof mapVectorKinds)[number] | 'PLACE';
 
 export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
   {id:'BOULDER',label:'Boulder',kinds:['BOULDER']},
+  {id:'CLIFF',label:'Cliff',kinds:['CLIFF']},
+  {id:'MACHINE_CLIFF',label:'Cliff candidates',kinds:['MACHINE_CLIFF']},
   {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
   {id:'AREA',label:'Area',kinds:['AREA']},
   {id:'REGION',label:'Region',kinds:['REGION']},
@@ -32,15 +36,16 @@ export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:r
 ];
 export const mapVectorSections:readonly {title:string;description:string;kinds:readonly MapVectorKind[]}[]=[
   {title:'Places in development',description:'Boulders being explored and developed, and the sectors, areas and regions that organise them.',
-    kinds:['BOULDER','SECTOR','AREA','REGION']},
+    kinds:['BOULDER','CLIFF','SECTOR','AREA','REGION']},
   {title:'Opportunities',description:'Possible boulders and places to search, marked by people or suggested by machine sources.',
-    kinds:['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','UNCLASSIFIED','MANUAL_SEARCH_AREA']},
+    kinds:['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','UNCLASSIFIED','MANUAL_SEARCH_AREA']},
 ];
 export function toggleMapVectorGroup(selected:readonly MapVectorKind[],members:readonly MapVectorKind[],enabled:boolean):MapVectorKind[]{
   return enabled?[...new Set([...selected,...members])]:selected.filter(kind=>!members.includes(kind));
 }
 export function candidateMatchesRecordKind(candidate:DiscoveryMapMarker['candidateKind'],kind:string|undefined):boolean{
   if(!kind||kind==='CANDIDATE')return true;
+  if(kind==='CLIFF')return candidate==='POTENTIAL_CLIFF';
   if(kind==='BOULDER')return ['BOULDER','LOW_CLIFF','CLIMBING_FEATURE'].includes(candidate);
   if(kind==='SEARCH_AREA')return ['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate);
   return candidate===kind;

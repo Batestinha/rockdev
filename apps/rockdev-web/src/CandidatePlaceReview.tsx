@@ -1,3 +1,4 @@
+import {loadRopedSectors} from './roped-api.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Input,Select,Space,Typography} from 'antd';
@@ -15,6 +16,8 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
   const saving=useRef(false);
   const [savedPlace,setSavedPlace]=useState<RockdevPlaceV4>();
   const [stage,setStage]=useState<DiscoveryPlaceReviewRequest['lifecycle']>('POTENTIAL_UNVISITED'),[name,setName]=useState('');
+  const [parentId,setParentId]=useState<string>(),[sectors,setSectors]=useState<{value:string;label:string}[]>([]);
+  useEffect(()=>{if(candidate.candidateKind!=='POTENTIAL_CLIFF'||!online)return;const c=new AbortController();void loadRopedSectors(c.signal).then(p=>setSectors(p.items.map(i=>({value:i.id,label:i.path.map(p=>p.name).join(' / ')})))).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[candidate.objectId,online]);
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const retry=useRef<{signature:string;request:DiscoveryPlaceReviewRequest}|undefined>(undefined);
   useEffect(()=>{setStage('POTENTIAL_UNVISITED');setError(undefined);setSavedPlace(undefined);retry.current=undefined;
@@ -34,11 +37,11 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
     if(saving.current||blockedPhotos)return;
     saving.current=true;setBusy(true);setError(undefined);
     try{
-      const data={expectedObservationRevision:candidate.observationRevision,lifecycle:stage,name};
+      const data={expectedObservationRevision:candidate.observationRevision,lifecycle:stage,name,...(candidate.candidateKind==='POTENTIAL_CLIFF'?{parentId}:{})};
       const signature=JSON.stringify(data);if(retry.current?.signature!==signature)retry.current={signature,request:{...data,requestId:crypto.randomUUID()}};
       const result=await reviewCandidateAsPlace(candidate.candidateId,retry.current.request);
       queue.bind(draftKey,result.place.placeId);setSavedPlace(result.place);onSaved?.(result.place);
-      if(canAddPhoto&&result.place.kind==='BOULDER'&&result.place.lifecycle!=='BUSTED')void queue.upload(draftKey);
+      if(canAddPhoto&&['BOULDER','CLIFF'].includes(result.place.kind)&&result.place.lifecycle!=='BUSTED')void queue.upload(draftKey);
     }catch(e){setError(e instanceof Error?e.message:'Could not review this candidate');}
     finally{saving.current=false;setBusy(false);}
   };
@@ -47,14 +50,15 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
     <Typography.Paragraph>{t("Choose its place stage. It will leave the machine candidate layer and appear in Places with its scan evidence attached.")}{['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind) ? t(" This will be saved as a search area. It identifies a place to look for boulders.") : null}</Typography.Paragraph>
     <Space direction="vertical" className="site-detail-stack">
       <label>{t("Place name")}<Input aria-label={t("Reviewed place name")} value={name} maxLength={240} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
+      {candidate.candidateKind==='POTENTIAL_CLIFF'?<label>{t('Sector')}<Select aria-label={t('Cliff sector')} showSearch optionFilterProp="label" value={parentId} options={sectors} onChange={setParentId}/></label>:null}
       <label>{t("Place stage")}<Select aria-label={t("Reviewed place stage")} className="site-detail-stack" value={stage} disabled={busy} onChange={setStage}
         options={Object.entries(lifecyclePresentation).filter(([value])=>["POTENTIAL_UNVISITED","BUSTED"].includes(value)).map(([value,item])=>({value,label:t(item.label),disabled:value!=='POTENTIAL_UNVISITED'&&!canTransition}))}/></label>
       {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
       {blockedPhotos?<Alert type="warning" message={t("Remove the selected photos before saving this place as Busted.")}/>:null}
       {error?<Alert type="error" message={tm(error)}/>:null}
-      <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos} onClick={()=>void save()}>{t("Save")}</Button>
+      <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos||candidate.candidateKind==='POTENTIAL_CLIFF'&&!parentId} onClick={()=>void save()}>{t("Save")}</Button>
       {!canReview?<Typography.Text type="secondary">{t("Place creation permission is required to review candidates.")}</Typography.Text>:null}
-      <Typography.Text type="secondary">{["CLIFF_TO_APRON","SCOUTING_AREA"].includes(candidate.candidateKind) ? t("A search area does not assert that an individual boulder exists.") : t("The first saved photo moves the boulder into early development automatically.")}</Typography.Text>
+      <Typography.Text type="secondary">{["CLIFF_TO_APRON","SCOUTING_AREA"].includes(candidate.candidateKind) ? t("A search area does not assert that an individual boulder exists.") : candidate.candidateKind==='POTENTIAL_CLIFF'?t('This is a scanner lead. Record an independent field observation before treating it as established.'): t("The first saved photo moves the boulder into early development automatically.")}</Typography.Text>
     </Space>
   </section>;
 }

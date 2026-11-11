@@ -118,3 +118,11 @@ Califórnia and Cabo de Ares. Their reviewed extents and negative coverage are
 still absent; neither these assertions nor automatic hierarchy hulls qualify a
 detector. No production benchmark or passing receipt is manufactured during
 application deployment.
+
+## Cliff discovery
+
+`CLIFF_FACES` is an independent modular detector. It extracts connected steep native point-cloud faces with at least 8 m observed height and 6 m width, without the boulder detector's upper-height or landing gates. Outputs are `POTENTIAL_CLIFF`, with retained geometry uncertainty and explicit unknown climbing suitability, access, material and protection. It creates no route, grade or field confirmation.
+
+Migration 404 adds the candidate kind, a separate qualification identity and immutable review intents/receipts. An authenticated reviewer chooses a sector; the canonical result is a private CLIFF at Potential or Busted stage through the Rockexplorer owner API. A durable intent preserves the exact command if acknowledgement is lost or a newer scan arrives. Scanner-derived reviews do not become independent learning evidence.
+
+Candidate detail/map contract 13 exposes cliff candidates. Older negotiated contracts exclude them or require a client upgrade. The detector remains disabled until its own independent field benchmark passes the existing qualification policy; a boulder qualification cannot activate it. Synthetic fixtures are tests, never production qualification.

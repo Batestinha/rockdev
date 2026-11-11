@@ -1,3 +1,5 @@
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {reviewPotentialCliff} from './cliff-review.js';
 import type {GeographyClient} from '@topomare/geography-client';
 import {geographyRoute} from './shared-geography-routes.js';
 import {savedOpportunitySources,discoverySources,configureDiscoverySource,toggleDiscoverySource,requestDiscoveryImport,commandDiscoveryImport} from './discovery-source-service.js';
@@ -84,7 +86,7 @@ async function sendImportedSourcePhoto(pool:DatabasePool,reply:FastifyReply,id:s
   }catch{return reply.code(502).send({error:'source_photo_unavailable'});}
 }
 
-export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;sharedGeography?:GeographyClient;places:RockdevPlaceService;
+export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;sharedClimbing?:ClimbingClient;climbingCredential?:(request:FastifyRequest)=>string;sharedGeography?:GeographyClient;places:RockdevPlaceService;
   authorize:Authorize;domainError:(error:unknown,reply:FastifyReply)=>FastifyReply;
   serviceAuthorized:(request:FastifyRequest)=>boolean;mediaGateway:RockdevMediaGateway|undefined;service:DiscoveryService}) {
   const {server,pool,authorize,domainError,service}=input;
@@ -256,14 +258,16 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,async signal=>{
     // Negotiate the expanded response on the existing independently authorized
     // read operation, just as place details negotiate their detail contract.
-    const {detailContract,geometry,...query}=z.object({detailContract:z.enum(['8','9','10','11']).optional(),geometry:z.literal('footprint').optional()}).passthrough().parse(request.query);
-    const full=await service.map(query,signal,{footprints:['10','11'].includes(detailContract??'')&&geometry==='footprint'});if(detailContract==='11')return full;
-    const page={...full,candidates:full.candidates.filter(c=>!c.pipeline?.startsWith('CUSTOM_')&&c.areaType!=='UNCLASSIFIED').map(({sourceSummaries:_sources,...c})=>c)};
+    const {detailContract,geometry,...query}=z.object({detailContract:z.enum(['8','9','10','11','13']).optional(),geometry:z.literal('footprint').optional()}).passthrough().parse(request.query);
+    const full=await service.map(query,signal,{footprints:['10','11','13'].includes(detailContract??'')&&geometry==='footprint'});if(detailContract==='13')return full;
+    const previousFull={...full,candidates:full.candidates.filter(c=>c.candidateKind!=='POTENTIAL_CLIFF')};
+    if(detailContract==='11')return previousFull;
+    const page={...previousFull,candidates:previousFull.candidates.filter(c=>!c.pipeline?.startsWith('CUSTOM_')&&c.areaType!=='UNCLASSIFIED').map(({sourceSummaries:_sources,...c})=>c)};
     if(detailContract==='10')return page;
     const scanner={...page,candidates:page.candidates.filter(c=>(c.pipeline??'LIDAR_SCANNER')==='LIDAR_SCANNER')
       .map(({pipeline:_p,areaType:_a,origin:_o,footprint:_f,...c})=>({...c,modalities:c.modalities.filter(m=>m!=='EXTERNAL')}))};
     if(detailContract==='9')return scanner;
-    const compatible={...scanner,candidates:scanner.candidates.filter(c=>!['CLIMBING_FEATURE','SCOUTING_AREA'].includes(c.candidateKind)).map(({detectionEvidence:_e,...c})=>c)};
+    const compatible={...scanner,candidates:scanner.candidates.filter(c=>!['CLIMBING_FEATURE','SCOUTING_AREA','POTENTIAL_CLIFF'].includes(c.candidateKind)).map(({detectionEvidence:_e,...c})=>c)};
     if(detailContract==='8')return compatible;
     return {...compatible,candidates:compatible.candidates.map(({scannerRevision:_r,superseded:_s,...legacy})=>legacy)};
   }));
@@ -276,7 +280,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
       role:z.enum(['entrance','gallery']).optional(),
       photoId:z.string().regex(/^\d{1,9}$/u).optional(),
       includeFeedback:z.enum(['true','false']).optional(),
-      detailContract:z.enum(['8','9','10','11','12']).optional(),
+      detailContract:z.enum(['8','9','10','11','12','13']).optional(),
     }).strict().parse(request.query);
     const id=Id.parse(request.params).id;
     if(asked.detail==='source-record'){
@@ -290,8 +294,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     reply.header('cache-control','private, no-store');
     if(asked.detail==='point-excerpt')return service.pointExcerpt(id,Sha256Schema.parse(asked.sha256));
     const query=asked;
-    const current=await service.candidate(id,['8','9','10','11','12'].includes(query.detailContract??''));
+    const current=await service.candidate(id,['8','9','10','11','12','13'].includes(query.detailContract??''));
     if(!current)return reply.code(404).send({error:'candidate_missing'});
+    if(query.detailContract==='13')return current;
+    if(current.candidateKind==='POTENTIAL_CLIFF')return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:13});
     if(query.detailContract==='12')return current;
     if(current.pipeline?.startsWith('CUSTOM_')||current.areaType==='UNCLASSIFIED')return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:12});
     if(current.sources)current.sources=current.sources.filter(s=>!s.origin.pipeline.startsWith('CUSTOM_'));
@@ -301,7 +307,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     const candidate=scannerCompatibleCandidate(current);
     if(!candidate)return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:10});
     if(query.detailContract==='9')return candidate;
-    if(['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
+    if(['CLIMBING_FEATURE','SCOUTING_AREA','POTENTIAL_CLIFF'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
     const {detectionEvidence:_e,...previous}=candidate;
     if(query.detailContract==='8')return previous;
     // Cached clients retain their strict v6 response until they load the new UI.
@@ -314,7 +320,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     if(!current)return reply.code(404).send({error:'candidate_missing'});
     const candidate=scannerCompatibleCandidate(current);
     if(!candidate)return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:10});
-    if(['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
+    if(['CLIMBING_FEATURE','SCOUTING_AREA','POTENTIAL_CLIFF'].includes(candidate.candidateKind))return reply.code(409).send({error:'workspace_upgrade_required',minimumDetailContract:9});
     const {detectionEvidence:_e,scannerRevision:_r,superseded:_s,scanFreshness:_f,...compatible}=candidate;return compatible;
   });
   route('get','/v6/rockdev/detector/candidates/:id/source-record','rockdev.view',async(request,reply)=>{
@@ -331,7 +337,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     reply.header('cache-control','private, no-store');return service.pointExcerpt(Id.parse(request.params).id,query.sha256);
   });
   route("post","/v7/rockdev/detector/candidates/:id/review","rockdev.location.create",async(request,_reply,actor)=>
-    input.places.reviewDiscoveryCandidate(actor.topomareUserId,Id.parse(request.params).id,request.body));
+    {const id=Id.parse(request.params).id,candidate=await service.candidate(id,true);
+      if(candidate?.candidateKind==='POTENTIAL_CLIFF'){if(!input.sharedClimbing||!input.climbingCredential)return discoveryFail('climbing_unavailable','Climbing owner is unavailable');
+        return reviewPotentialCliff(pool,input.sharedClimbing,input.climbingCredential(request),actor.topomareUserId,candidate,request.body);}
+      return input.places.reviewDiscoveryCandidate(actor.topomareUserId,id,request.body);});
   route("get","/v6/rockdev/detector/places/:id/source","rockdev.view",async request=>
     (await pool.query(`WITH objects AS (
       SELECT object_id FROM rockdev.discovery_reviewed_objects WHERE place_id=$1

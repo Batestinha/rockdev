@@ -3,7 +3,7 @@ import {UuidSchema,GeoJsonPointSchema} from './common.js';
 import {RockdevGeoJsonPolygonSchema} from './rockdev-map.js';
 import {ScannerDetectorIdSchema} from './scanner-detectors.js';
 export const ScannerBenchmarkObservationV1Schema=z.object({id:UuidSchema,
-  detectors:z.array(ScannerDetectorIdSchema).min(1).max(6),scope:z.enum(['FEATURE','AREA']),presence:z.boolean(),
+  detectors:z.array(ScannerDetectorIdSchema).min(1).max(7),scope:z.enum(['FEATURE','AREA']),presence:z.boolean(),
   geometry:RockdevGeoJsonPolygonSchema.nullable(),location:GeoJsonPointSchema.nullable(),
   provenance:z.object({origin:z.enum(['FIELD','SOURCE','USER_ASSERTION','SCANNER']),scannerDerived:z.boolean(),
     sourceReference:z.string().min(1).max(2000),positionalAccuracyMetres:z.number().nonnegative().nullable()}).strict(),
@@ -12,7 +12,7 @@ export const ScannerBenchmarkManifestV1Schema=z.object({schemaVersion:z.literal(
   id:UuidSchema,name:z.string().trim().min(1).max(240),
   cases:z.array(z.object({id:z.string().min(1).max(240),spatialGroup:z.string().min(1).max(240),
     partition:z.enum(['TRAIN','VALIDATION','TEST','BUFFER']),coverage:RockdevGeoJsonPolygonSchema.nullable(),
-    fullyReviewedCoverage:z.boolean(),reviewedDetectors:z.array(ScannerDetectorIdSchema).max(6),
+    fullyReviewedCoverage:z.boolean(),reviewedDetectors:z.array(ScannerDetectorIdSchema).max(7),
     observations:z.array(ScannerBenchmarkObservationV1Schema).max(1000)}).strict()).min(1).max(500),
 }).strict().superRefine((v,c)=>{
   const groups=new Map<string,string>(),ids=new Set<string>(),observations=new Set<string>();

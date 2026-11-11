@@ -170,7 +170,9 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
     const height=candidate.metrics.heightMetres;
     if(modular){
       const evidence=candidate.detectionEvidence;
-      if(!evidence||!candidate.pointEvidence||!['CLIMBING_FEATURE','SCOUTING_AREA'].includes(candidate.kind)||
+      if(!evidence||!candidate.pointEvidence||!['CLIMBING_FEATURE','SCOUTING_AREA','POTENTIAL_CLIFF'].includes(candidate.kind)||
+        (candidate.kind==='POTENTIAL_CLIFF')!==evidence.detectors.includes('CLIFF_FACES')||
+        candidate.kind==='POTENTIAL_CLIFF'&&(evidence.detectors.length!==1||height===null||height<8||(evidence.evaluation.faceWidthMetres??0)<6)||
         (candidate.kind==='SCOUTING_AREA')!==(evidence.scope==='AREA')||evidence.detectors.some(d=>evidence.qualification[d]!==modular.qualification[d])||
         (candidate.pointEvidence.surfacePoints??0)<1||evidence.evaluation.landing==='MEASURED'&&!candidate.base)
         discoveryFail('detector_evidence_binding','Every proposal must retain its own detector evidence and qualification');

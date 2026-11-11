@@ -1,3 +1,4 @@
+import {TopoPresentationSchema} from '@topomare/rockexplorer/model';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
@@ -11,15 +12,15 @@ import {catalogTopoPresentation,hasVisibleTopoInk} from './catalog-topo-presenta
 const uuid=z.string().uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/u);
 type NativeMedia={place_id:string;photo_id:string;revision_id:string|null;object_key:string;sha256:string;byte_size:string;
   mime_type:string;revision_number:number;verification_result:unknown;captured_at:Date};
-function reference(row:NativeMedia,assetId:string,bindings:ReadonlyMap<string,string>=new Map()):MediaSnapshotContent['media'][number]|undefined{
+function reference(row:NativeMedia,assetId:string,bindings:ReadonlyMap<string,{id:string;kind:'PROBLEM'|'ROUTE'|'PITCH'}>=new Map()):MediaSnapshotContent['media'][number]|undefined{
   if(!hash.safeParse(row.sha256).success||Number(row.byte_size)<=0||Number(row.byte_size)>64*1024*1024)return;
   const presentation=row.revision_id?catalogTopoPresentation({id:assetId,photo_id:row.photo_id,revision_id:row.revision_id,
     sha256:row.sha256,verification_result:row.verification_result},[]):undefined;
   if(row.revision_id&&(!hasVisibleTopoInk(row.verification_result)||!presentation))return;
-  if(presentation)presentation.routes=presentation.routes.map(route=>({...route,problemId:bindings.get(route.problemId)??route.problemId}));
+  const typed=presentation?TopoPresentationSchema.parse({...presentation,schemaVersion:presentation.routes.some(r=>['ROUTE','PITCH'].includes(bindings.get(r.problemId)?.kind??''))?2:1,routes:presentation.routes.map(route=>{const target=bindings.get(route.problemId);return {...route,problemId:target?.id??route.problemId,...(presentation.routes.some(r=>['ROUTE','PITCH'].includes(bindings.get(r.problemId)?.kind??''))?{climb:target??{id:route.problemId,kind:'PROBLEM'}}:{})};})}):undefined;
   return {id:assetId,assetId,versionId:row.revision_id,provider:'ROCKDEV',kind:row.revision_id?'TOPO':'PHOTO',
     revision:Number(row.revision_number),status:'READY',sha256:row.sha256,byteSize:Number(row.byte_size),mimeType:row.mime_type,
-    capturedAt:row.captured_at.toISOString(),problemIds:presentation?.routes.map(route=>route.problemId)??[],...(presentation?{presentation}:{})};
+    capturedAt:row.captured_at.toISOString(),problemIds:typed?.routes.map(route=>route.problemId)??[],...(typed?{presentation:typed}:{})};
 }
 /** Rockdev proves specialist bytes and their native association. The climbing
  * owner alone decides where and to whom the reference is published. */
@@ -62,8 +63,8 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
         WHERE s.boulder_id=$1 AND p.deleted_at IS NULL
           AND EXISTS(SELECT 1 FROM rockdev.climbing_presented_photos presented WHERE presented.photo_id=p.id)
         ORDER BY d.id LIMIT 4097`,[body.placeId])).rows;
-      const bindings=new Map((await c.query<{id:string;canonical_problem_id:string}>(`SELECT id,canonical_problem_id FROM rockdev.topo_lines
-        WHERE drawing_document_id=ANY($1::uuid[]) AND canonical_problem_id IS NOT NULL`,[drawings.map(row=>row.id)])).rows.map(row=>[row.id,row.canonical_problem_id]));
+      const bindings=new Map((await c.query<{id:string;canonical_problem_id:string;kind:'PROBLEM'|'ROUTE'|'PITCH'}>(`SELECT line.id,line.canonical_problem_id,core.record->>'kind' kind FROM rockdev.topo_lines line JOIN rockdev.climbing_cache core ON core.id=line.canonical_problem_id
+        WHERE drawing_document_id=ANY($1::uuid[]) AND canonical_problem_id IS NOT NULL`,[drawings.map(row=>row.id)])).rows.map(row=>[row.id,{id:row.canonical_problem_id,kind:row.kind}]));
       const media=[...photos,...drawings].flatMap(row=>{const value=reference(row,row.id,bindings);return value?[value]:[];}).sort((a,b)=>a.id.localeCompare(b.id));
       const now=Date.now(),proof={requestId:body.requestId,content:{provider:'ROCKDEV',placeId:body.placeId,revision:cursor.revision,
         assetIds:identities.map(row=>row.id),media},issuedAt:new Date(now).toISOString(),expiresAt:new Date(now+60000).toISOString()};
@@ -92,8 +93,8 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
   input.server.post(base+'/climbing-media-proof',options,async(request,reply)=>{
     const body=MediaProofRequestSchema.parse(request.body),row=await lookup(body.assetId,body.versionId,true);
     if(!row||body.versionId&&!hasVisibleTopoInk(row.verification_result))return reply.code(404).send({error:'media_unavailable'});
-    const bindings=body.versionId?new Map((await input.pool.query<{id:string;canonical_problem_id:string}>(`SELECT id,canonical_problem_id FROM rockdev.topo_lines
-      WHERE drawing_document_id=$1 AND canonical_problem_id IS NOT NULL`,[body.assetId])).rows.map(row=>[row.id,row.canonical_problem_id])):new Map<string,string>();
+    const bindings=body.versionId?new Map((await input.pool.query<{id:string;canonical_problem_id:string;kind:'PROBLEM'|'ROUTE'|'PITCH'}>(`SELECT line.id,line.canonical_problem_id,core.record->>'kind' kind FROM rockdev.topo_lines line JOIN rockdev.climbing_cache core ON core.id=line.canonical_problem_id
+      WHERE drawing_document_id=$1 AND canonical_problem_id IS NOT NULL`,[body.assetId])).rows.map(row=>[row.id,{id:row.canonical_problem_id,kind:row.kind}])):new Map<string,{id:string;kind:'PROBLEM'|'ROUTE'|'PITCH'}>();
     const media=reference(row,body.assetId,bindings);
     if(!media)return reply.code(409).send({error:'media_presentation_unavailable'});
     const now=Date.now(),proof={requestId:body.requestId,placeId:row.place_id,

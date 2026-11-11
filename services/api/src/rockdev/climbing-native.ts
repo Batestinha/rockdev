@@ -64,13 +64,13 @@ export class ClimbingNative{
   }
   async mediaPlaces(actor:string,placeId:string,includeArchived:boolean){
     const place=await this.record(actor,placeId,includeArchived);
-    if(['BOULDER','LOW_CLIFF'].includes(place.kind))return {kind:'BOULDER' as const,ids:[place.id],available:place.stage!=='ARCHIVED'};
+    if(['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(place.kind))return {kind:'BOULDER' as const,ids:[place.id],available:place.stage!=='ARCHIVED'};
     if(place.kind!=='SECTOR')throw new ClimbingTransportError(404,'climbing_unavailable');
     const ids:string[]=[];let cursor:string|undefined;
     do{
-      const page=await this.owner.editorBrowse(climbingActorCredential(actor),{mode:'TREE',parentNodeId:'place:'+place.id,placesOnly:true,
+      const page=await this.owner.editorBrowse(climbingActorCredential(actor),{mode:'TREE',parentNodeId:'place:'+place.id,
         archive:includeArchived?'ALL':'ACTIVE',includeBusted:true,limit:100,...(cursor?{cursor}:{})});
-      ids.push(...page.nodes.filter(node=>node.kind==='BOULDER'&&node.placeId).map(node=>node.placeId!));cursor=page.nextCursor??undefined;
+      ids.push(...page.nodes.filter(node=>['BOULDER','CLIFF','ROUTE'].includes(node.kind)&&(node.problemId||node.placeId)).map(node=>node.kind==='ROUTE'?node.problemId!:node.placeId!));cursor=page.nextCursor??undefined;
       if(ids.length>2000)throw new ClimbingTransportError(400,'media_scope_too_large');
     }while(cursor);
     return {kind:'SECTOR' as const,ids,available:place.stage!=='ARCHIVED'};

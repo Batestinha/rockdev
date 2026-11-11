@@ -6,6 +6,7 @@ describe.skipIf(!process.env.ROCKDEV_TEST_DATABASE_URL)('independent detector fi
   it('opens one detector independently and closes it on disable without changing historical receipts',async()=>scannerFixture(async(c,db)=>{
     const {service,qualified}=await survey(c,db);expect(qualified.receipt).toMatchObject({passed:true,positiveExamples:120,negativeExamples:60,geographicGroups:6,precision:1,recall:1});
     await service.activate(actor,{detector:'ISOLATED_RELIEF',enabled:true,qualificationSha256:qualified.sha256,reason:'Synthetic test only'});
+    await expect(service.activate(actor,{detector:'CLIFF_FACES',enabled:true,qualificationSha256:qualified.sha256,reason:'Cliffs require their own field survey'})).rejects.toMatchObject({code:'detector_unqualified'});
     const active=await activeDetectorSelection(c);expect(Object.keys(active!.qualification)).toEqual(['ISOLATED_RELIEF']);
     expect((await service.status()).detectors.filter(v=>v.enabled)).toHaveLength(1);
     const revision=(await c.query('SELECT rockdev.discovery_current_scanner_revision() id')).rows[0].id;expect(revision).toMatch(/^modular:/);

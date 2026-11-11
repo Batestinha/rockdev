@@ -1093,7 +1093,7 @@ export class RockdevPhotoService {
     const ownerPlace=this.climbing?await this.climbing.drawing(actorUserId,drawingDocumentId):undefined;
     const ownerProblem=this.climbing&&ownerPlace?(options?.sourceProblemId?
       await this.climbing.record(actorUserId,options.sourceProblemId):await this.climbing.createProblem(actorUserId,ownerPlace.id,request)):undefined;
-    if(ownerProblem&&(ownerProblem.kind!=='PROBLEM'||ownerProblem.parentId!==ownerPlace?.id))
+    if(ownerProblem&&(!['PROBLEM','ROUTE','PITCH'].includes(ownerProblem.kind)||ownerProblem.parentId!==ownerPlace?.id&&!ownerPlace?.route?.pitchIds.includes(ownerProblem.id)))
       throw new RockdevPhotoPolicyError('idempotency_conflict','The problem belongs to another place');
     const requestSha256 = this.requestDigest("TOPO_LINE_CREATED", {
       drawingDocumentId,

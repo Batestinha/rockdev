@@ -13,7 +13,7 @@ export function discoverySourceClasses(source:{key:string;enabled:boolean;mappin
   detectors:readonly (typeof SCANNER_DETECTORS)[number][]=SCANNER_DETECTORS):CandidateClass[]{
   if(!source.enabled)return [];
   if(source.key==='LIDAR_SCANNER')return [...new Set(detectors.map(detector=>
-    scannerAreaType({kind:'SCOUTING_AREA',detectionEvidence:{detectors:[detector]}})??'MACHINE_BOULDER'))];
+    detector==='CLIFF_FACES'?'MACHINE_CLIFF':scannerAreaType({kind:'SCOUTING_AREA',detectionEvidence:{detectors:[detector]}})??'MACHINE_BOULDER'))];
   const outputs=source.key==='ESPELEO_PT'?[ESPELEO_PT_CANDIDATE_OUTPUT]:source.key==='OSM_FEATURES'?Object.values(OSM_CANDIDATE_OUTPUTS):
     source.key.startsWith('CUSTOM_')?Object.values(discoveryGeoJsonOutputs(source.mapping??{})):[];
   return [...new Set(outputs.map(outputClass))];

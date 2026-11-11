@@ -373,7 +373,9 @@ export class RockdevTopoWorkflowService {
 
   async attachSourceProblem(actor:string,problemId:string,photoId:string,mutationId:string,expectedRevision:number){
     if(this.photos.climbing){
-      const problem=await this.photos.climbing.record(actor,problemId),drawing=await this.startTopo(actor,photoId);
+      const problem=await this.photos.climbing.record(actor,problemId);
+      if(problem.revision!==expectedRevision)throw new RockdevPhotoPolicyError('idempotency_conflict','The climb changed; reload before attaching it');
+      const drawing=await this.startTopo(actor,photoId);
       return this.photos.createLine(actor,drawing.drawingDocumentId,{mutationId,problemName:problem.name,
         description:problem.description,...(problem.grade?.system==='Font'?{gradeSystem:'Font' as const,gradeValue:problem.grade.value}:{}),
         observedAt:new Date().toISOString(),characteristics:[]},{draft:true,sourceProblemId:problemId,expectedSourceRevision:problem.revision});

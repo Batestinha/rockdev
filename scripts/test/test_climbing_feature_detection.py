@@ -39,6 +39,22 @@ def detect(source, detectors, excluded=None):
 
 
 class ClimbingFeatures(unittest.TestCase):
+    def test_cliff_is_a_separate_qualified_class_without_landing_gate(self):
+        wall = np.asarray([(0., y, z) for y in np.arange(-8, 8, .3) for z in np.arange(0, 30, .3)])
+        result = detect(wall, ['CLIFF_FACES'])
+        self.assertTrue(result)
+        for c, _ in result:
+            self.assertEqual(c['kind'], 'POTENTIAL_CLIFF')
+            self.assertEqual(c['detectionEvidence']['detectors'], ['CLIFF_FACES'])
+            self.assertEqual(set(c['detectionEvidence']['qualification']), {'CLIFF_FACES'})
+            self.assertIn('CLIMBABILITY_UNVERIFIED', c['reviewFlags'])
+            self.assertGreater(c['metrics']['heightMetres'], 20)
+
+    def test_boulder_face_is_not_a_cliff_proposal(self):
+        wall = np.asarray([(0., y, z) for y in np.arange(-8, 8, .3) for z in np.arange(0, 5, .3)])
+        self.assertEqual(detect(np.vstack([grid(), wall]), ['CLIFF_FACES']), [])
+        self.assertEqual(detect(grid(), ['CLIFF_FACES']), [])
+
     def test_prominence_survives_missing_vertical_wall_returns(self):
         ground = grid()
         # Airborne cap samples with no visible vertical wall.

@@ -1,0 +1,37 @@
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {createServer} from 'vite';
+import {chromium} from 'playwright-core';
+const root=fileURLToPath(new URL('./fixtures/roped/',import.meta.url));
+const server=await createServer({root,configFile:false,esbuild:{jsx:'automatic'},server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../../../..',import.meta.url))]}}});
+let browser;
+try{
+ await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:900,height:900}}),errors=[],batches=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/api/v1/rockdev/climbing/**',async route=>{
+  if(route.request().method()==='GET')return route.fulfill({json:{schemaVersion:1,contract:'rockexplorer.explorer-page.v1',items:[],total:0,unlocated:0,offset:0,limit:5000,revision:'empty'}});
+  const batch=route.request().postDataJSON();batches.push(batch);
+  if(batches.length===1)return route.fulfill({status:409,json:{error:'climbing_changed'}});
+  return route.fulfill({json:{records:batch.commands.map(c=>c.record),sequence:'1',replayed:true}});
+ });
+ await page.goto(server.resolvedUrls.local[0]);
+ await page.getByRole('textbox',{name:'Name',exact:true}).fill('Two pitch trad route');
+ await page.getByRole('textbox',{name:'Source grade',exact:true}).first().fill('6b/6b+');
+ await page.getByRole('combobox',{name:'Protection',exact:true}).first().press('ArrowDown');
+ await page.getByText('Trad',{exact:true}).click();
+ await page.getByRole('button',{name:'Add pitch',exact:true}).click();
+ await page.getByRole('button',{name:'Add pitch',exact:true}).click();
+ await page.getByRole('checkbox',{name:'All pitches recorded in climbing order'}).check();
+ await page.getByRole('button',{name:'OK',exact:true}).click();
+ await page.getByText('This record changed. Reload before saving.',{exact:true}).waitFor();
+ assert.equal(await page.locator('body').getAttribute('data-saved'),null);
+ await page.getByRole('button',{name:'OK',exact:true}).click().catch(async error=>{console.log(JSON.stringify({errors,buttons:await page.getByRole('button').allTextContents(),text:(await page.locator('body').innerText()).slice(-5000)}));throw error;});
+ await page.waitForFunction(()=>document.body.dataset.saved==='true');
+ assert.equal(batches.length,2);assert.deepEqual(batches[0],batches[1]);
+ const records=batches[0].commands.map(c=>c.record),route=records.find(r=>r.kind==='ROUTE'),pitches=records.filter(r=>r.kind==='PITCH');
+ assert.equal(pitches.length,2);assert.deepEqual(route.route.pitchIds,pitches.map(p=>p.id));assert.equal(route.route.pitchSequenceComplete,true);
+ assert.equal(route.roped.protectionStyle,'TRAD');assert.deepEqual(route.grade,{system:'FRENCH',value:'6b/6b+'});
+ assert(pitches.every(p=>p.parentId===route.id));assert.deepEqual(errors,[]);
+ console.log('Roped editor browser passed: ordered pitches, original grade, atomic save, conflict retention and stable retry identity.');
+}finally{await browser?.close();await server.close();}

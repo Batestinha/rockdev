@@ -13,12 +13,12 @@ function value(key:CharacteristicReadValue["key"],payload:Record<string,unknown>
 
 describe("versioned characteristic filter catalog",()=>{
   it("lists every registered key and gives a new key a presence control without viewport code",()=>{
-    expect(CHARACTERISTIC_FILTER_CATALOG.entries).toHaveLength(6);
+    expect(CHARACTERISTIC_FILTER_CATALOG.entries).toHaveLength(8);
     const entries=characteristicFilterCatalogEntries({...CHARACTERISTIC_DEFINITIONS,
       EXPOSURE:{presentation:{label:"Exposure",description:"Exposed climbing"},appliesTo:["PROBLEM"]}},
       CHARACTERISTIC_FILTER_FACETS);
     expect(entries.find(entry=>entry.key==="EXPOSURE")).toMatchObject({label:"Exposure",facets:[]});
-    expect(CHARACTERISTIC_REGISTRY_SHA256).toBe("e7ec64502840b402189b02611ad24f93dc2bf36b75d7fc02843c5deb509a0dd4");
+    expect(CHARACTERISTIC_REGISTRY_SHA256).toBe("ece56c1692b768242d8fc53bc32e49431fbec9090214bdefd2b33af236153266");
   });
   it("validates catalog facets and star OR selections",()=>{
     expect(CharacteristicFilterQueryV2Schema.safeParse([{key:"LANDING",facetId:"stars",value:[1,3]}]).success).toBe(true);

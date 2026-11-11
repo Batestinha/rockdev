@@ -99,10 +99,10 @@ function problemDetails({problem,variant=false,references,onReference,busy,onEdi
 }
 
 export function RockdevMediaPanel({
-  placeId, refreshVersion = 0, compact = false, includeArchived = false,active=true,
+  placeId, refreshVersion = 0, compact = false, includeArchived = false,active=true,roped=false,
 }: {
   placeId: string; compact?: boolean; refreshVersion?: number; drawpileClientOrigin?: string;active?:boolean;
-  drawpileConfigurationError?: string; includeArchived?: boolean;
+  drawpileConfigurationError?: string; includeArchived?: boolean;roped?:boolean;
 }) {
   const {t,tm}=useLanguage();
   const [media, setMedia] = useState<RockdevPlaceMediaResponseV5>();
@@ -416,7 +416,7 @@ export function RockdevMediaPanel({
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
                       photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")}
                     actions={<>
-                  {photo.canAddProblem ?
+                  {photo.canAddProblem && !roped ?
                     <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add problem")} title={t("Add problem")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => void addProblem(photo.id, photo.drawing)}/> : null}
                   {photo.canAddProblem?<ExistingProblemPicker boulderId={boulder.id} photoId={photo.id} disabled={busy||photo.drawing?.state==='PENDING_PROVISION'}

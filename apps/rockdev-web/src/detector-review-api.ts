@@ -3,6 +3,8 @@ import {
   DiscoveryScannerHistorySchema,DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,
   type DiscoveryMapMarker, type DiscoveryKind,
 } from "@topomare/rockdev-contracts";
+import {z} from 'zod';
+import {ClimbingEditorPlaceMutationSchema} from '@topomare/rockexplorer/climbing/editor-places';
 import { apiRequest } from "@topomare/rockdev-web-ui";
 
 export async function discoveryJson(path:string,init?:RequestInit,maximum=8*1024**2):Promise<unknown> {
@@ -35,7 +37,7 @@ export async function loadDetectorCandidates(input:{west:number;south:number;eas
   const seenCursors=new Set<string>();
   while(candidates.size<5000) {
     signal?.throwIfAborted();const query=new URLSearchParams({west:String(input.west),south:String(input.south),east:String(input.east),north:String(input.north),
-      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'11'});
+      limit:String(Math.min(cursor?1000:500,5000-candidates.size)),includeExcluded:String(input.includeExcluded??false),detailContract:'13'});
     // Area outlines are drawn from about zoom 15, so only small viewports request them.
     if(input.footprints??input.east-input.west<=AREA_FOOTPRINT_MAX_SPAN_DEGREES)query.set('geometry','footprint');
     if(cursor)query.set("cursor",cursor);if(input.kind)query.set("kind",input.kind);if(input.status)query.set("status",input.status);
@@ -119,9 +121,9 @@ export async function loadDetectorMapSnapshot(input:Omit<Parameters<typeof loadD
   }
 }
 export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
-  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=12`,{signal}));
+  const candidate=DiscoveryCandidateSchema.parse(await discoveryJson(`/v6/rockdev/detector/candidates/${encodeURIComponent(id)}?detailContract=13`,{signal}));
   if(candidate.candidateId!==id)throw new Error("Candidate details do not match this selection");return candidate;
 }
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {
-  return RockdevPlaceMutationResponseSchema.parse(await discoveryPost(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,DiscoveryPlaceReviewRequestSchema.parse(input)));
+  return z.union([ClimbingEditorPlaceMutationSchema,RockdevPlaceMutationResponseSchema]).parse(await discoveryPost(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,DiscoveryPlaceReviewRequestSchema.parse(input)));
 }

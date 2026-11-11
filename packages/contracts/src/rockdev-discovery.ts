@@ -17,7 +17,7 @@ import {
   DiscoveryTrainingReceiptSchema,
 } from "./rockdev-discovery-learning.js";
 
-export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF", "CLIMBING_FEATURE", "SCOUTING_AREA"]);
+export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF", "CLIMBING_FEATURE", "SCOUTING_AREA", "POTENTIAL_CLIFF"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
 export const CandidatePipelineSchema = DiscoverySourceKeySchema;
 export type CandidatePipeline = z.infer<typeof CandidatePipelineSchema>;
@@ -243,7 +243,7 @@ export const DiscoveryMapPageSchema = z.object({ schemaVersion: z.literal(6), co
   candidates: z.array(DiscoveryMapMarkerSchema).max(1000), nextCursor: UuidSchema.nullable(),
 }).strict();
 export const DiscoveryPlaceReviewRequestSchema = z.object({
-  requestId:UuidSchema, expectedObservationRevision:z.number().int().nonnegative(),
+  parentId:z.string().min(1).max(512).optional(),requestId:UuidSchema, expectedObservationRevision:z.number().int().nonnegative(),
   lifecycle:RockdevPlaceLifecycleSchema, name:z.string().trim().min(1).max(240),
   reason:z.string().trim().max(10000).optional(),
 }).strict();

@@ -1,11 +1,11 @@
 import {z} from 'zod';
 import {Sha256Schema,IsoDateTimeSchema,UuidSchema} from './common.js';
-export const SCANNER_DETECTORS=['STEEP_FACES','HEIGHT_DISCONTINUITIES','ISOLATED_RELIEF','COMPLEX_CLUSTERS','ROCKFALL_RECEIVING','WEATHERED_BEDROCK'] as const;
+export const SCANNER_DETECTORS=['STEEP_FACES','HEIGHT_DISCONTINUITIES','ISOLATED_RELIEF','COMPLEX_CLUSTERS','ROCKFALL_RECEIVING','WEATHERED_BEDROCK','CLIFF_FACES'] as const;
 export const ScannerDetectorIdSchema=z.enum(SCANNER_DETECTORS);
 export const SCANNER_MODULAR_POLICY='modular-climbing-features-v1';
 export const ScannerDetectionEvidenceV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdev.scanner-detection-evidence.v1'),
   policy:z.literal(SCANNER_MODULAR_POLICY),scope:z.enum(['FEATURE','AREA']),
-  detectors:z.array(ScannerDetectorIdSchema).min(1).max(6),
+  detectors:z.array(ScannerDetectorIdSchema).min(1).max(7),
   pathways:z.array(z.enum(['DIRECT','ENVIRONMENT'])).min(1).max(2),
   observation:z.enum(['OBSERVED_GEOMETRY','INFERRED_ENVIRONMENT','MIXED']),
   evaluation:z.object({heightFit:z.number().min(0).max(1).nullable(),faceWidthMetres:z.number().nonnegative().nullable(),
@@ -40,4 +40,4 @@ export const ScannerQualificationV1Schema=z.object({schemaVersion:z.literal(1),c
 }).strict();
 export const ScannerDetectorStatusV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdev.scanner-detector-status.v1'),
   policy:z.literal(SCANNER_MODULAR_POLICY),detectors:z.array(z.object({id:ScannerDetectorIdSchema,
-    enabled:z.boolean(),qualificationSha256:Sha256Schema.nullable(),qualification:ScannerQualificationV1Schema.nullable()}).strict()).length(6)}).strict();
+    enabled:z.boolean(),qualificationSha256:Sha256Schema.nullable(),qualification:ScannerQualificationV1Schema.nullable()}).strict()).length(7)}).strict();

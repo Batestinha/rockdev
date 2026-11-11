@@ -25,7 +25,7 @@
   },
   "dependencies": {
     "zod": "^3.25.76",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.13.55-aebe32a69bfb53bf.tgz"
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-1.14.0-e091caaf37e654b7.tgz"
   },
   "devDependencies": {
     "typescript": "^5.9.2",

@@ -20,7 +20,7 @@ const keys:Key[]=["PROBLEM_NAME","GRADE_VALUE","DESCRIPTION","LINE_COLOR","CHARA
   "CHARACTERISTIC_HIGHBALL","CHARACTERISTIC_TIDE_DEPENDENT"];
 const labels:Record<Key,string>={PROBLEM_NAME:"Problem name",GRADE_VALUE:"Font grade",DESCRIPTION:"Description",LINE_COLOR:"Line color",
   CHARACTERISTIC_LANDING:"Landing",CHARACTERISTIC_HIGHBALL:"Highball",CHARACTERISTIC_TIDE_DEPENDENT:"Tide dependent"};
-type EditableProblem=Pick<RockdevProblemRecordV2,"id"|"problemName"|"gradeValue"|"description"|"lineColor"|"characteristics">;
+type EditableProblem=Pick<RockdevProblemRecordV2,"id"|"problemName"|"gradeSystem"|"gradeValue"|"description"|"lineColor"|"characteristics">;
 function initial(problem:EditableProblem,key:Key):unknown{
   if(key==="LINE_COLOR")return problem.lineColor??ROCKDEV_DEFAULT_LINE_COLOR;
   if(key==="PROBLEM_NAME")return problem.problemName;
@@ -270,7 +270,7 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
       </Space></Space>}/>:null;
   const scalar=(key:Key,textarea=false)=><div className="collaboration-field" key={key}>
     <label htmlFor={`${problem.id}-${key}`}>{t(labels[key])}</label>
-    {key==="GRADE_VALUE"?<FontGradeSelect id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
+    {key==="GRADE_VALUE"&&(!problem.gradeSystem||problem.gradeSystem.toUpperCase()==='FONT')?<FontGradeSelect id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
       onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value||null)}/>:
       textarea?<ProblemDescriptionInput id={`${problem.id}-${key}`} references={references.filter(reference=>reference.id!==problem.id)} value={String(fields[key].value??"")}
       required disabled={!hydrated} onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value)}/>:

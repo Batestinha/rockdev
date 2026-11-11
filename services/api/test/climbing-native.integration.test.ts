@@ -2,6 +2,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import Fastify from 'fastify';
 import {describe,it,expect,vi} from 'vitest';
+import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {MediaSnapshotProofSchema} from '@topomare/rockexplorer/climbing/media';
@@ -264,6 +265,20 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
         expect(records.get(source.canonical_problem_id)!.stage).toBe('DEVELOPMENT_STARTED');
         expect((await pool.query('SELECT bool_and(climbing_archived_at IS NULL) restored FROM rockdev.topo_lines WHERE canonical_problem_id=$1',
           [source.canonical_problem_id])).rows[0].restored).toBe(true);
+        // The same native owner boundary accepts a route line on its cliff and
+        // a pitch line on its route, preserving canonical IDs and French grades.
+        const cliff=ropedCreationRecord(randomUUID(),'CLIFF',sector,'High cliff'),route=ropedCreationRecord(randomUUID(),'ROUTE',cliff.id,'Trad route'),pitch=ropedCreationRecord(randomUUID(),'PITCH',route.id,'First pitch');
+        route.grade={system:'French',value:'6b/6b+'};pitch.grade={system:'French',value:'6a'};
+        route.route={...route.route!,pitchIds:[pitch.id],pitchSequenceComplete:true,statedPitchCount:1};
+        for(const record of [cliff,route,pitch])await save(record);
+        for(const [container,climb,digest] of [[cliff,route,'4'],[route,pitch,'5']] as const){
+          const intent=await photos.createUploadIntent(actor,container.id,upload(digest.repeat(64))),photo=await photos.completeUpload(actor,intent.uploadId,{});
+          const drawing=await photos.startTopo(actor,photo.photoId,{expectedBackgroundPixelSha256:digest.repeat(64)});
+          const line=await photos.createLine(actor,drawing.drawingDocumentId,{mutationId:randomUUID(),problemName:climb.name,description:'Recorded climb',observedAt:new Date().toISOString(),characteristics:[]},
+            {draft:true,sourceProblemId:climb.id,expectedSourceRevision:climb.revision});
+          expect((await c.query('SELECT canonical_problem_id,grade_system,grade_value FROM rockdev.topo_lines WHERE id=$1',[line.lineId])).rows[0]).toEqual({canonical_problem_id:climb.id,grade_system:'French',grade_value:climb.grade!.value});
+          expect((await photos.listPlaceMedia(actor,container.id)).boulders[0]!.photos[0]!.drawing!.lines[0]!.gradeValue).toBe(climb.grade!.value);
+        }
       });
       await expect(photos.createUploadIntent(actor,place,upload('3'.repeat(64)))).rejects.toMatchObject({status:401});
     });

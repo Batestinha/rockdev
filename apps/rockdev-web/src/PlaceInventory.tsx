@@ -1,3 +1,4 @@
+import {RopedEditor} from './RopedEditor.js';
 import {UndrawnProblemDetails} from './UndrawnProblemDetails.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
@@ -13,7 +14,7 @@ import {useBrowsePage} from "./use-browse-page.js";
 import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js";
 import {useLanguage} from "./language.js";
 
-type Kind="REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CANDIDATE";
+type Kind="REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CLIFF"|"ROUTE"|"PITCH"|"CANDIDATE";
 type Props={online:boolean;active?:boolean;selectedPlaceId?:string|undefined;selectedCandidateId?:string|undefined;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;archive:BrowseArchive;
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;
@@ -91,7 +92,7 @@ export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:Readonl
 
 export function PlaceInventory(props:Props){
   const {t,dateLocale,tm}=useLanguage();
-  const offline=useRockdevOffline(),[problemId,setProblemId]=useState<string>();
+  const offline=useRockdevOffline(),[problemId,setProblemId]=useState<string>(),[ropedId,setRopedId]=useState<string>();
   const {online,query,kind,stage,includeBusted=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
   const filtering=Boolean(query.trim()||kind||stage||characteristicFilters.length||archive!=="ACTIVE");
@@ -143,7 +144,7 @@ export function PlaceInventory(props:Props){
     loading={loading||candidates.loading} error={error?tm(error):undefined} filtering={filtering}
     onMode={props.onMode} onSort={props.onSort} onRetry={retry}
     isSelected={node=>Boolean(byId.get(node.id)&&isSelected(byId.get(node.id)!))}
-    onOpen={node=>{const record=byId.get(node.id);if(record){if(record.kind==='PROBLEM'&&!record.photoId&&record.problemId)setProblemId(record.problemId);else if(["PHOTO","PROBLEM"].includes(record.kind)&&record.mapPlaceId)props.onShowMedia(record.mapPlaceId);else open(record);}}}
+    onOpen={node=>{const record=byId.get(node.id);if(record){if(['ROUTE','PITCH'].includes(record.kind)&&record.problemId)setRopedId(record.problemId);else if(record.kind==='PROBLEM'&&!record.photoId&&record.problemId)setProblemId(record.problemId);else if(["PHOTO","PROBLEM"].includes(record.kind)&&record.mapPlaceId)props.onShowMedia(record.mapPlaceId);else open(record);}}}
     onShowMap={props.onShowMap} onShowMedia={props.onShowMedia} mediaLabel="Media and editing"
     {...(next?{onLoadMore:loadMore}:{})}
     {...(online?{expandedIds:places.expandedIds,onExpandedIds:places.setExpandedIds,onLoadChildren:places.loadChildren,childHasMore:places.childHasMore}:{})}
@@ -154,5 +155,6 @@ export function PlaceInventory(props:Props){
         action={<Button onClick={candidates.retry}>{t('Retry opportunities')}</Button>}/>:null}
       {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}</>}
-  />{problemId?<UndrawnProblemDetails id={problemId} onClose={()=>setProblemId(undefined)}/>:null}</ExplorerProvider>;
+  />{ropedId?<RopedEditor id={ropedId} onClose={()=>setRopedId(undefined)} onSaved={()=>{setRopedId(undefined);retry();}}/>:null}
+    {problemId?<UndrawnProblemDetails id={problemId} onClose={()=>setProblemId(undefined)}/>:null}</ExplorerProvider>;
 }

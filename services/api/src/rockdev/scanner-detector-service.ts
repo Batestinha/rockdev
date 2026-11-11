@@ -82,7 +82,7 @@ export class ScannerDetectorService {
   }
   async evaluate(actor:string,raw:unknown){
     const q=z.object({benchmarkId:UuidSchema,caseId:z.string().min(1).max(240),sourceJobId:UuidSchema,
-      algorithmSha256:Sha256Schema,detectors:z.array(ScannerDetectorIdSchema).min(1).max(6)}).strict().parse(raw);
+      algorithmSha256:Sha256Schema,detectors:z.array(ScannerDetectorIdSchema).min(1).max(7)}).strict().parse(raw);
     return discoveryTransaction(this.pool,async c=>{
       const benchmark=await this.loadBenchmark(c,q.benchmarkId),item=benchmark.manifest.cases.find(v=>v.id===q.caseId);
       if(!item)discoveryFail('benchmark_case_missing','This field case is not in the retained benchmark');

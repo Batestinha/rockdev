@@ -608,9 +608,10 @@ export class DiscoveryService {
     return discoveryTransaction(this.pool,async client=>{
     await client.query('SET LOCAL statement_timeout=8000');
     await client.query("SELECT set_config('rockdev.scanner_revisions',jsonb_build_array(revision_id)::text,true),set_config('rockdev.scanner_history','true',true),set_config('rockdev.scanner_candidate',$1::uuid::text,true) FROM rockdev.discovery_candidates c JOIN rockdev.discovery_scan_revision_bindings r ON r.job_id=c.job_id WHERE c.id=$1",[id]);
-    const row=(await client.query<CandidateRow>(`SELECT c.*,coalesce(review.place_id,link.boulder_id,object.boulder_id) reviewed_place_id,coalesce(container.lifecycle,boulder.standalone_lifecycle)::text place_lifecycle,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
+    const row=(await client.query<CandidateRow>(`SELECT c.*,coalesce(review.place_id,link.boulder_id,object.boulder_id) reviewed_place_id,coalesce(cliff_review.response_snapshot->'place'->>'lifecycle',container.lifecycle::text,boulder.standalone_lifecycle::text) place_lifecycle,ST_AsGeoJSON(c.location)::jsonb location,ST_AsGeoJSON(c.footprint)::jsonb footprint
       FROM rockdev.discovery_candidates requested CROSS JOIN LATERAL rockdev.discovery_effective_candidate_read(ARRAY[requested.object_id]) c
       LEFT JOIN rockdev.discovery_reviewed_objects review ON review.object_id=c.object_id
+      LEFT JOIN rockdev.cliff_candidate_reviews cliff_review ON cliff_review.object_id=c.object_id
       LEFT JOIN rockdev.discovery_objects object ON object.id=c.object_id
       LEFT JOIN rockdev.discovery_boulder_links link ON link.object_id=c.object_id
       LEFT JOIN rockdev.development_place_containers container ON container.id=review.place_id

@@ -45,7 +45,7 @@ describe("editable problem metadata", () => {
       {key:"HIGHBALL" as const,valueSchemaVersion:1 as const,value:{heightMetres:5}},
     ];
     await service.updateLine(actor,lineId,{...request,characteristics});
-    const deletion = writes.find(write => write.sql.includes("DELETE FROM rockdev.subject_characteristics"))!;
+    const deletion = writes.find(write => write.sql.includes("DELETE FROM rockdev.media_characteristics"))!;
     expect(deletion.params).toEqual([lineId]);
     const insertions = writes.filter(write => write.sql.includes("INSERT INTO rockdev.subject_characteristics"));
     expect(insertions.map(write => write.params)).toEqual([

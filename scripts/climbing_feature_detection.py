@@ -17,7 +17,7 @@ from scipy.spatial import cKDTree
 
 POLICY = 'modular-climbing-features-v1'
 DETECTORS = ('STEEP_FACES', 'HEIGHT_DISCONTINUITIES', 'ISOLATED_RELIEF',
-             'COMPLEX_CLUSTERS', 'ROCKFALL_RECEIVING', 'WEATHERED_BEDROCK')
+             'COMPLEX_CLUSTERS', 'ROCKFALL_RECEIVING', 'WEATHERED_BEDROCK', 'CLIFF_FACES')
 ENVIRONMENT = {'ROCKFALL_RECEIVING', 'WEATHERED_BEDROCK'}
 CELL = 3.
 
@@ -112,13 +112,13 @@ def detect_candidates(points, owner, configuration, excluded, to_geo,
             axis = np.linalg.eigvalsh(np.cov(xyz[face_ids, :2], rowvar=False))
             width = float(4*math.sqrt(max(axis[-1], 0)))
             continuity = float(np.clip(np.median(planarity[face_ids]), 0, 1))
-        height_fit = None if height is None else float(min(1, height/2, 10/max(height, 1)))
+        height_fit = None if height is None else float(min(1, height/8)) if detector == 'CLIFF_FACES' else float(min(1, height/2, 10/max(height, 1)))
         concentration = len(ids)/max(polygon.area, 1)
         geometry_confidence = float(np.clip(.25+.35*min(len(ids)/100, 1)+.2*(continuity or 0)-.2*vegetation-.15*partial, .05, .9))
         if inferred:
             geometry_confidence = min(.6, geometry_confidence)
         score = float(np.clip(.5*geometry_confidence+.25*(height_fit if height_fit is not None else .5)+.25*min(concentration/10, 1), 0, 1))
-        kind = 'SCOUTING_AREA' if area else 'CLIMBING_FEATURE'
+        kind = 'POTENTIAL_CLIFF' if detector == 'CLIFF_FACES' else 'SCOUTING_AREA' if area else 'CLIMBING_FEATURE'
         signature = f'{POLICY}:{detector}:{kind}:{round(anchor[0], 1)}:{round(anchor[1], 1)}'
         evidence = {'schemaVersion': 1, 'contract': 'rockdev.scanner-detection-evidence.v1', 'policy': POLICY,
             'scope': 'AREA' if area else 'FEATURE', 'detectors': [detector],
@@ -159,7 +159,7 @@ def detect_candidates(points, owner, configuration, excluded, to_geo,
         diagnostics['emitted'+detector] += 1
 
     face_groups = []
-    if enabled & {'STEEP_FACES', 'ROCKFALL_RECEIVING'}:
+    if enabled & {'STEEP_FACES', 'ROCKFALL_RECEIVING', 'CLIFF_FACES'}:
         face_ids = np.flatnonzero(steep)
         for group in component_indices(xyz[face_ids], radius=1.5):
             ids = face_ids[group]
@@ -179,6 +179,11 @@ def detect_candidates(points, owner, configuration, excluded, to_geo,
                     if polygon is None:
                         continue
                     face_groups.append((part, polygon, span, partial or len(part) < len(ids)))
+                    # Conservative geometry proposal; no upper bouldering-height cap.
+                    width = float(4*np.sqrt(max(np.linalg.eigvalsh(np.cov(xyz[part, :2], rowvar=False))[-1], 0)))
+                    if 'CLIFF_FACES' in enabled and span >= 8 and width >= 6:
+                        emit('CLIFF_FACES', part, polygon, height=span, partial=partial or len(part) < len(ids),
+                             flags=('CLIMBABILITY_UNVERIFIED', 'PROTECTION_UNKNOWN'))
                     if 'STEEP_FACES' in enabled:
                         emit('STEEP_FACES', part, polygon, height=span, partial=partial or len(part) < len(ids))
 

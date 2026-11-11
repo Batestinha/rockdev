@@ -3,7 +3,7 @@ import {discoverySourceClasses} from '../src/rockdev/discovery-source-classes.js
 
 it('derives scanner classes from registered detectors without requiring detections or qualification',()=>{
   const source={key:'LIDAR_SCANNER',enabled:true};
-  expect(discoverySourceClasses(source)).toEqual(['MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK']);
+  expect(discoverySourceClasses(source)).toEqual(['MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MACHINE_CLIFF']);
   expect(discoverySourceClasses(source,['COMPLEX_CLUSTERS'])).toEqual(['COMPLEX_CLUSTER']);
   expect(discoverySourceClasses(source,['ISOLATED_RELIEF','HEIGHT_DISCONTINUITIES'])).toEqual(['MACHINE_BOULDER']);
 });

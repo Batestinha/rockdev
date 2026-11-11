@@ -72,3 +72,9 @@ public schema. Intermediate compatibility versions do not repeatedly validate
 and copy the national payload. Original-credential checks, inherited validation
 and the final snapshot hash remain mandatory. The shared search surface compacts
 empty climbing results to keep geographic results visible on mobile.
+
+## Sport, trad and multi-pitch editing
+
+The pinned 1.14.0 owner artifact adds cliffs, routes and pitches. Sector and cliff overview panels create routes; the route editor saves an ordered pitch sequence and its changes as one optimistic owner batch. Shared pitches are references to their original route. The editor retains source grades, French conversion ranges, protection, gear, length, belays, walking segments and rappel steps. Cliff and route media use native drawing bindings to the same owner identities.
+
+Native migration 405 extends media bindings to cliffs/routes and line bindings to routes/pitches while retaining lifecycle, replacement and immutable render proof checks. Topos containing roped lines publish typed V2 references; boulder presentations remain V1. Reader upgrades precede new writers. Legacy Mergin field schemas keep their established meaning; roped authoring uses the owner editor.
