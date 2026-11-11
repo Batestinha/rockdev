@@ -6,6 +6,7 @@ import { platformOperationId } from "../src/platform-operation.js";
 
 describe("Platform operation projection", () => {
   it.each([
+    ['GET', '/v1/rockdev/places/abc1837b-4a12-58b8-b2cc-3bf1eaf761aa/source-maps/a85bdd82-a9e7-5267-a4d5-58b99b81e47c/19c061e970d44fa7f38db60743c8bf5615a5ce866c7315a834f35a0dbf699315', 'rockdev.get.v1.places.by-placeId.source-maps.by-assetId.by-sha256'],
     ['GET', '/v1/rockdev/geography', 'rockdev.get.v1.geography'],
     ['GET', '/v1/rockdev/geography/archives/protomaps-world.pmtiles', 'rockdev.get.v1.geography.archive'],
     ['HEAD', '/v1/rockdev/geography/archives/protomaps-world.pmtiles', 'rockdev.head.v1.geography.archive'],
