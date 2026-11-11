@@ -27,9 +27,8 @@ try{
  await page.getByRole('button',{name:'OK',exact:true}).click();
  await page.getByText('This record changed. Reload before saving.',{exact:true}).waitFor();
  assert.equal(await page.locator('body').getAttribute('data-saved'),null);
- // The outgoing spinner briefly gives the button the accessible name "loading OK".
- await page.locator('.ant-modal-footer .ant-btn-loading-icon').waitFor({state:'detached'});
- await page.getByRole('button',{name:'OK',exact:true}).click().catch(async error=>{console.log(JSON.stringify({errors,buttons:await page.getByRole('button').allTextContents(),text:(await page.locator('body').innerText()).slice(-5000)}));throw error;});
+ // Ant Design's outgoing hidden spinner can still prefix the accessible name.
+ await page.getByRole('button',{name:/^(?:loading )?OK$/u}).click().catch(async error=>{console.log(JSON.stringify({errors,buttons:await page.getByRole('button').allTextContents(),text:(await page.locator('body').innerText()).slice(-5000)}));throw error;});
  await page.waitForFunction(()=>document.body.dataset.saved==='true');
  assert.equal(batches.length,2);assert.deepEqual(batches[0],batches[1]);
  const records=batches[0].commands.map(c=>c.record),route=records.find(r=>r.kind==='ROUTE'),pitches=records.filter(r=>r.kind==='PITCH');
