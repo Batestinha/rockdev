@@ -17,4 +17,8 @@ describe('shared Rockexplorer strings in Portuguese',()=>{
     expect(translate('pt','Route from here')).toBe('Itinerário a partir daqui');
     expect(translate('en','Route progress')).toBe('Route progress');
   });
+  it('keeps climbing Sport separate from the imported sport activity field',()=>{
+    expect(translate('pt','Sport')).toBe('Desportiva');
+    expect(translate('pt','Sport activity')).toBe('Desporto');
+  });
 });

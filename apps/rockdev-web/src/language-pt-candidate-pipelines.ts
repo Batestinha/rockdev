@@ -26,7 +26,7 @@ export const portugueseCandidatePipelines:Record<string,string>={'Rock clusters'
   'Permission':'Autorização','Artificial cave':'Cavidade artificial','Access':'Acesso','Description':'Descrição','History':'História',
   'Rigging':'Equipagem','Notes':'Notas','Other names':'Outros nomes','Prospect':'Prospeção','Potential':'Potencial',
   'Field visit':'Visita de campo','Natural':'Natural','Name':'Nome','Other name':'Outro nome','Height':'Altura',
-  'Climbing':'Escalada','Sport':'Desporto','Rock':'Rocha',
+  'Climbing':'Escalada','Sport activity':'Desporto','Rock':'Rocha',
   'Reading the source record…':'A ler o registo de origem…',
   'espeleoPT':'espeleoPT',
   'Locate this imported record':'Localizar este registo importado',

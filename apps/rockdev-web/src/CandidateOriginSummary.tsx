@@ -11,7 +11,7 @@ const pipelineLabels: Record<CandidateOrigin["pipeline"], string> = {
 const detailLabels: Record<string, string> = {
   developmentMetres: "Development (m)", dropMetres: "Depth (m)", alsoKnownAs: "Other names", coordinateSource: "Coordinate source",
   prospect: "Prospect", potential: "Potential", fieldVisit: "Field visit", natural: "Natural", name: "Name", alt_name: "Other name",
-  ele: "Elevation (m)", height: "Height", climbing: "Climbing", sport: "Sport", rock: "Rock", geological: "Geology", description: "Description",
+  ele: "Elevation (m)", height: "Height", climbing: "Climbing", sport: "Sport activity", rock: "Rock", geological: "Geology", description: "Description",
 };
 
 function storedFields(origin: CandidateOrigin): CandidateSourceRecord["fields"] {
