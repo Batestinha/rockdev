@@ -188,4 +188,5 @@ export const portugueseCatalog:Record<string,string>={
  "Switch to the original account before syncing its roped climbing.":"Mude para a conta original antes de sincronizar a sua escalada com corda.",
  "A saved route waits for its cliff or route to be saved first.":"Uma via guardada aguarda que a sua falésia ou via seja enviada primeiro.",
  "This browser does not provide GPS. Enter the coordinates or use the map.":"Este navegador não fornece GPS. Introduza as coordenadas ou use o mapa.",
+ "{count} places":"{count} locais",
 };
