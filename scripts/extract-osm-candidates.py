@@ -2,7 +2,8 @@
 """Stream a pinned Portugal OSM PBF into rock and cave candidate leads.
 
 Emits GeoJSON lines for natural=stone, natural=rock, natural=cave_entrance and
-natural=bare_rock with their OSM identity and tags, plus an immutable receipt.
+natural=bare_rock, and natural=cliff lines (ways, and relations as their outer
+rings), with their OSM identity and tags, plus an immutable receipt.
 Development preparation uses pyosmium 4.1.1 with a disk node index, like the
 geographic search extraction. The importer applies size and settlement rules.
 """
@@ -16,10 +17,12 @@ import sys
 MAX_SOURCE_BYTES = 1024 * 1024 * 1024
 MAX_FEATURE_BYTES = 512 * 1024
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024 * 1024
-CANDIDATE_NATURAL = {"stone", "rock", "cave_entrance", "bare_rock"}
-# Lines are never candidates: a natural=rock way is an outline, read as an area.
+CANDIDATE_NATURAL = {"stone", "rock", "cave_entrance", "bare_rock", "cliff"}
+# A natural=rock way is an outline, read as an area. A cliff is a line with the face on its right-hand side
+# (user, 2026-11-12: OSM cliffs as cliff opportunities); a cliff relation contributes its outer rings as lines.
 POINT_NATURAL = {"stone", "rock", "cave_entrance"}
 AREA_NATURAL = {"stone", "rock", "bare_rock"}
+LINE_NATURAL = {"cliff"}
 
 
 def sha256(path: Path, limit: int) -> tuple[str, int]:
@@ -42,7 +45,14 @@ def candidate_kind(tags: dict[str, str], geometry: str) -> str | None:
         return natural if natural in POINT_NATURAL else None
     if geometry == "area":
         return natural if natural in AREA_NATURAL else None
+    if geometry == "line":
+        return natural if natural in LINE_NATURAL else None
     return None
+
+
+def ring_lines(multipolygon: dict) -> dict:
+    """A relation cliff's outline as lines: the outer ring of each polygon."""
+    return {"type": "MultiLineString", "coordinates": [polygon[0] for polygon in multipolygon["coordinates"] if polygon]}
 
 
 def feature_line(object_type: str, object_id: int, geometry_kind: str, tags: dict[str, str], geometry: dict) -> bytes | None:
@@ -75,7 +85,7 @@ def main() -> None:
     if not snapshot_at:
         raise ValueError("OSM source has no replication timestamp")
     factory = osmium.geom.GeoJSONFactory(); digest = hashlib.sha256()
-    counts = {"points": 0, "areas": 0, "invalidGeometry": 0, "oversizedGeometry": 0}
+    counts = {"points": 0, "areas": 0, "lines": 0, "invalidGeometry": 0, "oversizedGeometry": 0}
     total = 0
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("xb") as output:
@@ -97,10 +107,18 @@ def main() -> None:
                 total += len(payload)
                 if total > MAX_OUTPUT_BYTES:
                     raise ValueError("Candidate features exceed their output bound")
-                output.write(payload); digest.update(payload); counts["points" if kind == "point" else "areas"] += 1
+                output.write(payload); digest.update(payload); counts[{"point": "points", "line": "lines"}.get(kind, "areas")] += 1
             def node(self, node):
                 self.emit(node, "node", node.id, "point", factory.create_point)
+            def way(self, way):
+                if way.tags.get("natural") in LINE_NATURAL:
+                    self.emit(way, "way", way.id, "line", factory.create_linestring)
             def area(self, area):
+                if area.tags.get("natural") in LINE_NATURAL:
+                    # Closed cliff ways are already lines from way(); relations give their outer rings.
+                    if not area.from_way():
+                        self.emit(area, "relation", area.orig_id(), "line", lambda obj: json.dumps(ring_lines(json.loads(factory.create_multipolygon(obj)))))
+                    return
                 self.emit(area, "way" if area.from_way() else "relation", area.orig_id(), "area", factory.create_multipolygon)
         Handler().apply_file(str(args.source), locations=True, idx=f"sparse_file_array,{args.node_index}",
                              filters=[osmium.filter.KeyFilter("natural")])

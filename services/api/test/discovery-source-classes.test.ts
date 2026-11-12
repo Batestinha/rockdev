@@ -11,7 +11,7 @@ it('derives scanner classes from registered detectors without requiring detectio
 });
 it('advertises every importer output before any results, and follows custom mapping changes',()=>{
   expect(discoverySourceClasses({key:'ESPELEO_PT',enabled:true})).toEqual(['MACHINE_BOULDER']);
-  expect(discoverySourceClasses({key:'OSM_FEATURES',enabled:true})).toEqual(['MACHINE_BOULDER','EXPOSED_BEDROCK']);
+  expect(discoverySourceClasses({key:'OSM_FEATURES',enabled:true})).toEqual(['MACHINE_BOULDER','EXPOSED_BEDROCK','MACHINE_CLIFF']);
   expect(discoverySourceClasses({key:'CUSTOM_1',enabled:true})).toEqual(['MACHINE_BOULDER','UNCLASSIFIED']);
   expect(discoverySourceClasses({key:'CUSTOM_1',enabled:true,mapping:{areaType:'COMPLEX_CLUSTER'}})).toEqual(['MACHINE_BOULDER','COMPLEX_CLUSTER']);
   expect(discoverySourceClasses({key:'CUSTOM_1',enabled:true,mapping:{areaType:'ROCKFALL_RECEIVING'}})).toEqual(['MACHINE_BOULDER','ROCKFALL_RECEIVING']);

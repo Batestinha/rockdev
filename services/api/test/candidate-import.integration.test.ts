@@ -106,6 +106,19 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
       .toEqual([{kind:'SCOUTING_AREA',type:'EXPOSED_BEDROCK'}]);
   }));
 
+  it('publishes an OpenStreetMap cliff stretch as a cliff opportunity outlined around its line',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    const f=await setup(c,pool);await f.enable('OSM_FEATURES');
+    const [a,b]=[await point(c,30700,-24900),await point(c,30700,-24700)];
+    await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',6,[{scope:'CLIFF',recordKey:'way/8#0',location:await point(c,30700,-24800),
+      line:{type:'LineString',coordinates:[a.coordinates,b.coordinates]},label:'Falésia',recordUrl:'https://www.openstreetmap.org/way/8',scoreAdjustment:0,details:{natural:'cliff'}}]),f.actor);
+    const rows=(await c.query(`SELECT kind,GeometryType(footprint) shape,round(ST_Area(footprint::geography)) area,
+      ST_DWithin(location::geography,ST_GeomFromGeoJSON($1)::geography,1) on_line FROM rockdev.discovery_candidates WHERE source_record_key='way/8#0'`,
+      [JSON.stringify({type:'LineString',coordinates:[a.coordinates,b.coordinates]})])).rows;
+    // A 200 m stretch widened 10 m on each side: about 4,300 m² with its rounded ends.
+    expect(rows).toHaveLength(1);expect(rows[0]).toMatchObject({kind:'POTENTIAL_CLIFF',shape:'POLYGON',on_line:true});
+    expect(Number(rows[0]!.area)).toBeGreaterThan(3_900);expect(Number(rows[0]!.area)).toBeLessThan(4_500);
+    expect((await f.current())[0]!.payload).toMatchObject({origin:{pipeline:'OSM_FEATURES',label:'Falésia'}});
+  }));
   it('skips geometry that is invalid or too large and keeps the other records',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool);
     const huge=await polygon(c,[0,0,5000,5000]);

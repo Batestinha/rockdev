@@ -11,9 +11,15 @@ export type ImportedCandidatePipeline = z.infer<typeof ImportedCandidatePipeline
 const Details = z.record(z.union([z.string().max(300), z.number().finite(), z.boolean()]))
   .refine(v => Object.keys(v).length <= 24, "too many detail fields");
 
+/** A cliff line from an external dataset (OpenStreetMap natural=cliff, face on its right-hand side). */
+const CliffLineSchema = z.object({ type: z.literal("LineString"),
+  coordinates: z.array(z.tuple([z.number().finite().min(-180).max(180), z.number().finite().min(-90).max(90)])).min(2).max(2_000) }).strict();
+
 /**
  * One record of an external dataset. Direct records are presented as boulders;
- * area records name their search-area type and must supply a measured polygon.
+ * area records name their search-area type and must supply a measured polygon;
+ * cliff records are a stretch of a mapped cliff line, presented as a cliff
+ * opportunity (POTENTIAL_CLIFF) whose outline is the line buffered by the importer.
  */
 export const CandidateImportRecordSchema = z.discriminatedUnion("scope", [
   z.object({
@@ -25,6 +31,11 @@ export const CandidateImportRecordSchema = z.discriminatedUnion("scope", [
   z.object({
     scope: z.literal("AREA"), recordKey: z.string().min(1).max(160), areaType: DiscoveryAreaTypeSchema,
     location: GeoJsonPointSchema, footprint: RockdevGeoJsonPolygonSchema,
+    label: z.string().min(1).max(200), recordUrl: z.string().url().max(500).nullable(),
+    scoreAdjustment: z.number().min(-0.5).max(0.5).default(0), details: Details,
+  }).strict(),
+  z.object({
+    scope: z.literal("CLIFF"), recordKey: z.string().min(1).max(160), location: GeoJsonPointSchema, line: CliffLineSchema,
     label: z.string().min(1).max(200), recordUrl: z.string().url().max(500).nullable(),
     scoreAdjustment: z.number().min(-0.5).max(0.5).default(0), details: Details,
   }).strict(),
