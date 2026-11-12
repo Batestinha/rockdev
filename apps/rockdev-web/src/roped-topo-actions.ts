@@ -26,7 +26,11 @@ export async function attachClimbToPhoto(climbId:string,photoId:string,mutationI
 /** A new private route under the cliff, attached to the photo so its line can be drawn at once. */
 export async function addRouteOnPhoto({cliffId,photoId,name,pending}:{cliffId:string;photoId:string;name:string;pending:Pending}){
   const p=attempt(pending,`route:${cliffId}:${photoId}`,name);
-  const batch=ropedEditorBatch([{record:ropedCreationRecord(p.recordId,'ROUTE',cliffId,p.name),original:null}],p.mutationId);
+  const record=ropedCreationRecord(p.recordId,'ROUTE',cliffId,p.name);
+  // A cliff added as sport-only or trad-only gives its new routes that protection; any other mix stays to be filled in.
+  const kinds:readonly string[]=await loadRopedRecord(cliffId).then((cliff):readonly string[]=>cliff.cliff?.routeKinds??[],():readonly string[]=>[]);
+  const style=kinds.includes('sport')!==kinds.includes('trad')?(kinds.includes('sport')?'SPORT' as const:'TRAD' as const):undefined;
+  const batch=ropedEditorBatch([{record:style&&record.roped?{...record,roped:{...record.roped,protectionStyle:style}}:record,original:null}],p.mutationId);
   batch.reason='Add a route on a cliff photo';
   const route=(await saveRopedBatch(batch)).records.find(r=>r.id===p.recordId)!;
   await attachClimbToPhoto(route.id,photoId,p.attachMutationId,route.revision);
