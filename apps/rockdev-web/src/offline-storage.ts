@@ -4,6 +4,8 @@ import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-edi
 import {PathTrackSchema,type PathTrack} from '@topomare/rockdev-contracts';
 import {RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineSyncBatchV12Schema,RockdevOfflineSyncReceiptV12Schema,type RockdevOfflineWorkspaceManifestV15,type RockdevOfflineSyncReceiptV12} from '@topomare/rockdev-contracts';
 import {TrailDraftSchema,type TrailDraft} from './trail-drawing.js';
+import {RockdevOfflineSyncBatchV13Schema,RockdevOfflineSyncReceiptV13Schema,RockdevOfflineRopedClimbsV1Schema,
+  type RockdevOfflineSyncReceiptV13,type RockdevOfflineRopedClimbsV1} from '@topomare/rockdev-contracts';
 import { z } from "zod";
 import {
   IsoDateTimeSchema, UuidSchema, canonicalJson, RockdevOfflineObjectManifestV1Schema,
@@ -148,9 +150,17 @@ const StoredBatchV12Schema=RockdevOfflineSyncBatchV12Schema.innerType().extend({
   .superRefine((stored,ctx)=>{const {accountId:_actor,submissionState:_state,objects:_objects,sequence:_sequence,recoveryOf:_recovery,...batch}=stored;
     const checked=RockdevOfflineSyncBatchV12Schema.safeParse(batch);if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);});
 
+// Roped journals are the owner's own idempotent command batches; the device
+// keeps them byte-for-byte and replays them unchanged.
+const StoredBatchV13Schema=RockdevOfflineSyncBatchV13Schema.innerType().extend({...JournalMetadataShape,objects:z.array(z.never()).length(0)}).strict()
+  .superRefine((stored,ctx)=>{const {accountId:_actor,submissionState:_state,objects:_objects,sequence:_sequence,recoveryOf:_recovery,...batch}=stored;
+    if(stored.recoveryOf)ctx.addIssue({code:'custom',message:'A roped journal is never a recovery of another draft'});
+    const checked=RockdevOfflineSyncBatchV13Schema.safeParse(batch);if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);});
+export type RockdevStoredRopedBatch=z.infer<typeof StoredBatchV13Schema>;
+
 export type RockdevQueuedOfflineBatch = RockdevRetainedOfflineSyncBatch |
   z.infer<typeof StoredFieldBatchV8Schema>|z.infer<typeof StoredBatchV9Schema>|z.infer<typeof StoredBatchV10Schema>|
-  z.infer<typeof StoredBatchV11Schema>|z.infer<typeof StoredBatchV12Schema>;
+  z.infer<typeof StoredBatchV11Schema>|z.infer<typeof StoredBatchV12Schema>|RockdevStoredRopedBatch;
 
 function currentOfflineMapMetadata(workspace: Record<string, unknown>): { workspace: Record<string, unknown>; changed: boolean } {
   // Digest-bound snapshots are immutable. Read them without metadata rewrites.
@@ -210,12 +220,15 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
   return { snapshot, migrated: true, archiveKey: "snapshot:v5" };
 }
 
+const SavedRopedClimbsSchema=z.object({accountId:UuidSchema,savedAt:IsoDateTimeSchema}).passthrough();
+
 const QueueStateSchema = z.object({
   attempts: z.number().int().nonnegative().safe(),
   earlierAttemptsUnknown: z.boolean(),
   lastAttemptAt: IsoDateTimeSchema.optional(),
   receipt: z.union([RockdevOfflineSyncReceiptV1Schema,RockdevOfflineSyncResponseV8Schema,
-    RockdevOfflineSyncReceiptV9Schema,RockdevOfflineSyncReceiptV10Schema,RockdevOfflineSyncReceiptV11Schema,RockdevOfflineSyncReceiptV12Schema]).optional(),
+    RockdevOfflineSyncReceiptV9Schema,RockdevOfflineSyncReceiptV10Schema,RockdevOfflineSyncReceiptV11Schema,RockdevOfflineSyncReceiptV12Schema,
+    RockdevOfflineSyncReceiptV13Schema]).optional(),
   error: z.string().max(2_000).optional(),
 }).strict();
 type QueueState = z.infer<typeof QueueStateSchema>;
@@ -224,8 +237,9 @@ export interface RockdevOfflineQueueEntry extends QueueState {
   submissionState: "NEVER_ATTEMPTED" | "SUBMISSION_ATTEMPTED";
 }
 export function isTerminalOfflineReceipt(receipt?: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8|
-  RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10|RockdevOfflineSyncReceiptV11|RockdevOfflineSyncReceiptV12): boolean {
+  RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10|RockdevOfflineSyncReceiptV11|RockdevOfflineSyncReceiptV12|RockdevOfflineSyncReceiptV13): boolean {
   if(!receipt)return false;
+  if("schemaVersion" in receipt&&receipt.schemaVersion===13)return true;
   if("schemaVersion" in receipt&&(receipt.schemaVersion===9||receipt.schemaVersion===10||receipt.schemaVersion===11||receipt.schemaVersion===12))
     return receipt.stage!=="RETRY_PENDING";
   return "results" in receipt?receipt.results.every(result=>result.status!=="DEFERRED"):
@@ -516,6 +530,19 @@ export class RockdevEncryptedOfflineStore {
     await this.putEncrypted('trail-draft:'+accountId,draft?TrailDraftSchema.parse(draft):null);
   }
 
+  /** The account's saved cliffs, routes and pitches, kept beside the snapshot. */
+  async readRopedClimbs(accountId:string):Promise<RockdevOfflineRopedClimbsV1&{savedAt:string}|undefined>{
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    const record=await this.getRecord('roped-climbs:'+accountId);if(!record)return;
+    const value=SavedRopedClimbsSchema.parse(await this.decryptRecord(record));
+    if(value.accountId!==accountId)throw Error('Saved roped climbing belongs to another account.');
+    const {accountId:_account,savedAt,...climbs}=value;return {...RockdevOfflineRopedClimbsV1Schema.parse(climbs),savedAt};
+  }
+  async saveRopedClimbs(accountId:string,climbs:RockdevOfflineRopedClimbsV1){
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    await this.putEncrypted('roped-climbs:'+accountId,SavedRopedClimbsSchema.parse({...RockdevOfflineRopedClimbsV1Schema.parse(climbs),accountId,savedAt:new Date().toISOString()}));
+  }
+
   async saveSnapshot(snapshot: RockdevOfflineSnapshot): Promise<void> {
     await this.putEncrypted("snapshot", SnapshotSchema.parse(snapshot));
   }
@@ -569,7 +596,7 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async enqueue(batchInput: RockdevQueuedOfflineBatch): Promise<void> {
-    const batch = batchInput.schemaVersion===12?StoredBatchV12Schema.parse(batchInput):batchInput.schemaVersion===11?StoredBatchV11Schema.parse(batchInput):
+    const batch = batchInput.schemaVersion===13?StoredBatchV13Schema.parse(batchInput):batchInput.schemaVersion===12?StoredBatchV12Schema.parse(batchInput):batchInput.schemaVersion===11?StoredBatchV11Schema.parse(batchInput):
       batchInput.schemaVersion===10?StoredBatchV10Schema.parse(batchInput):batchInput.schemaVersion===9?StoredBatchV9Schema.parse(batchInput):
       batchInput.schemaVersion===8?StoredFieldBatchV8Schema.parse(batchInput):
       RockdevRetainedOfflineSyncBatchSchema.parse(batchInput);
@@ -616,6 +643,14 @@ export class RockdevEncryptedOfflineStore {
         canonicalJson(operation)!==canonicalJson({...compared.operation,operationId:operation.operationId,observedAt:operation.observedAt})||
         operation.operationId===compared.original.operationId||entries.some(entry=>entry.batch.sequence>=batch.sequence))
         throw Error('The workspace or legacy draft changed. Refresh and compare this access recovery again.');
+    }
+    if(batch.schemaVersion===13){
+      const snapshot=await this.loadSnapshot(),operation=batch.operations[0]!;
+      if(snapshot?.identity.id!==batch.accountId||snapshot.deviceRevokedAt)throw Error('Unlock the original account before saving roped climbing.');
+      // One saved journal per owner mutation identity: saving the same batch
+      // twice keeps the first copy.
+      if((await this.queueEntries()).some(entry=>entry.batch.schemaVersion===13&&entry.batch.operations[0]!.operationId===operation.operationId))
+        throw Error('This roped change is already saved on this device.');
     }
     if(batch.schemaVersion===12){
       const snapshot=await this.loadSnapshot();
@@ -701,7 +736,8 @@ export class RockdevEncryptedOfflineStore {
     await done;
     if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
     const raw = await this.decryptRecord(batchRecord);
-    if((raw as {schemaVersion?:unknown})?.schemaVersion===12)StoredBatchV12Schema.parse(raw);
+    if((raw as {schemaVersion?:unknown})?.schemaVersion===13)StoredBatchV13Schema.parse(raw);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===12)StoredBatchV12Schema.parse(raw);
     else if((raw as {schemaVersion?:unknown})?.schemaVersion===11)StoredBatchV11Schema.parse(raw);
     else if((raw as {schemaVersion?:unknown})?.schemaVersion===10)StoredBatchV10Schema.parse(raw);
     else if((raw as {schemaVersion?:unknown})?.schemaVersion===9)StoredBatchV9Schema.parse(raw);
@@ -774,7 +810,17 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async recordBatchReceipt(batchId: string, input: RockdevOfflineSyncReceiptV1|RockdevOfflineSyncResponseV8|
-    RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10|RockdevOfflineSyncReceiptV11|RockdevOfflineSyncReceiptV12): Promise<void> {
+    RockdevOfflineSyncReceiptV9|RockdevOfflineSyncReceiptV10|RockdevOfflineSyncReceiptV11|RockdevOfflineSyncReceiptV12|RockdevOfflineSyncReceiptV13): Promise<void> {
+    if("schemaVersion" in input&&input.schemaVersion===13){
+      const receipt=RockdevOfflineSyncReceiptV13Schema.parse(input),queued=(await this.readQueue(batchId)).entry.batch;
+      if(receipt.batchId!==batchId||queued.schemaVersion!==13)throw new Error("Offline receipt protocol does not match its saved batch");
+      const operation=queued.operations[0]!,result=receipt.results[0]!;
+      const ids=new Set(operation.batch.commands.map(command=>command.operation==='CREATE'?command.record.id:command.id));
+      if(result.operationId!==operation.operationId||result.records&&(result.records.length!==ids.size||result.records.some(record=>!ids.has(record.id))))
+        throw new Error('The roped receipt does not match its saved batch');
+      await this.updateQueueState(batchId,state=>isTerminalOfflineReceipt(state.receipt)?state:{...state,receipt});
+      return;
+    }
     const receipt = "schemaVersion" in input&&input.schemaVersion===12?RockdevOfflineSyncReceiptV12Schema.parse(input):
       "schemaVersion" in input&&input.schemaVersion===11?RockdevOfflineSyncReceiptV11Schema.parse(input):
       "schemaVersion" in input&&input.schemaVersion===10?RockdevOfflineSyncReceiptV10Schema.parse(input):
@@ -881,7 +927,7 @@ export class RockdevEncryptedOfflineStore {
     if(prior)return 0;
     let retained=0;
     for(const entry of await this.queueEntries()){
-      if(entry.batch.schemaVersion===8||entry.batch.schemaVersion===9||entry.batch.schemaVersion===10||entry.batch.schemaVersion===11||entry.batch.schemaVersion===12||
+      if(entry.batch.schemaVersion===8||entry.batch.schemaVersion===9||entry.batch.schemaVersion===10||entry.batch.schemaVersion===11||entry.batch.schemaVersion===12||entry.batch.schemaVersion===13||
         entry.submissionState!=="NEVER_ATTEMPTED")continue;
       retained+=1;
     }

@@ -3,6 +3,10 @@ import type {ApproachEditorDraft} from './approach-editor-draft.js';
 import type {PathTrack} from '@topomare/rockdev-contracts';
 import {RockdevOfflineSyncBatchV12Schema,RockdevOfflineTrailOperationSchema,OfflineTrailSelectionSchema,type RockdevOfflineTrailOperation} from '@topomare/rockdev-contracts';
 import {submitOfflineSyncBatchV12} from './offline-api.js';
+import {RockdevOfflineSyncBatchV13Schema,ROCKDEV_OFFLINE_SYNC_V13_CONTRACT,ropedCapture,ropedCapturePermissions} from '@topomare/rockdev-contracts';
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import type {ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
+import {loadOfflineRopedClimbs,ropedOfflineView,submitOfflineRopedBatch,ropedDependencies,ropedCommandIds,type RopedOfflineView} from './offline-roped.js';
 import {projectTrailOperation,trailJournalRecords} from './offline-trails.js';
 import type {TrailDraft} from './trail-drawing.js';
 import {
@@ -105,6 +109,12 @@ interface RockdevOfflineController {
   queueAccessOperations(operations:RockdevOfflineApproachOperationV11[]):Promise<RockdevQueuedOfflineBatch>;
   queueFieldOperation(operation:RockdevOfflineFieldOperationV8):Promise<RockdevQueuedOfflineBatch>;
   queueBoulderDraft(operation:Extract<RockdevOfflineOperationV9,{kind:"BOULDER_CREATE"}>):Promise<RockdevQueuedOfflineBatch>;
+  /** Saves the account's cliffs, routes and pitches beside the workspace. */
+  saveRopedOffline():Promise<void>;
+  /** Saved roped climbing with this device's queued changes laid over it. */
+  readRopedOffline():Promise<RopedOfflineView|undefined>;
+  /** Queues one owner command batch; it is replayed unchanged when connected. */
+  queueRopedBatch(batch:ClimbingCommandBatch,bases:readonly ClimbingRecord[]):Promise<RockdevQueuedOfflineBatch>;
   retryStaleField(batchId:string,mutationId:string):Promise<void>;
   retryStaleOperation(batchId:string,operationId:string):Promise<void>;
   recoverApproachDraft(batchId:string,operationId:string,revisionKey:string,selectedOwners?:LegacyApproachOwnerSelection[]):Promise<void>;
@@ -183,7 +193,7 @@ export function RockdevOfflineProvider({
     const store = storeRef.current;
     const entries = store ? await store.queueEntries() : [];
     if (storeRef.current === store) setQueue(entries.filter(entry=>
-      (entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12)||
+      (entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12&&entry.batch.schemaVersion!==13)||
         entry.batch.accountId===session.user.id));
   }, [session.user.id]);
 
@@ -354,7 +364,41 @@ export function RockdevOfflineProvider({
       })]);
     if(storeRef.current!==store)return;
     await saveSnapshot(workspace,permit);
+    // Routes are a convenience beside the workspace: a failed download keeps
+    // the earlier saved routes and never fails the workspace refresh.
+    try{const climbs=await loadOfflineRopedClimbs();if(storeRef.current===store)await store.saveRopedClimbs(session.user.id,climbs);}
+    catch(error){setStatus(error instanceof Error?error.message:'Could not save routes for offline use');}
   }, [saveSnapshot, session.user.id]);
+  const saveRopedOffline=useCallback(async()=>{
+    const store=storeRef.current;if(!store||!navigator.onLine)throw Error('Connect and unlock offline storage to save routes.');
+    const climbs=await loadOfflineRopedClimbs();if(storeRef.current!==store)throw Error('Offline storage was locked during the download.');
+    await store.saveRopedClimbs(session.user.id,climbs);
+  },[session.user.id]);
+  const readRopedOffline=useCallback(async()=>{
+    const store=storeRef.current;if(!store)return undefined;
+    const current=await store.loadSnapshot();if(!current||current.identity.id!==session.user.id)return undefined;
+    const [saved,entries]=await Promise.all([store.readRopedClimbs(session.user.id),store.queueEntries()]);
+    return ropedOfflineView(current.workspace.placeHierarchy.places as readonly {record?:unknown;updatedAt?:unknown}[],saved,entries,session.user.id);
+  },[session.user.id]);
+  const queueRopedBatch=useCallback(async(input:ClimbingCommandBatch,bases:readonly ClimbingRecord[])=>{
+    const store=storeRef.current;if(!store)throw Error('Unlock offline storage to save roped climbing.');
+    const current=await store.loadSnapshot();
+    if(!current||current.identity.id!==session.user.id||current.deviceRevokedAt||!current.permit)
+      throw Error('Refresh this account’s offline workspace before saving roped climbing.');
+    const persistent=await requestRockdevOfflinePersistence();setPersistence(persistent);
+    if(persistent!=='PERSISTENT')throw Error('Persistent browser storage is required for offline roped climbing.');
+    const deviceId=await store.currentDeviceId(),identity=await store.nextBatchIdentity();
+    if(identity.deviceId!==deviceId)throw Error('Offline device identity changed while saving.');
+    // The same permit permissions the owner checks for this batch online.
+    for(const permission of ropedCapturePermissions(input,bases))await verifyRockdevOfflinePermit(current.permit,session.user.id,deviceId,permission);
+    const edited=new Set(input.commands.flatMap(command=>command.operation==='EDIT'?[command.id]:[]));
+    const batch=RockdevOfflineSyncBatchV13Schema.parse({schemaVersion:13,contract:ROCKDEV_OFFLINE_SYNC_V13_CONTRACT,batchId:crypto.randomUUID(),
+      deviceId,createdAt:new Date().toISOString(),operations:[{operationId:input.mutationId,kind:'ROPED_BATCH',capture:ropedCapture(input),
+        observedAt:new Date().toISOString(),batch:input,bases:bases.filter(base=>edited.has(base.id))}]});
+    if(storeRef.current!==store)throw Error('Offline storage was locked while saving.');
+    const retained={...batch,accountId:session.user.id,submissionState:'NEVER_ATTEMPTED' as const,objects:[],sequence:identity.sequence};
+    await store.enqueue(retained);await refreshPending();setStatus('Roped climbing saved on this device.');return retained;
+  },[refreshPending,session.user.id]);
 
   useEffect(()=>{
     if(!unlocked||!online||!snapshot||permitRenewalInProgress.current)return;
@@ -805,6 +849,7 @@ export function RockdevOfflineProvider({
     setStatus("Checking saved drafts against current Rockdev grants and field revisions…");
     let failed = false;
     let applied = false;
+    let ropedApplied = false;
     try {
       if(snapshot?.identity.id!==session.user.id)
         throw new Error("Unlock this account's offline workspace before syncing saved work");
@@ -816,8 +861,25 @@ export function RockdevOfflineProvider({
           throw new Error("This offline device has been revoked. Saved drafts remain on this device.");
         }
       }
+      // A roped journal that needs a cliff or route from an earlier journal
+      // waits until that one reached the owner.
+      const unsent=new Set<string>();
+      for(const entry of await store.queueEntries())if(entry.batch.schemaVersion===13){
+        const result=entry.receipt&&'schemaVersion' in entry.receipt&&entry.receipt.schemaVersion===13?entry.receipt.results[0]:undefined;
+        if(result?.status!=='APPLIED')for(const command of entry.batch.operations[0]!.batch.commands)if(command.operation==='CREATE')unsent.add(command.record.id);}
       for (const batch of await store.pendingBatches()) {
         if (storeRef.current !== store) break;
+        if(batch.schemaVersion===13){
+          if(batch.accountId!==session.user.id){failed=true;setStatus('Switch to the original account before syncing its roped climbing.');continue;}
+          const own=new Set(ropedCommandIds(batch));
+          if(ropedDependencies(batch).some(id=>unsent.has(id)&&!own.has(id))){failed=true;setStatus('A saved route waits for its cliff or route to be saved first.');continue;}
+          try{await store.markBatchSubmissionAttempted(batch.batchId);
+            const response=await submitOfflineRopedBatch(batch,abort.signal);await store.recordBatchReceipt(batch.batchId,response);
+            if(response.results[0]!.status==='APPLIED'){applied=true;ropedApplied=true;for(const id of own)unsent.delete(id);}
+          }catch(error){failed=true;const message=error instanceof Error?error.message:'Roped synchronization failed';
+            await store.recordBatchError(batch.batchId,message);setStatus(message);}
+          continue;
+        }
         if(batch.schemaVersion===12){
           if(batch.accountId!==session.user.id){failed=true;setStatus('Switch to the original trail account before syncing.');continue;}
           try{await store.markBatchSubmissionAttempted(batch.batchId);
@@ -875,7 +937,8 @@ export function RockdevOfflineProvider({
           const selected=(latest?.workspace.schemaVersion===15||latest?.workspace.schemaVersion===16)?latest.workspace.trails.selectedIds:[];
           const entries=await store.queueEntries(),created=entries.flatMap(entry=>entry.batch.schemaVersion===12&&entry.receipt&&
             'schemaVersion' in entry.receipt&&entry.receipt.schemaVersion===12?entry.receipt.results.flatMap(result=>result.trailMutation?[result.trailMutation.record.trailId]:[]):[]);
-          await saveSnapshot(await loadOfflineWorkspace(undefined,16,[...new Set([...selected,...created])].slice(0,500)));}
+          await saveSnapshot(await loadOfflineWorkspace(undefined,16,[...new Set([...selected,...created])].slice(0,500)));
+          if(ropedApplied)await store.saveRopedClimbs(session.user.id,await loadOfflineRopedClimbs()).catch(()=>undefined);}
         await refreshPending();
         if (!failed) {
           const remaining = (await store.pendingBatches()).length;
@@ -955,7 +1018,7 @@ export function RockdevOfflineProvider({
     cacheProtectedObject,
     protectedObject,
     queueOperations,queueAccessOperations,queueFieldOperation,
-    queueBoulderDraft,
+    queueBoulderDraft,saveRopedOffline,readRopedOffline,queueRopedBatch,
     retryStaleField,
     retryStaleOperation,
     recoverApproachDraft,
@@ -963,6 +1026,7 @@ export function RockdevOfflineProvider({
     setMobileDataAllowed,mobileDataAllowed,
   }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueOperations,queueAccessOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
+    saveRopedOffline,readRopedOffline,queueRopedBatch,
     keyMode, requirePin, removePin, setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,mobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 
   return <OfflineContext.Provider value={value}><DrawpileWorkflowProvider key={session.user.id}>{children}</DrawpileWorkflowProvider></OfflineContext.Provider>;

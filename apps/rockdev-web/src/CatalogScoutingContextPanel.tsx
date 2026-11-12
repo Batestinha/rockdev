@@ -23,9 +23,10 @@ export function CatalogScoutingContextPanel({candidate,online,onLocate}:{candida
       {result&&!result.complete?<Alert type="info" message={t('Source context is incomplete; no presence conclusions are drawn.')}/>:null}
       {result?.complete&&!result.items.length?<Typography.Text>{t('No source context in this window. This does not mean boulders are absent.')}</Typography.Text>:null}
       {result?.items.slice(0,20).map(item=><div key={`${item.reference.sourceSystem}/${item.reference.sourceId}/${item.reference.observationId}`}>
-        <strong>{item.name??t('Recorded climbing place')}</strong> · <Tag>{t(item.kind==='FEATURE_POSITION'?'Recorded boulder position':item.kind==='BOULDER_AREA'?'Bouldering area reference':item.kind==='ACCESS_CONTEXT'?'Access context':'Climbing context')}</Tag>
+        <strong>{item.name??t('Recorded climbing place')}</strong> · <Tag>{t(item.kind==='FEATURE_POSITION'?'Recorded boulder position':item.kind==='BOULDER_AREA'?'Bouldering area reference':item.kind==='CLIFF_POSITION'?'Recorded cliff position':item.kind==='ROPED_AREA'?'Roped climbing area reference':item.kind==='ACCESS_CONTEXT'?'Access context':'Climbing context')}</Tag>
         <p>{item.location.positionalUncertainty?`${t('Recorded location uncertainty')}: ${item.location.positionalUncertainty.horizontalMetres} m`:t('Accuracy unknown')} · {t(item.location.extent?'Recorded boundary':'Extent unknown')}</p>
         {item.unlocatedBoulderCount?<p>{t('Recorded boulders without individual positions')}: {item.unlocatedBoulderCount}</p>:null}
+        {item.unlocatedRouteCount?<p>{t('Recorded routes without individual positions')}: {item.unlocatedRouteCount}</p>:null}
         {!item.independentOfScanner?<p>{t('Includes scanner-derived evidence')}</p>:null}
         {item.location.normalized?.geometry.type==='Point'&&onLocate?<Button size="small" onClick={()=>onLocate(item.location.normalized!.geometry.coordinates as [number,number])}>{t('Locate source reference')}</Button>:null}
       </div>)}

@@ -8,31 +8,42 @@ const subjectKey=(r:ContextFact)=>`${r.sourceSystem}/${r.sourceId}/${r.fact.sour
 export function scoutingContext(facts:ContextFact[]):CatalogScoutingEvidenceV1[]{
   const subjects=new Map<string,ContextFact[]>();
   for(const row of facts){if(row.fact.operation==='retract')continue;const key=subjectKey(row);subjects.set(key,[...(subjects.get(key)??[]),row]);}
-  const children=new Map<string,Set<string>>();
+  // Unlocated boulders count for their bouldering parent, and unlocated routes
+  // for their cliff, sector or area, as the source files them.
+  const children=new Map<string,Set<string>>(),routeChildren=new Map<string,Set<string>>();
   for(const [key,rows] of subjects){
-    if(!rows.some(r=>r.fact.subjectKind==='boulder')||rows.some(r=>r.fact.field==='spatial_observation'&&(()=>{const p=SourceSpatialObservationV1Schema.safeParse(r.fact.value).data;return p?.role==='subject_position'&&Boolean(p.normalized);})()))continue;
+    const kind=rows.some(r=>r.fact.subjectKind==='boulder')?'boulder':rows.some(r=>r.fact.subjectKind==='route')?'route':undefined;
+    if(!kind||rows.some(r=>r.fact.field==='spatial_observation'&&(()=>{const p=SourceSpatialObservationV1Schema.safeParse(r.fact.value).data;return p?.role==='subject_position'&&Boolean(p.normalized);})()))continue;
+    const target=kind==='boulder'?children:routeChildren;
     for(const row of rows.filter(r=>r.fact.field==='subject_relation')){
       const relation=SourceSubjectRelationV1Schema.safeParse(row.fact.value);
       if(relation.success&&relation.data.relation==='parent'){
         const parent=`${row.sourceSystem}/${row.sourceId}/${relation.data.targetSourceSubjectId}`;
-        children.set(parent,new Set([...(children.get(parent)??[]),key]));
+        target.set(parent,new Set([...(target.get(parent)??[]),key]));
       }
     }
   }
+  const disciplines=(rows:ContextFact[])=>rows.flatMap(r=>r.fact.field==='climbing_discipline'&&Array.isArray((r.fact.value as {disciplines?:unknown})?.disciplines)?
+    (r.fact.value as {disciplines:string[]}).disciplines:[]);
   const result:CatalogScoutingEvidenceV1[]=[];
   for(const [key,rows] of subjects){
-    const bouldering=rows.some(r=>r.fact.field==='climbing_discipline'&&Array.isArray((r.fact.value as {disciplines?:unknown})?.disciplines)&&
-      (r.fact.value as {disciplines:string[]}).disciplines.includes('bouldering'));
-    const count=children.get(key)?.size??0,name=rows.find(r=>r.fact.field==='name')?.fact.value;
+    const stated=disciplines(rows),bouldering=stated.includes('bouldering'),roped=stated.some(d=>['sport','trad','multipitch'].includes(d));
+    const count=children.get(key)?.size??0,routes=routeChildren.get(key)?.size??0,name=rows.find(r=>r.fact.field==='name')?.fact.value;
     for(const row of rows.filter(r=>r.fact.field==='spatial_observation')){
       const parsed=SourceSpatialObservationV1Schema.safeParse(row.fact.value);if(!parsed.success||!parsed.data.normalized)continue;
       const location=parsed.data,role=location.role;
       const access=['parking','entrance','trailhead','approach'].includes(role);
       const feature=row.fact.subjectKind==='boulder'&&role==='subject_position';
+      // A cliff's own position is to cliffs what a boulder's is to boulders.
+      const cliff=row.fact.subjectKind==='cliff'&&role==='subject_position';
       const areaReference=['area_reference','boundary'].includes(role)||(role==='subject_position'&&['place','region','area','sector'].includes(row.fact.subjectKind));
+      // Bouldering evidence keeps its meaning; roped evidence never becomes it.
+      const kind=access?'ACCESS_CONTEXT':feature?'FEATURE_POSITION':cliff?'CLIFF_POSITION':areaReference&&(bouldering||count)?'BOULDER_AREA':
+        areaReference&&(roped||routes)?'ROPED_AREA':'CLIMBING_CONTEXT';
       result.push({reference:{sourceSystem:row.sourceSystem,sourceId:row.sourceId,observationId:row.fact.observationId,revisionId:row.fact.revisionId},
-        name:typeof name==='string'?name:null,kind:access?'ACCESS_CONTEXT':feature?'FEATURE_POSITION':areaReference&&(bouldering||count)?'BOULDER_AREA':'CLIMBING_CONTEXT',
-        location,unlocatedBoulderCount:count,independentOfScanner:rows.every(r=>!r.fact.derivation.scannerDerived&&r.fact.derivation.origin!=='CATALOG'),
+        name:typeof name==='string'?name:null,kind,
+        location,unlocatedBoulderCount:count,...(routes&&(kind==='CLIFF_POSITION'||kind==='ROPED_AREA')?{unlocatedRouteCount:routes}:{}),
+        independentOfScanner:rows.every(r=>!r.fact.derivation.scannerDerived&&r.fact.derivation.origin!=='CATALOG'),
         // Reviewed source presence is useful prospecting evidence. It is not an
         // exhaustively surveyed object footprint or a negative sample.
         qualificationLabel:false});

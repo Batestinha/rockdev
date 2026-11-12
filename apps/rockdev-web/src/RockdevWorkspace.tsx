@@ -1,6 +1,8 @@
 import {FacilityEditor} from './FacilityEditor.js';
 import {FacilityDetails} from '@topomare/rockexplorer';
 import {RopedRoutesPanel} from './RopedEditor.js';
+import {RopedPlaceEditor,type RopedPlaceIntent} from './RopedPlaceEditor.js';
+import {RopedMapPickContext,type RopedMapPick} from './roped-map-pick.js';
 import {AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews} from '@topomare/rockexplorer';
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
@@ -401,6 +403,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [positionTarget,setPositionTarget]=useState<Extract<RockdevPlaceV5,{kind:"BOULDER"}>>();
   const [positionOpen,setPositionOpen]=useState(false);
   const [positionMap,setPositionMap]=useState<WorkspaceMapEditing>();
+  // Map-first cliffs and routes: the placement panel, and one-point picks asked by the route editor (route start, belays).
+  const [ropedPlace,setRopedPlace]=useState<RopedPlaceIntent>(),[ropedPlaceMap,setRopedPlaceMap]=useState<WorkspaceMapEditing>();
+  const [ropedPick,setRopedPick]=useState<{label:string;resolve:(coordinate?:[number,number])=>void}>(),[ropedEditId,setRopedEditId]=useState<string>();
+  const ropedMapPick=useCallback<RopedMapPick>(label=>new Promise(resolve=>setRopedPick({label,resolve})),[]);
+  const ropedPickMap=useMemo<WorkspaceMapEditing|undefined>(()=>ropedPick?{coordinatePicking:true,
+    onCoordinatePick:(longitude,latitude)=>{ropedPick.resolve([longitude,latitude]);setRopedPick(undefined);}}:undefined,[ropedPick]);
   const [sketchCluster,setSketchCluster]=useState<SketchClusterIntent>();
   // The sketch correction lives only while the position surface is open; leaving it by any route discards the preview.
   useEffect(()=>{if(!positionOpen)setSketchCluster(undefined);},[positionOpen]);
@@ -928,7 +936,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   }, [createForm, createKind, createLatitude, createLongitude, createOpen,
     createParentContextId, offline.online, offline.snapshot]);
 
-  const editorMap=authoredTrails.open&&!offlinePanelOpen?(pathWorkspaceView==='approaches'?accessMap:trailMap):geometryOpen?geometryMap:positionOpen?positionMap:detailsOpen&&!offlinePanelOpen?accessMap:undefined;
+  const editorMap=ropedPick?ropedPickMap:ropedPlace&&!offlinePanelOpen?ropedPlaceMap:authoredTrails.open&&!offlinePanelOpen?(pathWorkspaceView==='approaches'?accessMap:trailMap):geometryOpen?geometryMap:positionOpen?positionMap:detailsOpen&&!offlinePanelOpen?accessMap:undefined;
   const map3DBudgets=useMemo(()=>map3DConfiguration.value?.providers.map(provider=>provider.budget),[map3DConfiguration.value]);
 
   const cesiumUnavailableReason=!offline.online?'3D needs an online connection.':
@@ -1513,6 +1521,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     offline.online ? (kind === "BOULDER" ? bootstrap?.capabilities.canAddBoulder : bootstrap?.capabilities.canCreate) === true:
       kind==="BOULDER"&&offline.canCapture("rockdev.boulder.add"));
   const canCreate = creatableKinds.length > 0;
+  // Cliffs and routes are created through the owner's roped batch, connected; offline they are added from a sector's Routes panel.
+  const canCreateRoped=offline.online&&bootstrap?.capabilities.canCreate===true;
 
   useEffect(() => {
     if (!offline.online) { setBootstrap(undefined); setBootstrapError(undefined); onBootstrap?.(undefined); return; }
@@ -1796,6 +1806,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   };
 
   const startAdd=(intent:AddIntent)=>{
+    if(intent==='CLIFF'){setRopedPlace({mode:'CREATE',kind:'CLIFF',...(selectedPlace?.kind==='SECTOR'?{parentContextId:selectedPlace.placeId}:{}),...(draftMarker?{coordinate:draftMarker}:{})});return;}
     if(intent==='CLIMBING_FACILITY'){setFacilityEditor(draftMarker?{coordinate:draftMarker}:{});return;}
     if(createMutationId&&!createdInline&&!queuedInline&&createForm.getFieldValue('kind')!==intent){
       setError(intent==='BOULDER'?'Finish or discard your current scouting area before adding a boulder.':'Finish or discard your current boulder before marking a scouting area.');
@@ -2042,7 +2053,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const canProposePhoto=!photoImportBusy&&creatableKinds.includes('BOULDER')&&
     (offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture('rockdev.photo.add'));
   const hasRetainedPlaceDraft=Boolean(createMutationId&&!createOpen&&!createdInline&&!queuedInline);
-  const addIntents:AddIntent[]=[...creatableKinds.filter((kind):kind is 'BOULDER'|'SEARCH_AREA'=>kind==='BOULDER'||kind==='SEARCH_AREA'),...(offline.online&&bootstrap?.capabilities.canCreate?['CLIMBING_FACILITY' as const]:[])];
+  const addIntents:AddIntent[]=[...creatableKinds.filter((kind):kind is 'BOULDER'|'SEARCH_AREA'=>kind==='BOULDER'||kind==='SEARCH_AREA'),...(canCreateRoped?['CLIFF' as const]:[]),...(offline.online&&bootstrap?.capabilities.canCreate?['CLIMBING_FACILITY' as const]:[])];
   const [menuOpen,setMenuOpen]=useState(false);
   const mobilePropose=addIntents.length?<AddPlaceMenu intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
   const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
@@ -2115,6 +2126,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       <div className="workspace-global-notices" data-view={mainView}>{compactLayout&&mainView==='map'?globalNotices:null}</div>
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} actions={[
         {label:t('Add boulder here'),disabled:!creatableKinds.includes('BOULDER'),reason:t('Place creation is not available for this account'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)},
+        {label:t('Add cliff here'),disabled:!canCreateRoped,reason:t('Adding cliffs needs a connection and place creation access'),
+          run:()=>setRopedPlace({mode:'CREATE',kind:'CLIFF',coordinate:mapContext.coordinate,...(selectedPlace?.kind==='SECTOR'?{parentContextId:selectedPlace.placeId}:{})})},
+        {label:t('Add route here'),disabled:!canCreateRoped,reason:t('Adding routes needs a connection and place creation access'),
+          run:()=>setRopedPlace({mode:'CREATE',kind:'ROUTE',coordinate:mapContext.coordinate,...(selectedPlace&&['SECTOR','CLIFF'].includes(selectedPlace.kind)?{parentContextId:selectedPlace.placeId}:{})})},
         {label:t('Mark scouting area here'),disabled:!creatableKinds.includes('SEARCH_AREA'),reason:t('Place creation is not available for this account'),run:()=>openCreate('SEARCH_AREA',undefined,mapContext.coordinate)},
         ...route.contextActions(mapContext.coordinate),
         {label:t('Open details'),run:()=>{openPanel('coordinate:'+mapContext.coordinate.join(','),{next:{coordinate:mapContext.coordinate}});setDetailsCoordinate(mapContext.coordinate);setMainView('map');openPanelFull();}},
@@ -2687,6 +2702,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               ...(selectedPlace.kind==='BOULDER'?[{key:'position',label:t(selectedPlace.location?'Adjust Boulder position':'Position Boulder'),icon:<Crosshair size={15}/>,
                 disabled:offline.online?(!positionTarget&&(!bootstrap?.capabilities.canAddBoulder||Boolean(selectedPlace.location&&!bootstrap?.capabilities.canCurate))):
                   !offline.canCapture('rockdev.boulder.add')||Boolean(selectedPlace.location&&!offline.canCapture('rockdev.curate'))}]:[]),
+              ...(selectedPlace.kind==='CLIFF'?[{key:'roped-position',label:t(selectedPlace.labelPoint?'Adjust cliff position':'Position cliff'),icon:<Crosshair size={15}/>,
+                disabled:!offline.online||!bootstrap?.capabilities.canCurate},
+                {key:'roped-stage',label:t('Change stage'),icon:<Replace size={15}/>,disabled:offline.online?!bootstrap?.capabilities.canTransition:!offline.canCapture('rockdev.location.transition')}]:[]),
               ...(selectedSketchCluster?[{key:'sketch',label:t('Correct sketch placement'),icon:<Move size={15}/>,
                 disabled:offline.online?!bootstrap?.capabilities.canCurate:!offline.canCapture('rockdev.curate')}]:[]),
               {key:'osm',label:t('Add to OpenStreetMap'),icon:<MapIcon size={15}/>,disabled:!offline.online||!canEditTrails||selectedPlace.kind==='BOULDER'&&!selectedPlace.location},
@@ -2697,12 +2715,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               if(key==='facility')setFacilityEditor({id:selectedPlace.placeId});
               if(key==='rename')openRenamePlace(selectedPlace);
               if(key==='stage')openTransition(selectedPlace);
+              if(key==='roped-position')setRopedPlace({mode:'EDIT',kind:'CLIFF',id:selectedPlace.placeId,name:selectedPlace.name});
+              if(key==='roped-stage')setRopedEditId(selectedPlace.placeId);
               if(key==='position'&&selectedPlace.kind==='BOULDER'){if(!positionTarget)setPositionTarget(selectedPlace);showPositionDraft();}
               if(key==='sketch'&&selectedSketchCluster){setSketchCluster(selectedSketchCluster);setViewMode('DGT_2D');showPositionDraft();}
               if(key==='delete'){setDeletePlaceRecord(selectedPlace);setDeleteMutationId(crypto.randomUUID());}
               if(key==='osm'){const point=selectedPlace.kind==='BOULDER'?selectedPlace.location?.coordinates:selectedPlace.labelPoint?.coordinates;
                 requestWorkspaceOpen({panel:'osm',osmPoint:{...(point?{coordinate:[point[0],point[1]] as [number,number]}:{}),name:selectedPlace.name,subject:{kind:'PLACE',id:selectedPlace.placeId},
-                  preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
+                  preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'||selectedPlace.kind==='CLIFF'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
             }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>}>
               <Space direction="vertical" size="small" className="site-detail-stack">
                 <strong>{selectedPlace.name}</strong>
@@ -2728,7 +2748,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {'record' in selectedPlace&&selectedPlace.record?<SourceMaps title={t('Guide maps')} maps={sourceMapViews(
               (selectedPlace.record.media??[]).filter(reference=>reference.kind==='SOURCE_MAP'),
               reference=>reference.sha256?`/api/v1/rockdev/places/${encodeURIComponent(selectedPlace.placeId)}/source-maps/${encodeURIComponent(reference.assetId)}/${reference.sha256}`:undefined)}/>:null}
-            {placeTab==='overview'&&['SECTOR','CLIFF'].includes(selectedPlace.kind)?<RopedRoutesPanel placeId={selectedPlace.placeId} kind={selectedPlace.kind} online={offline.online} onChanged={refreshPlaces}/>:null}
+            {placeTab==='overview'&&['SECTOR','CLIFF'].includes(selectedPlace.kind)?<RopedMapPickContext.Provider value={ropedMapPick}>
+              <RopedRoutesPanel placeId={selectedPlace.placeId} kind={selectedPlace.kind} online={offline.online} onChanged={refreshPlaces}
+                onPosition={request=>setRopedPlace({mode:'EDIT',kind:request.kind,id:request.id,name:request.name})}
+                onAddCliff={()=>{const label='labelPoint' in selectedPlace?selectedPlace.labelPoint:undefined;
+                  setRopedPlace({mode:'CREATE',kind:'CLIFF',parentContextId:selectedPlace.placeId,...(label?{coordinate:[label.coordinates[0],label.coordinates[1]] as [number,number]}:{})});}}
+                onOsm={route=>requestWorkspaceOpen({panel:'osm',osmPoint:{coordinate:route.coordinate,name:route.name,preset:'CLIMBING_ROUTE_BOTTOM'}})}
+                editId={ropedEditId} onEditId={setRopedEditId}/></RopedMapPickContext.Provider>:null}
             {selectedPlace.kind==='CLIMBING_FACILITY'?<FacilityDetails item={{kind:selectedPlace.kind,details:{facility:selectedPlace.facility}}}/>:<PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>}
             {selectedPlace.source==='CATALOG'?<CatalogSourceDetails recordId={selectedPlace.placeId} online={offline.online}/>:null}
             {selectedPlace.kind!=='CLIMBING_FACILITY'?<PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={selectDetectorCandidate}/>:null}
@@ -2775,6 +2801,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         ) : null}
       </WorkspacePanel>
 
+      {ropedPlace?<RopedPlaceEditor key={ropedPlace.mode==='EDIT'?ropedPlace.id:'create:'+ropedPlace.kind} intent={ropedPlace} open={!offlinePanelOpen} online={offline.online}
+        onMapChange={setRopedPlaceMap} onClose={()=>setRopedPlace(undefined)} onDone={result=>{setRopedPlace(undefined);
+          if(result){setActionStatus(result.notice);refreshPlaces();if(result.created&&result.kind==='CLIFF')selectMapPlace(result.id);}}}/>:null}
+      {ropedPick?<div className="draft-marker-sheet" role="status"><Typography.Text>{t('Click the map to place {value1}',{value1:ropedPick.label})}</Typography.Text>
+        <Button size="small" onClick={()=>{ropedPick.resolve(undefined);setRopedPick(undefined);}}>{t('Cancel')}</Button></div>:null}
       {sketchCluster?<SketchClusterEditor key={sketchCluster.parentPlaceId} cluster={sketchCluster} open={positionOpen&&!offlinePanelOpen} onMapChange={setPositionMap}
         onClose={()=>{setSketchCluster(undefined);closePanel();}} onDone={notice=>{
           setSketchCluster(undefined);finishEditor();

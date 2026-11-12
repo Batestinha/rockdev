@@ -4,7 +4,7 @@ import {pathPromotionStates} from './path-promotion-service.js';
 type Db=Pick<PoolClient,'query'>;
 const OPEN=new Set(['NEEDS_EVIDENCE','READY','CHANGES_REQUESTED','APPROVED','PUBLISHING','UNCERTAIN']);
 const PRESETS:Record<string,string>={PARKING:'Parking',GATE:'Gate',BARRIER:'Barrier',SIGNPOST:'Signpost',CLIMBING_BOULDER:'Boulder',
-  CLIMBING_CRAG:'Crag',CLIMBING_SITE:'Climbing site',ROCK:'Rock',PATH:'Path'};
+  CLIMBING_CRAG:'Crag',CLIMBING_SITE:'Climbing site',CLIMBING_ROUTE_BOTTOM:'Route start',ROCK:'Rock',PATH:'Path'};
 /** One list over path bundles, surveyed points and edits of existing OSM objects. */
 export async function listOsmContributions(db:Db,origin:string,actor:string,raw:unknown){
   const query=C.OsmContributionQuerySchema.parse(raw),items:C.OsmContributionSummary[]=[];let limited=false;

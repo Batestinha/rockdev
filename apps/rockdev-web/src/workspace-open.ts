@@ -3,7 +3,7 @@ import type {DraftResume} from './workspace-draft-registry.js';
 /** A destination requested from outside the workspace body (Activity, My work, resume links). */
 export interface WorkspaceOpenRequest extends DraftResume {candidate?:string|null|undefined;discoveryView?:'overview'|'candidates'|'sources'|'scans'|'activity';
   /** Start an OpenStreetMap point for this RockDev place or parking. */
-  osmPoint?:{coordinate?:[number,number];preset:import('@topomare/rockdev-contracts').OsmPreset;subject:import('@topomare/rockdev-contracts').OsmSubject;name?:string}}
+  osmPoint?:{coordinate?:[number,number];preset:import('@topomare/rockdev-contracts').OsmPreset;subject?:import('@topomare/rockdev-contracts').OsmSubject;name?:string}}
 const EVENT='rockdev:open-workspace';
 
 export function requestWorkspaceOpen(request:WorkspaceOpenRequest):void{

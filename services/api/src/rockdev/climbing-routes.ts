@@ -4,6 +4,7 @@ import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/clim
 import {ClimbingRecordSchema,RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
 import {ClimbingCommandBatchSchema,EditSchema,MergeSchema,ObserveSchema} from '@topomare/rockexplorer/climbing/record-state';
 import {MediaAttachSchema} from '@topomare/rockexplorer/climbing/media';
+import {RockdevOfflineRopedClimbsV1Schema,ROCKDEV_OFFLINE_ROPED_CLIMBS_V1_CONTRACT} from '@topomare/rockdev-contracts';
 
 type Authorize=(request:FastifyRequest,reply:FastifyReply,work:(credential:string)=>Promise<unknown>)=>Promise<unknown>;
 /** The editor transports the original credential and owner commands. Revisions,
@@ -29,6 +30,12 @@ export function registerClimbingEditorRoutes(server:FastifyInstance,client:Climb
     limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
     return client.changes(credential,{limit:q.limit,...(q.after?{after:q.after}:{})});});
   route('GET','/explorer',(credential,request)=>client.explorerPage(credential,request.query));
+  // Saved for offline use: the account's readable cliffs, routes and pitches
+  // with their exact owner revisions, the bases an offline edit must name.
+  route('GET','/offline-roped',async credential=>{const workspace=await client.editorWorkspace(credential);
+    return RockdevOfflineRopedClimbsV1Schema.parse({schemaVersion:1,contract:ROCKDEV_OFFLINE_ROPED_CLIMBS_V1_CONTRACT,revision:workspace.revision,
+      records:[...workspace.places.filter(place=>place.kind==='CLIFF').map(place=>({record:place.record,updatedAt:place.updatedAt})),...workspace.ropedClimbs],
+      segments:workspace.access.filter(record=>record.kind==='PATH_SEGMENT')});});
   route('GET','/explorer/detail',(credential,request)=>client.explorerDetail(credential,z.object({id:RecordIdSchema}).strict().parse(request.query).id));
   route('POST','/records',(credential,request)=>{const body=z.object({mutationId:z.string().uuid(),record:ClimbingRecordSchema}).strict().parse(request.body);
     return client.create(credential,body.mutationId,body.record);});

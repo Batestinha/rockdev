@@ -6,8 +6,10 @@ export const CatalogScoutingContextQueryV1Schema=SpatialFactFeedQueryV1Schema.in
     const checked=SpatialFactFeedQueryV1Schema.safeParse(q);if(!checked.success)for(const i of checked.error.issues)c.addIssue(i);
   });
 export const CatalogScoutingEvidenceV1Schema=z.object({reference:FactReferenceV1Schema,
-  name:z.string().max(100000).nullable(),kind:z.enum(['FEATURE_POSITION','BOULDER_AREA','CLIMBING_CONTEXT','ACCESS_CONTEXT']),
+  name:z.string().max(100000).nullable(),kind:z.enum(['FEATURE_POSITION','BOULDER_AREA','CLIFF_POSITION','ROPED_AREA','CLIMBING_CONTEXT','ACCESS_CONTEXT']),
   location:SourceSpatialObservationV1Schema,unlocatedBoulderCount:z.number().int().nonnegative(),
+  // Present only for roped evidence, so earlier readers keep parsing boulder evidence.
+  unlocatedRouteCount:z.number().int().positive().optional(),
   independentOfScanner:z.boolean(),qualificationLabel:z.literal(false)}).strict();
 export const CatalogScoutingContextV1Schema=z.object({schemaVersion:z.literal(1),contract:z.literal('rockdev.catalog-scouting-context.v1'),
   through:z.number().int().nonnegative().safe(),complete:z.boolean(),readAt:IsoDateTimeSchema,

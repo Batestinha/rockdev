@@ -13,7 +13,7 @@ export const OsmElementSchema=z.discriminatedUnion('type',[
  z.object({type:z.literal('relation'),id:Id,version:Revision,members:z.array(z.object({type:z.enum(['node','way','relation']),ref:Id,role:z.string().max(255)})).max(32000),tags:Tags.optional()}),
 ]);
 export type OsmElement=z.infer<typeof OsmElementSchema>;
-export const OsmPresetSchema=z.enum(['PATH','PARKING','GATE','BARRIER','SIGNPOST','CLIMBING_BOULDER','CLIMBING_CRAG','CLIMBING_SITE','ROCK']);
+export const OsmPresetSchema=z.enum(['PATH','PARKING','GATE','BARRIER','SIGNPOST','CLIMBING_BOULDER','CLIMBING_CRAG','CLIMBING_SITE','CLIMBING_ROUTE_BOTTOM','ROCK']);
 export type OsmPreset=z.infer<typeof OsmPresetSchema>;
 export const OsmFeatureSchema=z.object({featureKey:z.string().min(1).max(300),revision:Revision,preset:OsmPresetSchema,
  coordinates:z.array(Coordinate).min(1).max(1900),metadata:PathSectionMetadataSchema}).strict()
@@ -44,7 +44,7 @@ export function osmFeatureTags(feature:OsmFeature):Record<string,string>{
   if(a.trailVisibility)tags.trail_visibility=a.trailVisibility;if(a.sacScale)tags.sac_scale=a.sacScale;
   if(a.access)tags.access=a.access;if(a.foot)tags.foot=a.foot;if(a.steps)tags.step_count=String(a.steps);
  }else Object.assign(tags,({PARKING:{amenity:'parking'},GATE:{barrier:'gate'},BARRIER:{barrier:'block'},SIGNPOST:{tourism:'information',information:'guidepost'},
-  CLIMBING_BOULDER:{natural:'stone',sport:'climbing',climbing:'boulder'},CLIMBING_CRAG:{sport:'climbing',climbing:'crag'},CLIMBING_SITE:{sport:'climbing',climbing:'site'},ROCK:{natural:'stone'}} as Record<string,Record<string,string>>)[feature.preset]);
+  CLIMBING_BOULDER:{natural:'stone',sport:'climbing',climbing:'boulder'},CLIMBING_CRAG:{sport:'climbing',climbing:'crag'},CLIMBING_SITE:{sport:'climbing',climbing:'site'},CLIMBING_ROUTE_BOTTOM:{sport:'climbing',climbing:'route_bottom'},ROCK:{natural:'stone'}} as Record<string,Record<string,string>>)[feature.preset]);
  if(a.realName)tags.name=a.realName;return tags;
 }
 const xml=(s:string)=>s.replace(/[&<>"']/gu,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&apos;'}[c]!));
