@@ -60,7 +60,7 @@ export class SourceTopoImporter{
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
           AND refreshed_at>clock_timestamp()-interval '60 seconds')
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE (c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases))
-          AND c.available AND c.record->>'kind' IN ('BOULDER','LOW_CLIFF') AND c.record->>'stage'<>'ARCHIVED')
+          AND c.available AND c.record->>'kind' IN ('BOULDER','LOW_CLIFF','CLIFF','SECTOR','ROUTE') AND c.record->>'stage'<>'ARCHIVED')
       ORDER BY i.completed_at,i.id LIMIT 5 FOR UPDATE OF i SKIP LOCKED
     ), audit AS (
       INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)
@@ -399,7 +399,9 @@ async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string)
       CASE WHEN NOT problem.available OR problem.record->>'stage'='ARCHIVED' THEN problem.updated_at END archived_at
     FROM rockdev.climbing_cache problem LEFT JOIN rockdev.climbing_media_bindings parent
       ON parent.id::text=problem.record->>'parentId'
-    WHERE problem.record->>'kind'='PROBLEM' AND problem.record->'sources' @> $1::jsonb
+    -- A guide's topo draws problems, routes and pitches; each line's photo belongs to its climb's parent place
+    -- (a problem's boulder, a route's cliff or sector, a pitch's route), as the native line guard requires (migration 405).
+    WHERE problem.record->>'kind' IN ('PROBLEM','ROUTE','PITCH') AND problem.record->'sources' @> $1::jsonb
     ORDER BY problem.id LIMIT 2${lock?' FOR SHARE OF problem':''}`,[JSON.stringify([{sourceId,subjectId}])])).rows;
   // Conflicting source identity is not permission to pick an arbitrary route.
   const unique=(matches:SourceProblem[])=>{if(matches.length>1)throw new ClimbingTransportError(409,'ambiguous_source_problem');return matches[0];};
