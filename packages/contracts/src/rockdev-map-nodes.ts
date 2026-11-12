@@ -28,3 +28,14 @@ export const MapNodeViewportV1Schema = z.object({
 export {MAP_PLACE_EXPANSION_ZOOMS,MAP_NODE_COLLISION_PIXELS,mapHierarchyExpansion,buildMapNodesV1,
   mapPlaceOverlapV1,mapNodeSelectionAncestors} from '@topomare/rockexplorer/map/hierarchy';
 export type {MapHierarchyExpansion,MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy';
+import type {MapNodeV1 as PresentedMapNode} from '@topomare/rockexplorer/map/hierarchy';
+
+/** A presented node in the published map-nodes.v1 shape. Rockexplorer 1.17+ tags group members with their marker
+ * family and far-zoom groups with their area; those stay in the browser, so every grouped viewport stops failing this
+ * strict contract with 400 (2026-11-12). Expansion zooms are whole. */
+export function contractMapNodeV1(node:PresentedMapNode):MapNodeV1{
+  const common={key:node.key,point:node.point,bounds:node.bounds,immediateMemberCount:node.immediateMemberCount,
+    underlyingPlaceCount:node.underlyingPlaceCount,children:node.children.map(({family:_family,...child})=>child),
+    nextExpansionZoom:node.nextExpansionZoom===null?null:Math.min(22,Math.ceil(node.nextExpansionZoom))};
+  return MapNodeV1Schema.parse(node.kind==='PLACE'?{...common,kind:'PLACE',placeId:node.placeId}:{...common,kind:'COUNT_GROUP'});
+}

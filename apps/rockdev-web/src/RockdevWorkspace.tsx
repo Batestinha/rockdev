@@ -910,9 +910,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setParentCandidatesError(undefined);
       setParentCandidatesLoading(false);
       const currentParentId = createForm.getFieldValue("parentPlaceId") as string | undefined;
-      if (currentParentId && !response.candidates.some((candidate) =>
-        candidate.placeId === currentParentId)) {
+      const kept = Boolean(currentParentId && response.candidates.some((candidate) => candidate.placeId === currentParentId));
+      if (currentParentId && !kept) {
         createForm.setFieldValue("parentPlaceId", undefined);
+      }
+      // A cliff needs its sector: the suggested one is taken, as the map cliff editor did; a boulder's group stays optional.
+      if (createKind === "CLIFF" && !kept && response.recommendation?.parentPlaceId) {
+        createForm.setFieldValue("parentPlaceId", response.recommendation.parentPlaceId);
       }
     };
 
@@ -2610,7 +2614,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                       showSearch
                       loading={parentCandidatesLoading}
                       optionFilterProp="label"
-                      placeholder={t("Standalone place")}
+                      placeholder={t(createKind==='CLIFF'?"Choose the sector this cliff belongs to":"Standalone place")}
                       options={parentCandidates?.candidates.map((candidate) => ({
                         value: candidate.placeId,
                         label: isUnlocatedCreation?candidate.breadcrumbs.map(part=>part.name).join(" › "):`${candidate.breadcrumbs.map((part) => part.name).join(" › ")} · ${
