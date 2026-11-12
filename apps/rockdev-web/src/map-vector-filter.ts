@@ -8,6 +8,7 @@ import {candidateArtwork,placeArtwork,placeProspect,type PlaceArtworkKey} from "
 export const mapVectorKinds = [
   "BOULDER",
   "CLIFF",
+  "CLIMBING_FACILITY",
   "MACHINE_CLIFF",
   "MACHINE_BOULDER",
   "COMPLEX_CLUSTER",
@@ -24,6 +25,7 @@ export type MapVectorKind = (typeof mapVectorKinds)[number] | 'PLACE';
 export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:readonly MapVectorKind[]}[]=[
   {id:'BOULDER',label:'Boulder',kinds:['BOULDER']},
   {id:'CLIFF',label:'Cliff',kinds:['CLIFF']},
+  {id:'CLIMBING_FACILITY',label:'Climbing Gym',kinds:['CLIMBING_FACILITY']},
   {id:'MACHINE_CLIFF',label:'Cliff',kinds:['MACHINE_CLIFF']},
   {id:'SECTOR',label:'Sector',kinds:['SECTOR']},
   {id:'AREA',label:'Area',kinds:['AREA']},
@@ -36,7 +38,7 @@ export const mapVectorKindGroups:readonly {id:MapVectorKind;label:string;kinds:r
 ];
 export const mapVectorSections:readonly {title:string;description:string;kinds:readonly MapVectorKind[]}[]=[
   {title:'Places in development',description:'Boulders being explored and developed, and the sectors, areas and regions that organise them.',
-    kinds:['BOULDER','CLIFF','SECTOR','AREA','REGION']},
+    kinds:['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION']},
   {title:'Opportunities',description:'Possible boulders and places to search, marked by people or suggested by machine sources.',
     kinds:['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','UNCLASSIFIED','MANUAL_SEARCH_AREA']},
 ];
@@ -65,10 +67,12 @@ export const defaultMapVectorStages:readonly MapVectorStage[]=mapVectorStages.fi
 
 export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
   if (place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" || place.kind === "PLACE") return place.kind;
+  if(place.kind==='CLIMBING_FACILITY')return 'CLIMBING_FACILITY';
   const artwork=placeArtwork({kind:place.kind,prospect:placeProspect(place)});
   // Protection gear changes the badge, while the object remains in the cliff filter.
   if(artwork==='SPORT_ROUTE'||artwork==='TRAD_ROUTE'||artwork==='MIXED_ROUTE')return 'CLIFF';
   // Whereabouts artwork needs the sketch flag, which this filter never passes; a stray one filters as a search area.
+  if(artwork==='GYM_BOULDERING'||artwork==='GYM_ROPED'||artwork==='GYM_MIXED')return 'CLIMBING_FACILITY';
   return artwork==="GUIDE_WHEREABOUTS"?"MANUAL_SEARCH_AREA":artwork ?? "BOULDER";
 }
 
@@ -88,6 +92,7 @@ export function filterMapPlaces<T extends RockdevPlaceV4>(
   const bustedSearchAreas = options?.bustedSearchAreas === true;
   return places.filter((place) => {
     if (!selectedKinds.has(placeVectorKind(place))) return false;
+    if(place.kind==='CLIMBING_FACILITY'&&place.lifecycle!=='ARCHIVED')return true;
     if (selectedStages.has(place.lifecycle)) return true;
     return bustedSearchAreas && place.kind === "SEARCH_AREA" && place.lifecycle === "BUSTED";
   });

@@ -1,4 +1,5 @@
-import type {DiscoveryMapMarker,RockdevPlaceV4} from "@topomare/rockdev-contracts";
+import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
+import type {RockdevPlaceV4} from '../src/current-places.js';
 import {describe,expect,it} from "vitest";
 import {filterMapCandidates,filterMapPlaces,placeVectorKind,defaultMapVectorStages,mapVectorStages,mapVectorKinds} from "../src/map-vector-filter.js";
 
@@ -8,6 +9,12 @@ const candidate=(candidateId:string,candidateKind:DiscoveryMapMarker["candidateK
   ({candidateId,candidateKind,status}) as DiscoveryMapMarker;
 
 describe("map vector filters",()=>{
+  it('shows gyms independently of natural development stages and still respects archive and type filters',()=>{
+    const gyms=[place('open','CLIMBING_FACILITY','POTENTIAL_UNVISITED'),place('old','CLIMBING_FACILITY','ARCHIVED')];
+    expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['DEVELOPMENT_ADVANCED']).map(p=>p.placeId)).toEqual(['open']);
+    expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['ARCHIVED']).map(p=>p.placeId)).toEqual(['open','old']);
+    expect(filterMapPlaces(gyms,['BOULDER'],mapVectorStages)).toEqual([]);
+  });
   it("hides busted places and candidates by default and reveals them when enabled",()=>{
     const places=[place("present","BOULDER","POTENTIAL_UNVISITED","BOULDER"),place("absent","BOULDER","BUSTED","BOULDER")];
     const candidates=[candidate("unreviewed","BOULDER","UNREVIEWED"),candidate("absent","BOULDER","BUSTED")];

@@ -1,0 +1,57 @@
+import assert from 'node:assert/strict';
+import {fileURLToPath} from 'node:url';
+import {createServer} from 'vite';
+import {chromium} from 'playwright-core';
+const root=fileURLToPath(new URL('./fixtures/facility/',import.meta.url));
+const server=await createServer({root,configFile:false,esbuild:{jsx:'automatic'},server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../../../..',import.meta.url))]}}});
+let browser;
+try{
+ await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ const page=await browser.newPage({viewport:{width:390,height:844}}),errors=[],batches=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/api/v1/rockdev/climbing/**',async route=>{
+  const batch=route.request().postDataJSON();batches.push(batch);
+  if(batches.length===1)return route.fulfill({status:409,json:{error:'climbing_changed'}});
+  return route.fulfill({json:{records:batch.commands.map(c=>c.record),sequence:'1',replayed:true}});
+ });
+ await page.goto(server.resolvedUrls.local[0]);
+ const select=async(name,value)=>{
+  const control=page.getByRole('combobox',{name,exact:true});
+  await control.press('ArrowDown');
+  const list=await control.getAttribute('aria-controls');
+  await page.locator('.ant-select-dropdown').filter({has:page.locator('#'+list)}).getByText(value,{exact:true}).click();
+  await page.keyboard.press('Escape');
+ };
+ await page.getByRole('textbox',{name:'Name',exact:true}).fill('Trama Plural');
+ await select('Visibility','Private draft');
+ await select('Operating status','Operating');
+ await select('Public access','Open to the public');
+ await select('Training boards','Kilter Board');
+ await select('Training boards','Tension Board 2');
+ assert.equal(await page.locator('[data-artwork="GYM_BOULDERING"]').count(),1);
+ await select('Lead climbing','Yes');
+ assert.equal(await page.locator('[data-artwork="GYM_MIXED"]').count(),1);
+ await select('Lead climbing','No');
+ await select('Top rope','No');
+ await select('Auto belay','No');
+ await select('Visibility','Public');
+ await select('Operating status','Temporarily closed');
+ assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).locator('xpath=../..').innerText(),'Private draft');
+ await select('Operating status','Operating');
+ await select('Visibility','Public');
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'The editor must fit a narrow phone');
+ await page.getByRole('button',{name:'OK',exact:true}).click();
+ await page.getByText('This record changed. Reload before saving.',{exact:true}).waitFor();
+ assert.equal(await page.locator('body').getAttribute('data-saved'),null);
+ await page.getByRole('button',{name:/^(?:loading )?OK$/u}).click();
+ await page.waitForFunction(()=>Boolean(document.body.dataset.saved));
+ assert.equal(batches.length,2);assert.deepEqual(batches[0],batches[1]);
+ assert.equal(batches[0].commands.length,1);
+ const record=batches[0].commands[0].record;
+ assert.equal(record.kind,'CLIMBING_FACILITY');assert.equal(record.parentId,null);assert.equal(record.visibility,'PUBLIC');
+ assert.deepEqual(record.spatial.point.coordinates,[-9.131015,38.7394837]);
+ assert.deepEqual(record.facility.boards,['KILTER','TENSION_2']);
+ assert.equal(record.facility.bouldering,true);assert.equal(record.facility.lead,false);assert.equal(record.facility.topRope,false);assert.equal(record.facility.autoBelay,false);
+ assert.deepEqual(errors,[]);
+ console.log('Facility editor browser passed: mobile layout, board-only and mixed icons, public-access gating, atomic creation and stable conflict retry.');
+}finally{await browser?.close();await server.close();}
