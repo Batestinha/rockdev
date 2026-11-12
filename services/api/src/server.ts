@@ -86,6 +86,7 @@ import {
   ROCKDEV_MAP_NODES_V1_CONTRACT,
   MAP_PLACE_EXPANSION_ZOOMS,
   buildMapNodesV1,
+  contractMapNodeV1,
   RockdevPlaceFeedResponseSchema,
   RockdevBrowseTreeChildrenQuerySchema,
   RockdevPlaceMediaResponseV2Schema,
@@ -1602,7 +1603,7 @@ export function createServer(input: {
         const eligible=feed.places.filter(place=>matching.has(place.placeId)&&(!browseMatches||browseMatches.ids.has(place.placeId))&&
           (query.archive==="ALL"||query.archive==="ARCHIVED"&&!!browseMatches||archived.has(place.placeId)===(query.archive==="ARCHIVED")));
         return MapNodeViewportV1Schema.parse({schemaVersion:1,contract:ROCKDEV_MAP_NODES_V1_CONTRACT,
-          nodes:buildMapNodesV1(eligible,zoom,{west,south,east,north}),places:eligible,truncated:feed.truncated||!!browseMatches?.truncated});
+          nodes:buildMapNodesV1(eligible,zoom,{west,south,east,north}).map(contractMapNodeV1),places:eligible,truncated:feed.truncated||!!browseMatches?.truncated});
       }catch(error){return domainError(error,reply);}
     }));
 

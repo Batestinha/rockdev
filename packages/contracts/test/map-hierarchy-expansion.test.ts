@@ -1,10 +1,14 @@
 import {describe,expect,it} from 'vitest';
 import {buildMapNodesV1,mapHierarchyExpansion} from '../src/rockdev-map-nodes.js';
 import type {RockdevPlaceV4} from '../src/rockdev-places.js';
-const place=(placeId:string,kind:RockdevPlaceV4['kind'],parentPlaceId:string|null)=>({
-  placeId,kind,parentPlaceId,name:placeId,featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',
-  labelPoint:{type:'Point',coordinates:[-9,38]},location:{type:'Point',coordinates:[-9,38]},
-} as RockdevPlaceV4);
+// Each place has its own position, a degree apart (about 90 px at z6), so the shared collision pass (overlapping named
+// places merge, Rockexplorer 1.17+) never decides what these expansion cases show.
+const positions=new Map<string,number>();
+const place=(placeId:string,kind:RockdevPlaceV4['kind'],parentPlaceId:string|null)=>{
+  const lng=-9+(positions.get(placeId)??positions.set(placeId,positions.size).get(placeId)!);
+  return {placeId,kind,parentPlaceId,name:placeId,featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',
+    labelPoint:{type:'Point',coordinates:[lng,38]},location:{type:'Point',coordinates:[lng,38]}} as RockdevPlaceV4;
+};
 const tree=[place('r1','REGION',null),place('r2','REGION',null),
   place('a1','AREA','r1'),place('a2','AREA','r1'),place('a3','AREA','r2'),
   place('s1','SECTOR','a1'),place('s2','SECTOR','a1'),place('s3','SECTOR','a2'),
