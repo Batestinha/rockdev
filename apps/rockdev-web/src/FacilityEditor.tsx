@@ -4,7 +4,7 @@ import {PlaceSymbol} from '@topomare/rockexplorer';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {canonicalValue,type ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
 import {facilityCreationRecord} from '@topomare/rockexplorer/climbing/facility-command';
-import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels,publicClimbingFacility,type FacilityDetails} from '@topomare/rockexplorer/climbing/facility';
+import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels,publicClimbingFacility,facilityVerification,type FacilityDetails} from '@topomare/rockexplorer/climbing/facility';
 import {loadClimbingRecord,saveClimbingBatch} from './climbing-record-api.js';
 import {useLanguage} from './language.js';
 
@@ -19,6 +19,7 @@ export function FacilityEditor({id,coordinate,canPublish,onClose,onSaved}:{id?:s
   }).catch(e=>{if(!controller.signal.aborted)setError(String(e));});return()=>controller.abort();
  },[id,reload]);
  const f=record?.facility,update=(patch:Partial<ClimbingRecord>)=>setRecord(r=>r?{...r,...patch}:r);
+ const verification=facilityVerification(f);
  const change=(patch:Partial<FacilityDetails>)=>{if(!f||!record)return;const facility={...f,...patch};update({facility,...(!publicClimbingFacility(facility)&&record.visibility==='PUBLIC'?{visibility:'PRIVATE' as const}:{})});};
  const save=async()=>{if(!record||!f)return;setBusy(true);setError('');try{
   if((latitude===null)!==(longitude===null))throw Error(t('Enter both latitude and longitude'));
@@ -53,6 +54,9 @@ export function FacilityEditor({id,coordinate,canPublish,onClose,onSaved}:{id?:s
    {field('Training boards',<Select mode="multiple" aria-label={t('Training boards')} value={f.boards} options={Object.entries(facilityBoardLabels).map(([value,label])=>({value,label:t(label)}))} onChange={boards=>change({boards,...(boards.length?{bouldering:true}:{})})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={record.description} maxLength={10000} autoSize={{minRows:2,maxRows:6}} onChange={e=>update({description:e.target.value})}/>)}
    {field('Last verified',<Input type="date" aria-label={t('Last verified')} value={f.verifiedAt?.slice(0,10)??''} onChange={e=>change({verifiedAt:e.target.value?e.target.value+'T12:00:00Z':null})}/>)}
+   <Alert type={verification.due?'warning':'info'} message={t(verification.due?'Verification due':'Next verification')+(verification.due?'':': '+verification.dueAt!.slice(0,10))}
+    description={<>{t('Gyms are reverified every three months. Reported changes can be corrected immediately.')}<br/>{t('Confirm operating status and public access before marking verified.')}</>}/>
+   <Button onClick={()=>change({verifiedAt:new Date().toISOString()})}>{t('Mark verified today')}</Button>
    <Typography.Title level={5}>{t('Sources')}</Typography.Title>
    {f.references.map((ref,i)=><div key={i}>
     {field('Source URL',<Input type="url" aria-label={t('Source URL')} value={ref.url} maxLength={2048} onChange={e=>change({references:f.references.map((r,j)=>j===i?{...r,url:e.target.value}:r)})}/>)}
