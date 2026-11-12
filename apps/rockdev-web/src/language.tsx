@@ -887,7 +887,7 @@ const portuguese: Record<string, string> = {
   "Steep": "Íngreme",
   "Gentle": "Suave",
   "Hazardous": "Perigosa",
-  "Mixed": "Mista",
+  "Mixed": "Misto",
   "Secure": "Segura",
   "Discovery candidates need an online connection.": "Os candidatos da descoberta requerem uma ligação à Internet.",
   "Name": "Nome",

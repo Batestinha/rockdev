@@ -11,7 +11,8 @@ import {createGoogleOsmElement} from './google-osm-elements.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
-import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
+import {buildMapNodesV1,isGymGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
+import {gymGroupMarkerImage} from '@topomare/rockexplorer/map/gym-group-artwork';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {placeNameOnMap} from './map-overlay-policy.js';
 import { GoogleMapSession } from "./google-map-session.js";
@@ -652,6 +653,14 @@ export function GooglePlaceMap(props: Props) {
       icon:'scanning-origin',image:geographicMarkerImage,size:32,sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:130,activate:()=>undefined});
     for(const node of mapNodes){
       if(node.bounds[1][0]<bounds[0]!||node.bounds[0][0]>bounds[2]!||node.bounds[1][1]<bounds[1]!||node.bounds[0][1]>bounds[3]!)continue;
+      if(isGymGroup(node)){
+        const selected=node.children.some(child=>selectedAncestors.has(child.placeId));
+        items.push({id:node.key,coordinate:node.point,selected,title:t('{count} climbing gyms',{count:node.immediateMemberCount}),
+          icon:`gym-group:${node.immediateMemberCount}:${artworkRevision()}`,image:()=>gymGroupMarkerImage(node.immediateMemberCount),
+          size:markerDisplaySize(zoom,selected),sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?320:300,
+          activate:()=>latest.current.onNodeSelect?.(node)});
+        continue;
+      }
       if(node.kind!=='PLACE')continue;
       const place=placesById.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
       const selected=selectedAncestors.has(place.placeId);

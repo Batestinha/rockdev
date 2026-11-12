@@ -6,9 +6,9 @@ import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import {type MapHit} from '@topomare/rockexplorer/map/map-hits';
 export * from '@topomare/rockexplorer/map/map-hits';
 export function placeMapHit(place:RockdevPlaceV4,activate?:()=>void,parentName?:string):MapHit|undefined {
-  const geometry=place.kind==='BOULDER'?place.location:place.footprint;if(!geometry)return;
+  const geometry=place.kind==='BOULDER'?place.location:place.kind==='CLIMBING_FACILITY'?place.labelPoint:place.footprint;if(!geometry)return;
   return {key:'place:'+place.placeId,kind:'PLACE',id:place.placeId,name:place.name,objectType:place.kind==='BOULDER'?place.featureKind:place.kind,
-    stage:lifecyclePresentation[place.lifecycle].label,...(parentName?{context:parentName}:{}),geometry,...(activate?{activate}:{})};
+    ...(place.kind!=='CLIMBING_FACILITY'?{stage:lifecyclePresentation[place.lifecycle].label}:{}),...(parentName?{context:parentName}:{}),geometry,...(activate?{activate}:{})};
 }
 export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void):MapHit {
   return {key:'candidate:'+candidate.candidateId,kind:'CANDIDATE',id:candidate.candidateId,name:candidateDisplay(candidate).label,

@@ -10,7 +10,8 @@ import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIB
 import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   Cartographic,ConstantProperty,type ConstantPositionProperty,type Entity,type Viewer} from 'cesium';
-import {buildMapNodesV1,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
+import {buildMapNodesV1,isGymGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
+import {gymGroupMarkerImage} from '@topomare/rockexplorer/map/gym-group-artwork';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
 import {markerImage,lifecyclePresentation,candidateDisplay,candidateStatusPresentation,placeMarkerKey,
@@ -37,7 +38,7 @@ import {authorityRouteHit,collectMapHits,markerHit,placeMapHit,candidateMapHit,o
 import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,CONTAINER_BOUNDARY_CASING} from './container-footprint-style.js';
 
 type Point=readonly number[];
-type Action={priority:number;run:()=>void;hits?:()=>MapHit[]};
+type Action={priority:number;run:()=>void;hits?:()=>MapHit[];gymGroup?:boolean};
 const position=(coordinate:Point)=>Cartesian3.fromDegrees(coordinate[0]!,coordinate[1]!);
 const BOUNDARY_LIFT_METRES=1,BOUNDARY_MOVE_METRES=2,BOUNDARY_FIRST_DRAW_MS=500,BOUNDARY_QUIET_MS=3000,BOUNDARY_MAXIMUM_WAIT_MS=20000;
 /** The whole ring from the first known height on. It shows through the surface,
@@ -107,6 +108,7 @@ export class CesiumSceneOverlays {
       return (Array.isArray(entity)?entity:[entity]).flatMap(item=>{const action=item?.id?(this.actions.get(item.id)??this.osmActions.get(item.id)??this.thematicActions.get(item.id)):undefined;
         return action?[action]:[];});});
     if(!actions.length)return;
+    const gymGroup=actions.find(action=>action.gymGroup);if(gymGroup)return gymGroup;
     if(this.props?.onMapHits)return {priority:0,run:()=>{
       const collection=collectMapHits(actions.flatMap(action=>action.hits?.()??[]),{truncated:picks.length>=64});
       if(collection.hits.length)this.props?.onMapHits?.(collection);
@@ -228,6 +230,13 @@ export class CesiumSceneOverlays {
       const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
       const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion);
       for(const node of nodes){
+        if(isGymGroup(node)){
+          const active=node.children.some(child=>selected.has(child.placeId));
+          this.marker(source,node.key,node.point,String(node.immediateMemberCount),
+            this.image(`gym-group:${node.immediateMemberCount}:${artworkRevision()}`,()=>gymGroupMarkerImage(node.immediateMemberCount)),markerDisplaySize(view.zoom,active));
+          this.actions.set(node.key,{priority:active?320:300,gymGroup:true,run:()=>props.onNodeSelect?.(node)});
+          continue;
+        }
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
         const kind=placeMarkerKey(place),key='place:'+place.placeId,active=selected.has(place.placeId);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,

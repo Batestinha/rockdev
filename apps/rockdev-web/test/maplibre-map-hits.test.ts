@@ -1,7 +1,8 @@
 import {describe,expect,it,vi} from 'vitest';
 import {createMapLibreHitDispatcher,mapLibreHits,type MapLibreHitContext} from '../src/maplibre-map-hits.js';
 import {preferMarkerHits} from '../src/map-hits.js';
-import type {RockdevPlaceV4,DiscoveryMapMarker} from '@topomare/rockdev-contracts';
+import type {DiscoveryMapMarker} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceV4} from '../src/current-places.js';
 
 const point={type:'Point' as const,coordinates:[-9,38]};
 const footprint={type:'Polygon' as const,coordinates:[[[-9.1,38],[-9,38],[-9,38.1],[-9.1,38]]]};
@@ -12,6 +13,17 @@ const feature=(source:string,layer:string,properties:Record<string,unknown>,geom
 const map=(features:unknown[],leaves:unknown[]=[])=>({queryRenderedFeatures:vi.fn(()=>features),getSource:()=>({getClusterLeaves:vi.fn(async()=>leaves)}),
   unproject:()=>({lng:-9,lat:38}),getZoom:()=>14,flyTo:vi.fn(),fitBounds:vi.fn()});
 describe('MapLibre native typed hit collection',()=>{
+  it('selects a point-only gym marker and drops it when the gym is filtered out',async()=>{
+    const gym={...place,placeId:'gym',kind:'CLIMBING_FACILITY',name:'Board gym',labelPoint:point,footprint:null} as RockdevPlaceV4;
+    const native=map([feature('rockdev-places','rockdev-places',{id:'gym'})]),deliver=vi.fn();
+    const latest={...context,places:[gym],footprints:[]};
+    createMapLibreHitDispatcher().dispatch(native as never,{x:20,y:30},()=>latest,deliver);
+    expect(deliver).toHaveBeenCalledTimes(1);
+    expect(deliver.mock.calls[0]![0].hits).toHaveLength(1);
+    expect(deliver.mock.calls[0]![0].hits[0]).toMatchObject({id:'gym',kind:'PLACE',objectType:'CLIMBING_FACILITY',geometry:point,marker:true});
+    expect(deliver.mock.calls[0]![0].hits[0].stage).toBeUndefined();
+    expect((await mapLibreHits(native as never,{x:20,y:30},{...latest,places:[]})).hits).toEqual([]);
+  });
   it('opens mixed opportunity clusters without losing saved areas when machine suggestions are hidden',async()=>{
     const searchArea={...place,placeId:'same-id',kind:'SEARCH_AREA'} as RockdevPlaceV4;
     const native=map([feature('rockdev-selected-footprint','footprints',{placeId:'same-id'},footprint),feature('rockdev-detector-candidates','cluster',{cluster_id:7})],

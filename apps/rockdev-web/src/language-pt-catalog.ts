@@ -42,7 +42,7 @@ export const portugueseCatalog:Record<string,string>={
  "Traditional":"Clássica",
  "Trad":"Clássica",
  "Roped climbing":"Escalada com corda",
- "Bouldering":"Bloco",
+ "Bouldering":"Escalada de bloco",
  "Mixed protection":"Proteção mista",
  "Protection":"Proteção",
  "Source grade":"Grau da fonte",
