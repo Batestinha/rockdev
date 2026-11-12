@@ -139,7 +139,6 @@ export const portugueseWorkflows: Record<string,string> = {
   'The scan selection queue is paused.':'A fila de seleção de análises está em pausa.',
   'Add boulder':'Adicionar bloco',
   'Mark scouting area':'Marcar área de prospeção',
-  'Add boulder here':'Adicionar bloco aqui',
   'Mark scouting area here':'Marcar área de prospeção aqui',
   'Which places and candidates appear is set in Filters.':'Os locais e candidatos visíveis definem-se nos Filtros.',
   'Analysis':'Análise',
