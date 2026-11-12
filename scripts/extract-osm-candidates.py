@@ -4,7 +4,7 @@
 Emits GeoJSON lines for natural=stone, natural=rock, natural=cave_entrance and
 natural=bare_rock, and natural=cliff lines (ways, and relations as their outer
 rings), with their OSM identity and tags, plus an immutable receipt.
-Development preparation uses pyosmium 4.1.1 with a disk node index, like the
+It runs in the operator image with pyosmium 4.3.1 (ops/images/osm-extract.requirements.txt) and a disk node index, like the
 geographic search extraction. The importer applies size and settlement rules.
 """
 from __future__ import annotations
