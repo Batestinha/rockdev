@@ -3,7 +3,7 @@ import {Button,Dropdown} from 'antd';
 import {MapPinPlus,Mountain,ScanSearch} from 'lucide-react';
 import {useLanguage} from './language.js';
 
-export type AddIntent='BOULDER'|'SEARCH_AREA';
+export type AddIntent='BOULDER'|'SEARCH_AREA'|'CLIMBING_FACILITY';
 /** Starts from what the user is recording; how the position is supplied is chosen inside the task. */
 export function AddPlaceMenu({intents,onChoose}:{intents:readonly AddIntent[];onChoose:(intent:AddIntent)=>void}){
   const {t}=useLanguage(),[open,setOpen]=useState(false);
@@ -16,11 +16,11 @@ export function AddPlaceMenu({intents,onChoose}:{intents:readonly AddIntent[];on
     window.addEventListener('keydown',close,true);
     return()=>window.removeEventListener('keydown',close,true);
   },[open]);
-  const labels:Record<AddIntent,string>={BOULDER:t('Add boulder'),SEARCH_AREA:t('Mark scouting area')};
+  const labels:Record<AddIntent,string>={BOULDER:t('Add boulder'),SEARCH_AREA:t('Mark scouting area'),CLIMBING_FACILITY:t('Add climbing gym')};
   if(intents.length===1){const intent=intents[0]!;
     return <Button ref={trigger} type="primary" icon={<MapPinPlus size={17} aria-hidden="true"/>} onClick={()=>onChoose(intent)}>{labels[intent]}</Button>;}
   return <Dropdown trigger={['click']} placement="bottomLeft" open={open} onOpenChange={setOpen} overlayClassName="proposal-method-menu"
-    menu={{items:intents.map(intent=>({key:intent,label:labels[intent],icon:intent==='BOULDER'?<Mountain size={18} aria-hidden="true"/>:<ScanSearch size={18} aria-hidden="true"/>})),
+    menu={{items:intents.map(intent=>({key:intent,label:labels[intent],icon:intent==='CLIMBING_FACILITY'?<MapPinPlus size={18} aria-hidden="true"/>:intent==='BOULDER'?<Mountain size={18} aria-hidden="true"/>:<ScanSearch size={18} aria-hidden="true"/>})),
       onClick:({key})=>{setOpen(false);onChoose(key as AddIntent);}}}>
     <Button ref={trigger} type="primary" icon={<MapPinPlus size={17} aria-hidden="true"/>} aria-label={t('Add')} aria-haspopup="menu" aria-expanded={open}>
       {t('Add')}<span className="proposal-chevron" aria-hidden="true"/></Button>

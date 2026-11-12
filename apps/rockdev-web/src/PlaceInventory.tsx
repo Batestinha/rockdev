@@ -13,8 +13,9 @@ import {inventoryGeology} from "./inventory-row-model.js";
 import {useBrowsePage} from "./use-browse-page.js";
 import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js";
 import {useLanguage} from "./language.js";
+import {facilitySearchText} from '@topomare/rockexplorer/climbing/facility';
 
-type Kind="REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CLIFF"|"ROUTE"|"PITCH"|"CANDIDATE";
+type Kind="CLIMBING_FACILITY"|"REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CLIFF"|"ROUTE"|"PITCH"|"CANDIDATE";
 type Props={online:boolean;active?:boolean;selectedPlaceId?:string|undefined;selectedCandidateId?:string|undefined;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;archive:BrowseArchive;
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;
@@ -62,11 +63,12 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
     if(props.archive!=="ALL"&&props.archive!==archiveState)continue;
     if(props.kind&&props.kind!==place.kind&&(place.kind!=="BOULDER"||place.featureKind!==props.kind))continue;
     if(props.stage&&props.stage!==place.lifecycle)continue;
-    if(props.query&&!place.name.normalize("NFKC").toLowerCase().includes(props.query.normalize("NFKC").toLowerCase()))continue;
+    const facility=place.kind==='CLIMBING_FACILITY'?place.facility:undefined;
+    if(props.query&&!`${place.name} ${facilitySearchText(facility)}`.normalize("NFKC").toLowerCase().includes(props.query.normalize("NFKC").toLowerCase()))continue;
     if(!matchesCharacteristicPath({places:chain.map(item=>item.characteristics),problems:[],approaches:[]},props.characteristicFilters))continue;
     nodes.push({nodeId:identity(place),parentNodeId:path.at(-2)?.nodeId??null,kind:place.kind==='PLACE'?'LANDMARK':place.kind,
       name:place.name,path,placeId:place.placeId,candidateId:null,photoId:null,problemId:null,mapPlaceId:place.placeId,
-      stage:place.lifecycle,archiveState,lastEditedAt:place.updatedAt,grade:null,description:null,
+      facility,stage:place.lifecycle,archiveState,lastEditedAt:place.updatedAt,grade:null,description:null,
       characteristics:place.characteristics,matched:true,hasChildren:parentIds.has(place.placeId)});
   }
   return nodes.sort((a,b)=>props.sort==="last-edit"?b.lastEditedAt.localeCompare(a.lastEditedAt):
@@ -84,7 +86,7 @@ export function browseTreeFromMatches(nodes:readonly RockdevBrowseNodeV2[]):Tree
 export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:ReadonlySet<string>):ExplorerNode {
   return {id:node.nodeId,parentId:node.parentNodeId,name:node.name,kind:node.kind,
     path:node.path.map(part=>({id:part.nodeId,name:part.name,kind:part.kind})),updatedAt:node.lastEditedAt,
-    grade:node.grade,description:node.description??undefined,mapTargetId:node.mapPlaceId,
+    facility:node.facility,grade:node.grade,description:node.description??undefined,mapTargetId:node.mapPlaceId,
     mediaTargetId:['BOULDER','PHOTO','PROBLEM'].includes(node.kind)?node.mapPlaceId:null,hasChildren:node.hasChildren,matched:node.matched,
     badges:[...(node.placeId&&draftIds?.has(node.placeId)?[{label:'Device draft',color:'orange'}]:[]),
       ...(node.archiveState==='ARCHIVED'?[{label:'Archived'}]:[])]};

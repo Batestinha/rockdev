@@ -22,6 +22,8 @@ export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  'Enter both latitude and longitude':'Preenche a latitude e a longitude',
+  'Public':'Público',
   'Archiving hides this place from the viewer. Its history remains available in Rockdev.':'Arquivar oculta este local no visualizador. O histórico continua disponível no Rockdev.',
   'The new stage is shared across apps. Access permissions still apply.':'A nova fase é partilhada entre aplicações. As permissões de acesso continuam a aplicar-se.',
   'Connect to check access to this place in RockDB.':'Liga-te para verificar o acesso a este local no RockDB.',

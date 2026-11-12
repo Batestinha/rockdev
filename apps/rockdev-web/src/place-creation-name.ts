@@ -1,7 +1,7 @@
 import type {RockdevPlaceKind} from './current-places.js';
 
 const placeKindNames: Record<RockdevPlaceKind, string> = {
-  CLIFF:'Cliff',REGION: "Region",
+  CLIMBING_FACILITY:'Climbing Gym',CLIFF:'Cliff',REGION: "Region",
   AREA: "Area",
   SECTOR: "Sector",
   BOULDER: "Boulder",

@@ -7,9 +7,9 @@ import {mapVectorKindGroups,mapVectorKinds,mapVectorStages,defaultMapVectorStage
 import {candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {BrowseArchive,BrowseKind,BrowseStage} from './workspace-location.js';
 
-const recordKinds:BrowseKind[]=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CANDIDATE'];
+const recordKinds:BrowseKind[]=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE'];
 export function recordKindLabel(kind:BrowseKind):string{
-  return kind==='SEARCH_AREA'?'Scouting area':kind==='LOW_CLIFF'?'Climbing feature · earlier scanner':kind==='CLIFF_TO_APRON'?'Rockfall prospect · earlier scanner':kind.toLowerCase().replaceAll('_',' ');
+  return kind==='CLIMBING_FACILITY'?'Climbing Gym':kind==='SEARCH_AREA'?'Scouting area':kind==='LOW_CLIFF'?'Climbing feature · earlier scanner':kind==='CLIFF_TO_APRON'?'Rockfall prospect · earlier scanner':kind.toLowerCase().replaceAll('_',' ');
 }
 const stageLabel=(stage:string)=>stage.toLowerCase().replaceAll('_',' ');
 export interface ResultsFilterState {kind:BrowseKind|undefined;stage:BrowseStage|undefined;characteristics:CharacteristicFilterQueryV2;archive:BrowseArchive;
@@ -32,12 +32,12 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
         <Select allowClear aria-label={t('Filter record type')} placeholder={t('All types')} value={value.kind??null} style={{width:200}}
           onChange={kind=>actions.onKind(kind??undefined)} options={[...recordKinds,...(['LOW_CLIFF','CLIFF_TO_APRON'].includes(value.kind??'')?[value.kind!]:[])]
             .map(kind=>({value:kind,label:t(recordKindLabel(kind))}))}/>
-        <Select allowClear aria-label={t('Filter stage')} placeholder={t('All stages')} value={value.stage??null} style={{width:200}}
-          onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED'].map(stage=>({value:stage as BrowseStage,label:t(stageLabel(stage))}))}/>
+        {value.kind!=='CLIMBING_FACILITY'?<Select allowClear aria-label={t('Filter stage')} placeholder={t('All stages')} value={value.stage??null} style={{width:200}}
+          onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED'].map(stage=>({value:stage as BrowseStage,label:t(stageLabel(stage))}))}/>:null}
         <Segmented aria-label={t('Archived records')} value={value.archive} onChange={archive=>actions.onArchive(archive as BrowseArchive)}
           options={[{value:'ACTIVE',label:t('Active')},{value:'ARCHIVED',label:t('Archived')},{value:'ALL',label:t('Active and archived')}]}/>
       </Space>
-      <CharacteristicFilterControl inline value={value.characteristics} onChange={actions.onCharacteristics}/>
+      {value.kind!=='CLIMBING_FACILITY'?<CharacteristicFilterControl inline value={value.characteristics} onChange={actions.onCharacteristics}/>:null}
     </section>
     <section aria-label={t('Shown on the map')}>
       <Typography.Text strong>{t('Shown on the map')}</Typography.Text>
