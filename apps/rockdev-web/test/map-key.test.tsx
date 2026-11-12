@@ -38,7 +38,7 @@ describe('Rockdev map legend',()=>{
     for(const candidates of [true,false]){
       const html=render({candidates,kinds:mapVectorKinds.filter(kind=>kind!=='CLIFF')},language);
       for(const artwork of ['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE'])expect(html).toContain(`data-artwork="${artwork}"`);
-      for(const label of language==='pt'?['Falésia','Desportiva','Clássica','Proteção mista']:['Cliff','Sport','Traditional','Mixed protection'])expect(html).toContain(label);
+      for(const label of language==='pt'?['Falésia','Escalada desportiva','Clássica','Misto']:['Cliff','Sport climbing','Traditional','Mixed'])expect(html).toContain(label);
       expect(html).toContain(language==='pt'?'aria-label="Mostrar Falésia"':'aria-label="Show Cliff"');
     }
   });

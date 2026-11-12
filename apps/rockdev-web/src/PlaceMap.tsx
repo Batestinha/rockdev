@@ -4,6 +4,7 @@ import {imageryTileRefresh} from './workspace-map-layers.js';
 import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
+import {activateGymGroup} from '@topomare/rockexplorer/map/gym-group-interaction';
 import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapView,type MapClickDetail,type MapFocusRequest,type MapFrameRequest} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
@@ -198,10 +199,10 @@ export function PlaceMap({
   const activeTerrainSource=useRef<TerrainDemSource|undefined>(undefined);
   const annotations={namesEnabled,roadsEnabled,trailsEnabled,viaFerratasEnabled,poisEnabled,poiCategories,buildingsEnabled};
   const latest=useRef({annotations,hillshadeEnabled,terrainEnabled,baseSourceId,overlaySourceIds,hierarchyPlaces,selectedPlaceId,detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates,
-    onSelect,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
+    onSelect,onNodeSelect,hierarchyExpansion,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
     inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog});
   latest.current={annotations,hillshadeEnabled,terrainEnabled,baseSourceId,overlaySourceIds,hierarchyPlaces,selectedPlaceId,detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates,
-    onSelect,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
+    onSelect,onNodeSelect,hierarchyExpansion,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
     inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog};
   const samplerRef=useRef(new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online));
   samplerRef.current=new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online);
@@ -228,6 +229,7 @@ export function PlaceMap({
       const from=profileStart.current;profileStart.current=undefined;updateProfileLine(instance,from,coordinate);
       void samplerRef.current.profile(from,coordinate).then(profile=>p.onTerrainMeasurement?.({kind:"PROFILE",from,to:coordinate,...profile}));return true;
     }
+    if(activateGymGroup(instance,detail.point,p.hierarchyPlaces,node=>p.onNodeSelect?.(node),p.hierarchyExpansion))return true;
     if(mapHitsRef.current){
       hitDispatch.dispatch(instance,detail.point,()=>hitContext.current,collection=>{if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);});
       return true;

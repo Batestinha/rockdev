@@ -1274,6 +1274,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[selectMapHits,detectorCandidates]);
   const selectMapNode=useCallback((node:MapNodeV1)=>{
     if(node.kind==='PLACE'){selectMapPlace(node.placeId);return;}
+    if(node.children.length>1&&node.children.every(child=>child.kind==='CLIMBING_FACILITY')&&node.nextExpansionZoom!==null){
+      setExploreNode({node,revision:Date.now()});return;
+    }
     const places=new Map(mapHitPlaces.current.map(place=>[place.placeId,place]));
     selectMapHits(collectMapHits(node.children.flatMap(child=>{const place=places.get(child.placeId),hit=place&&placeMapHit(place);return hit?[hit]:[];}),{
       coordinate:node.point,...(node.nextExpansionZoom!==null?{zoom:node.nextExpansionZoom}:{})}));

@@ -120,7 +120,7 @@ export const portugueseScannerUi:Record<string,string>={
   "200-point limit reached. Finish or undo to continue.":"Limite de 200 pontos atingido. Termine ou anule para continuar.",
   "Finish":"Terminar",
   "Copied":"Copiado",
-  "Bouldering":"Escalada de blocos",
+  "Bouldering":"Escalada de bloco",
   "Select dataset items on the map":"Selecionar elementos dos conjuntos de dados no mapa",
   "No candidates in this view.":"Não há candidatos nesta vista.",
   "Enabled":"Ativo",
