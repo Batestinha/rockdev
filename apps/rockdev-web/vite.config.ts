@@ -105,7 +105,9 @@ export default defineConfig(({ mode,command }) => {
         },
         injectManifest: {
           globPatterns: [...ROCKDEV_OFFLINE_ASSET_GLOBS],
-          globIgnores: ['map-assets/fonts/NotoSans-Regular.ttf','map-assets/fonts/NotoSans-Italic.ttf','drawpile-auth/**','cesium/**','assets/cesium-scene-*.js','assets/CesiumPlaceMap-*.js'],
+          globIgnores: ['map-assets/fonts/NotoSans-Regular.ttf','map-assets/fonts/NotoSans-Italic.ttf','drawpile-auth/**','cesium/**','assets/cesium-scene-*.js','assets/CesiumPlaceMap-*.js',
+            // About 7 MB of region outlines for every country: never precached, fetched per country when needed.
+            'assets/administrative-region-*.js'],
           maximumFileSizeToCacheInBytes: ROCKDEV_OFFLINE_MAXIMUM_ASSET_BYTES,
           manifestTransforms:[async entries=>{
             const core=coreOfflineAssets(JSON.parse(readFileSync(resolve(outputDirectory,'.vite/manifest.json'),'utf8')));
@@ -117,6 +119,9 @@ export default defineConfig(({ mode,command }) => {
     define:{CESIUM_BASE_URL:JSON.stringify('/cesium/')},
     build:{manifest:true,rollupOptions:{output:{onlyExplicitManualChunks:true,manualChunks(id,{getModuleInfo}){
       if(/node_modules\/(?:@cesium\/|cesium\/)/u.test(id))return 'cesium-scene';
+      // Each country's region outlines (Rockexplorer far-zoom collapse) load only for countries holding places.
+      const region=/@topomare\/administrative-areas\/regions\/([A-Z]{2})\.js$/u.exec(id);
+      if(region)return 'administrative-region-'+region[1];
       // Keep exactly the existing static startup graph together. Shared imports
       // otherwise split it into dozens of requests before authentication/map
       // startup. Dynamic authoring, admin and 3D workflows stay deferred.
