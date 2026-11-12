@@ -222,6 +222,7 @@ import {readMapAppearance,applySavedPackBasemap,MAP_APPEARANCE_KEY,type MapPrese
 import {MapBasemapControl} from './MapBasemapControl.js';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences} from './map-control-preferences.js';
 import {useLanguage} from './language.js';
+import {useAdministrativePlaces} from '@topomare/rockexplorer/map/administrative-places';
 import {filterMapCandidates,mapVectorKinds,mapVectorStages,defaultMapVectorStages,type MapVectorKind,type MapVectorStage} from "./map-vector-filter.js";
 import {withSelectedCandidateFootprint} from "./detector-map-policy.js";
 import { candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, lifecyclePresentation } from "./presentation-registry.js";
@@ -1341,12 +1342,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const hierarchyExpansion=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,new Set()).expansion,
     [contextPlaces,hierarchyContextOpen,selectedPlaceId]);
   const savedOpportunitySources=useSavedOpportunitySources(contextPlaces,offline.online,reloadVersion);
-  const mapHierarchyPlaces=useMemo(()=>filterHierarchyPlaces(contextPlaces,{kinds:visibleVectorKinds,stages:visibleVectorStages,
+  const filteredMapPlaces=useMemo(()=>filterHierarchyPlaces(contextPlaces,{kinds:visibleVectorKinds,stages:visibleVectorStages,
     ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),
     characteristics:characteristicFilters,remoteMatchedIds:new Set(filteredPlaces.map(place=>place.placeId)),
     bustedSearchAreas:showBustedSearchAreas,
     ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}).filter(place=>place.kind!=='SEARCH_AREA'||matchesOpportunitySource(placeSourceKeys(place,savedOpportunitySources.sources),opportunitySources)),
     [contextPlaces,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,opportunitySources,savedOpportunitySources.sources]);
+  // Far zooms collapse into regions, then countries (Rockexplorer marker-collapse step 5): every renderer reads these places.
+  const mapHierarchyPlaces=useAdministrativePlaces(filteredMapPlaces,language) as RockdevPlaceV4[];
   mapHitPlaces.current=mapHierarchyPlaces;
   const mapContainerContext=useMemo(()=>{
     const visible=new Set(mapHierarchyPlaces.map(place=>place.placeId));
