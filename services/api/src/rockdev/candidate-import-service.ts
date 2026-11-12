@@ -12,6 +12,9 @@ const POINT_MATCH_METRES=15;
 const RECORD_MOVE_METRES=50;
 const MAX_DIRECT_AREA_SQUARE_METRES=100_000;
 const MAX_AREA_SQUARE_METRES=2_000_000;
+/** A mapped cliff stretch (at most 250 m) widened 10 m on each side: its outline for matching, exclusion and geology. */
+const CLIFF_HALF_WIDTH_METRES=10;
+const MAX_CLIFF_AREA_SQUARE_METRES=20_000;
 
 /** Records written per staging transaction. Each batch commits on its own. */
 const STAGING_BATCH=200;
@@ -159,16 +162,19 @@ export async function queueCoveredPlaces(pool:DatabasePool,snapshotId:string,bat
 
 async function publishRecord(c:PoolClient,input:{pipeline:ImportedCandidatePipeline;snapshotId:string;previous:string|null;sourceSha256:string;
   defaultScore:number;attribution:string;record:CandidateImportRecord}) {
-  const {record}=input,kind=record.scope==='AREA'?'SCOUTING_AREA' as const:'BOULDER' as const;
+  const {record}=input,kind=record.scope==='AREA'?'SCOUTING_AREA' as const:record.scope==='CLIFF'?'POTENTIAL_CLIFF' as const:'BOULDER' as const;
   const areaType=record.scope==='AREA'?record.areaType:null;
   let point=JSON.stringify(record.location);
+  // A cliff stretch's outline is its mapped line widened on both sides; its point lies on the line.
   const shape=(await c.query<{footprint:string;location:string;valid:boolean}>(`WITH input AS (SELECT ST_GeomFromGeoJSON($1) p,
-      CASE WHEN $2::text IS NULL THEN ST_Buffer(ST_GeomFromGeoJSON($1)::geography,$3)::geometry ELSE ST_GeomFromGeoJSON($2) END g)
+      CASE WHEN $6::text IS NOT NULL THEN ST_Buffer(ST_GeomFromGeoJSON($6)::geography,$7)::geometry
+        WHEN $2::text IS NULL THEN ST_Buffer(ST_GeomFromGeoJSON($1)::geography,$3)::geometry ELSE ST_GeomFromGeoJSON($2) END g)
     SELECT ST_AsGeoJSON(g,8) footprint,ST_AsGeoJSON(CASE WHEN $5 THEN ST_PointOnSurface(g) ELSE p END,8) location,
       ST_IsValid(g) AND NOT ST_IsEmpty(g) AND GeometryType(g)='POLYGON' AND ST_Covers(ST_Buffer(g::geography,1)::geometry,p)
       AND ST_Area(g::geography) BETWEEN 1 AND $4 valid FROM input`,
-    [point,record.footprint?JSON.stringify(record.footprint):null,record.scope==='DIRECT'?record.uncertaintyMetres:1,
-      record.scope==='AREA'?MAX_AREA_SQUARE_METRES:MAX_DIRECT_AREA_SQUARE_METRES,record.scope==='AREA'])).rows[0]!;
+    [point,record.scope!=='CLIFF'&&record.footprint?JSON.stringify(record.footprint):null,record.scope==='DIRECT'?record.uncertaintyMetres:1,
+      record.scope==='AREA'?MAX_AREA_SQUARE_METRES:record.scope==='CLIFF'?MAX_CLIFF_AREA_SQUARE_METRES:MAX_DIRECT_AREA_SQUARE_METRES,record.scope==='AREA',
+      record.scope==='CLIFF'?JSON.stringify(record.line):null,CLIFF_HALF_WIDTH_METRES])).rows[0]!;
   // One malformed record of a national dataset is reported, not allowed to abort the rest.
   if(!shape.valid)return {skipped:true as const,newObject:false,excluded:false};
   point=shape.location;

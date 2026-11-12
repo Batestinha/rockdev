@@ -5,8 +5,8 @@ import {OSM_CANDIDATE_OUTPUTS} from './osm-candidate-import.js';
 
 const LIDAR_CANNOT_FIND=new Set<string>(['WEATHERED_BEDROCK']);
 type CandidateClass=NonNullable<DiscoverySources['sources'][number]['candidateClasses']>[number];
-const outputClass=(output:{scope:'DIRECT'}|{scope:'AREA';areaType:DiscoveryAreaType}):CandidateClass=>
-  output.scope==='DIRECT'?'MACHINE_BOULDER':output.areaType;
+const outputClass=(output:{scope:'DIRECT'}|{scope:'CLIFF'}|{scope:'AREA';areaType:DiscoveryAreaType}):CandidateClass=>
+  output.scope==='DIRECT'?'MACHINE_BOULDER':output.scope==='CLIFF'?'MACHINE_CLIFF':output.areaType;
 
 /** A source advertises its configured capabilities, independently of detections,
  * imports and detector qualification. Publication admission remains separate. */

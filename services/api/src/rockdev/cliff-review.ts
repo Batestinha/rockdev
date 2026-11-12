@@ -37,7 +37,10 @@ export async function reviewPotentialCliff(pool:DatabasePool,owner:ClimbingClien
       if(parent.kind!=='SECTOR'||parent.stage==='ARCHIVED')throw new ClimbingTransportError(400,'cliff_sector_required');
       record=ropedCreationRecord(id,'CLIFF',parent.id,request.name);record.stage=request.lifecycle;
       record.spatial={point:candidate.location,footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:null,evidenceIds:[]};
-      record.cliff!.notes='Scanner candidate. Climbing suitability, access and protection are unverified.';evidence=candidate;
+      // Imported cliffs (OpenStreetMap natural=cliff) say where they came from; scanner finds say they were detected.
+      const origin=candidate.origin?.pipeline;
+      record.cliff!.notes=(origin==='OSM_FEATURES'?'Mapped as a cliff in OpenStreetMap.':origin?`Imported from ${origin}.`:'Scanner candidate.')+
+        ' Climbing suitability, access and protection are unverified.';evidence=candidate;
       await client.query(`INSERT INTO rockdev.cliff_candidate_review_intents(object_id,candidate_id,request_id,request_sha256,actor_user_id,record,evidence)
         VALUES($1,$2,$3,$4,$5,$6::jsonb,$7::jsonb)`,[candidate.objectId,candidate.candidateId,request.requestId,signature,actor,JSON.stringify(record),JSON.stringify(evidence)]);
     }
