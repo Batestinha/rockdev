@@ -8,32 +8,37 @@ import {LanguageProvider} from '../src/language.js';
 import {mapVectorKinds} from '../src/map-vector-filter.js';
 import {publishPreferences} from '../src/workspace-preferences.js';
 
-describe("search area symbols", () => {
-  it('adds the same magnifier to every opportunity symbol and keeps development boulders plain',()=>{
-    for(const kind of ['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','MANUAL_SEARCH_AREA'] as const){
+describe("search area and opportunity symbols (user, 2026-11-12)", () => {
+  it('outlines every opportunity in amber, never with a magnifying glass, and keeps development boulders plain',()=>{
+    for(const kind of ['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING'] as const){
       const html=renderToStaticMarkup(createElement(MapVectorSymbol,{kind}));
-      expect(html).toContain('stroke-linecap="round"');expect(html).toContain('r="5.5"');
+      expect(html).toContain('data-role="OPPORTUNITY"');expect(html).toContain('#e8930c');expect(html).not.toContain('<line');expect(html).not.toContain('<text');
     }
-    expect(renderToStaticMarkup(createElement(MapVectorSymbol,{kind:'BOULDER'}))).not.toContain('r="5.5"');
+    const boulder=renderToStaticMarkup(createElement(MapVectorSymbol,{kind:'BOULDER'}));
+    expect(boulder).toContain('data-role="PLACE"');expect(boulder).not.toContain('#e8930c');expect(boulder).not.toContain('data-protection-gear');
   });
-  it('explains the two legend groups and keeps their entries in the requested order',()=>{
+  it('explains the three legend groups and keeps their entries in the requested order',()=>{
     publishPreferences({language:'en'});
     const html=renderToStaticMarkup(createElement(LanguageProvider,{children:createElement(MapObjectKey,{kinds:mapVectorKinds})}));
-    const groups=html.split('class="map-key-object-group"');expect(groups).toHaveLength(3);
+    const groups=html.split('class="map-key-object-group"');expect(groups).toHaveLength(4);
     expect(groups[1]).toContain('aria-label="Places in development"');expect(groups[1]).not.toContain('MACHINE_BOULDER');
     expect(groups[1]).toContain('Boulders being explored and developed');
-    expect(groups[2]).toContain('aria-label="Opportunities"');expect(groups[2]).toContain('marked by people or suggested by machine sources');
-    expect(groups[2]).not.toContain('Imported search areas');
-    const labels=['Boulder','Rock cluster','Exposed Bedrock','Rockfall receiving area','Search area · created by hand'];
-    expect(labels.map(label=>groups[2]!.indexOf(label))).toEqual(labels.map(label=>groups[2]!.indexOf(label)).sort((a,b)=>a-b));
+    expect(groups[2]).toContain('aria-label="Search areas"');expect(groups[2]).toContain('Places someone chose to search');
+    expect(groups[2]).toContain('Boulder search area');expect(groups[2]).toContain('Cliff search area');expect(groups[2]).not.toContain('data-role="OPPORTUNITY"');
+    expect(groups[3]).toContain('aria-label="Opportunities"');expect(groups[3]).toContain('suggested by machine and map sources');
+    expect(groups[3]).not.toContain('data-role="SEARCH"');expect(html).not.toContain('Exposed Bedrock');
+    const labels=['Rock cluster','Exposed bedrock','Rockfall receiving area','Imported area'];
+    expect(labels.map(label=>groups[3]!.indexOf(label))).toEqual(labels.map(label=>groups[3]!.indexOf(label)).sort((a,b)=>a-b));
+    expect(html).toContain('An amber outline marks an opportunity');expect(html).not.toContain('Magnifying glasses mark opportunities');
   });
-  it("marks search areas drawn by hand with a magnifying glass over the boulder artwork", () => {
+  it("marks every search area with a magnifying glass over what it searches for, without a lifecycle badge", () => {
     const manual=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"POTENTIAL_UNVISITED",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}}));
     const candidate=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"POTENTIAL_UNVISITED",prospect:{origin:"CANDIDATE",areaType:"EXPOSED_BEDROCK",foundBoulders:0}}));
+    const searched=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"BUSTED",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}}));
     const boulder=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED"}));
-    expect(manual).toContain('data-artwork="MANUAL_SEARCH_AREA"');expect(manual).toContain('stroke="#475569"');expect((manual.match(/<circle/gu)??[]).length).toBeGreaterThan((boulder.match(/<circle/gu)??[]).length);
-    expect(candidate).toContain('data-artwork="EXPOSED_BEDROCK"');expect(candidate).toContain('stroke="#2f6f3e"');
-    expect(boulder).toContain('data-artwork="BOULDER"');expect(boulder).toContain('stroke="#1766b4"');
+    for(const html of [manual,candidate]){expect(html).toContain('data-artwork="BOULDER_SEARCH_AREA"');expect(html).toContain('stroke="#334155"');expect(html).not.toContain('<text');}
+    expect(searched).toContain('data-search-state="SEARCHED"');expect(searched).not.toContain('<text');
+    expect(boulder).toContain('data-artwork="BOULDER"');expect(boulder).toContain('<text');
   });
 });
 

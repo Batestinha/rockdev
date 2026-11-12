@@ -9,7 +9,7 @@ import {type DiscoveryCandidate,type DiscoveryLearningEvidenceV1,type DiscoveryS
 import { Alert, Button, Collapse, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import {loadDetectorStatus,loadLearningEvidence} from "./detector-review-api.js";
-import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
+import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStageLabel, candidateStatusPresentation } from "./presentation-registry.js";
 import { CandidateOriginSummary, candidateSources } from "./CandidateOriginSummary.js";
 import { discoveryReviewReason } from "./discovery-review-presentation.js";
 const human=(s:string)=>s.toLowerCase().replaceAll("_"," ");
@@ -59,7 +59,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
       <Typography.Text strong>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label)}</Typography.Text>
       <Typography.Text type="secondary">{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description)}</Typography.Text>
       <Space wrap><AccessibleTag color={candidateDisplay(candidate).color}>{t(candidateDisplay(candidate).label)}</AccessibleTag>
-        <AccessibleTag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStatusPresentation[candidate.status].label)}</AccessibleTag>
+        <AccessibleTag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStageLabel(candidate.status))}</AccessibleTag>
         {candidate.modalities.filter(m=>!(m==="EXTERNAL"&&sources.length)).map(m=><Tag key={m}>{t(modalityLabel(m,candidate.origin?.pipeline??candidate.pipeline))}</Tag>)}
         {sources.map(source=><Tag key={source.candidateId}>{t(pipelineName(source.origin.pipeline)??"Imported record")}</Tag>)}
         <Tag>{t("Ranking score {value1}", {value1: candidate.score.toFixed(2)})}</Tag></Space>

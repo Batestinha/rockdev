@@ -3,7 +3,7 @@ import {Alert,Button,Pagination,Select,Space,Tag,Typography} from 'antd';
 import type {OpportunitySource,DiscoverySources} from '@topomare/rockdev-contracts';
 import type {MapOpportunity} from './map-opportunities.js';
 import {candidateSourceKeys,placeSourceKeys,builtInSourceLabels} from './discovery-opportunities.js';
-import {candidateDisplay,candidateStatusPresentation,placeMarkerKey} from './presentation-registry.js';
+import {candidateDisplay,candidateStageLabel,placeMarkerKey,searchAreaStateLabel} from './presentation-registry.js';
 import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {useLanguage} from './language.js';
 
@@ -34,7 +34,7 @@ export function DiscoveryOpportunities({items,selectedSources,onSources,sources,
       return <Button key={item.key} block className="discovery-opportunity-row" onClick={()=>candidate?onCandidate(candidate.candidateId):onPlace(place!.placeId)}>
         <PlaceArtworkSymbol artwork={artwork}/><span><strong>{name}</strong><Space wrap size={2}>
           {keys.map(key=><Tag key={key}>{label(key)}</Tag>)}
-          <span>{t(candidateStatusPresentation[candidate?.status??place!.lifecycle].label)}</span>
+          <span>{t(candidate?candidateStageLabel(candidate.status):searchAreaStateLabel(place!.lifecycle))}</span>
         </Space></span></Button>;
     })}</div>
     {items.length>50?<Pagination simple current={current} pageSize={50} total={items.length} onChange={setPage}/>:null}

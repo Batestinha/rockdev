@@ -7,8 +7,6 @@ export const portugueseCandidatePipelines:Record<string,string>={'Rock clusters'
     'Terreno onde é provável haver blocos: conjuntos de rochas, encostas de acumulação de queda de blocos ou rocha-mãe exposta. Os blocos individuais ainda precisam de verificação no terreno.',
   'The picture and ring colour identify the object. The small badge shows its review or lifecycle stage.':
     'A imagem e a cor do anel identificam o objeto. O pequeno distintivo mostra a fase de revisão ou do ciclo de vida.',
-  'Candidate search areas show the terrain they were proposed from: rock clusters, rockfall receiving slopes or exposed bedrock.':
-    'As áreas de prospeção candidatas mostram o terreno de onde foram propostas: conjuntos de rochas, encostas de acumulação de queda de blocos ou rocha-mãe exposta.',
   'A boulder under a magnifying glass marks a search area someone drew by hand. It is not a candidate.':
     'Um bloco sob uma lupa assinala uma área de prospeção desenhada manualmente. Não é um candidato.',
   'Boulders people find inside a search area raise its ranking.':

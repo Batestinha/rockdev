@@ -32,7 +32,7 @@ export const portugueseCatalog:Record<string,string>={
  "Descent walking segments":"Troços de descida a pé",
  "Cliff":"Falésia",
  "Cliffs":"Falésias",
- "Cliff candidates":"Candidatos de falésia",
+ "Cliff opportunities":"Oportunidades de falésia",
  "Observed cliff geometry. Rock quality, protection and access require field review.":"Geometria de falésia observada. A qualidade da rocha, a proteção e os acessos exigem verificação no terreno.",
  "Route":"Via",
  "Routes":"Vias",

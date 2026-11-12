@@ -14,7 +14,7 @@ import {buildMapNodesV1,isCountGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1
 import {groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
-import {markerImage,lifecyclePresentation,candidateDisplay,candidateStatusPresentation,placeMarkerKey,
+import {markerImage,lifecyclePresentation,candidateDisplay,candidateStageLabel,placeMarkerKey,
   candidateClusterColor,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import {candidateMarkerImageId,discoveryMarkerImage} from './discovery-marker.js';
 import {artworkRevision,markerDisplaySize} from './place-artwork.js';
@@ -284,7 +284,7 @@ export class CesiumSceneOverlays {
           }
           const candidate=opportunity.candidate;const id=opportunity.key,active=item.selected;
           const display=candidateDisplay(candidate);
-          this.marker(source,id,candidate.location.coordinates,display.label+' · '+candidateStatusPresentation[candidate.status].label,
+          this.marker(source,id,candidate.location.coordinates,display.label+' · '+candidateStageLabel(candidate.status),
             this.image(candidateMarkerImageId(candidate)+artworkRevision(),()=>discoveryMarkerImage(display.artwork,candidate.status)),markerDisplaySize(view.zoom,active));
           this.actions.set(id,{priority:active?100:1,hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
         }
@@ -353,7 +353,7 @@ export class CesiumSceneOverlays {
         }
         for(const parking of overlay.parkings){
           // The shared parking pin, the artwork the legend shows; it stands on its tip.
-          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.image('parking:'+artworkRevision(),()=>markerImage('PARKING','SCOUTED')),36,true,parking.name,VerticalOrigin.BOTTOM);
+          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.image('parking:'+artworkRevision(),()=>markerImage('PARKING','POTENTIAL_UNVISITED')),36,true,parking.name,VerticalOrigin.BOTTOM);
           if(!props.approachDraft)this.actions.set(key,{priority:160,hits:()=>hits.filter(hit=>hit.key==='parking:'+parking.parkingId),run:()=>overlay.onParking(parking.parkingId)});
         }
       }

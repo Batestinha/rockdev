@@ -13,7 +13,7 @@ import {MapHitChooser} from '../src/MapHitChooser.js';
 import {preferMarkerHits,type MapHitCollection,type MapHit} from '../src/map-hits.js';
 import {MapKey} from '../src/MapKey.js';
 import {mapVectorKinds,mapVectorStages} from '../src/map-vector-filter.js';
-import {placeMarkerImage,placeArtworkLoaded,placeArtworkPresentation,markerGeometry,MARKER_IMAGE_SCALE} from '../src/place-artwork.js';
+import {placeMarkerImage,placeArtworkLoaded} from '../src/place-artwork.js';
 import { LanguageProvider } from "../src/language.js";
 import { initializePreferences } from "../src/workspace-preferences.js";
 import { googleRange, type MapViewMode } from "../src/map-view-policy.js";
@@ -23,21 +23,15 @@ import type {DiscoveryScanCoverage} from '@topomare/rockdev-contracts';
 
 const fixture: any = (window as any).viewFixture = { sdkLoads: 0, creations: 0, maps: [], reports: [], googleFrameImages:new WeakSet() };
 const noHighlight=()=>undefined;
-fixture.magnifierPixels=()=>{
+/** Each family's mark in the canvas pixels all three renderers use (user, 2026-11-12): the amber outline of an
+ * opportunity, the slate magnifying glass of a search area, and neither on a saved boulder. */
+fixture.markPixels=()=>{
   if(!placeArtworkLoaded())return undefined;
-  const {cx,cy,r}=markerGeometry.magnifier;
-  const keys=['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','MANUAL_SEARCH_AREA'] as const;
-  return keys.map(key=>{
-    const magnified=placeMarkerImage(key);const presentation=placeArtworkPresentation[key];
-    // Compare the same decoded artwork with and without its overlay, isolating
-    // the actual canvas pixels used by all three renderers.
-    presentation.magnifier=false;let plain:ImageData;try{plain=placeMarkerImage(key);}finally{presentation.magnifier=true;}
-    let changed=0;for(let y=Math.floor((cy-r-2)*MARKER_IMAGE_SCALE);y<(cy+r+2)*MARKER_IMAGE_SCALE;y++)
-      for(let x=Math.floor((cx-r-2)*MARKER_IMAGE_SCALE);x<(cx+r+2)*MARKER_IMAGE_SCALE;x++){
-        const offset=(y*magnified.width+x)*4;if(magnified.data.slice(offset,offset+4).some((v,i)=>v!==plain.data[offset+i]))changed++;
-      }
-    return {key,changed};
-  });
+  const amber=(r:number,g:number,b:number)=>r>200&&g>110&&g<180&&b<80,slate=(r:number,g:number,b:number)=>Math.abs(r-0x33)<16&&Math.abs(g-0x41)<16&&Math.abs(b-0x55)<16;
+  const count=(key:Parameters<typeof placeMarkerImage>[0],test:(r:number,g:number,b:number)=>boolean)=>{const image=placeMarkerImage(key);let pixels=0;
+    for(let i=0;i<image.data.length;i+=4)if(image.data[i+3]!>200&&test(image.data[i]!,image.data[i+1]!,image.data[i+2]!))pixels++;return pixels;};
+  return [...(['MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING'] as const).map(key=>({key,mark:'amber outline',changed:count(key,amber),plainBoulder:count('BOULDER',amber)})),
+    {key:'BOULDER_SEARCH_AREA',mark:'magnifying glass',changed:count('BOULDER_SEARCH_AREA',slate),plainBoulder:count('BOULDER',slate)}];
 };
 fixture.resetMarkerWork=()=>fixture.markerWork={connected:0,disconnected:0,positionWrites:0,graphicsChanges:0,appends:0};
 fixture.resetMarkerWork();
