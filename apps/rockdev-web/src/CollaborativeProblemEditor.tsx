@@ -33,7 +33,10 @@ function initial(problem:EditableProblem,key:Key):unknown{
 function characteristic(key:"LANDING"|"HIGHBALL"|"TIDE_DEPENDENT",value:unknown){
   return value===null?null:{key,valueSchemaVersion:1,value};
 }
-export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=false,references=[]}:{references?:readonly ProblemReference[]|undefined;problem:EditableProblem;onActivity:()=>void;metadataOnly?:boolean}){
+/** `roped` marks a route or pitch line: its grade is the owner record's original grade, edited in the route editor,
+ * never a Font grade, and boulder-only characteristics (landing, highball) do not apply to it. */
+export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=false,references=[],roped}:{references?:readonly ProblemReference[]|undefined;problem:EditableProblem;onActivity:()=>void;metadataOnly?:boolean;
+  roped?:{grade?:string|undefined;onEdit?:(()=>void)|undefined}|undefined}){
   const {t}=useLanguage();
   const offline=useRockdevOffline();
   const [hydrated,setHydrated]=useState(false);
@@ -282,7 +285,10 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
   const tide=fields.CHARACTERISTIC_TIDE_DEPENDENT.value as {value?:{maximumUsableHeightMetres?:number;referenceStation?:string}}|null;
   return <Space direction="vertical" style={{width:"100%"}}>
     <Typography.Text type="secondary">{t("Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.")}</Typography.Text>
-    {scalar("PROBLEM_NAME")}{scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
+    {scalar("PROBLEM_NAME")}{roped?<div className="collaboration-field"><span>{t("Grade")}</span>
+      <Typography.Text>{roped.grade??t("Not recorded")}</Typography.Text>
+      {roped.onEdit?<Button size="small" onClick={roped.onEdit}>{t("Edit grade, protection and pitches")}</Button>:
+        <Typography.Text type="secondary">{t("Grades, protection and pitches are edited in the route editor.")}</Typography.Text>}</div>:scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
     {!metadataOnly&&<><div className="collaboration-field"><span id={`line-color-${problem.id}`}>{t("Line color")}</span>
       <div role="group" aria-labelledby={`line-color-${problem.id}`} style={{display:"flex",gap:8,flexWrap:"wrap"}}
         onFocus={()=>void focus("LINE_COLOR")} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))void blur("LINE_COLOR");}}>
@@ -298,7 +304,7 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
       <Typography.Text type="secondary">{t("Changes the existing line without redrawing.")}</Typography.Text>
       {status("LINE_COLOR")}{conflict("LINE_COLOR")}
     </div>
-    <div className="collaboration-field"><label>{t("Landing")}</label><Select allowClear disabled={!hydrated} value={landing?.value?.stars}
+    {!roped?<><div className="collaboration-field"><label>{t("Landing")}</label><Select allowClear disabled={!hydrated} value={landing?.value?.stars}
       options={[1,2,3].map(value=>({value,label:t("{value1} · {value2} of 3 stars", {value1: "★".repeat(value), value2: value})}))}
       onFocus={()=>void focus("CHARACTERISTIC_LANDING")} onBlur={()=>void blur("CHARACTERISTIC_LANDING")}
       onChange={value=>change("CHARACTERISTIC_LANDING",value?characteristic("LANDING",{stars:value}):null)}/>
@@ -323,7 +329,7 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
           onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
             tide.value?.maximumUsableHeightMetres?{maximumUsableHeightMetres:tide.value.maximumUsableHeightMetres,
               referenceStation:event.target.value,datum:"CHART_DATUM"}:{}))}/></Space>:null}
-      {status("CHARACTERISTIC_TIDE_DEPENDENT")}{conflict("CHARACTERISTIC_TIDE_DEPENDENT")}</div>
+      {status("CHARACTERISTIC_TIDE_DEPENDENT")}{conflict("CHARACTERISTIC_TIDE_DEPENDENT")}</div></>:null}
     <Tag color="blue">{t("Drawpile keeps its own drawing lease")}</Tag>
     </>}
   </Space>;

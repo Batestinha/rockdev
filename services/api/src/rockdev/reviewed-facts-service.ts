@@ -12,7 +12,9 @@ export class ReviewedFactsError extends Error {constructor(readonly code:string,
 type RelatedFact={key:string;subjectId:string;subjectKind:string;field:string;value:unknown};
 type PlaceSnapshot={id:string;kind:string;parentId:string|null;name:string;revision:number;geometryRevision:number;
   location:unknown;extent:unknown;positionSource:string|null;horizontalUncertaintyMetres?:number|null;stage?:string;
-  scannerDerived:boolean;sourceInputs?:ReviewedFactRevisionV1["derivation"]["inputs"];characteristics:unknown[];related:RelatedFact[];retired:boolean};
+  scannerDerived:boolean;sourceInputs?:ReviewedFactRevisionV1["derivation"]["inputs"];characteristics:unknown[];related:RelatedFact[];retired:boolean;
+  /** Present only where roped climbing changes the historical bouldering value. */
+  disciplines?:string[]};
 const fail=(code:string,status=409):never=>{throw new ReviewedFactsError(code,status);};
 function spatial(place:PlaceSnapshot):SourceSpatialObservationV1|null{
   if(!place.location)return null;
@@ -28,8 +30,32 @@ function spatial(place:PlaceSnapshot):SourceSpatialObservationV1|null{
     unknownReasons:{crs:null,datum:null,axisOrder:null,normalization:null,sourcePrecision:'Stored coordinate digits do not establish measurement precision',
       positionalUncertainty:place.horizontalUncertaintyMetres==null?'No measured horizontal uncertainty recorded':null,extent:place.extent?null:'No human-curated field extent; automatic outlines are not field boundaries'}});
 }
+type Descendant={kind:string;protection:string|null;pitches:number};
+const DISCIPLINE_ORDER=['bouldering','sport','trad','multipitch'];
+/** Disciplines a place's own climbs establish: problems and boulders are
+ * bouldering, routes are sport, trad or both from their protection, and a
+ * route with more than one pitch is also multi-pitch. Undefined keeps the
+ * historical bouldering value, so places without routes never re-seal. An
+ * empty list means routes whose protection nobody recorded: no discipline is
+ * asserted rather than a false bouldering one. */
+export function derivedDisciplines(descendants:readonly Descendant[]):string[]|undefined{
+  const found=new Set<string>();let routes=false;
+  for(const climb of descendants){
+    if(['BOULDER','LOW_CLIFF','PROBLEM'].includes(climb.kind))found.add('bouldering');
+    if(climb.kind!=='ROUTE')continue;routes=true;
+    if(climb.protection==='SPORT'||climb.protection==='MIXED')found.add('sport');
+    if(climb.protection==='TRAD'||climb.protection==='MIXED')found.add('trad');
+    if(climb.pitches>1)found.add('multipitch');
+  }
+  if(!routes)return undefined;
+  const disciplines=DISCIPLINE_ORDER.filter(value=>found.has(value));
+  return disciplines.length===1&&disciplines[0]==='bouldering'?undefined:disciplines;
+}
 export function placeFactValues(place:PlaceSnapshot):Map<string,unknown>{
-  const values=new Map<string,unknown>([['name',place.name],['climbing_discipline',{disciplines:['bouldering']}] ]);
+  // A cliff is roped terrain: until its routes state a protection it asserts no
+  // discipline, never the historical bouldering value.
+  const disciplines=place.disciplines??(place.kind==='cliff'?[]:['bouldering']);
+  const values=new Map<string,unknown>([['name',place.name],...(disciplines.length?[['climbing_discipline',{disciplines}] as [string,unknown]]:[])]);
   if(place.stage)values.set('development_stage',place.stage);
   if(place.parentId)values.set('subject_relation',{schemaVersion:1,contract:'source.subject-relation.v1',relation:'parent',targetSourceSubjectId:place.parentId});
   const location=spatial(place);if(location)values.set('spatial_observation',location);
@@ -93,6 +119,20 @@ export class ReviewedFactsService {
         if(observed)related.push({key:`parking-position:${parking.id}`,subjectId:parking.id,subjectKind:'parking',field:'spatial_observation',value:observed});
       }
     }
+    let disciplines:string[]|undefined;
+    if(!['boulder','low_cliff'].includes(result.kind)){
+      // The shared owner holds the climbs; its cache has every current place
+      // under the same identity. Archived and busted climbs establish nothing.
+      const rows=(await client.query<{kind:string;protection:string|null;pitches:number}>(`WITH RECURSIVE tree AS (
+          SELECT id,record FROM rockdev.climbing_cache WHERE available AND record->>'parentId'=$1::text
+          UNION ALL SELECT child.id,child.record FROM rockdev.climbing_cache child JOIN tree ON child.record->>'parentId'=tree.id
+          WHERE child.available)
+        SELECT record->>'kind' AS kind,record->'roped'->>'protectionStyle' AS protection,
+          greatest(jsonb_array_length(coalesce(record->'route'->'pitchIds','[]'::jsonb)),coalesce((record->'route'->>'statedPitchCount')::int,0)) AS pitches
+        FROM tree WHERE record->>'kind' IN ('BOULDER','LOW_CLIFF','PROBLEM','ROUTE') AND record->>'stage' NOT IN ('ARCHIVED','BUSTED') LIMIT 50001`,[id])).rows;
+      if(rows.length>50_000)fail('review_snapshot_too_large');
+      disciplines=derivedDisciplines(rows.map(row=>({...row,pitches:Number(row.pitches)})));
+    }
     const revision=Number(result.aggregate_revision),geometryRevision=Number(result.geometry_revision);
     if(!Number.isSafeInteger(revision)||!Number.isSafeInteger(geometryRevision))fail('place_revision_out_of_range');
     const source=(await client.query(`SELECT binding.scanner_derived,head.source_id,head.observation_id,head.revision_id
@@ -103,7 +143,8 @@ export class ReviewedFactsService {
     const sourceInputs=source.filter(r=>r.revision_id).map(r=>({sourceSystem:'CLIMBING_INGEST' as const,sourceId:r.source_id,observationId:r.observation_id,revisionId:r.revision_id}));
     return {sourceInputs,id,kind:result.kind==='search_area'?'place':result.kind,parentId:result.parent_id,name:result.name,revision,geometryRevision,location:result.location,
       stage:result.stage,horizontalUncertaintyMetres:result.horizontal_uncertainty_metres??null,
-      extent:result.kind==='search_area'?null:result.extent??null,positionSource:result.position_source,scannerDerived:result.scanner_derived===true||result.kind==='search_area'||source.some(r=>r.scanner_derived),characteristics,related,retired:result.retired};
+      extent:result.kind==='search_area'?null:result.extent??null,positionSource:result.position_source,scannerDerived:result.scanner_derived===true||result.kind==='search_area'||source.some(r=>r.scanner_derived),characteristics,related,retired:result.retired,
+      ...(disciplines?{disciplines}:{})};
   }
   private draft(row:{id:string;place_id:string;place_revision:string|number;snapshot_sha256:string;payload_sha256:string;payload:unknown;prepared_at:Date|string}){return ReviewedPlaceDraftV1Schema.parse({schemaVersion:1,contract:'rockdev.reviewed-place-draft.v1',
     snapshotId:row.id,placeId:row.place_id,placeRevision:Number(row.place_revision),snapshotSha256:row.snapshot_sha256,

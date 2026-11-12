@@ -32,7 +32,9 @@ interface RouteFields {
 }
 
 function stars(value:CharacteristicReadValue|undefined):CharacteristicStars|undefined{
-  return value&&"stars" in value.value?value.value.stars:undefined;
+  // A climb's QUALITY rating is stars on its own scale (0–10), not an approach's 1–3 stars.
+  if(!value||value.key==="QUALITY")return undefined;
+  return "stars" in value.value?value.value.stars:undefined;
 }
 
 function routeFields(route:RockdevApproachRouteRecord):RouteFields{

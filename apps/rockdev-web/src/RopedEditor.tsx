@@ -1,33 +1,43 @@
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Typography} from 'antd';
+import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
 import {RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
 import {type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
 import {emptyRopedClimb} from '@topomare/rockexplorer/climbing/roped-model';
+import {ROCK_TYPE_LEAVES} from '@topomare/rockexplorer/map/rock-types';
 import {ROUTE_GRADE_SYSTEMS,convertRouteGrade} from '@topomare/rockexplorer/climbing/route-grades';
-import {loadRopedChildren,loadRopedRecord,loadRopedSegments,saveRopedBatch} from './roped-api.js';
+import {useRopedSource} from './roped-source.js';
+import type {RopedLocalStatus} from './offline-roped.js';
 import {ropedEditorBatch,type RopedDraft as Draft} from './roped-editor-batch.js';
 import {RockdevMediaPanel} from './DeferredMediaPanel.js';
 import {useLanguage} from './language.js';
+import {useRopedMapPick} from './roped-map-pick.js';
 
-export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kind:'CLIFF'|'ROUTE';parentId:string};onClose:()=>void;onSaved:()=>void}){
- const {t}=useLanguage(),[mediaOpen,setMediaOpen]=useState(false),[draft,setDraft]=useState<Draft>(),[pitches,setPitches]=useState<Draft[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[revision,setRevision]=useState(0),[siblings,setSiblings]=useState<ClimbingExplorerItem[]>([]),[segments,setSegments]=useState<ClimbingExplorerItem[]>([]),[latitude,setLatitude]=useState<number|null>(null),[longitude,setLongitude]=useState<number|null>(null),[uncertainty,setUncertainty]=useState<number|null>(null);
+export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;create?:{kind:'CLIFF'|'ROUTE';parentId:string}|undefined;onClose:()=>void;onSaved:()=>void}){
+ const {t,language}=useLanguage(),[mediaOpen,setMediaOpen]=useState(false),[draft,setDraft]=useState<Draft>(),[pitches,setPitches]=useState<Draft[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[revision,setRevision]=useState(0),[siblings,setSiblings]=useState<ClimbingExplorerItem[]>([]),[segments,setSegments]=useState<ClimbingExplorerItem[]>([]),[latitude,setLatitude]=useState<number|null>(null),[longitude,setLongitude]=useState<number|null>(null),[uncertainty,setUncertainty]=useState<number|null>(null);
  const pending=useRef<{payload:string;mutationId:string}|undefined>(undefined);
+ // Connected, the owner; offline, the saved snapshot with this device's queued batches (saved for replay).
+ const source=useRopedSource(),{loadRecord,loadChildren,loadSegments}=source;
+ // While a position is picked on the workspace map the dialog steps aside; its draft stays here.
+ const mapPick=useRopedMapPick(),[picking,setPicking]=useState(false);
+ const pickOnMap=async(label:string)=>{if(!mapPick)return undefined;setPicking(true);try{return await mapPick(label);}finally{setPicking(false);}};
+ const setBelayPosition=(belayId:string,position:{type:'Point';coordinates:[number,number]}|null)=>setDraft(d=>d?.record.route?{...d,record:{...d.record,
+   route:{...d.record.route,belays:d.record.route.belays.map(b=>b.id===belayId?{...b,position}:b)}}}:d);
  useEffect(()=>{const controller=new AbortController();setError('');setDraft(undefined);setPitches([]);setLoaded(false);setMediaOpen(false);
   void(async()=>{
-   const r=create?ropedCreationRecord(crypto.randomUUID(),create.kind,create.parentId,t(create.kind==='CLIFF'?'New cliff':'New route')):await loadRopedRecord(id!,controller.signal);
+   const r=create?ropedCreationRecord(crypto.randomUUID(),create.kind,create.parentId,t(create.kind==='CLIFF'?'New cliff':'New route')):await loadRecord(id!,controller.signal);
    setLatitude(r.spatial.point?.coordinates[1]??null);setLongitude(r.spatial.point?.coordinates[0]??null);setUncertainty(r.spatial.horizontalUncertaintyMetres);
-   if(r.kind==='ROUTE'&&r.parentId){const peers=await loadRopedChildren(r.parentId,controller.signal);if(!controller.signal.aborted)setSiblings(peers.items.filter(p=>p.kind==='ROUTE'&&p.id!==r.id));}
-   if(r.kind==='ROUTE'){const paths=await loadRopedSegments(controller.signal);if(!controller.signal.aborted)setSegments(paths.items);}
+   if(r.kind==='ROUTE'&&r.parentId){const peers=await loadChildren(r.parentId,controller.signal);if(!controller.signal.aborted)setSiblings(peers.items.filter(p=>p.kind==='ROUTE'&&p.id!==r.id));}
+   if(r.kind==='ROUTE'){const paths=await loadSegments(controller.signal);if(!controller.signal.aborted)setSegments(paths.items);}
    setDraft({record:{...r,grade:r.gradeConversion?.source??r.grade,gradeConversion:undefined},original:create?null:r});
    const ids=r.route?.pitchIds??[],loaded:Draft[]=[];
-   for(let i=0;i<ids.length;i+=4){const part=await Promise.all(ids.slice(i,i+4).map(id=>loadRopedRecord(id,controller.signal)));loaded.push(...part.map(record=>({record:{...record,grade:record.gradeConversion?.source??record.grade,gradeConversion:undefined},original:record})));}
+   for(let i=0;i<ids.length;i+=4){const part=await Promise.all(ids.slice(i,i+4).map(id=>loadRecord(id,controller.signal)));loaded.push(...part.map(record=>({record:{...record,grade:record.gradeConversion?.source??record.grade,gradeConversion:undefined},original:record})));}
    if(!controller.signal.aborted){setPitches(loaded);setLoaded(true);}
   })().catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));});
   return()=>controller.abort();
- },[id,create?.kind,create?.parentId,revision]);
+ },[id,create?.kind,create?.parentId,revision,loadRecord,loadChildren,loadSegments]);
  const update=(patch:Partial<ClimbingRecord>)=>setDraft(d=>d?{...d,record:{...d.record,...patch}}:d);
  const r=draft?.record,structure=r?.route;
  const save=async()=>{if(!draft||!loaded)return;setBusy(true);setError('');try{
@@ -37,9 +47,31 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
     {...draft.record.spatial,point:position,horizontalUncertaintyMetres:uncertainty,precision:position?'APPROXIMATE' as const:'UNKNOWN' as const,evidenceIds:[]};
   const batch=ropedEditorBatch([{...draft,record:{...draft.record,spatial}},...pitches.filter(p=>p.record.parentId===draft.record.id&&(p.original||draft.record.route?.pitchIds.includes(p.record.id)))],crypto.randomUUID());
   const payload=canonicalValue(batch.commands);if(pending.current?.payload===payload)batch.mutationId=pending.current.mutationId;else pending.current={payload,mutationId:batch.mutationId};
-  if(batch.commands.length)await saveRopedBatch(batch);onSaved();onClose();
+  // Offline the same batch is kept on this device with the exact revisions it edits, and replayed when connected.
+  const bases=[draft,...pitches].flatMap(d=>d.original?[d.original]:[]);
+  if(batch.commands.length)await source.save(batch,bases.filter(base=>batch.commands.some(c=>c.operation==='EDIT'&&c.id===base.id)));onSaved();onClose();
  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
  const field=(label:string,control:React.ReactNode)=><Form.Item label={t(label)}>{control}</Form.Item>;
+ // A climb's rating and rock are shared characteristics: stars on the author's scale, and the rock in words
+ // and/or the shared rock-type taxonomy. Clearing a value removes the characteristic.
+ const qualityAndRock=(record:ClimbingRecord,change:(patch:Partial<ClimbingRecord>)=>void)=>{
+  const others=(key:string)=>record.characteristics.filter(c=>c.key!==key);
+  const quality=record.characteristics.find(c=>c.key==='QUALITY')?.value as {stars:number;outOf?:number}|undefined;
+  const rock=record.characteristics.find(c=>c.key==='ROCK_TYPE')?.value as {printed?:string;rockTypeIds?:string[]}|undefined;
+  const setQuality=(next:{stars:number;outOf?:number}|undefined)=>change({characteristics:[...others('QUALITY'),...(next?[{key:'QUALITY' as const,valueSchemaVersion:1 as const,value:next}]:[])]});
+  const setRock=(next:{printed?:string;rockTypeIds?:string[]})=>{const printed=next.printed?.trim(),ids=next.rockTypeIds?.length?next.rockTypeIds:undefined;
+   change({characteristics:[...others('ROCK_TYPE'),...(printed||ids?[{key:'ROCK_TYPE' as const,valueSchemaVersion:1 as const,value:{...(printed?{printed}:{}),...(ids?{rockTypeIds:ids}:{})}}]:[])]});};
+  return <Space wrap align="start">
+   {field('Quality (stars)',<Select allowClear aria-label={t('Quality (stars)')} style={{minWidth:120}} value={quality?.stars}
+    options={Array.from({length:(quality?.outOf??5)+1},(_,stars)=>({value:stars,label:stars?'★'.repeat(stars):t('No stars')}))}
+    onChange={stars=>setQuality(stars===undefined?undefined:{stars,...(quality?.outOf?{outOf:quality.outOf}:{})})}/>)}
+   {field('Out of',<Select allowClear aria-label={t('Out of')} style={{minWidth:100}} value={quality?.outOf} disabled={!quality}
+    options={[3,4,5].map(value=>({value,label:String(value)}))} onChange={outOf=>quality&&setQuality({stars:outOf?Math.min(quality.stars,outOf):quality.stars,...(outOf?{outOf}:{})})}/>)}
+   {field('Rock type',<Input aria-label={t('Rock type')} value={rock?.printed??''} maxLength={240} onChange={e=>setRock({...rock,printed:e.target.value})}/>)}
+   {field('Rock type (shared taxonomy)',<Select mode="multiple" allowClear aria-label={t('Rock type (shared taxonomy)')} style={{minWidth:220}} value={rock?.rockTypeIds??[]} maxCount={8}
+    optionFilterProp="label" options={ROCK_TYPE_LEAVES.map(leaf=>({value:leaf.id,label:language==='pt'?leaf.portuguese:leaf.name}))} onChange={rockTypeIds=>setRock({...rock,rockTypeIds})}/>)}
+  </Space>;
+ };
  const climbFields=(record:ClimbingRecord,change:(patch:Partial<ClimbingRecord>)=>void)=>{
   const v=record.roped??emptyRopedClimb(),set=(patch:Partial<typeof v>)=>change({roped:{...v,...patch}}),grade=record.grade,converted=grade?convertRouteGrade(grade):null;
   return <>
@@ -51,6 +83,9 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
    {converted?<Typography.Paragraph type="secondary">{converted.french?`${t('French')}: ${converted.french.value}`:t('Conversion unavailable')}</Typography.Paragraph>:null}
    {field('Length (m)',<InputNumber<number> aria-label={t('Length (m)')} min={0.1} max={100000} value={v.lengthMetres} onChange={lengthMetres=>set({lengthMetres})}/>)}
    {field('Bolts',<InputNumber<number> aria-label={t('Bolts')} min={0} max={10000} precision={0} value={v.boltCount} onChange={boltCount=>set({boltCount})}/>)}
+   <Space wrap>{field('Quickdraws',<InputNumber<number> aria-label={t('Quickdraws')} min={0} max={200} precision={0} value={v.quickdrawCount??null} onChange={quickdrawCount=>set({quickdrawCount})}/>)}
+    {field('Rope length (m)',<InputNumber<number> aria-label={t('Rope length (m)')} min={1} max={200} value={v.ropeLengthMetres??null} onChange={ropeLengthMetres=>set({ropeLengthMetres})}/>)}</Space>
+   {qualityAndRock(record,change)}
    {field('Gear',<Input.TextArea aria-label={t('Gear')} value={v.gearNotes} maxLength={10000} onChange={e=>set({gearNotes:e.target.value})}/>)}
    {field('First ascent',<Input aria-label={t('First ascent')} value={v.firstAscent} maxLength={2000} onChange={e=>set({firstAscent:e.target.value})}/>)}
    {field('Obligatory grade (French)',<Input aria-label={t('Obligatory grade (French)')} value={v.obligatoryGrade?.value??''} maxLength={100} onChange={e=>set({obligatoryGrade:e.target.value?{system:'French',value:e.target.value}:null})}/>)}
@@ -61,7 +96,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
    <Button onClick={()=>set({equipmentObservations:[...v.equipmentObservations,{observedAt:new Date().toISOString(),note:''}]})} disabled={v.equipmentObservations.length>=100}>{t('Add equipment observation')}</Button>
   </>;
  };
- return <Modal open width={760} title={t(r?.kind==='CLIFF'?'Edit cliff':r?.kind==='PITCH'?'Edit pitch':'Edit route')} onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okButtonProps={{disabled:!draft||!loaded}} destroyOnHidden>
+ return <Modal open={!picking} width={760} title={t(r?.kind==='CLIFF'?'Edit cliff':r?.kind==='PITCH'?'Edit pitch':'Edit route')} onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okButtonProps={{disabled:!draft||!loaded}} destroyOnHidden>
   {error?<Alert type="error" message={error} action={<Button onClick={()=>setRevision(v=>v+1)}>{t('Reload')}</Button>}/>:null}
   {r?<Form component="div" layout="vertical">
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
@@ -70,7 +105,8 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
    {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED'].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))} onChange={stage=>update({stage})}/>)}
    <Space wrap>{field('Latitude',<InputNumber<number> aria-label={t('Latitude')} min={-90} max={90} value={latitude} onChange={setLatitude}/>)}
      {field('Longitude',<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude}/>)}
-     {field('Position uncertainty (m)',<InputNumber<number> aria-label={t('Position uncertainty (m)')} min={0} max={20000000} value={uncertainty} onChange={setUncertainty}/>)}</Space>
+     {field('Position uncertainty (m)',<InputNumber<number> aria-label={t('Position uncertainty (m)')} min={0} max={20000000} value={uncertainty} onChange={setUncertainty}/>)}
+     {mapPick?<Button onClick={()=>void pickOnMap(r.name||t(r.kind==='CLIFF'?'New cliff':'New route')).then(c=>{if(c){setLongitude(c[0]);setLatitude(c[1]);}})}>{t('Place on map')}</Button>:null}</Space>
    {r.kind==='CLIFF'?<>
     {field('Height (m)',<InputNumber<number> aria-label={t('Height (m)')} min={0.1} value={r.cliff?.heightMetres??null} onChange={heightMetres=>update({cliff:{schemaVersion:1,heightMetres,aspectDegrees:r.cliff?.aspectDegrees??null,notes:r.cliff?.notes??''}})}/>)}
     {field('Aspect (degrees)',<InputNumber<number> aria-label={t('Aspect (degrees)')} min={0} max={359.99} value={r.cliff?.aspectDegrees??null} onChange={aspectDegrees=>update({cliff:{schemaVersion:1,heightMetres:r.cliff?.heightMetres??null,aspectDegrees,notes:r.cliff?.notes??''}})}/>)}
@@ -78,9 +114,9 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
    </>:climbFields(r,update)}
    {structure?<>
     {field('Variant of',<Select allowClear aria-label={t('Variant of')} value={structure.variantOfId} options={siblings.filter(i=>!(i.details.route as {variantOfId?:string}|undefined)?.variantOfId).map(i=>({value:i.id,label:i.name}))} onChange={variantOfId=>update({route:{...structure,variantOfId:variantOfId??null}})}/>)}
-    {structure.variantOfId?<Button onClick={()=>{void loadRopedRecord(structure.variantOfId!).then(async main=>{
+    {structure.variantOfId?<Button onClick={()=>{void loadRecord(structure.variantOfId!).then(async main=>{
       const ids=(main.route?.pitchIds??[]).filter(id=>!structure.pitchIds.includes(id)),shared:Draft[]=[];
-      for(let i=0;i<ids.length;i+=4)shared.push(...(await Promise.all(ids.slice(i,i+4).map(id=>loadRopedRecord(id)))).map(record=>({record,original:record})));
+      for(let i=0;i<ids.length;i+=4)shared.push(...(await Promise.all(ids.slice(i,i+4).map(id=>loadRecord(id)))).map(record=>({record,original:record})));
       setPitches(current=>[...current,...shared]);update({route:{...structure,pitchIds:[...structure.pitchIds,...ids],pitchSequenceComplete:false}});
     }).catch(e=>setError(String(e)));}}>{t('Add shared pitches from main route')}</Button>:null}
     {field('Route start',<Input.TextArea aria-label={t('Route start')} value={structure.startDirections} onChange={e=>update({route:{...structure,startDirections:e.target.value}})}/>)}
@@ -105,7 +141,11 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
     <Typography.Title level={5}>{t('Belays')}</Typography.Title>
     {structure.belays.map((b,i)=><Space key={b.id} align="start" wrap><Input aria-label={t('Belay name')} value={b.name} onChange={e=>update({route:{...structure,belays:structure.belays.map((x,j)=>j===i?{...x,name:e.target.value}:x)}})}/>
       <Select aria-label={t('Belay kind')} value={b.kind} options={['BOLTED','GEAR','NATURAL','MIXED','UNKNOWN'].map(value=>({value,label:t(value.toLowerCase())}))} onChange={kind=>update({route:{...structure,belays:structure.belays.map((x,j)=>j===i?{...x,kind}:x)}})}/>
-      <Input.TextArea aria-label={t('Belay description')} value={b.description} onChange={e=>update({route:{...structure,belays:structure.belays.map((x,j)=>j===i?{...x,description:e.target.value}:x)}})}/></Space>)}
+      <Input.TextArea aria-label={t('Belay description')} value={b.description} onChange={e=>update({route:{...structure,belays:structure.belays.map((x,j)=>j===i?{...x,description:e.target.value}:x)}})}/>
+      {mapPick?<Button aria-label={t('Place {value1} on map',{value1:b.name||t('Belay')})} onClick={()=>void pickOnMap(b.name||t('Belay')).then(c=>{if(c)setBelayPosition(b.id,{type:'Point',coordinates:c});})}>
+        {t(b.position?'Move on map':'Place on map')}</Button>:null}
+      {b.position?<Typography.Text type="secondary">{`${b.position.coordinates[1].toFixed(6)}, ${b.position.coordinates[0].toFixed(6)}`}
+        <Button type="link" size="small" onClick={()=>setBelayPosition(b.id,null)}>{t('Clear position')}</Button></Typography.Text>:null}</Space>)}
     <Button onClick={()=>update({route:{...structure,belays:[...structure.belays,{id:crypto.randomUUID(),name:`${t('Belay')} ${structure.belays.length+1}`,kind:'UNKNOWN',description:'',position:null,observations:[]}]}})}>{t('Add belay')}</Button>
     <Typography.Title level={5}>{t('Descent')}</Typography.Title>
     {structure.descents.map((d,di)=><div key={d.id}><Input aria-label={t('Descent name')} value={d.name} onChange={e=>update({route:{...structure,descents:structure.descents.map((x,i)=>i===di?{...x,name:e.target.value}:x)}})}/>
@@ -118,23 +158,52 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string;create?:{kin
     </div>)}
     <Button onClick={()=>update({route:{...structure,descents:[...structure.descents,{id:crypto.randomUUID(),name:t('Descent'),steps:[{kind:'WALK',directions:'',segmentIds:[],lengthMetres:null}]}]}})}>{t('Add descent')}</Button>
    </>:null}
-  {draft?.original&&['CLIFF','ROUTE'].includes(r.kind)?<details onToggle={event=>setMediaOpen(event.currentTarget.open)}><summary>{t('Photos & Topos')}</summary>{mediaOpen?<RockdevMediaPanel placeId={r.id} roped/>:null}</details>:null}
+  {draft?.original&&['CLIFF','ROUTE'].includes(r.kind)?<details onToggle={event=>setMediaOpen(event.currentTarget.open)}><summary>{t('Photos & Topos')}</summary>{mediaOpen?<RockdevMediaPanel placeId={r.id} roped placeKind={r.kind}/>:null}</details>:null}
   </Form>:<Typography.Text>{t('Loading…')}</Typography.Text>}
  </Modal>;
 }
 
-export function RopedRoutesPanel({placeId,kind,online,onChanged}:{placeId:string;kind:string;online:boolean;onChanged:()=>void}){
- const {t}=useLanguage(),[items,setItems]=useState<ClimbingExplorerItem[]>([]),[error,setError]=useState(''),[version,setVersion]=useState(0),
- [editor,setEditor]=useState<{id?:string;create?:{kind:'CLIFF'|'ROUTE';parentId:string}}>();
- useEffect(()=>{if(!online)return;const controller=new AbortController();void loadRopedChildren(placeId,controller.signal).then(p=>{setItems(p.items);setError('');}).catch(e=>{if(!controller.signal.aborted)setError(String(e));});return()=>controller.abort();},[placeId,online,version]);
+const STAGES=['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED'] as const;
+const pointOf=(item:ClimbingExplorerItem):[number,number]|undefined=>item.geometry?.type==='Point'?[item.geometry.coordinates[0]!,item.geometry.coordinates[1]!]:undefined;
+export type RopedPositionRequest={id:string;kind:'CLIFF'|'ROUTE';name:string};
+/** Routes of a sector or cliff. Each route's stage changes here as a boulder's does on the map; its start point is
+ * placed on the map, and a positioned route can be offered to OpenStreetMap as a route bottom. */
+export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAddCliff,onOsm,editId,onEditId}:{placeId:string;kind:string;online:boolean;onChanged:()=>void;
+  onPosition?:((request:RopedPositionRequest)=>void)|undefined;onAddCliff?:(()=>void)|undefined;
+  onOsm?:((route:{id:string;name:string;coordinate:[number,number]})=>void)|undefined;editId?:string|undefined;onEditId?:((id:string|undefined)=>void)|undefined}){
+ const {t,tm}=useLanguage(),[items,setItems]=useState<ClimbingExplorerItem[]>([]),[error,setError]=useState(''),[version,setVersion]=useState(0),
+ [editor,setEditor]=useState<{id?:string;create?:{kind:'CLIFF'|'ROUTE';parentId:string}}>(),[busy,setBusy]=useState<string>();
+ const pendingStage=useRef<{key:string;mutationId:string}|undefined>(undefined);
+ const source=useRopedSource(),[status,setStatus]=useState<ReadonlyMap<string,RopedLocalStatus>>(new Map());
+ const canRoute=source.canCreate('ROUTE'),canCliff=source.canCreate('CLIFF');
+ // Offline the panel reads the saved owner snapshot with this device's queued changes laid over it.
+ useEffect(()=>{const controller=new AbortController();void source.loadChildren(placeId,controller.signal).then(p=>{setItems(p.items);setStatus(p.status??new Map());setError('');})
+  .catch(e=>{if(!controller.signal.aborted){setItems([]);setError(e instanceof Error?e.message:String(e));}});return()=>controller.abort();},[placeId,source,version]);
+ useEffect(()=>{if(editId){setEditor({id:editId});onEditId?.(undefined);}},[editId,onEditId]);
  if(!['SECTOR','CLIFF'].includes(kind))return null;
  const changed=()=>{setVersion(v=>v+1);onChanged();};
+ const changeStage=async(id:string,stage:typeof STAGES[number])=>{
+  if(busy)return;setBusy(id);setError('');
+  try{const current=await source.loadRecord(id);if(current.stage===stage)return;
+   const batch=ropedEditorBatch([{record:{...current,stage},original:current}],crypto.randomUUID());batch.reason='Change a route stage';
+   const key=canonicalValue(batch.commands);if(pendingStage.current?.key===key)batch.mutationId=pendingStage.current.mutationId;else pendingStage.current={key,mutationId:batch.mutationId};
+   await source.save(batch,[current]);pendingStage.current=undefined;changed();
+  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(undefined);}
+ };
  return <section aria-label={t('Roped climbing')}><Typography.Title level={5}>{t('Routes')}</Typography.Title>
-  {error?<Alert type="warning" message={error}/>:null}
-  <Space wrap><Button disabled={!online} onClick={()=>setEditor({create:{kind:'ROUTE',parentId:placeId}})}>{t('Add route')}</Button>
-   {kind==='SECTOR'?<Button disabled={!online} onClick={()=>setEditor({create:{kind:'CLIFF',parentId:placeId}})}>{t('Add cliff')}</Button>:<Button disabled={!online} onClick={()=>setEditor({id:placeId})}>{t('Edit cliff')}</Button>}</Space>
-  {items.filter(i=>i.kind==='ROUTE').map(i=><div key={i.id}><Button type="link" onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
-   <RopedDetails item={i} related={items} onSelect={id=>setEditor({id})}/></div>)}
+  {error?<Alert type="warning" message={tm(error)}/>:null}
+  <Space wrap><Button disabled={!canRoute} onClick={()=>setEditor({create:{kind:'ROUTE',parentId:placeId}})}>{t('Add route')}</Button>
+   {kind==='SECTOR'?<Button disabled={!canCliff} onClick={()=>online&&onAddCliff?onAddCliff():setEditor({create:{kind:'CLIFF',parentId:placeId}})}>{t('Add cliff')}</Button>:<Button disabled={!canCliff} onClick={()=>setEditor({id:placeId})}>{t('Edit cliff')}</Button>}</Space>
+  {!online?<Typography.Paragraph type="secondary">{t('Offline: changes are saved on this device and sent when you reconnect.')}</Typography.Paragraph>:null}
+  {items.filter(i=>i.kind==='ROUTE').map(i=>{const point=pointOf(i);return <div key={i.id}><Space wrap>
+   <Button type="link" onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
+   {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
+   <Select size="small" aria-label={t('Stage of {value1}',{value1:i.name})} value={i.lifecycle} disabled={!canRoute||busy!==undefined||status.get(i.id)!==undefined&&status.get(i.id)!=='SAVED'} style={{minWidth:170}}
+    options={[...STAGES,...(STAGES.includes(i.lifecycle as typeof STAGES[number])?[]:[i.lifecycle])].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}
+    onChange={stage=>void changeStage(i.id,stage as typeof STAGES[number])}/>
+   {onPosition?<Button size="small" disabled={!online} onClick={()=>onPosition({id:i.id,kind:'ROUTE',name:i.name})}>{t(point?'Move start on map':'Place start on map')}</Button>:null}
+   {onOsm&&point?<Button size="small" disabled={!online} onClick={()=>onOsm({id:i.id,name:i.name,coordinate:point})}>{t('Add to OpenStreetMap')}</Button>:null}</Space>
+   <RopedDetails item={i} related={items} onSelect={id=>setEditor({id})}/></div>;})}
   {editor?<RopedEditor {...editor} onClose={()=>setEditor(undefined)} onSaved={changed}/>:null}
  </section>;
 }

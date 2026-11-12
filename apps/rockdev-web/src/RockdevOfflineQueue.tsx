@@ -78,7 +78,7 @@ export function RockdevOfflineQueue({open,onClose}:{open:boolean;onClose:()=>voi
                     batchId:entry.batch.batchId,operationId:result.operationId,
                   })}>{t('Compare approach draft')}</Button>:null}
                 {result.status==="STALE"&&
-                  (result.fieldRevision&&((entry.batch.schemaVersion===8&&"mutationId" in result)||
+                  ("fieldRevision" in result&&result.fieldRevision&&((entry.batch.schemaVersion===8&&"mutationId" in result)||
                     ((entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&"operationId" in result))||
                     (entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&"operationId" in result&&entry.batch.operations.some(operation=>
                       operation.operationId===result.operationId&&["BOULDER_POSITION","PLACE_TRANSITION","ARCHIVE_STATE"].includes(operation.kind)))?

@@ -6,6 +6,12 @@ import {type RockdevPlaceV4} from './current-places.js';
 import {useLanguage} from './language.js';
 const factLabels:Record<string,string>={name:'Name',climbing_discipline:'Climbing discipline',subject_relation:'Parent place',spatial_observation:'Recorded location',climbing_problem:'Climbing problem',protected_source_reference:'Protected topo reference',access_context:'Access information'};
 const deliveryLabels={UNSHARED:'Not shared',PENDING:'Queued for RockDB',DELIVERED:'Received by RockDB',RETRYING:'Waiting for retry'} as const;
+const disciplineLabels:Record<string,string>={bouldering:'Bouldering',sport:'Sport climbing',trad:'Traditional climbing',multipitch:'Multi-pitch',ice:'Ice climbing',mixed:'Mixed climbing'};
+/** The disciplines the place's own climbs establish, as shared. */
+export function disciplineText(value:unknown,t:(english:string)=>string):string{
+  const values=(value as {disciplines?:unknown})?.disciplines;
+  return Array.isArray(values)?values.map(v=>t(disciplineLabels[String(v)]??String(v))).join(' · '):t('Climbing discipline');
+}
 function problemSummary(value:unknown):string{const p=value as Record<string,unknown>;return [p.name,p.gradeValue,p.description].filter(v=>typeof v==='string'&&v.trim()).join(' · ');}
 async function json(response:Response){if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error??`Request failed (${response.status})`);}return response.json();}
 export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
@@ -49,7 +55,7 @@ export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
       {draft.payload.facts.map(f=>{const location=f.field==='spatial_observation'&&f.operation==='upsert'?SourceSpatialObservationV1Schema.parse(f.value):null;
         return <div key={f.revisionId}><strong>{t(factLabels[f.field]??f.field.replaceAll('_',' '))}</strong> · {t(f.operation==='retract'?'withdraw':'update')} · {t(f.visibility.toLowerCase())}
           {location?<p>{t(location.role.replaceAll('_',' '))}: {location.normalized?.geometry.type==='Point'?`${location.normalized.geometry.coordinates[1]}, ${location.normalized.geometry.coordinates[0]}`:t('Recorded geometry')} · {t('Accuracy unknown')}{location.extent?` · ${t('Curated extent')}`:''}</p>:null}
-          <Typography.Paragraph>{f.operation==='retract'?f.retractionReason:typeof f.value==='string'?f.value:f.field==='climbing_discipline'?t('Bouldering'):f.field==='climbing_problem'?problemSummary(f.value):f.field==='protected_source_reference'?t('Protected topo and photo reference; media remain protected'):f.field==='access_context'?String((f.value as {name:string}).name):f.field==='subject_relation'?t('Recorded parent place'):f.field.startsWith('characteristic:')?Object.entries((f.value as {payload:Record<string,unknown>}).payload).map(([key,value])=>`${key.replaceAll('_',' ')}: ${Array.isArray(value)?value.join(', '):String(value)}`).join(' · '):null}</Typography.Paragraph>
+          <Typography.Paragraph>{f.operation==='retract'?f.retractionReason:typeof f.value==='string'?f.value:f.field==='climbing_discipline'?disciplineText(f.value,t):f.field==='climbing_problem'?problemSummary(f.value):f.field==='protected_source_reference'?t('Protected topo and photo reference; media remain protected'):f.field==='access_context'?String((f.value as {name:string}).name):f.field==='subject_relation'?t('Recorded parent place'):f.field.startsWith('characteristic:')?Object.entries((f.value as {payload:Record<string,unknown>}).payload).map(([key,value])=>`${key.replaceAll('_',' ')}: ${Array.isArray(value)?value.join(', '):String(value)}`).join(' · '):null}</Typography.Paragraph>
           <Typography.Text type="secondary">{f.derivation.scannerDerived?t('Includes scanner-derived evidence'):t('Reviewed place information')} · {t('Place version')} {draft.placeRevision}</Typography.Text>
         </div>;})}
       <Checkbox checked={checked} onChange={e=>setChecked(e.target.checked)} disabled={busy}>{t('I reviewed these facts, their locations and visibility')}</Checkbox>
