@@ -1,0 +1,4 @@
+# pyosmium for scripts/extract-osm-candidates.py, run by the OpenStreetMap discovery import in the operator image
+# (/opt/geospatial/bin/python). Same version as ops/geospatial/Containerfile; installed with --no-deps --require-hashes:
+# osmium's only runtime dependency, requests, serves its replication helpers, which the extractor does not use.
+osmium==4.3.1 --hash=sha256:e96217d7e62b76f45eeff05c7e9852cb9ed9b780b017e56117a6bc960b7b73ea

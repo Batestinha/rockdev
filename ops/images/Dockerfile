@@ -326,6 +326,14 @@ ENV NODE_ENV=production
 COPY ops/mergin-project-v3 ops/mergin-project-v3
 COPY ops/mergin-project-v4 ops/mergin-project-v4
 COPY ops/mergin-project-v5 ops/mergin-project-v5
+# The OpenStreetMap discovery import (scripts/dataset-refresh.ts discovery-import) runs
+# scripts/extract-osm-candidates.py with /opt/geospatial/bin/python; the operator had no Python (2026-11-12).
+COPY ops/images/osm-extract.requirements.txt /tmp/osm-extract.requirements.txt
+RUN apt-get update && apt-get install -y --no-install-recommends python3 python3-venv && rm -rf /var/lib/apt/lists/* \
+    && python3 -m venv /opt/geospatial \
+    && /opt/geospatial/bin/pip install --no-cache-dir --disable-pip-version-check --no-deps --require-hashes -r /tmp/osm-extract.requirements.txt \
+    && /opt/geospatial/bin/python -c 'import osmium; from importlib.metadata import version; assert version("osmium") == "4.3.1"; assert hasattr(osmium.filter, "KeyFilter")' \
+    && rm /tmp/osm-extract.requirements.txt
 ENTRYPOINT ["node", "--import", "tsx"]
 CMD ["scripts/verify-migrations.ts"]
 
