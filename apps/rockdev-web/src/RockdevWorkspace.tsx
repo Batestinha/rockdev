@@ -3,6 +3,11 @@ import {FacilityDetails} from '@topomare/rockexplorer';
 import {RopedRoutesPanel} from './RopedEditor.js';
 import {RopedPlaceEditor,type RopedPlaceIntent} from './RopedPlaceEditor.js';
 import {RopedMapPickContext,type RopedMapPick} from './roped-map-pick.js';
+import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
+import type {CliffRouteKind} from '@topomare/rockexplorer/climbing/roped-model';
+import {ropedEditorBatch} from './roped-editor-batch.js';
+import {saveRopedBatch} from './roped-api.js';
+import {ropedPlaceSpatial} from './roped-place-spatial.js';
 import {AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews} from '@topomare/rockexplorer';
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
@@ -299,7 +304,9 @@ type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "INSP
 
 interface CreateFields {
   featureKind?:"BOULDER"|"LOW_CLIFF";
-  kind: CreatablePlaceKind;
+  /** A climbing place is a boulder or a cliff (one Add climbing place, user 2026-11-12). */
+  kind: CreatablePlaceKind|'CLIFF';
+  routeKinds?: CliffRouteKind[];
   name?: string;
   parentPlaceId?: string;
   notes?: string;
@@ -454,7 +461,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [photoImportNotice,setPhotoImportNotice]=useState<string>(),[photoImportBusy,setPhotoImportBusy]=useState(false);
   const manualPhotosKey=manualPhotoKey(createMutationId??'new');
   const {queue:photoUploads,draft:manualPhotos}=usePhotoUploads(manualPhotosKey);
-  const [createdInline,setCreatedInline]=useState<RockdevPlaceV4>();
+  const [createdInline,setCreatedInline]=useState<Pick<RockdevPlaceV4,'placeId'|'name'|'kind'>>();
+  // A cliff placed from My location keeps the fix's accuracy, as the map editor did; a moved point is manual.
+  const locationFix=useRef<{coordinate:[number,number];accuracy:number;observedAt:string}|undefined>(undefined);
+  const cliffSave=useRef<{key:string;mutationId:string}|undefined>(undefined);
   const [queuedInline,setQueuedInline]=useState<{batchId:string;name:string;featureId:string}>();
   const [createParentContextId, setCreateParentContextId] = useState<string>();
   const [parentCandidates, setParentCandidates] = useState<RockdevParentCandidatesResponse>();
@@ -1607,8 +1617,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setError(undefined);
     try {
       const values = await createForm.validateFields();
-      if (values.kind!=='BOULDER'&&pendingPhotos(manualPhotos).length) throw new Error("Remove the selected photos before creating a different kind of place.");
-      if (!creatableKinds.includes(values.kind)) throw new Error("This place kind is not available with your current access");
+      if (values.kind!=='BOULDER'&&values.kind!=='CLIFF'&&pendingPhotos(manualPhotos).length) throw new Error("Remove the selected photos before creating a different kind of place.");
+      if (values.kind==='CLIFF'?!canCreateRoped:!creatableKinds.includes(values.kind)) throw new Error("This place kind is not available with your current access");
       const placeName=resolvePlaceCreationName({
         kind:values.kind,mutationId:createMutationId,name:values.name,
         ...(!isUnlocatedCreation?{longitude:values.longitude,latitude:values.latitude}:{}),
@@ -1628,6 +1638,31 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         name: placeName,
         location,
       };
+      if(values.kind==='CLIFF'){
+        // A cliff is created like a boulder, then gets its photos and routes the way a boulder gets problems.
+        if(!offline.online)throw new Error("Connect to add a cliff. A boulder can also be saved offline.");
+        if(!selectedParent)throw new Error("Choose the sector this cliff belongs to");
+        const fix=locationFix.current,gps=fix&&fix.coordinate[0]===values.longitude&&fix.coordinate[1]===values.latitude?fix:undefined;
+        const base=ropedCreationRecord(createMutationId,'CLIFF',selectedParent.placeId,placeName);
+        const session=cliffSave.current?.key.startsWith(createMutationId+'|')?cliffSave.current:undefined;
+        const observedAt=gps?.observedAt??session?.key.split('|')[1]??new Date().toISOString();
+        const record={...base,spatial:ropedPlaceSpatial({kind:'CLIFF',point:[values.longitude,values.latitude],uncertaintyMetres:gps?.accuracy??null,
+            method:gps?'GPS':'MANUAL',observedAt,outline:[],base:null}),
+          cliff:{...base.cliff!,notes:values.notes?.trim()??'',...(values.routeKinds?.length?{routeKinds:[...values.routeKinds]}:{})}};
+        const batch=ropedEditorBatch([{record,original:null}],crypto.randomUUID());
+        batch.reason='Add a climbing place: a cliff';
+        // A retried save of the same cliff keeps its mutation identity, so a lost acknowledgement never creates a second one.
+        const key=`${createMutationId}|${observedAt}|${JSON.stringify(batch.commands)}`;
+        if(session?.key===key)batch.mutationId=session.mutationId;else cliffSave.current={key,mutationId:batch.mutationId};
+        const saved=(await saveRopedBatch(batch)).records[0]!;cliffSave.current=undefined;
+        photoUploads.bind(manualPhotosKey,saved.id);
+        setCreatedInline({placeId:saved.id,name:saved.name,kind:'CLIFF'});
+        if(bootstrap?.capabilities.canAddPhoto)void photoUploads.upload(manualPhotosKey);
+        setCreateParentContextId(undefined);setParentCandidates(undefined);setDraftMarker(undefined);setCanvasTool("BROWSE");
+        createForm.resetFields();setSelectedPlaceId(saved.id);setSelectedPlaceRecord(undefined);setDetailsOpen(false);
+        refreshPlaces();setActionStatus("Cliff saved. It stays private until you change its visibility.");
+        return;
+      }
       if(!offline.online){
         if(values.kind!=="BOULDER")throw new Error("Only geotagged Boulder drafts can be saved offline");
         if(values.parentPlaceId)throw new Error("Clear the group selection before saving this offline Boulder");
@@ -1765,7 +1800,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const manualPositionChanged=()=>{
     cancelPhotoRead();setPendingPhotoGps(undefined);setPhotoGps(undefined);setPhotoImportNotice(undefined);
   };
-  const openCreate = (kind: CreatablePlaceKind = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number], method?:'coordinates'|'map'|'photo'|'location') => {
+  const openCreate = (kind: CreatablePlaceKind|'CLIFF' = "REGION", parent?: RockdevPlaceV4, pickedCoordinate?:[number,number], method?:'coordinates'|'map'|'photo'|'location') => {
     openPanel('create',{keepSelection:true,next:{createOpen:true}});
     setDetailsCoordinate(undefined);setMeasuring(false);
     setTaskPanel(undefined);
@@ -1778,10 +1813,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(pickedCoordinate){manualPositionChanged();createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});}
       setCreateOpen(true);return createMutationId;
     }
-    const allowedKind = creatableKinds.includes(kind) ? kind : creatableKinds[0];
+    const allowedKind = kind==='CLIFF'?(canCreateRoped?kind:creatableKinds.includes('BOULDER')?'BOULDER':undefined):creatableKinds.includes(kind) ? kind : creatableKinds[0];
     if (!allowedKind) return;
     setError(undefined);
-    const mutationId=crypto.randomUUID();setCreateMutationId(mutationId);
+    const mutationId=crypto.randomUUID();setCreateMutationId(mutationId);locationFix.current=undefined;cliffSave.current=undefined;
     setProposalMethod(method??'map');
     photoImportGeneration.current++;proposalPhotoAttachment.current=undefined;setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);setPhotoImportBusy(false);
 
@@ -1808,14 +1843,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return mutationId;
   };
 
+  // One Add climbing place for boulders and cliffs alike (user, 2026-11-12): what it is is chosen inside the task.
+  const climbingPlaceKind=():'BOULDER'|'CLIFF'=>creatableKinds.includes('BOULDER')?'BOULDER':'CLIFF';
   const startAdd=(intent:AddIntent)=>{
-    if(intent==='CLIFF'){setRopedPlace({mode:'CREATE',kind:'CLIFF',...(selectedPlace?.kind==='SECTOR'?{parentContextId:selectedPlace.placeId}:{}),...(draftMarker?{coordinate:draftMarker}:{})});return;}
     if(intent==='CLIMBING_FACILITY'){setFacilityEditor(draftMarker?{coordinate:draftMarker}:{});return;}
-    if(createMutationId&&!createdInline&&!queuedInline&&createForm.getFieldValue('kind')!==intent){
-      setError(intent==='BOULDER'?'Finish or discard your current scouting area before adding a boulder.':'Finish or discard your current boulder before marking a scouting area.');
+    const draftKind=createForm.getFieldValue('kind');
+    if(createMutationId&&!createdInline&&!queuedInline&&(intent==='SEARCH_AREA')!==(draftKind==='SEARCH_AREA')){
+      setError(intent==='CLIMBING_PLACE'?'Finish or discard your current scouting area before adding a climbing place.':'Finish or discard your current climbing place before marking a scouting area.');
       openPanel('create',{keepSelection:true,next:{createOpen:true}});setCreateOpen(true);openPanelFull();return;
     }
-    openCreate(intent,undefined,undefined,'map');
+    openCreate(intent==='CLIMBING_PLACE'?climbingPlaceKind():intent,undefined,undefined,'map');
   };
   const choosePositionSource=(method:'coordinates'|'map'|'photo'|'location')=>{
     cancelPhotoRead();setProposalMethod(method);setError(undefined);
@@ -1823,6 +1860,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(!navigator.geolocation){setPhotoImportNotice('GPS positioning is unavailable. Pick the position on the map or enter coordinates.');return;}
       setPositionLocating(true);
       navigator.geolocation.getCurrentPosition(position=>{setPositionLocating(false);const coordinate:[number,number]=[position.coords.longitude,position.coords.latitude];
+        locationFix.current={coordinate:[Number(coordinate[0].toFixed(6)),Number(coordinate[1].toFixed(6))],accuracy:Math.round(position.coords.accuracy*10)/10,observedAt:new Date(position.timestamp).toISOString()};
         createForm.setFieldsValue({longitude:Number(coordinate[0].toFixed(6)),latitude:Number(coordinate[1].toFixed(6)),unlocated:false});
         setDraftMarker(coordinate);setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
         setPhotoImportNotice(position.coords.accuracy>50?'Current location recorded, but GPS accuracy is low. Check the position on the map.':'Current location recorded. Adjust it on the map if needed.');},
@@ -2056,7 +2094,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const canProposePhoto=!photoImportBusy&&creatableKinds.includes('BOULDER')&&
     (offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture('rockdev.photo.add'));
   const hasRetainedPlaceDraft=Boolean(createMutationId&&!createOpen&&!createdInline&&!queuedInline);
-  const addIntents:AddIntent[]=[...creatableKinds.filter((kind):kind is 'BOULDER'|'SEARCH_AREA'=>kind==='BOULDER'||kind==='SEARCH_AREA'),...(canCreateRoped?['CLIFF' as const]:[]),...(offline.online&&bootstrap?.capabilities.canCreate?['CLIMBING_FACILITY' as const]:[])];
+  const addIntents:AddIntent[]=[...(creatableKinds.includes('BOULDER')||canCreateRoped?['CLIMBING_PLACE' as const]:[]),...(creatableKinds.includes('SEARCH_AREA')?['SEARCH_AREA' as const]:[]),...(offline.online&&bootstrap?.capabilities.canCreate?['CLIMBING_FACILITY' as const]:[])];
   const [menuOpen,setMenuOpen]=useState(false);
   const mobilePropose=addIntents.length?<AddPlaceMenu intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
   const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
@@ -2128,11 +2166,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           only the phone map floats them above the sheet. */}
       <div className="workspace-global-notices" data-view={mainView}>{compactLayout&&mainView==='map'?globalNotices:null}</div>
       {mapContext?<MapContextMenu point={mapContext} onClose={closeMapContext} actions={[
-        {label:t('Add boulder here'),disabled:!creatableKinds.includes('BOULDER'),reason:t('Place creation is not available for this account'),run:()=>openCreate('BOULDER',undefined,mapContext.coordinate)},
-        {label:t('Add cliff here'),disabled:!canCreateRoped,reason:t('Adding cliffs needs a connection and place creation access'),
-          run:()=>setRopedPlace({mode:'CREATE',kind:'CLIFF',coordinate:mapContext.coordinate,...(selectedPlace?.kind==='SECTOR'?{parentContextId:selectedPlace.placeId}:{})})},
-        {label:t('Add route here'),disabled:!canCreateRoped,reason:t('Adding routes needs a connection and place creation access'),
-          run:()=>setRopedPlace({mode:'CREATE',kind:'ROUTE',coordinate:mapContext.coordinate,...(selectedPlace&&['SECTOR','CLIFF'].includes(selectedPlace.kind)?{parentContextId:selectedPlace.placeId}:{})})},
+        {label:t('Add climbing place here'),disabled:!(creatableKinds.includes('BOULDER')||canCreateRoped),reason:t('Place creation is not available for this account'),
+          run:()=>openCreate(climbingPlaceKind(),selectedPlace?.kind==='SECTOR'?selectedPlace:undefined,mapContext.coordinate)},
         {label:t('Mark scouting area here'),disabled:!creatableKinds.includes('SEARCH_AREA'),reason:t('Place creation is not available for this account'),run:()=>openCreate('SEARCH_AREA',undefined,mapContext.coordinate)},
         ...route.contextActions(mapContext.coordinate),
         {label:t('Open details'),run:()=>{openPanel('coordinate:'+mapContext.coordinate.join(','),{next:{coordinate:mapContext.coordinate}});setDetailsCoordinate(mapContext.coordinate);setMainView('map');openPanelFull();}},
@@ -2497,9 +2532,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
           {/* No form exists before a proposal starts. Once started, keep it
               mounted when closed so draft fields and photo state survive. */}
-          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add boulder')} onClose={closePanel}>
+          {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add climbing place')} onClose={closePanel}>
             {createdInline?<>
-              <Alert type="success" message={t("Boulder saved")} description={t("Add photos and topos now or return later.")} action={<Button onClick={()=>{
+              <Alert type="success" message={t(createdInline.kind==='CLIFF'?"Cliff saved":"Boulder saved")} description={t(createdInline.kind==='CLIFF'?"Add photos and draw its routes now or return later.":"Add photos and topos now or return later.")} action={<Button onClick={()=>{
                 setCreateOpen(false);setCanvasTool('BROWSE');setPlaceTab('media');selectMapPlace(createdInline.placeId);
               }}>{t("Open place")}</Button>}/>
               <RockdevMediaPanel placeId={createdInline.placeId} compact active={createOpen&&!offlinePanelOpen}
@@ -2513,11 +2548,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             </>:<>
             <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title" data-proposal-method={proposalMethod}>
               <Typography.Title id="create-location-title" level={5}>
-                {t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add boulder')}
+                {t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add climbing place')}
               </Typography.Title>
               {!isUnlocatedCreation?<Segmented block aria-label={t('Position from')} value={proposalMethod} onChange={value=>choosePositionSource(value as typeof proposalMethod)}
                 options={[{value:'map',label:t('Map')},{value:'location',label:t('My location')},
-                  ...(createKind==='BOULDER'&&offlineFieldEnabled&&canProposePhoto?[{value:'photo',label:t('Photo')}]:[]),{value:'coordinates',label:t('Coordinates')}]}/>:null}
+                  ...((createKind==='BOULDER'||createKind==='CLIFF')&&offlineFieldEnabled&&canProposePhoto?[{value:'photo',label:t('Photo')}]:[]),{value:'coordinates',label:t('Coordinates')}]}/>:null}
               <Typography.Paragraph type="secondary">
                 {t(isUnlocatedCreation?"This Boulder will remain unlocated until you record its position. It can receive protected photos in the meantime."
                   :proposalMethod==='photo'?"Choose a photo to use its GPS position, then check the location before creating the place."
@@ -2526,7 +2561,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   :"Enter the latitude and longitude of the place. You can also adjust its position on the map.")}
               </Typography.Paragraph>
               {photoImportBusy?<Typography.Paragraph role="status">{t("Reading photo GPS…")}</Typography.Paragraph>:null}
-              {proposalMethod==='photo'&&createKind==='BOULDER'?<>
+              {proposalMethod==='photo'&&(createKind==='BOULDER'||createKind==='CLIFF')?<>
                 <PhotoSourcePicker label="Proposal location photo" inputLabel="Choose geotagged proposal photo" cameraLabel="Take proposal photo"
                   chooseLabel={manualPhotos.photos.some(photo=>photo.id===proposalPhotoAttachment.current?.id)?'Replace geotagged photo':'Choose geotagged photo'}
                   disabled={submitting||photoImportBusy||!(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}
@@ -2540,13 +2575,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Form<CreateFields> form={createForm} layout="vertical" disabled={submitting||photoImportBusy} onFinish={() => void submitCreate()}
                 onValuesChange={changed=>{
                   if('longitude' in changed||'latitude' in changed)manualPositionChanged();
-                  if('kind' in changed&&changed.kind!=='BOULDER'){cancelPhotoRead();if(proposalMethod==='photo')setProposalMethod('coordinates');}
+                  if('kind' in changed&&changed.kind!=='BOULDER'&&changed.kind!=='CLIFF'){cancelPhotoRead();if(proposalMethod==='photo')setProposalMethod('coordinates');}
                 }}>
                 {createKind==="BOULDER"&&offline.online&&createParentContextId?<Form.Item name="unlocated" valuePropName="checked">
                   <Checkbox>{t("Leave this Boulder unlocated")}</Checkbox></Form.Item>:null}
                 <div className="create-location-grid">
-                  {/* The intent chosen in Add fixes the kind; switching intent starts a different task. */}
-                  <Form.Item name="kind" hidden rules={[{ required: true }]}><Input/></Form.Item>
+                  {/* A climbing place is a boulder or a cliff, chosen here; a scouting area is a different task. */}
+                  {createKind==='BOULDER'||createKind==='CLIFF'?<Form.Item name="kind" label={t("What is it?")} rules={[{ required: true }]} className="create-kind-choice">
+                    <Segmented block options={[{value:'BOULDER',label:t('Boulder'),disabled:!creatableKinds.includes('BOULDER')},
+                      {value:'CLIFF',label:t('Cliff'),disabled:!canCreateRoped||!offline.online}]}/></Form.Item>
+                    :<Form.Item name="kind" hidden rules={[{ required: true }]}><Input/></Form.Item>}
+                  {createKind==='CLIFF'?<Form.Item name="routeKinds" label={t("Kinds of routes")} extra={t("Leave empty if you don't know yet.")}>
+                    <Checkbox.Group options={[{value:'sport',label:t('Sport')},{value:'trad',label:t('Trad')},{value:'multipitch',label:t('Multi-pitch')}]}/></Form.Item>:null}
                   <Form.Item name="name" label={t("Location name (optional)")} rules={[{ max: 240 }]}>
                     <Input autoFocus placeholder={t("Automatic from type and coordinates")} />
                   </Form.Item>
@@ -2563,7 +2603,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   </Form.Item>:null}
                 </div>
                 {createKind !== "REGION"&&offline.online ? (
-                  <Form.Item name="parentPlaceId" label={t("Group (optional)")}>
+                  <Form.Item name="parentPlaceId" label={t(createKind==='CLIFF'?"Sector":"Group (optional)")}
+                    rules={createKind==='CLIFF'?[{required:true,message:t('Choose the sector this cliff belongs to')}]:[]}>
                     <Select
                       allowClear
                       showSearch
@@ -2580,7 +2621,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     />
                   </Form.Item>
                 ) : null}
-                {createKind === "BOULDER" ? (
+                {createKind === "BOULDER" || createKind === "CLIFF" ? (
                   <Form.Item name="notes" label={t("Working notes")} rules={[{ max: 10_000 }]}>
                     <Input.TextArea rows={3} />
                   </Form.Item>
@@ -2597,7 +2638,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   <Alert type="warning" showIcon message={t("Group suggestions unavailable")}
                     description={parentCandidatesError} />
                 ) : null}
-                {createKind==='BOULDER'&&createMutationId?<PhotoPicker draftKey={manualPhotosKey}
+                {(createKind==='BOULDER'||createKind==='CLIFF')&&createMutationId?<PhotoPicker draftKey={manualPhotosKey}
                   canAdd={offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture("rockdev.photo.add")}
                   disabled={submitting} online={offline.online}/>:null}
                 {createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length?<Alert type="warning" message={t("Remove selected boulder photos before saving another place kind.")}
@@ -2605,8 +2646,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {error?<Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)}/>:null}
                 <Space wrap size="small">
                   <Button size="small" type="primary" htmlType="submit" loading={submitting}
-                    disabled={photoImportBusy || !creatableKinds.includes(createKind) || Boolean(createParentPlaceId && selectedCreateParent === undefined) || (createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length>0)}>
-                    {t(createKind==='SEARCH_AREA'?'Create scouting area':'Create boulder')}
+                    disabled={photoImportBusy || (createKind==='CLIFF'?!canCreateRoped||!offline.online:!creatableKinds.includes(createKind)) || Boolean(createParentPlaceId && selectedCreateParent === undefined) || (createKind!=='BOULDER'&&createKind!=='CLIFF'&&pendingPhotos(manualPhotos).length>0)}>
+                    {t(createKind==='SEARCH_AREA'?'Create scouting area':createKind==='CLIFF'?'Create cliff':'Create boulder')}
                   </Button>
                   <Button size="small" onClick={() => {
                     photoImportGeneration.current++;proposalPhotoAttachment.current=undefined;setPhotoImportBusy(false);setPhotoGps(undefined);setPendingPhotoGps(undefined);setPhotoImportNotice(undefined);
@@ -2755,7 +2796,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <RopedRoutesPanel placeId={selectedPlace.placeId} kind={selectedPlace.kind} online={offline.online} onChanged={refreshPlaces}
                 onPosition={request=>setRopedPlace({mode:'EDIT',kind:request.kind,id:request.id,name:request.name})}
                 onAddCliff={()=>{const label='labelPoint' in selectedPlace?selectedPlace.labelPoint:undefined;
-                  setRopedPlace({mode:'CREATE',kind:'CLIFF',parentContextId:selectedPlace.placeId,...(label?{coordinate:[label.coordinates[0],label.coordinates[1]] as [number,number]}:{})});}}
+                  openCreate('CLIFF',selectedPlace,label?[label.coordinates[0],label.coordinates[1]]:undefined);}}
                 onOsm={route=>requestWorkspaceOpen({panel:'osm',osmPoint:{coordinate:route.coordinate,name:route.name,preset:'CLIMBING_ROUTE_BOTTOM'}})}
                 editId={ropedEditId} onEditId={setRopedEditId}/></RopedMapPickContext.Provider>:null}
             {selectedPlace.kind==='CLIMBING_FACILITY'?<FacilityDetails item={{kind:selectedPlace.kind,details:{facility:selectedPlace.facility}}}/>:<PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={selectedPlace} online={offline.online} onChanged={refreshPlaces}/>}
