@@ -1119,8 +1119,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     // Candidate types are filtered client-side; the map read is not narrowed by kind.
-    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="CLIFF"&&kind!=="CLIMBING_FACILITY"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="PLACE"&&kind!=="MANUAL_SEARCH_AREA");
-    const candidateStages=visibleVectorStages.filter(stage=>stage!=='SCOUTED'&&stage!=='ARCHIVED');
+    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="CLIFF"&&kind!=="CLIMBING_FACILITY"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="PLACE"&&kind!=="BOULDER_SEARCH_AREA"&&kind!=="CLIFF_SEARCH_AREA");
+    const candidateStages=visibleVectorStages.filter(stage=>stage!=='ARCHIVED');
     if(candidateKinds.length===0||candidateStages.length===0) {
       setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;

@@ -3,11 +3,12 @@ import {opportunityClassLabel} from './opportunity-class-label.js';
 import {Typography} from 'antd';
 import {MapVectorSymbol} from './MapVectorSymbol.js';
 import {useLanguage} from './language.js';
+import {OPPORTUNITY_MARK_TEXT} from './MapBehaviorKey.js';
 import {LegendToggleRow,SectorAccessLegend} from '@topomare/rockexplorer';
 import {mapVectorKindGroups,mapVectorSections,toggleMapVectorGroup,type MapVectorKind} from './map-vector-filter.js';
 
 /** One section's symbols with their own toggles, whatever is currently filtered, so any of them can be turned back on.
- * Places (boulders and containers) come from the shared places legend; this draws the opportunity rows. */
+ * Places (boulders and containers) come from the shared places legend; this draws the search-area and opportunity rows. */
 export function MapObjectRows({title,sources,kinds,onKinds}:{title:string;sources?:DiscoverySources|undefined;kinds?:readonly MapVectorKind[]|undefined;onKinds?:((kinds:MapVectorKind[])=>void)|undefined}){
   const {t}=useLanguage(),section=mapVectorSections.find(item=>item.title===title);if(!section)return null;
   return <><Typography.Paragraph type="secondary">{t(section.description)}</Typography.Paragraph>
@@ -30,6 +31,6 @@ export function MapObjectKey({kinds,places=true,candidates=true,sources}:{source
       {groups.map(group=>{const label=opportunityClassLabel(group.id,t(group.label),sources);return <div key={group.id}><span className="legend-row"><MapVectorSymbol kind={group.id}/><span title={label.full} aria-label={label.full}>{label.short}</span></span>{group.id==='SECTOR'?<SectorAccessLegend/>:null}</div>;})}
     </section>;
   })}
-    <Typography.Paragraph type="secondary">{t('Magnifying glasses mark opportunities. Nearby opportunities share a numbered cluster; zoom in to see individual markers.')}</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{t(OPPORTUNITY_MARK_TEXT)}</Typography.Paragraph>
   </>;
 }

@@ -4,7 +4,7 @@ import type {RockdevPlaceV4} from './current-places.js';
 import {PlaceSymbol} from './PlaceSymbol.js';
 import { candidatesFromMapHits } from "./detector-map-policy.js";
 import { DiscoveryCandidateSymbol } from "./DiscoveryCandidateSymbol.js";
-import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
+import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStageLabel } from "./presentation-registry.js";
 
 export interface DiscoveryCandidateChoice {
   ids: string[];
@@ -36,7 +36,7 @@ export function DiscoveryCandidateChoices({ choice, candidates, places=[], onSel
         <DiscoveryCandidateSymbol kind={candidate.candidateKind} areaType={candidate.areaType} status={candidate.status}/>
         <span><strong>{t(candidateDisplay(candidate).label)}</strong>
           <small>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label)}</small>
-          <small>{t("{value1} · Rank {value2}", {value1: candidateStatusPresentation[candidate.status].label, value2: candidate.score.toFixed(2)})}</small>
+          <small>{t("{value1} · Rank {value2}", {value1: t(candidateStageLabel(candidate.status)), value2: candidate.score.toFixed(2)})}</small>
           <small>{candidate.location.coordinates[1].toFixed(6)}, {candidate.location.coordinates[0].toFixed(6)}</small></span>
       </button>
     </li>)}{nearbyPlaces.map(place=><li key={'place:'+place.placeId}><button type="button" onClick={()=>onSelectPlace?.(place.placeId)}>

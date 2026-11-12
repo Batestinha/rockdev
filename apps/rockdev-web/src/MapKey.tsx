@@ -2,7 +2,7 @@ import {Typography} from 'antd';
 import {type MapLayerDescriptor,type DiscoverySources} from '@topomare/rockdev-contracts';
 import type {ReactNode} from 'react';
 import {MapObjectRows} from './MapObjectKey.js';
-import {CandidateEvidenceKey,ContainerBehaviorKey,SearchAreasKey} from './MapBehaviorKey.js';
+import {CandidateEvidenceKey,ContainerBehaviorKey,OPPORTUNITY_MARK_TEXT,SearchAreasKey} from './MapBehaviorKey.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
 import {scanStages} from './discovery-progress.js';
 import {useLanguage} from './language.js';
@@ -19,7 +19,7 @@ export interface MapKeyContent {
   onKinds?:((kinds:MapVectorKind[])=>void)|undefined;onStages?:((stages:MapVectorStage[])=>void)|undefined;
   trailsToggle?:LegendToggle|undefined;roadsToggle?:LegendToggle|undefined;parkingToggle?:LegendToggle|undefined;approachesToggle?:LegendToggle|undefined;
 }
-const PLACES_SECTION='Places in development',OPPORTUNITIES_SECTION='Opportunities';
+const PLACES_SECTION='Places in development',SEARCH_AREAS_SECTION='Search areas',OPPORTUNITIES_SECTION='Opportunities';
 /** The map legend: the shared places, lifecycle and path sections, with Rockdev's opportunities and scan coverage added through the shared builder. */
 export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:boolean;onOpenChange:(open:boolean)=>void}){
   const {t,dateLocale}=useLanguage();
@@ -34,9 +34,13 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
   return <ExplorerLegend open={open} onOpenChange={onOpenChange} content={explorerLegendContent({...content,
     places:content.places?{kinds:placeKinds,toggle:sectionToggle(PLACES_SECTION),kindToggle,containerColors:content.containerColors,
       parking:content.parkingToggle??true,approaches:content.approachesToggle??true,footer:<ContainerBehaviorKey/>}:false,
-    groups:content.candidates?[{key:'opportunities',title:OPPORTUNITIES_SECTION,toggle:sectionToggle(OPPORTUNITIES_SECTION),body:<><MapObjectRows title={OPPORTUNITIES_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
-      <Typography.Paragraph type="secondary">{t('Magnifying glasses mark opportunities. Nearby opportunities share a numbered cluster; zoom in to see individual markers.')}</Typography.Paragraph>
-      <CandidateEvidenceKey/><SearchAreasKey/></>}]:[],
+    // Search areas and opportunities are separate families (user, 2026-11-12): a magnifying glass for what someone
+    // chose to search, an amber outline for what a machine or map source suggests.
+    groups:content.candidates?[{key:'search-areas',title:SEARCH_AREAS_SECTION,toggle:sectionToggle(SEARCH_AREAS_SECTION),body:<><MapObjectRows title={SEARCH_AREAS_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
+      <SearchAreasKey/></>},
+      {key:'opportunities',title:OPPORTUNITIES_SECTION,toggle:sectionToggle(OPPORTUNITIES_SECTION),body:<><MapObjectRows title={OPPORTUNITIES_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
+      <Typography.Paragraph type="secondary">{t(OPPORTUNITY_MARK_TEXT)}</Typography.Paragraph>
+      <CandidateEvidenceKey/></>}]:[],
     lifecycle:content.places||content.candidates?{stages,stageToggle,toggle:content.onStages?{checked:content.stages.length>0,onChange:(on:boolean)=>content.onStages!(on?[...defaultMapVectorStages]:[])}:undefined}:false,
     lateGroups:content.scanCoverage?[{key:'scan',title:'Scan coverage',body:<>
       {(['NOT_SCANNED','READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}

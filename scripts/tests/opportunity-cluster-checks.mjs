@@ -64,14 +64,22 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   await evaluate(`viewFixture.setPlaces([developmentPlace])`);
   await eventually(()=>evaluate(`!document.querySelector('test-google-3d-marker[title^="Hand-drawn opportunity"]')`));
 
-  await eventually(()=>evaluate('!!viewFixture.magnifierPixels()'));
-  for(const result of await evaluate('viewFixture.magnifierPixels()'))assert(result.changed>100,`Missing magnifier pixels: ${result.key}`);
+  await eventually(()=>evaluate('!!viewFixture.markPixels()'));
+  for(const result of await evaluate('viewFixture.markPixels()')){
+    assert(result.changed>100,`Missing ${result.mark} pixels: ${result.key}`);assert(result.plainBoulder<20,`A saved boulder must not carry the ${result.mark}`);
+  }
   await evaluate(`viewFixture.setLegendVisible(true)`);
   const groups=page.locator('.map-key-object-group');await groups.first().waitFor();
-  assert.deepEqual(await groups.locator('.legend-row > span').allTextContents(),['Boulder','Sector','Area','Region','Boulder','Rock cluster','Exposed Bedrock','Rockfall receiving area','Search area · created by hand']);
+  const rows=await groups.locator('.legend-row > span').allTextContents();
+  for(const label of ['Boulder search area','Cliff search area','Rock cluster','Exposed bedrock','Rockfall receiving area'])assert(rows.includes(label),`Legend row missing: ${label}`);
+  assert(!rows.some(row=>/Search area · created by hand|Exposed Bedrock/u.test(row)),'Retired legend wording');
   assert.match(await groups.nth(0).textContent(),/Boulders being explored and developed/);
-  assert.match(await groups.nth(1).textContent(),/marked by people or suggested by machine sources/);
-  assert.equal(await groups.nth(1).locator('svg circle[r="5.5"]').count(),10,'Every opportunity SVG has the magnifier casing and ink');
+  // Search areas and opportunities are separate families: magnifying glasses for one, amber outlines for the other.
+  assert.match(await groups.nth(1).textContent(),/Places someone chose to search/);
+  assert.match(await groups.nth(2).textContent(),/suggested by machine and map sources/);
+  assert.equal(await groups.nth(1).locator('svg[data-role="SEARCH"]').count(),await groups.nth(1).locator('svg').count());
+  assert.equal(await groups.nth(2).locator('svg[data-role="OPPORTUNITY"]').count(),await groups.nth(2).locator('svg').count());
+  assert.equal(await groups.locator('svg line').count(),await groups.nth(1).locator('svg line').count(),'Only search areas draw a magnifying glass');
   if(screenshot)await page.locator('.rockdev-map-key').screenshot({path:screenshot});
   return ['2D and Google share mixed opportunity clusters at close and wide zooms',
     'clusters expand into typed choices and open both saved areas and machine suggestions',

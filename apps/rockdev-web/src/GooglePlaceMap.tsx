@@ -24,7 +24,7 @@ import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type Goog
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
-import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStatusPresentation, candidateClusterColor, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
+import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStageLabel, candidateClusterColor, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
 import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
 import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, polygonBounds } from "./detector-map-policy.js";
@@ -714,7 +714,7 @@ export function GooglePlaceMap(props: Props) {
       const selected=candidate.candidateId===props.selectedDetectorCandidateId;
       items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
         hits:()=>[markerHit(candidateMapHit(candidate))],
-        title:`${candidateDisplay(candidate).label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStatusPresentation[candidate.status].label}`,
+        title:`${candidateDisplay(candidate).label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStageLabel(candidate.status)}`,
         icon:`${candidateMarkerImageId(candidate)}:${artworkRevision()}`,image:()=>discoveryMarkerImage(candidateDisplay(candidate).artwork,candidate.status),
         size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:1,

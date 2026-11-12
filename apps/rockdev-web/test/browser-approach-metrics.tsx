@@ -17,15 +17,16 @@ initializePreferences();publishPreferences({language:'en',theme:fixtureTheme});
 declare global {interface Window {rockdevSymbolRegression:()=>Record<string,boolean>}}
 window.rockdevSymbolRegression=()=>{
   const equal=(a:ImageData,b:ImageData)=>a.data.length===b.data.length&&a.data.every((value,index)=>value===b.data[index]);
-  const areas=['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MANUAL_SEARCH_AREA'] as const;
+  const areas=['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','BOULDER_SEARCH_AREA'] as const;
   return {artworkLoaded:placeArtworkLoaded(),
     directCandidatesAreBoulders:equal(discoveryMarkerImage(candidateArtwork({candidateKind:'LOW_CLIFF'}),'UNREVIEWED'),discoveryMarkerImage('MACHINE_BOULDER','UNREVIEWED'))
       &&equal(discoveryMarkerImage(candidateArtwork({candidateKind:'CLIMBING_FEATURE'}),'UNREVIEWED'),discoveryMarkerImage('MACHINE_BOULDER','UNREVIEWED')),
     retainedRockfall:candidateArtwork({candidateKind:'CLIFF_TO_APRON'})==='ROCKFALL_RECEIVING',
     savedBoulder:equal(markerImage('BOULDER','DEVELOPMENT_STARTED'),markerImage(placeMarkerKey({kind:'BOULDER'}),'DEVELOPMENT_STARTED')),
-    savedArea:equal(markerImage(placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'CANDIDATE',areaType:'EXPOSED_BEDROCK',foundBoulders:0}}),'POTENTIAL_UNVISITED'),
-      markerImage('EXPOSED_BEDROCK','POTENTIAL_UNVISITED')),
-    manualArea:placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',areaType:null,foundBoulders:0}})==='MANUAL_SEARCH_AREA',
+    // A saved search area shows what it searches for, whatever opportunity it came from (user, 2026-11-12).
+    savedArea:placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'CANDIDATE',areaType:'EXPOSED_BEDROCK',foundBoulders:0}})==='BOULDER_SEARCH_AREA'
+      &&!equal(markerImage('BOULDER_SEARCH_AREA','POTENTIAL_UNVISITED'),discoveryMarkerImage('EXPOSED_BEDROCK','UNREVIEWED')),
+    manualArea:placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',areaType:null,foundBoulders:0}})==='BOULDER_SEARCH_AREA',
     distinctConcepts:['BOULDER',...areas].every((a,i,all)=>all.slice(i+1).every(b=>!equal(discoveryMarkerImage(a,'UNREVIEWED'),discoveryMarkerImage(b,'UNREVIEWED'))))};
 };
 await loadPlaceArtwork();

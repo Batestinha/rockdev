@@ -1,7 +1,7 @@
 import type {DiscoveryMapMarker} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV4} from './current-places.js';
 import {outdoorPoiCategory,outdoorPoiIcon,isViaFerrata} from '@topomare/rockdev-contracts';
-import {candidateDisplay,candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
+import {candidateDisplay,candidateStageLabel,lifecyclePresentation} from './presentation-registry.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import {type MapHit} from '@topomare/rockexplorer/map/map-hits';
 export * from '@topomare/rockexplorer/map/map-hits';
@@ -12,7 +12,7 @@ export function placeMapHit(place:RockdevPlaceV4,activate?:()=>void,parentName?:
 }
 export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void):MapHit {
   return {key:'candidate:'+candidate.candidateId,kind:'CANDIDATE',id:candidate.candidateId,name:candidateDisplay(candidate).label,
-    objectType:candidate.candidateKind,stage:candidateStatusPresentation[candidate.status].label,context:'Discovery',geometry:candidate.location,
+    objectType:candidate.candidateKind,stage:candidateStageLabel(candidate.status),context:'Discovery',geometry:candidate.location,
     ...(activate?{activate}:{})};
 }
 export function authorityRouteHit(properties:import('@topomare/rockdev-contracts').AuthorityRouteProperties,geometry:GeoJSON.Geometry):MapHit {

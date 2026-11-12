@@ -52,10 +52,15 @@ describe("map vector filters",()=>{
     expect(filterMapPlaces(places,["SECTOR"],["DEVELOPMENT_STARTED"]).map(item=>item.placeId)).toEqual(["sector-early"]);
   });
 
-  it("separates search areas people drew from candidate areas of each type",()=>{
-    expect(places.slice(3).map(placeVectorKind)).toEqual(["MANUAL_SEARCH_AREA","EXPOSED_BEDROCK","MANUAL_SEARCH_AREA"]);
-    expect(filterMapPlaces(places,["EXPOSED_BEDROCK"],["POTENTIAL_UNVISITED"]).map(item=>item.placeId)).toEqual(["bedrock"]);
-    expect(filterMapPlaces(places,["MANUAL_SEARCH_AREA"],["POTENTIAL_UNVISITED"]).map(item=>item.placeId)).toEqual(["drawn","untyped"]);
+  it("files every saved search area under search areas, never under an opportunity type (user, 2026-11-12)",()=>{
+    expect(places.slice(3).map(placeVectorKind)).toEqual(["BOULDER_SEARCH_AREA","BOULDER_SEARCH_AREA","BOULDER_SEARCH_AREA"]);
+    expect(filterMapPlaces(places,["EXPOSED_BEDROCK"],["POTENTIAL_UNVISITED"])).toEqual([]);
+    expect(filterMapPlaces(places,["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"]).map(item=>item.placeId)).toEqual(["drawn","bedrock","untyped"]);
+    // Search areas have no lifecycle stage of their own: the stage filter never hides an open one.
+    expect(filterMapPlaces(places,["BOULDER_SEARCH_AREA"],[]).map(item=>item.placeId)).toEqual(["drawn","bedrock","untyped"]);
+    const searched={...places[3]!,placeId:"searched",lifecycle:"BUSTED"} as RockdevPlaceV4;
+    expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"])).toEqual([]);
+    expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"],{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual(["searched"]);
   });
 
   it("presents every direct candidate as a boulder and areas by type",()=>{
@@ -71,7 +76,7 @@ describe("map vector filters",()=>{
     expect(filterMapPlaces(places,["MACHINE_BOULDER"],mapVectorStages)).toEqual([]);
     expect(filterMapCandidates(candidates,["ROCKFALL_RECEIVING"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["rockfall"]);
     expect(filterMapCandidates(candidates,["COMPLEX_CLUSTER"],["UNREVIEWED"]).map(item=>item.candidateId)).toEqual(["cluster"]);
-    expect(filterMapCandidates(candidates,["MANUAL_SEARCH_AREA"],mapVectorStages)).toEqual([]);
+    expect(filterMapCandidates(candidates,["BOULDER_SEARCH_AREA"],mapVectorStages)).toEqual([]);
   });
 });
 
@@ -83,7 +88,8 @@ describe('current scanner object controls',()=>{
     const enabled=toggleMapVectorGroup(['SECTOR'],boulders.kinds,true);
     expect(enabled).toEqual(['SECTOR','BOULDER']);
     expect(toggleMapVectorGroup(enabled,boulders.kinds,false)).toEqual(['SECTOR']);
-    expect(mapVectorKindGroups.map(group=>group.id)).toContain('MANUAL_SEARCH_AREA');
+    expect(mapVectorKindGroups.map(group=>group.id)).toEqual(expect.arrayContaining(['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','UNCLASSIFIED']));
+    expect(mapVectorStages).not.toContain('SCOUTED');
   });
   it('finds current and earlier prospects through the same record workflow',()=>{
     for(const kind of ['BOULDER','LOW_CLIFF','CLIMBING_FEATURE'] as const)expect(candidateMatchesRecordKind(kind,'BOULDER')).toBe(true);
