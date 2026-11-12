@@ -10,8 +10,8 @@ import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIB
 import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   Cartographic,ConstantProperty,type ConstantPositionProperty,type Entity,type Viewer} from 'cesium';
-import {buildMapNodesV1,isGymGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
-import {gymGroupMarkerImage} from '@topomare/rockexplorer/map/gym-group-artwork';
+import {buildMapNodesV1,isCountGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
+import {groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
 import {markerImage,lifecyclePresentation,candidateDisplay,candidateStatusPresentation,placeMarkerKey,
@@ -230,10 +230,10 @@ export class CesiumSceneOverlays {
       const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
       const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion);
       for(const node of nodes){
-        if(isGymGroup(node)){
-          const active=node.children.some(child=>selected.has(child.placeId));
+        if(isCountGroup(node)){
+          const active=node.children.some(child=>selected.has(child.placeId)),icon=groupImageId(node);
           this.marker(source,node.key,node.point,String(node.immediateMemberCount),
-            this.image(`gym-group:${node.immediateMemberCount}:${artworkRevision()}`,()=>gymGroupMarkerImage(node.immediateMemberCount)),markerDisplaySize(view.zoom,active));
+            this.image(`${icon}:${artworkRevision()}`,groupImageFactory(icon)!),markerDisplaySize(view.zoom,active));
           this.actions.set(node.key,{priority:active?320:300,gymGroup:true,run:()=>props.onNodeSelect?.(node)});
           continue;
         }
