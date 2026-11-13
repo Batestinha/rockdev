@@ -1,6 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
+import {GeographyProfileSchema} from '@topomare/rockdev-contracts';
+import * as geography from '../src/rockdev/geography-profile.js';
+import {DiscoveryMapIndex,locateMapAreas} from '../src/rockdev/discovery-map-index.js';
 import pg, {type PoolClient} from 'pg';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {RockdevBrowseV2Service} from '../src/rockdev/browse-v2-service.js';
@@ -34,6 +37,32 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
 }
 
 describe.skipIf(!file)('imported candidate pipelines',()=>{
+  it('hides historical Spanish spillover and prevents new out-of-country OSM staging',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    const profile=GeographyProfileSchema.parse(JSON.parse(await readFile(new URL('../../../ops/geography/portugal.json',import.meta.url),'utf8')));
+    const active=vi.spyOn(geography,'geographyProfile').mockReturnValue({...profile,imports:{...profile.imports!,countryCodes:[]}});
+    try{
+      const f=await setup(c,pool);await f.enable('OSM_FEATURES');
+      const record=(recordKey:string,coordinates:[number,number])=>({scope:'DIRECT',recordKey,location:{type:'Point',coordinates},footprint:null,
+        uncertaintyMetres:10,label:recordKey,recordUrl:null,scoreAdjustment:0,details:{}});
+      const records=[record('node/pt',[-9.39,38.79]),record('node/es',[-8.15786292,41.966685])];
+      expect(await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',91,records),f.actor)).toMatchObject({candidates:2,skipped:0});
+      active.mockReturnValue(profile);
+      const bounds={west:-10,south:36,east:-5,north:44};
+      const index=new DiscoveryMapIndex(pool,locateMapAreas,()=>100,async()=>{});
+      expect((await index.summary({...bounds,zoom:5})).total).toBe(1);
+      await vi.waitFor(async()=>expect((await index.summary({...bounds,zoom:5})).exact).toBe(true));
+      const summary=await index.summary({...bounds,zoom:5});
+      expect(summary.areas.every(a=>a.country==='country:PT')).toBe(true);
+      const map=await f.discovery.map(bounds);expect(map.candidates).toHaveLength(1);
+      expect(map.candidates[0]!.location.coordinates).toEqual(records[0]!.location.coordinates);
+      const objectIds=(await c.query<{object_id:string}>('SELECT object_id FROM rockdev.discovery_candidates')).rows.map(r=>r.object_id);
+      expect(await f.discovery.mapObjects(objectIds,false,false)).toHaveLength(1);
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates')).rows[0].n).toBe(2);
+      expect(await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',92,records),f.actor)).toMatchObject({candidates:1,skipped:1,skippedRecords:['node/es']});
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates')).rows[0].n).toBe(3);
+    }finally{active.mockRestore();}
+  }));
+
   it('publishes immutable snapshots that are visible only while the pipeline is enabled',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool);
     const original=[await f.cave('101',30800,-24790),await f.cave('102',31800,-24790)];
