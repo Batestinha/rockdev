@@ -89,7 +89,7 @@ export const CatalogProposalEnvelopeV2Schema = z.object({ schemaVersion: z.liter
     issue("proposal exceeds the topo batch bound", ["changes"]);
   }
   if (envelope.sourceSystem === "CLIMBING_INGEST") {
-    if (envelope.changes.length !== 1) issue("Rockingest proposes one reconciled subject at a time", ["changes"]);
+    if (envelope.changes.length !== 1) issue("RockIngest proposes one reconciled subject at a time", ["changes"]);
     const change = envelope.changes[0];
     if (change && (change.entityKind === "ROUTE" || change.entityKind === "PITCH" || change.entityKind === "PROBLEM" || change.entityKind === "PLACE")
       && (!change.localRef.startsWith("cluster:") || !UuidSchema.safeParse(change.localRef.slice(8)).success)) {
