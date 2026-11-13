@@ -39,7 +39,19 @@ export function scannerAreaType(candidate:{kind:DiscoveryKind;detectionEvidence?
  * `pointMatchMetres`, because two buffered points rarely reach the IoU bound.
  */
 export async function matchDiscoveryObject(c:PoolClient,input:{kind:DiscoveryKind;areaType:string|null;footprint:string;location:string;pointMatchMetres?:number}) {
-  const matches=(await c.query<{id:string;physical_place_id:string|null}>(`SELECT o.id,b.id physical_place_id FROM rockdev.discovery_objects o
+  const matches=(await c.query<{id:string;physical_place_id:string|null}>(`WITH probe AS (SELECT ST_GeomFromGeoJSON($1) g,ST_GeomFromGeoJSON($4) p),
+    -- Every object the predicate below can accept, each reached through an index or a small set (11-13: the whole
+    -- table was scanned for every record, ~1.8 s per area; OSM import 093bda00 took 1h40 to prepare). The shape is an
+    -- observation's footprint, a linked boulder, or the object's own footprint; a point match is near its location.
+    near AS (SELECT o.id FROM rockdev.discovery_objects o,probe q WHERE o.footprint&&q.g
+      UNION SELECT object_id FROM rockdev.discovery_effective_observations
+      UNION SELECT id FROM rockdev.discovery_objects WHERE boulder_id IS NOT NULL
+      UNION SELECT object_id FROM rockdev.discovery_boulder_links
+      UNION SELECT object_id FROM rockdev.discovery_reviewed_objects WHERE place_kind='BOULDER'
+      -- An object whose kind differs from its initial kind has an observation, so it is already above.
+      UNION SELECT o.id FROM rockdev.discovery_objects o,probe q WHERE $5::double precision IS NOT NULL AND o.initial_kind=$2
+        AND ST_DWithin(o.location::geography,q.p::geography,$5))
+    SELECT o.id,b.id physical_place_id FROM near JOIN rockdev.discovery_objects o ON o.id=near.id
     LEFT JOIN rockdev.discovery_effective_observations h ON h.object_id=o.id
     LEFT JOIN rockdev.discovery_boulder_links link ON link.object_id=o.id
     LEFT JOIN rockdev.discovery_reviewed_objects review ON review.object_id=o.id AND review.place_kind='BOULDER'
