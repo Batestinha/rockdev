@@ -13,6 +13,7 @@ import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,isCountGroup,isGymGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import {groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
+import {disciplineMixes,placeIcon} from './map-icons.js';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {placeNameOnMap} from './map-overlay-policy.js';
 import { GoogleMapSession } from "./google-map-session.js";
@@ -651,11 +652,13 @@ export function GooglePlaceMap(props: Props) {
     const items:GoogleMarkerItem[]=[];
     if(props.scanningOrigin)items.push({id:'scanning-origin',coordinate:props.scanningOrigin,selected:true,title:t('Scanning plan expansion center'),
       icon:'scanning-origin',image:geographicMarkerImage,size:32,sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:130,activate:()=>undefined});
+    // Groups and containers are ringed by the disciplines they hold, as on the 2D map (Rockexplorer 1.21.0).
+    const mixes=disciplineMixes(props.hierarchyPlaces);
     for(const node of mapNodes){
       if(node.bounds[1][0]<bounds[0]!||node.bounds[0][0]>bounds[2]!||node.bounds[1][1]<bounds[1]!||node.bounds[0][1]>bounds[3]!)continue;
       // Every group the shared collision pass makes (Rockexplorer marker-collapse pipeline), not only gyms.
       if(isCountGroup(node)){
-        const selected=node.children.some(child=>selectedAncestors.has(child.placeId)),icon=groupImageId(node);
+        const selected=node.children.some(child=>selectedAncestors.has(child.placeId)),icon=groupImageId(node,mixes);
         items.push({id:node.key,coordinate:node.point,selected,
           title:isGymGroup(node)?t('{count} climbing gyms',{count:node.immediateMemberCount}):t('{count} places',{count:node.immediateMemberCount}),
           icon:`${icon}:${artworkRevision()}`,image:groupImageFactory(icon)!,
@@ -670,8 +673,8 @@ export function GooglePlaceMap(props: Props) {
         hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
         title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
         ...(placeNameOnMap(place.kind,zoom,props.labelsEnabled)?{label:place.name}:{}),
-        icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
-        image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,
+        icon:`${placeIcon(place,mixes).id}:${artworkRevision()}`,
+        image:placeIcon(place,mixes).image,size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:mapPlacePriority(place,selected),
         activate:()=>{
           const peers=isHumanMapPlace(place)?mapNodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(placesById.get(n.placeId)!)):mapNodes;
