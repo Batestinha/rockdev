@@ -12,6 +12,7 @@ import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit
   Cartographic,ConstantProperty,type ConstantPositionProperty,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,isCountGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import {groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
+import {disciplineMixes,placeIcon} from './map-icons.js';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
 import {markerImage,lifecyclePresentation,candidateDisplay,candidateStageLabel,placeMarkerKey,
@@ -229,18 +230,20 @@ export class CesiumSceneOverlays {
       const places=new Map(props.hierarchyPlaces.map(p=>[p.placeId,p]));
       const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
       const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion);
+      // Groups and containers are ringed by the disciplines they hold, as on the 2D map (Rockexplorer 1.21.0).
+      const mixes=disciplineMixes(props.hierarchyPlaces);
       for(const node of nodes){
         if(isCountGroup(node)){
-          const active=node.children.some(child=>selected.has(child.placeId)),icon=groupImageId(node);
+          const active=node.children.some(child=>selected.has(child.placeId)),icon=groupImageId(node,mixes);
           this.marker(source,node.key,node.point,String(node.immediateMemberCount),
             this.image(`${icon}:${artworkRevision()}`,groupImageFactory(icon)!),markerDisplaySize(view.zoom,active));
           this.actions.set(node.key,{priority:active?320:300,gymGroup:true,run:()=>props.onNodeSelect?.(node)});
           continue;
         }
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
-        const kind=placeMarkerKey(place),key='place:'+place.placeId,active=selected.has(place.placeId);
+        const key='place:'+place.placeId,active=selected.has(place.placeId),icon=placeIcon(place,mixes);
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-          this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
+          this.image(icon.id+artworkRevision(),icon.image),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
         this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[markerHit(placeMapHit(place)!)],run:()=>{
           const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
           const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
