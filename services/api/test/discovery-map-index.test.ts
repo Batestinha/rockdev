@@ -49,6 +49,12 @@ describe('full opportunity map summaries',()=>{
     await vi.waitFor(async()=>expect((await f.index.summary({...raw,sources:'LIDAR_SCANNER'})).total).toBe(1));
     expect((await f.index.summary(raw)).exact).toBe(true);
   });
+  it('omits identities absent from fused evidence even when excluded markers are requested',async()=>{
+    const f=fixture(1);f.fused.mockResolvedValue([]);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    const summary=await f.index.summary({...raw,includeExcluded:'true'});
+    expect(summary.total).toBe(0);expect(summary.areas).toEqual([]);
+  });
   it('does not mark a snapshot current when a write invalidates its pending identity read',async()=>{
     const f=fixture(1);let finish!:()=>void;
     const read=f.client.query.getMockImplementation()!;
@@ -84,7 +90,7 @@ describe('full opportunity map summaries',()=>{
     expect(details).toHaveBeenCalledTimes(1);
   });
   it('never merges summary cells across a region boundary',()=>{
-    const entry={objectId:'a',signature:'a',kind:'BOULDER',areaType:null,point:[-9,39],sources:['OSM'],score:.8,excluded:false,exact:true,country:'country:PT',region:'region:a'} as MapIndexEntry;
+    const entry={objectId:'a',signature:'a',kind:'BOULDER',areaType:null,point:[-9,39],sources:['OSM'],score:.8,excluded:false,present:true,exact:true,country:'country:PT',region:'region:a'} as MapIndexEntry;
     const cells=summaryCells([entry,{...entry,objectId:'b',region:'region:b'}],5);
     expect(cells).toHaveLength(2);expect(cells.every(c=>c.count===1)).toBe(true);
   });

@@ -29,7 +29,7 @@ export const SUMMARY_CELL_PIXELS=12;
 
 type Point=[number,number];
 export type MapIndexEntry={objectId:string;signature:string;kind:string;areaType:string|null;point:Point;sources:string[];
-  score:number;excluded:boolean;exact:boolean;country:string|null;region:string|null};
+  score:number;excluded:boolean;present:boolean;exact:boolean;country:string|null;region:string|null};
 export type AreaLocator=(points:ReadonlyMap<string,Point>)=>Promise<ReadonlyMap<string,{country:string;region:string|null}>>;
 type IdentityRow={id:string;object_id:string;kind:string;x:number;y:number;score:number;excluded:boolean;payload:Record<string,unknown>};
 type FusedRow={id:string;object_id:string;kind:string;x:number;y:number;score:number;excluded:boolean;payload:Record<string,unknown>};
@@ -41,7 +41,7 @@ async function withActiveRevision<T>(client:PoolClient,read:()=>Promise<T>):Prom
   return read();
 }
 const entryFields=(row:IdentityRow|FusedRow)=>({kind:row.kind,areaType:typeof row.payload.areaType==='string'?row.payload.areaType:null,
-  point:[Number(row.x),Number(row.y)] as Point,sources:markerSourceKeys(row.payload),score:Number(row.score),excluded:row.excluded});
+  point:[Number(row.x),Number(row.y)] as Point,sources:markerSourceKeys(row.payload),score:Number(row.score),excluded:row.excluded,present:true});
 
 export class DiscoveryMapIndex {
   private entries=new Map<string,MapIndexEntry>();
@@ -105,9 +105,9 @@ export class DiscoveryMapIndex {
           const entry=this.entries.get(id);if(!entry||entry!==snapshots.get(id))continue;
           const row=fused.get(id);
           // An object the fused read leaves out is not on the map.
-          const next=row?{...entry,...entryFields(row),exact:true}:{...entry,excluded:true,exact:true};
+          const next=row?{...entry,...entryFields(row),exact:true}:{...entry,present:false,exact:true};
           if(next.point[0]!==entry.point[0]||next.point[1]!==entry.point[1])moved.set(id,next.point);
-          changed||=next.exact!==entry.exact||next.excluded!==entry.excluded||next.kind!==entry.kind||next.areaType!==entry.areaType||next.score!==entry.score||next.sources.join()!==entry.sources.join()||moved.has(id);
+          changed||=next.exact!==entry.exact||next.present!==entry.present||next.excluded!==entry.excluded||next.kind!==entry.kind||next.areaType!==entry.areaType||next.score!==entry.score||next.sources.join()!==entry.sources.join()||moved.has(id);
           updates.set(id,next);
         }
         const areas=moved.size?await this.locate(moved):undefined;
@@ -148,6 +148,7 @@ export class DiscoveryMapIndex {
     const artworks=q.artworks?new Set(q.artworks):undefined,kinds=q.candidateKinds?new Set(q.candidateKinds):undefined,sources=q.sources;
     const matches:MapIndexEntry[]=[];
     for(const entry of this.entries.values()){
+      if(!entry.present)continue;
       if(entry.excluded&&!q.includeExcluded||entry.score<q.minimumScore)continue;
       if(kinds&&!kinds.has(entry.kind))continue;
       if(artworks&&!artworks.has(candidateArtwork({candidateKind:entry.kind as never,areaType:(entry.areaType??undefined) as never})))continue;
