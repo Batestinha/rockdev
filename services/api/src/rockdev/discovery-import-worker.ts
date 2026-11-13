@@ -14,6 +14,7 @@ import {readTextLines} from './read-text-lines.js';
 
 type Dependencies={jobId?:string;root:string;scripts:string;signal:AbortSignal;python?:string;fetch?:typeof fetch};
 const hash=(v:string|Buffer)=>createHash('sha256').update(v).digest('hex');
+const MAX_SOURCE_REDIRECTS=5;
 /** One bounded, durable job. Tests use the same worker with a fixture provider. */
 export async function runDiscoveryImport(pool:DatabasePool,deps:Dependencies):Promise<boolean>{
   const lock=await pool.connect();let locked=false;
@@ -43,8 +44,22 @@ export async function runDiscoveryImport(pool:DatabasePool,deps:Dependencies):Pr
       claim_until=clock_timestamp()+interval '5 minutes' WHERE id=$1 AND claim_token=$2 AND claim_until>clock_timestamp()`,[item.id,token])
       .then(r=>{if(!r.rowCount)controller.abort(Error('Import lease lost.'));}).catch(e=>controller.abort(e)).finally(()=>{renewing=false;});},30_000);
     const fetcher=deps.fetch??fetch;
+    // A public dataset may redirect within its own origin: Geofabrik's portugal-latest.osm.pbf is a 307 to the dated
+    // extract (11-13, job 093bda00 failed "fetch failed"). A redirect anywhere else is still refused.
+    const sourceFetch=async(url:string)=>{
+      const origin=new URL(url).origin;let current=new URL(url);
+      for(let hop=0;hop<=MAX_SOURCE_REDIRECTS;hop++){
+        const response=await fetcher(current.href,{signal,redirect:'manual'});
+        const location=response.status>=300&&response.status<400?response.headers.get('location'):null;
+        if(!location)return response;
+        await response.body?.cancel();const next=new URL(location,current);
+        if(next.origin!==origin)throw Error('Source redirected to another origin.');
+        current=next;
+      }
+      throw Error('Source redirected too many times.');
+    };
     const download=async(url:string,path:string,limit:number)=>{
-      const response=await fetcher(url,{signal,redirect:'error'});if(!response.ok||!response.body)throw Error(`Source returned HTTP ${response.status}.`);
+      const response=await sourceFetch(url);if(!response.ok||!response.body)throw Error(`Source returned HTTP ${response.status}.`);
       const file=await open(path,'wx',0o600),digest=createHash('sha256'),md5=createHash('md5');let bytes=0;
       try{for await(const value of response.body){signal.throwIfAborted();bytes+=value.byteLength;if(bytes>limit)throw Error('Source exceeds its import limit.');
         digest.update(value);md5.update(value);await file.write(value);}await file.sync();}finally{await file.close();}
@@ -93,7 +108,7 @@ export async function runDiscoveryImport(pool:DatabasePool,deps:Dependencies):Pr
         invalid=parsed.skipped;if(invalid)errors.push(`${invalid} source records could not be imported.`);
       }else{
         sourceUrl=geographyProfile()?.imports?.osmUrl??'';if(!sourceUrl)throw Error('OSM import source is not configured');
-        const checksum=await fetcher(sourceUrl+'.md5',{signal,redirect:'error'});if(!checksum.ok)throw Error('OSM checksum unavailable.');
+        const checksum=await sourceFetch(sourceUrl+'.md5');if(!checksum.ok)throw Error('OSM checksum unavailable.');
         if(!checksum.body)throw Error('OSM checksum unavailable.');
         let checksumText='',checksumBytes=0;for await(const part of checksum.body){checksumBytes+=part.byteLength;if(checksumBytes>1024)throw Error('OSM checksum exceeds its bound.');checksumText+=Buffer.from(part).toString('utf8');}
         const md5=checksumText.match(/^([a-f0-9]{32})\s/u)?.[1];if(!md5)throw Error('OSM checksum invalid.');

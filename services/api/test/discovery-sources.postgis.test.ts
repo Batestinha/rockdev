@@ -1,4 +1,4 @@
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import {mkdtemp,rm,readdir,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
@@ -174,6 +174,45 @@ describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>
       expect(requested).toEqual([osmUrl+'.md5']);
       expect((await c.query('SELECT state,failure FROM rockdev.discovery_import_jobs WHERE id=$1',[job.id])).rows[0])
         .toMatchObject({state:'FAILED',failure:'OSM checksum unavailable.'});
+    });}finally{await rm(root,{recursive:true,force:true});}
+  },60_000);
+  it('follows the extract alias to its dated file within the same origin, and refuses a redirect anywhere else',async()=>{
+    // 11-13: Geofabrik's portugal-latest.osm.pbf is a 307 to portugal-261111.osm.pbf; job 093bda00 failed "fetch failed".
+    const root=await mkdtemp(join(tmpdir(),'rockdev-source-redirect-test-'));
+    console.info(JSON.stringify({owner:'discovery-sources-test',root,removalCondition:'test finally'}));
+    try{await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID(),latest='https://download.osm.invalid/europe/test-latest.osm.pbf',dated='https://download.osm.invalid/europe/test-261111.osm.pbf';
+      const shipped=JSON.parse(await readFile(resolve('../../ops/geography/portugal.json'),'utf8'));
+      const body={...shipped,revision:'redirect-test',imports:{...shipped.imports,osmUrl:latest}};
+      await c.query('INSERT INTO rockdev.geography_profiles(id,revision,sha256,body) VALUES($1,$2,$3,$4)',[body.id,body.revision,'0'.repeat(64),JSON.stringify(body)]);
+      await c.query(`INSERT INTO rockdev.geography_active_profile(singleton,profile_id,revision) VALUES(true,$1,$2)
+        ON CONFLICT(singleton) DO UPDATE SET profile_id=excluded.profile_id,revision=excluded.revision`,[body.id,body.revision]);
+      await useActiveGeographyProfile(pool);
+      await c.query("UPDATE rockdev.candidate_pipelines SET enabled=true WHERE key='OSM_FEATURES'");
+      const bytes=Buffer.from('not really a pbf'),md5=createHash('md5').update(bytes).digest('hex');
+      const attempt=async(target:string)=>{
+        await c.query('SET LOCAL ROLE rockdev_api');
+        const source=(await discoverySources(c)).sources.find(s=>s.key==='OSM_FEATURES')!;
+        const job=await requestDiscoveryImport(pool,actor,source.key,{requestId:randomUUID(),expectedRevision:source.revision});
+        const requested:string[]=[];
+        await c.query('SET LOCAL ROLE rockdev_operator');
+        // The extractor is not installed here; reaching it proves the download and its checksum passed.
+        await runDiscoveryImport(pool,{root,scripts:resolve('../../scripts'),jobId:job.id,signal:new AbortController().signal,python:'/bin/false',
+          fetch:async(url,init)=>{const href=String(url);requested.push(href);expect(init?.redirect).toBe('manual');
+            if(href===latest+'.md5')return new Response(`${md5}  test-latest.osm.pbf\n`);
+            if(href===latest)return new Response(null,{status:307,headers:{location:target}});
+            if(href===dated)return new Response(bytes);
+            return new Response('Not found',{status:404});}});
+        await c.query('SET LOCAL ROLE rockdev_api');
+        const row=(await c.query('SELECT state,failure FROM rockdev.discovery_import_jobs WHERE id=$1',[job.id])).rows[0];
+        return {row,requested};
+      };
+      const followed=await attempt('/europe/test-261111.osm.pbf');
+      expect(followed.requested).toEqual([latest+'.md5',latest,dated]);
+      expect(followed.row).toMatchObject({state:'FAILED',failure:'OSM extraction failed.'});
+      const elsewhere=await attempt('https://elsewhere.invalid/test.osm.pbf');
+      expect(elsewhere.requested).toEqual([latest+'.md5',latest]);
+      expect(elsewhere.row).toMatchObject({state:'FAILED',failure:'Source redirected to another origin.'});
     });}finally{await rm(root,{recursive:true,force:true});}
   },60_000);
 });
