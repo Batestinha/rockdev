@@ -1,4 +1,5 @@
 import {discoverySummaryRetry,discoverySummaryTimer} from './discovery-summary-refresh.js';
+import {discoveryCandidateArtworks,discoverySummaryFilterKey} from './discovery-summary-filters.js';
 import {loadDiscoveryMapSummary} from './discovery-map-api.js';
 import {FacilityEditor} from './FacilityEditor.js';
 import {FacilityDetails} from '@topomare/rockexplorer';
@@ -1114,7 +1115,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return()=>controller.abort();
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
-  const discoverySummaryFilters=JSON.stringify([visibleVectorKinds,visibleVectorStages,opportunitySources,inventoryKind,inventoryLifecycle,characteristicFilters.length,lidarOnly,detectorMinimumScore,detectorExcluded,scannerRevisions]);
+  const discoverySummaryFilters=discoverySummaryFilterKey({kinds:visibleVectorKinds,stages:visibleVectorStages,sources:opportunitySources,
+    recordKind:inventoryKind,lifecycle:inventoryLifecycle,characteristicCount:characteristicFilters.length,
+    lidarOnly,minimumScore:detectorMinimumScore,includeExcluded:detectorExcluded,scannerRevisions});
   const detectorQuery=useRef<CandidateQueryBounds>(undefined);
   // A refused viewport is never read, so it leaves no bounds for a later viewport to reuse.
   const detectorViewportRefused=Boolean(viewport&&candidateViewportRefused(viewport));
@@ -1125,7 +1128,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       return;
     }
     // Candidate types are filtered client-side; the map read is not narrowed by kind.
-    const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="CLIFF"&&kind!=="CLIMBING_FACILITY"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="PLACE"&&kind!=="BOULDER_SEARCH_AREA"&&kind!=="CLIFF_SEARCH_AREA");
+    const candidateKinds=discoveryCandidateArtworks(visibleVectorKinds);
     const candidateStages=visibleVectorStages.filter(stage=>stage!=='ARCHIVED');
     if(candidateKinds.length===0||candidateStages.length===0) {
       setDetectorCandidates([]);setDiscoverySummaryState(undefined);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
@@ -1195,7 +1198,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     };
   }, [
     active, view, mapReady, viewport, discoverySummaryFilters,
-    visibleVectorKinds, visibleVectorStages, detectorExcluded,
+    detectorExcluded,
     detectorMinimumScore, lidarOnly, scannerRevisions,scannerHistory?.currentRevision,
     detectorReloadVersion,
     reloadVersion,
