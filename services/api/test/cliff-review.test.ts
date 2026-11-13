@@ -28,7 +28,7 @@ describe('reviewing scanner cliff evidence',()=>{
    editorPlace:async()=>new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([ClimbingRecordSchema.parse({...created!,cliff:undefined,id:'sector',kind:'SECTOR',parentId:null}),created!].map(record=>({record,updatedAt:new Date().toISOString()})),new Map(),'one')).detail(created!.id),
   } as unknown as ClimbingClient;
   await expect(reviewPotentialCliff(pool,owner,'human',actor,candidate,request)).rejects.toThrow('lost acknowledgement');
-  expect(prior).toBeUndefined();expect(created).toMatchObject({kind:'CLIFF',stage:'POTENTIAL_UNVISITED',visibility:'PRIVATE',sources:[],establishment:[]});
+  expect(prior).toBeUndefined();expect(created).toMatchObject({kind:'CLIFF',stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',sources:[],establishment:[]});
   candidate.superseded=true;
   const receipt=await reviewPotentialCliff(pool,owner,'human',actor,candidate,request);expect(receipt.replayed).toBe(true);
   expect(await reviewPotentialCliff(pool,owner,'human',actor,candidate,request)).toMatchObject({replayed:true});

@@ -23,7 +23,7 @@ try{
   await page.keyboard.press('Escape');
  };
  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Trama Plural');
- await select('Visibility','Private draft');
+ assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).count(),0);
  await select('Operating status','Operating');
  await select('Public access','Open to the public');
  await select('Training boards','Kilter Board');
@@ -34,11 +34,9 @@ try{
  await select('Lead climbing','No');
  await select('Top rope','No');
  await select('Auto belay','No');
- await select('Visibility','Public');
  await select('Operating status','Temporarily closed');
- assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).locator('xpath=../..').innerText(),'Private draft');
+ assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).count(),0);
  await select('Operating status','Operating');
- await select('Visibility','Public');
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'The editor must fit a narrow phone');
  await page.getByRole('button',{name:'OK',exact:true}).click();
  await page.getByText('This record changed. Reload before saving.',{exact:true}).waitFor();
@@ -53,5 +51,5 @@ try{
  assert.deepEqual(record.facility.boards,['KILTER','TENSION_2']);
  assert.equal(record.facility.bouldering,true);assert.equal(record.facility.lead,false);assert.equal(record.facility.topRope,false);assert.equal(record.facility.autoBelay,false);
  assert.deepEqual(errors,[]);
- console.log('Facility editor browser passed: mobile layout, board-only and mixed icons, public-access gating, atomic creation and stable conflict retry.');
+ console.log('Facility editor browser passed: mobile layout, board-only and mixed icons, independent facility access and public records, atomic creation and stable conflict retry.');
 }finally{await browser?.close();await server.close();}

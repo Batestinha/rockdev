@@ -49,7 +49,7 @@ async function scan(c:PoolClient,point:unknown,existingJob?:string){
 describe.skipIf(!file)('independent approximate locations in point-cloud learning',()=>{
   it('learns precise owner evidence once, excludes ambiguous matches, and invalidates withdrawn inputs',async()=>discoveryDatabaseFixture(file!,async c=>{
     const f=await setup(c),s=await scan(c,f.point),id='canonical-object:'+randomUUID();
-    const record=ClimbingRecordSchema.parse({id,revision:1,kind:'BOULDER',parentId:'retained-sector',name:'Established object',description:'',visibility:'MEMBERS',
+    const record=ClimbingRecordSchema.parse({id,revision:1,kind:'BOULDER',parentId:'retained-sector',name:'Established object',description:'',visibility:'PUBLIC',
       stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:f.point,footprint:null,precision:'PRECISE',horizontalUncertaintyMetres:1,evidenceIds:['precise-source']},
       sources:[],characteristics:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
       establishment:[{id:'precise-source',revision:1,origin:'SOURCE',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,
@@ -89,7 +89,7 @@ describe.skipIf(!file)('independent approximate locations in point-cloud learnin
     const f=await setup(c),s=await scan(c,f.point);
     const polygon=(await c.query('SELECT ST_AsGeoJSON(ST_Buffer(ST_GeomFromGeoJSON($1)::geography,100)::geometry,15)::jsonb polygon',[JSON.stringify(f.point)])).rows[0].polygon;
     const record=ClimbingRecordSchema.parse({id:'source-area:canonical',revision:1,kind:'AREA',parentId:null,name:'Bouldering area',description:'',
-      visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:['stated-area']},
+      visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:['stated-area']},
       sources:[],characteristics:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
       establishment:[{id:'stated-area',revision:1,origin:'SOURCE',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,
         presence:'PRESENT',position:null,horizontalUncertaintyMetres:null,containingArea:polygon,boulderingPresence:'AT_LEAST_ONE',citationId:'guidebook:page:5'}]});

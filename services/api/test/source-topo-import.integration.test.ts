@@ -29,7 +29,7 @@ describe.skipIf(!file)("source topo import",()=>{
         VALUES($1,$2,'Retained source problem','',NULL,$3)`,[problem,boulder,person]);
       await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
       const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null)=>ClimbingRecordSchema.parse({id,kind,parentId,
-        revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
+        revision:1,name:'Owner '+kind,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
         spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         sources:kind==='PROBLEM'?[{sourceId,subjectId:'source-route'}]:[],characteristics:[],media:[],establishment:[],grade:null,
         sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
@@ -448,7 +448,7 @@ describe.skipIf(!file)("source topo import",()=>{
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'owner-source-topo-fixture',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),person]);
       await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
       const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null)=>ClimbingRecordSchema.parse({id,kind,parentId,
-        revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
+        revision:1,name:'Owner '+kind,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
         spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         sources:kind==='PROBLEM'?[{sourceId,subjectId:'source-route'}]:[],characteristics:[],media:[],establishment:[],grade:null,
         sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});

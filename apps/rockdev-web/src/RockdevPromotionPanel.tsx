@@ -16,7 +16,7 @@ function LegacyPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewCo
   catalogReviewConfigurationError?: string;
 }) {
   const {t,tm}=useLanguage();
-  const [visibility, setVisibility] = useState<"PRIVATE" | "MEMBERS" | "PUBLIC">("MEMBERS");
+  const visibility = "PUBLIC" as const;
   const [scope,setScope]=useState<"ALL"|"APPROACHES">("ALL");
   const [snapshot, setSnapshot] = useState<RockdevCurrentPlacePromotionSnapshot>();
   const [receipt, setReceipt] = useState<RockdevPlacePromotionSubmissionResponse>();
@@ -61,7 +61,7 @@ function LegacyPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewCo
     try {
       const next = await loadPromotionSnapshot(snapshotId);
       if (next.selectedPlaceId !== place.placeId) throw new Error("This snapshot belongs to another place");
-      setSnapshot(next);setVisibility(next.visibility);if(next.schemaVersion===6)setScope(next.scope);setReviewed(false);setReceipt(undefined);
+      setSnapshot(next);if(next.schemaVersion===6)setScope(next.scope);setReviewed(false);setReceipt(undefined);
       setFreezeId(crypto.randomUUID());
       setSubmissionId(crypto.randomUUID());
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load the retained snapshot"); }
@@ -96,9 +96,7 @@ function LegacyPromotionPanel({ place, catalogReviewUrlTemplate, catalogReviewCo
         {sharedApproachesEnabled?<Select aria-label={t("Publication content")} value={scope} disabled={busy || receipt!==undefined}
           options={[{value:'ALL',label:t("Places, approaches and completed topos")},{value:'APPROACHES',label:t("Shared approaches only")}]}
           onChange={value=>{setScope(value);setReadiness(undefined);setSnapshot(undefined);setReviewed(false);setReceipt(undefined);setFreezeId(crypto.randomUUID());setSubmissionId(crypto.randomUUID());}}/>:null}
-        <Select aria-label={t("RockDB visibility")} value={visibility} disabled={busy}
-          options={["PRIVATE", "MEMBERS", "PUBLIC"].map((value) => ({ value, label: value.toLowerCase() }))}
-          onChange={(value) => { setVisibility(value); setFreezeId(crypto.randomUUID()); setSnapshot(undefined); setReviewed(false); setReceipt(undefined); setSubmissionId(crypto.randomUUID()); }} />
+
         <Button icon={<FileCheck2 size={16} />} loading={busy} disabled={!readiness?.ready} onClick={() => void freeze()}>{t("Freeze review snapshot")}</Button>
       </Space>
       {readiness?<Alert type={readiness.ready?'success':'warning'} message={readiness.ready ? t("Ready to freeze for review") : t("Resolve before RockDB review")}

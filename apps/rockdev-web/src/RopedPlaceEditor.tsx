@@ -110,7 +110,7 @@ export function RopedPlaceEditor({intent,open,online,onMapChange,onClose,onDone}
       if(pending.current?.payload===payload)batch.mutationId=pending.current.mutationId;else pending.current={payload,mutationId:batch.mutationId};
       const receipt=await saveRopedBatch(batch),saved=receipt.records[0]!;pending.current=undefined;
       onDone({id:saved.id,kind:intent.kind,created:intent.mode==='CREATE',notice:intent.mode==='CREATE'?
-        (intent.kind==='CLIFF'?'Cliff created. It stays private until you change its visibility.':'Route created. Fill in its grade and pitches.'):
+        (intent.kind==='CLIFF'?'Cliff created and shared with RockDB.':'Route created. Fill in its grade and pitches.'):
         receipt.replayed?'The previously saved position was recovered.':'Position saved.'});
     }catch(caught){setError(caught instanceof Error?caught.message:'Could not save this position');}
     finally{setBusy(false);}

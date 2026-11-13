@@ -29,7 +29,7 @@ import {PlacePublicationService} from '../src/rockdev/publication-service.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const base=(id:string,parentId:string|null,kind:ClimbingRecord['kind']):ClimbingRecord=>ClimbingRecordSchema.parse({id,parentId,kind,
-  revision:1,name:'Owner '+kind,description:'Owner description',visibility:'PRIVATE',stage:'DEVELOPMENT_STARTED',generated:false,
+  revision:1,name:'Owner '+kind,description:'Owner description',visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},sources:[],characteristics:[],
   media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{

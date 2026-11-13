@@ -1702,7 +1702,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         if(bootstrap?.capabilities.canAddPhoto)void photoUploads.upload(manualPhotosKey);
         setCreateParentContextId(undefined);setParentCandidates(undefined);setDraftMarker(undefined);setCanvasTool("BROWSE");
         createForm.resetFields();setSelectedPlaceId(saved.id);setSelectedPlaceRecord(undefined);setDetailsOpen(false);
-        refreshPlaces();setActionStatus("Cliff saved. It stays private until you change its visibility.");
+        refreshPlaces();setActionStatus("Cliff saved and shared with RockDB.");
         return;
       }
       if(!offline.online){
