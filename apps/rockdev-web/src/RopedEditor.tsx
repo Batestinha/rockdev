@@ -101,7 +101,6 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
   {r?<Form component="div" layout="vertical">
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
-   {field('Visibility',<Select aria-label={t('Visibility')} value={r.visibility} options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:t(value.toLowerCase())}))} onChange={visibility=>update({visibility})}/>)}
    {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED'].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))} onChange={stage=>update({stage})}/>)}
    <Space wrap>{field('Latitude',<InputNumber<number> aria-label={t('Latitude')} min={-90} max={90} value={latitude} onChange={setLatitude}/>)}
      {field('Longitude',<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude}/>)}
@@ -131,7 +130,6 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
       <Button disabled={index===0} onClick={()=>move(-1)}>{t('Move up')}</Button><Button disabled={index===structure.pitchIds.length-1} onClick={()=>move(1)}>{t('Move down')}</Button>
       <Button onClick={()=>update({route:{...structure,pitchIds:structure.pitchIds.filter(p=>p!==id),pitchSequenceComplete:false}})}>{t('Remove from sequence')}</Button></Space>
       {owned?<>{field('Pitch name',<Input aria-label={t('Pitch name')} value={p.record.name} onChange={e=>set({name:e.target.value})}/>)}
-       {field('Pitch visibility',<Select aria-label={t('Pitch visibility')} value={p.record.visibility} options={['PRIVATE','MEMBERS','PUBLIC'].map(value=>({value,label:t(value.toLowerCase())}))} onChange={visibility=>set({visibility})}/>)}
        {field('Pitch description',<Input.TextArea aria-label={t('Pitch description')} value={p.record.description} onChange={e=>set({description:e.target.value})}/>)}{climbFields(p.record,set)}
        {(['startBelayId','endBelayId'] as const).map(key=>field(key==='startBelayId'?'Start belay':'End belay',<Select key={key} allowClear aria-label={t(key==='startBelayId'?'Start belay':'End belay')} value={p.record.pitch?.[key]??null}
          options={structure.belays.map(b=>({value:b.id,label:b.name}))} onChange={value=>set({pitch:{schemaVersion:1,startBelayId:p.record.pitch?.startBelayId??null,endBelayId:p.record.pitch?.endBelayId??null,[key]:value??null}})}/>))}</>:<Typography.Paragraph>{t('Edit shared pitches on their owning route.')}</Typography.Paragraph>}

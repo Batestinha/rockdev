@@ -1,5 +1,5 @@
 import {useEffect,useState} from 'react';
-import {Alert,Button,Card,Checkbox,Input,Select,Space,Tag,Typography} from 'antd';
+import {Alert,Button,Card,Checkbox,Input,Space,Tag,Typography} from 'antd';
 import {apiRequest,platformRequest} from '@topomare/rockdev-web-ui';
 import {ReviewedPlaceDraftV1Schema,ReviewedPlaceStatusV1Schema,RockdevDeliveryAuthorizationV1Schema,SourceSpatialObservationV1Schema,type ReviewedPlaceDraftV1,type ReviewedPlaceStatusV1} from '@topomare/rockdev-contracts';
 import {type RockdevPlaceV4} from './current-places.js';
@@ -16,7 +16,7 @@ function problemSummary(value:unknown):string{const p=value as Record<string,unk
 async function json(response:Response){if(!response.ok){const body=await response.json().catch(()=>({}));throw new Error(body.error??`Request failed (${response.status})`);}return response.json();}
 export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
   const {t,tm,dateLocale}=useLanguage(),[status,setStatus]=useState<ReviewedPlaceStatusV1>(),[draft,setDraft]=useState<ReviewedPlaceDraftV1>();
-  const [visibility,setVisibility]=useState<'PUBLIC'|'MEMBERS'|'PRIVATE'>('PRIVATE'),[withdraw,setWithdraw]=useState(false),[reason,setReason]=useState('');
+  const visibility='PUBLIC' as const;const [withdraw,setWithdraw]=useState(false),[reason,setReason]=useState('');
   const [checked,setChecked]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState<string>();
   useEffect(()=>{let active=true;setDraft(undefined);setChecked(false);setStatus(undefined);setError(undefined);setWithdraw(false);setReason('');
     void jsonFetchStatus();async function jsonFetchStatus(){try{const next=ReviewedPlaceStatusV1Schema.parse(await json(await apiRequest(`/v1/rockdev/places/${place.placeId}/reviewed-facts`,{cache:'no-store'})));if(active)setStatus(next);}
@@ -46,8 +46,7 @@ export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
       {status.changedSinceReview?<Tag color="orange">{t('Changes need review')}</Tag>:null}</Space>:null}
     {status?.receipt?<Typography.Paragraph type="secondary">{t('RockDB received {count} fact revisions at {time}.',{count:status.receipt.revisionIds.length,time:new Date(status.receipt.receivedAt).toLocaleString(dateLocale)})}</Typography.Paragraph>:null}
     {status?.lastError?<Alert type="warning" message={t('Delivery is retained for retry')} description={status.lastError}/>:null}
-    <Space wrap><Select aria-label={t('Shared fact visibility')} value={visibility} disabled={busy} onChange={v=>{setVisibility(v);setDraft(undefined);setChecked(false);}}
-      options={['PRIVATE','MEMBERS','PUBLIC'].map(v=>({value:v,label:t(v.toLowerCase())}))}/>
+    <Space wrap>
       {status?.shared?<Checkbox checked={withdraw} disabled={busy} onChange={e=>{setWithdraw(e.target.checked);setDraft(undefined);setChecked(false);}}>{t('Withdraw shared facts')}</Checkbox>:null}
       <Button loading={busy} onClick={()=>void prepare()} disabled={withdraw&&!reason.trim()||place.lifecycle==='BUSTED'&&!withdraw}>{t('Prepare facts for review')}</Button></Space>
     {withdraw?<Input.TextArea aria-label={t('Withdrawal reason')} value={reason} onChange={e=>{setReason(e.target.value);setDraft(undefined);setChecked(false);}} maxLength={2000}/>:null}
@@ -58,7 +57,7 @@ export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
           <Typography.Paragraph>{f.operation==='retract'?f.retractionReason:typeof f.value==='string'?f.value:f.field==='climbing_discipline'?disciplineText(f.value,t):f.field==='climbing_problem'?problemSummary(f.value):f.field==='protected_source_reference'?t('Protected topo and photo reference; media remain protected'):f.field==='access_context'?String((f.value as {name:string}).name):f.field==='subject_relation'?t('Recorded parent place'):f.field.startsWith('characteristic:')?Object.entries((f.value as {payload:Record<string,unknown>}).payload).map(([key,value])=>`${key.replaceAll('_',' ')}: ${Array.isArray(value)?value.join(', '):String(value)}`).join(' · '):null}</Typography.Paragraph>
           <Typography.Text type="secondary">{f.derivation.scannerDerived?t('Includes scanner-derived evidence'):t('Reviewed place information')} · {t('Place version')} {draft.placeRevision}</Typography.Text>
         </div>;})}
-      <Checkbox checked={checked} onChange={e=>setChecked(e.target.checked)} disabled={busy}>{t('I reviewed these facts, their locations and visibility')}</Checkbox>
+      <Checkbox checked={checked} onChange={e=>setChecked(e.target.checked)} disabled={busy}>{t('I reviewed these facts and their locations')}</Checkbox>
       <Button type="primary" loading={busy} disabled={!checked} onClick={()=>void approve()}>{t(status?.shared?'Approve changes':'Approve and share place')}</Button>
     </>:null}
   </Space></Card>;

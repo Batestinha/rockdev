@@ -3,12 +3,13 @@ import {readFileSync} from 'node:fs';
 import type {PoolClient} from 'pg';
 import {ApproachRecordV3Schema} from '@topomare/rockdev-contracts';
 import type {ClimbingReplica} from '@topomare/rockexplorer/climbing/replica';
+import {facilityCreationRecord} from '@topomare/rockexplorer/climbing/facility-command';
 import {applyClimbingReplica} from '../src/rockdev/climbing-cache.js';
 import {ownerFixture} from './climbing-owner-fixture.js';
 
-function fixture(visibility:'PUBLIC'|'MEMBERS'|'PRIVATE'='MEMBERS'){
+function fixture(){
   return ownerFixture('approach:reader','Approach reader fixture',{
-    kind:'APPROACH',parentId:'area:reader',visibility,sectorId:'sector:reader',parkingId:'parking:reader',
+    kind:'APPROACH',parentId:'area:reader',visibility:'PUBLIC',sectorId:'sector:reader',parkingId:'parking:reader',
     segmentIds:['segment:authored','segment:adopted','segment:extension'],
     approachTerminal:{outcome:'EXTENDED',start:{segment:0,at:[-9,38]},cut:{segment:1,at:[-8.999,38]},
       extensionId:'segment:extension',adoptedIds:['segment:adopted'],
@@ -18,6 +19,19 @@ function fixture(visibility:'PUBLIC'|'MEMBERS'|'PRIVATE'='MEMBERS'){
 }
 
 describe('approach terminal reader compatibility',()=>{
+  it('advances past a public facility whose physical access and operating status are unknown',async()=>{
+    const record=facilityCreationRecord('facility:unverified','Unverified venue');
+    const query=vi.fn(async(_sql:string,_values?:unknown[])=>({rowCount:1,rows:[]}));
+    expect(record.facility).toMatchObject({access:'UNKNOWN',status:'UNKNOWN'});
+    await applyClimbingReplica({query} as unknown as PoolClient,'10',{
+      consumer:'rockdev-cache',through:'11',hasMore:false,
+      entries:[{id:record.id,revision:record.revision,available:true,aliases:[],record}],
+    });
+    const insert=query.mock.calls.find(([sql])=>sql.includes('INSERT INTO rockdev.climbing_cache'));
+    expect(JSON.parse(String(insert![1]![4]))).toMatchObject({visibility:'PUBLIC',facility:record.facility});
+    expect(query.mock.calls.at(-1)?.[1]).toEqual(['10','11',false]);
+  });
+
   it('accepts the core projected start, adopted join and cut extension through the editor access contract',()=>{
     const fixture=JSON.parse(readFileSync(new URL('./fixtures/reader-terminal-fixture.json',import.meta.url),'utf8'));
     const approach=ApproachRecordV3Schema.parse(fixture.access.approaches[0]);
@@ -32,8 +46,8 @@ describe('approach terminal reader compatibility',()=>{
     expect(owner.writes).toBe(0);
   });
 
-  it.each(['PUBLIC','MEMBERS','PRIVATE'] as const)('accepts %s replica terminals before advancing the cache cursor',async visibility=>{
-    const {record}=fixture(visibility),query=vi.fn(async(_sql:string,_values?:unknown[])=>({rowCount:1,rows:[]}));
+  it('accepts public replica terminals before advancing the cache cursor',async()=>{
+    const {record}=fixture(),query=vi.fn(async(_sql:string,_values?:unknown[])=>({rowCount:1,rows:[]}));
     const page:ClimbingReplica={consumer:'rockdev-cache',through:'11',hasMore:false,
       entries:[{id:record.id,revision:record.revision,available:true,aliases:[record.id],record}]};
     await applyClimbingReplica({query} as unknown as PoolClient,'10',page);

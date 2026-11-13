@@ -40,7 +40,6 @@ export function ropedCapturePermissions(batch:ClimbingCommandBatch,bases:readonl
   for(const command of batch.commands){
     if(command.operation==='CREATE'){const record=command.record;
       required.add(climb(record.kind)?'rockdev.topo.draw':'rockdev.location.create');
-      if(record.visibility!=='PRIVATE')required.add('rockdev.curate');
       if(record.stage!=='POTENTIAL_UNVISITED'&&!(climb(record.kind)&&record.stage==='DEVELOPMENT_STARTED'))required.add('rockdev.location.transition');
     }else if(command.operation==='EDIT'){
       if(!bases.some(base=>base.id===command.id))throw Error('An offline roped edit needs its saved record');
