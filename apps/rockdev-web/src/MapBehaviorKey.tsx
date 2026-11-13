@@ -4,7 +4,7 @@ import {PlaceArtworkSymbol} from './PlaceArtworkSymbol.js';
 import {placeArtworkPresentation} from './place-artwork.js';
 import {useLanguage} from './language.js';
 /** How the legend explains an opportunity's mark. */
-export const OPPORTUNITY_MARK_TEXT='An amber outline marks an opportunity: a suggestion from a machine or map source that nobody has reviewed yet. Nearby opportunities share a numbered cluster; zoom in to see individual markers.';
+export const OPPORTUNITY_MARK_TEXT='An amber outline marks an opportunity: a suggestion from a machine or map source that nobody has reviewed yet. Nearby opportunities share one amber-ringed count with the ? badge, apart from search areas; zoom in to see individual markers.';
 export function CandidateEvidenceKey(){
   const {t}=useLanguage();
   return <details><summary>{t('Opportunity types')}</summary>
@@ -20,6 +20,7 @@ export function SearchAreasKey(){
   return <details><summary>{t('How search areas work')}</summary>
       <p>{t('A magnifying glass marks a place someone chose to search. What is in its glass is what they are looking for. Search areas carry no lifecycle badge.')}</p>
       <p><span className="legend-row"><PlaceArtworkSymbol artwork="BOULDER_SEARCH_AREA" searchState="SEARCHED"/>{t('Searched, nothing found')}</span></p>
+      <p>{t('Nearby search areas share one plain magnifying glass holding their count, whether they search for boulders or cliffs. They never group with opportunities.')}</p>
       <p>{t('Boulders people find inside a search area raise its ranking.')}</p>
     </details>;
 }

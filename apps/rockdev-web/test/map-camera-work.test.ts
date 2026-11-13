@@ -16,7 +16,9 @@ describe('work done per camera move',()=>{
   const source=readFileSync(new URL('../src/RockdevWorkspace.tsx',import.meta.url),'utf8');
   expect(source).toContain('VIEWPORT_SETTLE_MS=200');expect(source).toMatch(/clearTimeout\(pendingViewport\.current\);\s*pendingViewport\.current=setTimeout/);
  });
- it('reads cluster images without forcing a GPU read-back',()=>{
-  expect(readFileSync(new URL('../src/opportunity-cluster-images.ts',import.meta.url),'utf8')).toMatch(/willReadFrequently:true/);
+ it('draws cluster images with the core artwork, not a canvas of its own',()=>{
+  // The core's discoveryGroupImage reads its canvas with willReadFrequently, so no GPU read-back.
+  const source=readFileSync(new URL('../src/discovery-group-images.ts',import.meta.url),'utf8');
+  expect(source).toContain('discoveryGroupImage(');expect(source).not.toContain('getContext(');
  });
 });

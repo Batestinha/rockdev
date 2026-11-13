@@ -2,7 +2,6 @@ import {expect,it} from 'vitest';
 import type {DiscoverySources} from '@topomare/rockdev-contracts';
 import {opportunityClassLabel} from '../src/opportunity-class-label.js';
 import {mapVectorKindGroups,mapVectorSections,toggleMapVectorGroup} from '../src/map-vector-filter.js';
-import {clusterCountLabel} from '../src/opportunity-cluster-images.js';
 const source=(key:string,label:string,candidateClasses:string[],enabled=true)=>({key,label,candidateClasses,enabled});
 const catalogue=(sources:unknown[])=>({schemaVersion:1,sources} as DiscoverySources);
 it('derives class membership from current source metadata, including new and disabled sources',()=>{
@@ -28,6 +27,4 @@ it('keeps imported areas among the opportunities and search areas apart from the
   expect(sections['Search areas']).toEqual(['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA']);
   expect(sections['Opportunities']).toContain('UNCLASSIFIED');expect(sections['Opportunities']).not.toContain('BOULDER_SEARCH_AREA');
 });
-it('keeps cluster counts readable at the abbreviation boundaries',()=>{
-  expect([2,58,999,1000,1250,10000].map(clusterCountLabel)).toEqual(['2','58','999','1k','1.3k','10k']);
-});
+

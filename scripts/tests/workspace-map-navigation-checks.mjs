@@ -192,22 +192,26 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   const renderedAreas=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']}).map(f=>f.properties)`);
   assert(!(await footprints()).some(p=>p.kind==='SEARCH_AREA'),'Search-area footprints require selection');
   assert(!(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId),'Busted outlines must be hidden by default');
+  // Search areas and opportunities cluster apart (user, 2026-11-13): the hand-drawn area stays its own marker
+  // beside the four suggestions' cluster, and its filter removes only the area.
   const opportunityCluster=count=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-clusters']}).some(f=>f.properties.point_count===${count})`);
-  await eventually(()=>opportunityCluster(5));
+  const searchAreaMarker=placeId=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-search-areas']}).some(f=>f.properties.placeId===${JSON.stringify(placeId)})`);
+  await eventually(async()=>await opportunityCluster(4)&&await searchAreaMarker(navigationSearchArea.placeId));
   await filterClick('[aria-label="Show Search area · created by hand objects"]');
-  await eventually(()=>opportunityCluster(4));
+  await eventually(async()=>await opportunityCluster(4)&&!await searchAreaMarker(navigationSearchArea.placeId));
   await filterClick('[aria-label="Show Search area · created by hand objects"]');
-  await eventually(()=>opportunityCluster(5));
+  await eventually(async()=>await opportunityCluster(4)&&await searchAreaMarker(navigationSearchArea.placeId));
   await filterClick('[aria-label="Show busted search areas"]');
   await jump(navigationBustedArea.labelPoint.coordinates,16);
-  const bustedMarker=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-detector-candidates']}).some(f=>f.properties.placeId===${JSON.stringify(navigationBustedArea.placeId)})`);
+  const bustedMarker=()=>searchAreaMarker(navigationBustedArea.placeId);
   await eventually(bustedMarker);
   assert(!(await footprints()).some(p=>p.placeId===navigationBustedArea.placeId),'A visible search-area marker must not imply a selected footprint');
   await filterClick('[aria-label="Show busted search areas"]');
   await eventually(async()=>!await bustedMarker());
   await record('search-area-markers-respect-kind-and-busted-filters-without-unselected-polygons',true);
   await jump(navigationSearchArea.labelPoint.coordinates,16);
-  await eventually(()=>opportunityCluster(5));await tap(navigationSearchArea.labelPoint.coordinates);
+  // The area's magnifier overlaps the suggestions' cluster beside it: one tap offers all five, typed.
+  await eventually(()=>opportunityCluster(4));await tap(navigationSearchArea.labelPoint.coordinates);
   await eventually(async()=>await title()==='Choose an object');
   assert.deepEqual((await categories()).map(c=>c.kind),['PLACE','CANDIDATE']);
   assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('5 objects at this location')"));
@@ -215,9 +219,9 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await eventually(async()=> (await renderedAreas()).some(p=>p.placeId===navigationSearchArea.placeId&&p.active));
   await click(`${detail} [aria-label="Close selection"]`);await eventually(()=>evaluate(`!document.querySelector('${detail}')`));
   await eventually(async()=> !(await footprints()).some(p=>p.placeId===navigationSearchArea.placeId));
+  await filterClick('.legend-filter-row:has([data-artwork="MACHINE_BOULDER"]) input[type="checkbox"]');await eventually(()=>opportunityCluster(3));
   await filterClick('.legend-filter-row:has([data-artwork="MACHINE_BOULDER"]) input[type="checkbox"]');await eventually(()=>opportunityCluster(4));
-  await filterClick('.legend-filter-row:has([data-artwork="MACHINE_BOULDER"]) input[type="checkbox"]');await eventually(()=>opportunityCluster(5));
-  await record('mixed-opportunity-cluster-opens-human-area-and-filters-machine-boulders',true);
+  await record('overlapping-search-area-and-opportunity-cluster-open-together-and-filter-machine-boulders',true);
   const layersWereOpen=await evaluate("document.querySelector('.rockdev-map-legend').open");
   await click('.rockdev-map-key > summary');await eventually(()=>evaluate("document.querySelector('.rockdev-map-key').open"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group')].map(g=>g.getAttribute('aria-label'))"),['Places in development','Opportunities']);

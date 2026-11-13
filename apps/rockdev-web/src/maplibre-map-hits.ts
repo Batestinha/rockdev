@@ -6,6 +6,7 @@ import type {RockdevPlaceV4} from './current-places.js';
 import type {MapContainerFootprint} from './map-hierarchy-context.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import {AuthorityRoutePropertiesSchema} from '@topomare/rockdev-contracts';
+import {DISCOVERY_CLUSTER_SOURCES,discoveryClusterFamily} from './discovery-group-images.js';
 import {authorityRouteHit,accessMapHits,candidateMapHit,collectMapHits,markerHit,osmMapHit,placeMapHit,MAXIMUM_MAP_HITS,type MapHit,type MapHitCollection} from './map-hits.js';
 export type MapLibreHitContext={places:readonly RockdevPlaceV4[];footprints:readonly MapContainerFootprint[]|undefined;
   candidates:readonly DiscoveryMapMarker[];candidatesVisible:boolean;access:WorkspaceAccessOverlay|undefined};
@@ -17,8 +18,11 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
   const features=map.queryRenderedFeatures([[point.x-3,point.y-3],[point.x+3,point.y+3]] as [PointLike,PointLike]);
   const coordinate=map.unproject([point.x,point.y]),zoom=Math.min(22,Math.ceil(map.getZoom())+2);
   const current=()=>typeof reader==='function'?reader():reader;
-  const clusters=[...new Set(features.slice(0,2000).flatMap(feature=>
-    feature.source==='rockdev-detector-candidates'&&typeof feature.properties?.cluster_id==='number'?[feature.properties.cluster_id as number]:[]))];
+  // Search areas and opportunities cluster in separate sources; a cluster id only means something in its own source.
+  const clusters=[...new Map(features.slice(0,2000).flatMap(feature=>{
+    const family=discoveryClusterFamily(feature.source),id=feature.properties?.cluster_id;
+    return family&&typeof id==='number'?[[`${family}:${id}`,{family,id}] as const]:[];
+  })).values()];
   const collect=(leaves:readonly {id:string;placeId?:string}[],partial:boolean)=>{
   const context=current();
   const places=new Map(context.places.map(place=>[place.placeId,place])),candidates=new Map(context.candidates.map(c=>[c.candidateId,c]));
@@ -35,7 +39,8 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
       if(feature.source==='rockdev-selected-footprint'&&!context.footprints?.some(item=>item.place.placeId===placeId&&item.interactive))continue;
       const place=places.get(placeId),hit=place&&placeMapHit(place,undefined,place.parentPlaceId?places.get(place.parentPlaceId)?.name:undefined);
       if(hit)hits.push(feature.source==='rockdev-selected-footprint'?hit:markerHit(hit));
-    }else if(feature.source==='rockdev-detector-candidates'&&typeof p.placeId==='string'){
+    }else if(feature.source===DISCOVERY_CLUSTER_SOURCES.SEARCH_AREA){
+      if(typeof p.cluster_id==='number'||typeof p.placeId!=='string')continue;
       const place=places.get(p.placeId),hit=place?.kind==='SEARCH_AREA'&&placeMapHit(place);
       if(hit)hits.push(markerHit(hit));
     }else if((feature.source==='rockdev-detector-candidates'||feature.source==='rockdev-detector-areas')&&context.candidatesVisible){
@@ -57,10 +62,10 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
   return collectMapHits(hits,{truncated:partial||features.length>2000||clusters.length>8,coordinate:[coordinate.lng,coordinate.lat],zoom});
   };
   if(!clusters.length)return collect([],false);
-  const source=map.getSource('rockdev-detector-candidates') as GeoJSONSource|undefined;
   return (async()=>{
   const members:{id:string;placeId?:string}[]=[];let truncated=false;
-  for(const id of clusters.slice(0,8)){
+  for(const {family,id} of clusters.slice(0,8)){
+    const source=map.getSource(DISCOVERY_CLUSTER_SOURCES[family]) as GeoJSONSource|undefined;
     try{const leaves=await source?.getClusterLeaves(id,MAXIMUM_MAP_HITS+1,0)??[];truncated||=leaves.length>MAXIMUM_MAP_HITS;
       for(const leaf of leaves.slice(0,MAXIMUM_MAP_HITS))members.push({id:String(leaf.properties?.id),
         ...(typeof leaf.properties?.placeId==='string'?{placeId:leaf.properties.placeId}:{})});

@@ -7,6 +7,11 @@ export const DETECTOR_CANDIDATE_HIT_LAYER_IDS = [
   "rockdev-detector-candidate-halo",
   "rockdev-detector-area-selected-fill",
 ] as const;
+/** Single search areas; their clusters are separate (discovery-group-images.ts). */
+export const SEARCH_AREA_HIT_LAYER_IDS = [
+  "rockdev-search-areas",
+  "rockdev-search-area-halo",
+] as const;
 export const PLACE_HIT_LAYER_IDS = [
   "rockdev-places",
 ] as const;

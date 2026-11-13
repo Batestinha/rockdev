@@ -10,7 +10,7 @@ import {defaultMapVectorStages,mapVectorKindGroups,mapVectorSections,mapVectorSt
 import {candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 
-import {explorerLegendContent,MapLegend as ExplorerLegend,type LegendPlaceKind,type LegendToggle} from '@topomare/rockexplorer';
+import {DiscoveryGroupSymbol,explorerLegendContent,MapLegend as ExplorerLegend,type LegendPlaceKind,type LegendToggle} from '@topomare/rockexplorer';
 export interface MapKeyContent {
   sources?:DiscoverySources|undefined;places:boolean;candidates:boolean;kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
   approaches:boolean;osmTrails:boolean;rockdevTrails:boolean;roads:boolean;viaFerratas:boolean;officialRoutes:boolean;
@@ -35,10 +35,12 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
     places:content.places?{kinds:placeKinds,toggle:sectionToggle(PLACES_SECTION),kindToggle,containerColors:content.containerColors,
       parking:content.parkingToggle??true,approaches:content.approachesToggle??true,footer:<ContainerBehaviorKey/>}:false,
     // Search areas and opportunities are separate families (user, 2026-11-12): a magnifying glass for what someone
-    // chose to search, an amber outline for what a machine or map source suggests.
+    // chose to search, an amber outline for what a machine or map source suggests. They also group apart (2026-11-13).
     groups:content.candidates?[{key:'search-areas',title:SEARCH_AREAS_SECTION,toggle:sectionToggle(SEARCH_AREAS_SECTION),body:<><MapObjectRows title={SEARCH_AREAS_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
+      <span className="legend-row"><DiscoveryGroupSymbol family="SEARCH_AREA"/><span>{t('Nearby search areas')}</span></span>
       <SearchAreasKey/></>},
       {key:'opportunities',title:OPPORTUNITIES_SECTION,toggle:sectionToggle(OPPORTUNITIES_SECTION),body:<><MapObjectRows title={OPPORTUNITIES_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
+      <span className="legend-row"><DiscoveryGroupSymbol family="OPPORTUNITY"/><span>{t('Nearby opportunities')}</span></span>
       <Typography.Paragraph type="secondary">{t(OPPORTUNITY_MARK_TEXT)}</Typography.Paragraph>
       <CandidateEvidenceKey/></>}]:[],
     lifecycle:content.places||content.candidates?{stages,stageToggle,toggle:content.onStages?{checked:content.stages.length>0,onChange:(on:boolean)=>content.onStages!(on?[...defaultMapVectorStages]:[])}:undefined}:false,
