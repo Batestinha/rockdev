@@ -24,7 +24,7 @@ describe('opportunity clusters',()=>{
     expect(items.map(opportunityHit).map(hit=>hit.key)).toEqual(items.map(item=>item.key));
   });
   it('clusters search areas and opportunities apart, even at one point (user, 2026-11-13)',()=>{
-    const cliffSearch={...area,placeId:'cliff-search',prospect:{origin:'MANUAL',target:'CLIFFS'}} as RockdevPlaceV4;
+    const cliffSearch={...area,placeId:'cliff-search',prospect:{origin:'MANUAL',target:'CLIFFS'}} as unknown as RockdevPlaceV4;
     const searchAreas=mapSearchAreas([area,cliffSearch,boulder]),opportunities=mapCandidateOpportunities(candidates);
     expect(searchAreas.map(item=>item.key)).toEqual(['place:shared-id','place:cliff-search']);
     expect(opportunities.map(item=>item.key)).toEqual(candidates.map(c=>'candidate:'+c.candidateId));
