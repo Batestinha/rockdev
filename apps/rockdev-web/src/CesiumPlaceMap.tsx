@@ -10,6 +10,7 @@ import type {Cesium3DEndpoint,Cesium3DObservation} from '@topomare/rockdev-contr
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
+import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
 import {moveSceneCamera,viewCamera,sceneViewport,pickSceneCoordinateAfterRender,fitSceneCoordinates,zoomSceneCamera,type SceneRayPicker} from './cesium-map-camera.js';
 import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {CompositeRasterProvider,compositeRasterStack} from './cesium-raster-provider.js';
@@ -103,7 +104,7 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
       // Camera moves/height sampling may leave offscreen depth buffers active.
       // Publish only a fresh main-frame camera, never that transient depth.
       if(renderReady.current)camera.current=viewCamera(v,camera.current,cameraSurface.current);
-      const bounds=sectorOpeningViewport(sceneViewport(v,camera.current),latest.current.hierarchyPlaces,{width:v.canvas.clientWidth,height:v.canvas.clientHeight,bottomInset:latest.current.mapBottomInset});
+      const bounds=sectorOpeningViewport(sceneViewport(v,camera.current),latest.current.hierarchyPlaces,{width:v.canvas.clientWidth,height:v.canvas.clientHeight,bottomInset:latest.current.mapBottomInset,bearing:camera.current.bearing});
       // Sidebar/query updates are not input work. Let React yield if a fresh
       // gesture starts while the settled viewport propagates through the app.
       startTransition(()=>{if(renderReady.current)latest.current.onCameraChange?.(camera.current);
@@ -319,12 +320,12 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
   },[revision,props.active,props.locationSource]);
   useEffect(()=>{overlays.current?.setInteractionProps(props);});
   useEffect(()=>{const v=viewer.current;if(!renderReady.current||!props.active||!view||!v||v.isDestroyed())return;
-    props.onViewportChange?.(sectorOpeningViewport(view,props.hierarchyPlaces,{width:v.canvas.clientWidth,height:v.canvas.clientHeight,bottomInset:props.mapBottomInset}));
+    props.onViewportChange?.(sectorOpeningViewport(view,props.hierarchyPlaces,{width:v.canvas.clientWidth,height:v.canvas.clientHeight,bottomInset:props.mapBottomInset,bearing:camera.current.bearing}));
   },[props.active,props.hierarchyPlaces,props.mapBottomInset]);
   useEffect(()=>{
     if(!renderReady.current||!props.active||!overlays.current||!view||!viewer.current)return;
     // A reloaded feed brings sectors the last camera report could not fit.
-    const fitted=sectorOpeningViewport(view,props.hierarchyPlaces,{width:viewer.current.canvas.clientWidth,height:viewer.current.canvas.clientHeight,bottomInset:props.mapBottomInset});
+    const fitted=sectorOpeningViewport(view,props.hierarchyPlaces,{width:viewer.current.canvas.clientWidth,height:viewer.current.canvas.clientHeight,bottomInset:props.mapBottomInset,bearing:camera.current.bearing});
     overlays.current.sync(props,fitted,profile);
   },[revision,props.active,view,profile,props.hierarchyPlaces,props.hierarchyExpansion,props.containerFootprints,props.containerColors,props.selectedPlaceId,props.selectedNodeKey,props.selectedNodePlaceIds,
     discovery,props.fanNode,props.detectorCandidates,props.showDetectorCandidates,props.selectedDetectorCandidateId,props.geographicSelection,
@@ -392,6 +393,9 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
   useEffect(()=>{
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;
+    if(node.kind==='PLACE'||node.area||props.exploreNode?.fitBounds){const target=containerCamera(node,
+      {width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing},props.exploreNode?.direction,props.exploreNode?.maximumZoom,camera.current.zoom);
+      if(target){moveCamera({...camera.current,...target});return;}}
     if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;fitCamera([[w,s],[e,s],[e,n],[w,n]],props.exploreNode.maximumZoom??node.nextExpansionZoom??18);}
     else if(node.nextExpansionZoom!==null)moveCamera({...camera.current,center:node.point,zoom:Math.max(camera.current.zoom,node.nextExpansionZoom)});
   },[props.exploreNode?.revision,props.active,revision]);

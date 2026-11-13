@@ -12,6 +12,7 @@ const candidate=(id:string)=>({candidateId:id,candidateKind:'BOULDER',status:'PO
 const context:MapLibreHitContext={places:[place],footprints:[{place:place as never,active:false,interactive:true}],candidates:[],candidatesVisible:true,access:undefined};
 const feature=(source:string,layer:string,properties:Record<string,unknown>,geometry:GeoJSON.Geometry=point)=>({source,layer:{id:layer},properties,geometry});
 const map=(features:unknown[],leaves:unknown[]=[])=>({queryRenderedFeatures:vi.fn(()=>features),getSource:()=>({getClusterLeaves:vi.fn(async()=>leaves)}),
+  getBounds:()=>({getWest:()=>-10,getSouth:()=>37,getEast:()=>-8,getNorth:()=>39}),getCanvas:()=>({clientWidth:1200,clientHeight:800}),getBearing:()=>0,
   unproject:()=>({lng:-9,lat:38}),getZoom:()=>14,flyTo:vi.fn(),fitBounds:vi.fn()});
 describe('MapLibre native typed hit collection',()=>{
   it('selects a point-only gym marker and drops it when the gym is filtered out',async()=>{

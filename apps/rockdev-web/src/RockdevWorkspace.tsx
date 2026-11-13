@@ -492,7 +492,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelSnapshotRef=useRef<PanelSnapshot>(HOME_PANEL);
   const [offlineQueueOpen,setOfflineQueueOpen]=useState(false);
   const [pendingContainerExploreId,setPendingContainerExploreId]=useState<string|undefined>(()=>initialLocation().place);
-  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number}>();
+  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'}>();
+  const openedContainer=useRef<ReturnType<typeof containerSelection>>(undefined);
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
   const [highlightedHit,setHighlightedHit]=useState<MapHit>();
@@ -814,12 +815,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     panelSnapshotRef.current=snapshot;
   };
   const closePanel=()=>{
+    const container=openedContainer.current;openedContainer.current=undefined;
     setStack([]);clearPanelSurfaces();setWorkspace('places');setCanvasTool('BROWSE');
     setPanelOpen(false);setSheetDetent('closed');panelSnapshotRef.current={...HOME_PANEL};
+    if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});
   };
   const backPanel=()=>{
     const previous=panelStackRef.current.at(-1);
-    if(previous){setStack(panelStackRef.current.slice(0,-1));restorePanel(previous);return;}
+    if(previous){const container=openedContainer.current;openedContainer.current=undefined;
+      setStack(panelStackRef.current.slice(0,-1));restorePanel(previous);
+      if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});return;}
     // Nothing beneath: Back returns to where exploration started and restores focus there.
     const origin=explorationOrigin.current,selection=panelSnapshotRef.current;
     const trigger=origin.trigger??(selection.detailsOpen&&selection.placeId?document.querySelector<HTMLElement>(`.place-inventory [data-node-id="place:${selection.placeId}"] button:not(:disabled)`):null);
@@ -1208,6 +1213,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
+  useEffect(()=>{openedContainer.current=detailsOpen&&selectedPlace&&selectedPlace.kind!=='BOULDER'?containerSelection(selectedPlace):undefined;},[detailsOpen,selectedPlace]);
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
   useEffect(()=>{
     if(!selectedPlace)return;
@@ -1517,16 +1523,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[compactLayout,detailsOpen,selectedPlace,selectedAncestry,selectMapPlace,closeMapSelection,measuring,inspectingPoint]);
   useEffect(()=>{
     if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
-    if(selectedPlace.kind==='BOULDER'){setPendingContainerExploreId(undefined);return;}
-    if(selectedPlace.kind==='SECTOR'&&mapContainerContext.accessSectorIds.includes(selectedPlace.placeId)&&!selectedSectorAccess&&!mapAccess.failed.includes(selectedPlace.placeId))return;
+    if(selectedPlace.kind==='BOULDER'){openedContainer.current=undefined;setPendingContainerExploreId(undefined);return;}
     setPendingContainerExploreId(undefined);
     const access=selectedPlace.kind==='SECTOR'?selectedSectorAccess:undefined;
-    // Frame the sector and its parkings, where its approaches start (approaches carry a parkingId), not the
-    // approach paths: a long winding trail pushed the frame far out (user 2026-11-10).
+    // The shared click policy uses the declared footprint. Optional access metadata must not delay opening it.
     const selection=containerSelection(selectedPlace,access?access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates):[]);
     if(!selection){setActionStatus(t('Not positioned'));return;}
+    openedContainer.current=selection;
     setExploreNode({...selection,revision:Date.now(),fitBounds:true});
-  },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess,mapAccess.failed,mapContainerContext.accessSectorIds]);
+  },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
       matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&

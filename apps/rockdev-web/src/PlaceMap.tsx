@@ -7,6 +7,8 @@ import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {DISCOVERY_CLUSTER_LAYERS,DISCOVERY_CLUSTER_SOURCES,discoveryClusterIconSize,installDiscoveryGroupImages} from './discovery-group-images.js';
 import {activateGymGroup} from '@topomare/rockexplorer/map/gym-group-interaction';
+import {mapHierarchyViewport,mapContainerScreen} from '@topomare/rockexplorer/map/selection-camera';
+import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
 import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapView,type MapClickDetail,type MapFocusRequest,type MapFrameRequest} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
@@ -98,7 +100,7 @@ function installDiscoveryImages(instance:MapLibreMap){
 
 /** Rockdev's own sources and layers, below the shared place markers. Idempotent per style. */
 function installRockdevLayers(instance:MapLibreMap,hierarchyPlaces:RockdevPlaceV4[],selectedPlaceId:string|undefined,
-  detectorCandidates:DiscoveryMapMarker[],selectedDetectorCandidateId:string|undefined,showDetectorCandidates:boolean,discovery:DiscoveryMapModel,expansion?:MapHierarchyExpansion){
+  detectorCandidates:DiscoveryMapMarker[],selectedDetectorCandidateId:string|undefined,showDetectorCandidates:boolean,discovery:DiscoveryMapModel,expansion?:MapHierarchyExpansion,bottomInset=0){
   installDiscoveryImages(instance);
   const before=instance.getLayer(PLACE_LAYER)?PLACE_LAYER:undefined;
   if(!instance.getSource("rockdev-profile")){
@@ -107,7 +109,7 @@ function installRockdevLayers(instance:MapLibreMap,hierarchyPlaces:RockdevPlaceV
   }
   if(instance.getSource("rockdev-detector-candidates"))return;
   // The shared pipeline supplies final nodes. MapLibre does no additional clustering.
-  const data=discovery.features(instance.getZoom(),expansion,selectedPlaceId,selectedDetectorCandidateId);
+  const data=discovery.features(instance.getZoom(),expansion,selectedPlaceId,selectedDetectorCandidateId,mapHierarchyViewport(instance,hierarchyPlaces,bottomInset));
   const clusterLayout=(_family:keyof typeof DISCOVERY_CLUSTER_SOURCES):NonNullable<maplibregl.SymbolLayerSpecification['layout']>=>({'icon-image':['get','iconId'],'icon-size':discoveryClusterIconSize,
     'icon-offset':['get','iconOffset'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'});
   instance.addSource('rockdev-detector-candidates',{type:'geojson',data:data.OPPORTUNITY,maxzoom:22});
@@ -188,8 +190,8 @@ export function PlaceMap({
   const nativeThematic=useRef<NativeThematicLayers|undefined>(undefined);
   const geologyShown=rasterStates.some(state=>state.id==='lneg-geological-sheets'&&state.visible);
   const mapHitsRef=useRef(onMapHits);
-  const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay,discovery,hierarchyExpansion}),
-    [hierarchyPlaces,containerFootprints,detectorCandidates,showDetectorCandidates,accessOverlay,discovery,hierarchyExpansion]);
+  const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay,discovery,hierarchyExpansion,bottomInset:mapBottomInset}),
+    [hierarchyPlaces,containerFootprints,detectorCandidates,showDetectorCandidates,accessOverlay,discovery,hierarchyExpansion,mapBottomInset]);
   const hitContext=useRef(context);
   const [hitDispatch]=useState(createMapLibreHitDispatcher);
   // Native events must see committed props, never speculative transition renders.
@@ -213,10 +215,10 @@ export function PlaceMap({
   const annotations={namesEnabled,roadsEnabled,trailsEnabled,viaFerratasEnabled,poisEnabled,poiCategories,buildingsEnabled};
   const latest=useRef({annotations,hillshadeEnabled,terrainEnabled,baseSourceId,overlaySourceIds,hierarchyPlaces,selectedPlaceId,detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates,
     onSelect,onNodeSelect,hierarchyExpansion,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
-    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog});
+    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog,mapBottomInset});
   latest.current={annotations,hillshadeEnabled,terrainEnabled,baseSourceId,overlaySourceIds,hierarchyPlaces,selectedPlaceId,detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates,
     onSelect,onNodeSelect,hierarchyExpansion,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
-    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog};
+    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog,mapBottomInset};
   const samplerRef=useRef(new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online));
   samplerRef.current=new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online);
   const lastCenteredDetectorCandidateRef=useRef<string|undefined>(undefined);
@@ -231,9 +233,10 @@ export function PlaceMap({
     const layers=Object.values(DISCOVERY_CLUSTER_LAYERS).filter(id=>instance.getLayer(id));
     const key=layers.length?instance.queryRenderedFeatures(detail.point,{layers})[0]?.properties?.nodeKey:undefined;
     if(typeof key!=='string')return false;
-    const p=latest.current,model=discoveryRef.current,node=model.nodes(instance.getZoom(),p.hierarchyExpansion).find(n=>n.key===key);
+    const p=latest.current,model=discoveryRef.current,node=model.nodes(instance.getZoom(),p.hierarchyExpansion,mapHierarchyViewport(instance,p.hierarchyPlaces,p.mapBottomInset)).find(n=>n.key===key);
     if(!node)return true;
-    if(node.nextExpansionZoom!==null)instance.easeTo({center:node.point,zoom:node.nextExpansionZoom,duration:350});
+    if(node.nextExpansionZoom!==null){const target=node.area?containerCamera(node,mapContainerScreen(instance,p.mapBottomInset)):undefined;
+      instance.easeTo({...target??{center:node.point,zoom:node.nextExpansionZoom},offset:[0,-(p.mapBottomInset??0)/2],duration:350});}
     else p.onCandidateGroupSelect?.(model.choice(node));
     return true;
   };
@@ -253,7 +256,7 @@ export function PlaceMap({
       void samplerRef.current.profile(from,coordinate).then(profile=>p.onTerrainMeasurement?.({kind:"PROFILE",from,to:coordinate,...profile}));return true;
     }
     if(activateDiscoveryGroup(instance,detail))return true;
-    if(activateGymGroup(instance,detail.point,p.hierarchyPlaces,node=>p.onNodeSelect?.(node),p.hierarchyExpansion,discoveryRef.current.hierarchyOptions))return true;
+    if(activateGymGroup(instance,detail.point,p.hierarchyPlaces,node=>p.onNodeSelect?.(node),p.hierarchyExpansion,discoveryRef.current.hierarchyOptions,p.mapBottomInset))return true;
     if(mapHitsRef.current){
       hitDispatch.dispatch(instance,detail.point,()=>hitContext.current,collection=>{if(map.current===instance&&activeRef.current)mapHitsRef.current?.(collection);});
       return true;
@@ -294,7 +297,7 @@ export function PlaceMap({
   };
   const onStyleReady=(instance:MapLibreMap)=>{
     const p=latest.current;
-    installRockdevLayers(instance,p.hierarchyPlaces,p.selectedPlaceId,p.detectorCandidates,p.selectedDetectorCandidateId,p.showDetectorCandidates,discoveryRef.current,p.hierarchyExpansion);
+    installRockdevLayers(instance,p.hierarchyPlaces,p.selectedPlaceId,p.detectorCandidates,p.selectedDetectorCandidateId,p.showDetectorCandidates,discoveryRef.current,p.hierarchyExpansion,p.mapBottomInset);
     loaded.current=true;
     applyLayerSelection(p.mapCatalog,instance,p.baseSourceId,p.overlaySourceIds);
     activeTerrainSource.current=applyTerrainSource(p.mapCatalog,instance,p.terrainEnabled,p.hillshadeEnabled);
@@ -497,14 +500,14 @@ export function PlaceMap({
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!active)return;
     const update=()=>{
-      const data=discovery.features(instance.getZoom(),hierarchyExpansion,selectedPlaceId,selectedDetectorCandidateId);
+      const data=discovery.features(instance.getZoom(),hierarchyExpansion,selectedPlaceId,selectedDetectorCandidateId,mapHierarchyViewport(instance,hierarchyPlaces,latest.current.mapBottomInset));
       setMapSourceData(instance.getSource('rockdev-detector-candidates') as GeoJSONSource|undefined,data.OPPORTUNITY);
       setMapSourceData(instance.getSource('rockdev-search-areas') as GeoJSONSource|undefined,data.SEARCH_AREA);
     };
     update();instance.on('moveend',update);
     setMapSourceData(instance.getSource('rockdev-detector-areas') as GeoJSONSource|undefined,detectorAreaFootprintsGeoJson(detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates));
     return()=>{instance.off('moveend',update);};
-  },[discovery,hierarchyExpansion,selectedPlaceId,selectedDetectorCandidateId,detectorCandidates,showDetectorCandidates,mapRevision]);
+  },[discovery,hierarchyExpansion,selectedPlaceId,selectedDetectorCandidateId,detectorCandidates,showDetectorCandidates,mapBottomInset,mapRevision]);
 
   useEffect(()=>{
     if(!selectedDetectorCandidateId){lastCenteredDetectorCandidateRef.current=undefined;return;}
