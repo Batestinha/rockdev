@@ -17,6 +17,7 @@ try{
  });
  await page.goto(server.resolvedUrls.local[0]);
  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Two pitch trad route');
+ assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).count(),0);
  await page.getByRole('textbox',{name:'Source grade',exact:true}).first().fill('6b/6b+');
  await page.getByRole('combobox',{name:'Protection',exact:true}).first().press('ArrowDown');
  await page.getByText('Traditional',{exact:true}).click();
@@ -32,6 +33,7 @@ try{
  await page.waitForFunction(()=>document.body.dataset.saved==='true');
  assert.equal(batches.length,2);assert.deepEqual(batches[0],batches[1]);
  const records=batches[0].commands.map(c=>c.record),route=records.find(r=>r.kind==='ROUTE'),pitches=records.filter(r=>r.kind==='PITCH');
+ assert(records.every(record=>record.visibility==='PUBLIC'));
  assert.equal(pitches.length,2);assert.deepEqual(route.route.pitchIds,pitches.map(p=>p.id));assert.equal(route.route.pitchSequenceComplete,true);
  assert.equal(route.roped.protectionStyle,'TRAD');assert.deepEqual(route.grade,{system:'FRENCH',value:'6b/6b+'});
  assert(pitches.every(p=>p.parentId===route.id));assert.deepEqual(errors,[]);
