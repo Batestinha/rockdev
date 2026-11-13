@@ -1,10 +1,11 @@
 import {randomUUID} from "node:crypto";
 import {readFile} from "node:fs/promises";
 import type {PoolClient} from "pg";
-import {describe,expect,it} from "vitest";
+import {describe,expect,it,vi} from "vitest";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
 import {discoveryDigest} from "../src/rockdev/discovery-support.js";
 import {DiscoveryService} from "../src/rockdev/discovery-service.js";
+import {DiscoveryMapIndex,locateMapAreas} from "../src/rockdev/discovery-map-index.js";
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE,sha="a".repeat(64);
 type Scan={id:string;source:string;modality:"LIDAR"|"VISUAL"};
@@ -80,6 +81,14 @@ describe.skipIf(!file)('LiDAR-only discovery cutover and Arrabida removal',()=>{
       expect(await service.candidate(outside.id)).toBeUndefined();
       const page=await service.map({west:-10,south:37,east:-6,north:42,includeExcluded:'true',limit:100});
       expect(page.candidates.map(r=>r.candidateId).sort()).toEqual([inside.id,edge.id].sort());
+      const index=new DiscoveryMapIndex(pool,locateMapAreas,Date.now,async()=>{});
+      const bounds={west:-10,south:36,east:-6,north:43,zoom:4,includeExcluded:'true'};
+      expect((await index.summary(bounds)).total).toBe(2);
+      await vi.waitFor(async()=>expect((await index.summary(bounds)).exact).toBe(true));
+      const summary=await index.summary(bounds);
+      expect(summary.total).toBe(2);expect(summary.areas).toContainEqual({id:'country:PT',country:'country:PT',count:2});
+      const detail=await index.summary({...bounds,south:37,north:42},service.mapObjects.bind(service));
+      expect(detail.candidates?.map(r=>r.candidateId).sort()).toEqual(page.candidates.map(r=>r.candidateId).sort());
       expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates WHERE source_id=$1',[source])).rows[0]!.n).toBe(4);
     });
   });
