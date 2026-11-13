@@ -815,12 +815,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     panelSnapshotRef.current=snapshot;
   };
   const closePanel=()=>{
+    const container=openedContainer.current;openedContainer.current=undefined;
     setStack([]);clearPanelSurfaces();setWorkspace('places');setCanvasTool('BROWSE');
     setPanelOpen(false);setSheetDetent('closed');panelSnapshotRef.current={...HOME_PANEL};
+    if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});
   };
   const backPanel=()=>{
     const previous=panelStackRef.current.at(-1);
-    if(previous){setStack(panelStackRef.current.slice(0,-1));restorePanel(previous);return;}
+    if(previous){const container=openedContainer.current;openedContainer.current=undefined;
+      setStack(panelStackRef.current.slice(0,-1));restorePanel(previous);
+      if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});return;}
     // Nothing beneath: Back returns to where exploration started and restores focus there.
     const origin=explorationOrigin.current,selection=panelSnapshotRef.current;
     const trigger=origin.trigger??(selection.detailsOpen&&selection.placeId?document.querySelector<HTMLElement>(`.place-inventory [data-node-id="place:${selection.placeId}"] button:not(:disabled)`):null);
@@ -830,11 +834,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // Callbacks created in earlier renders reach the current panel functions through this ref.
   const panelNavigation=useRef({openPanel,restorePanel,closePanel,backPanel});
   panelNavigation.current={openPanel,restorePanel,closePanel,backPanel};
-  const closeMapSelection=useCallback(()=>{
-    const container=openedContainer.current;openedContainer.current=undefined;
-    panelNavigation.current.closePanel();
-    if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});
-  },[]);
+  const closeMapSelection=useCallback(()=>panelNavigation.current.closePanel(),[]);
   const changeMobileSheet=useCallback((next:SheetDetent)=>{
     if(next==='closed'){
       if(createOpen&&!createdInline&&!queuedInline&&(createForm.isFieldsTouched()||pendingPhotos(manualPhotos).length>0)){
@@ -1213,7 +1213,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
-  useEffect(()=>{if(!detailsOpen||!selectedPlace||selectedPlace.kind==='BOULDER')openedContainer.current=undefined;},[detailsOpen,selectedPlace]);
+  useEffect(()=>{openedContainer.current=detailsOpen&&selectedPlace&&selectedPlace.kind!=='BOULDER'?containerSelection(selectedPlace):undefined;},[detailsOpen,selectedPlace]);
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
   useEffect(()=>{
     if(!selectedPlace)return;
