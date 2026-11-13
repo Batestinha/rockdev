@@ -1,5 +1,5 @@
 import {describe,expect,it,vi} from 'vitest';
-import {DiscoveryMapIndex,IDENTITY_TTL_MS,REFINE_CHUNK,summaryCells,type MapIndexEntry} from '../src/rockdev/discovery-map-index.js';
+import {DiscoveryMapIndex,IDENTITY_TTL_MS,REFINE_CHUNK,RETRY_BASE_MS,summaryCells,type MapIndexEntry} from '../src/rockdev/discovery-map-index.js';
 import type {DatabasePool} from '../src/database.js';
 
 const raw={west:-10,south:36,east:-6,north:43,zoom:5};
@@ -17,7 +17,7 @@ function fixture(count:number){
   const pool={connect:async()=>client} as unknown as DatabasePool;
   const locate=async(points:ReadonlyMap<string,[number,number]>)=>new Map([...points.keys()].map(id=>[id,{country:'country:PT',region:'region:nuts:PT1A'}]));
   const index=new DiscoveryMapIndex(pool,locate,()=>now,async()=>{});
-  return {index,fused,client,failNext:()=>{fail=true;},setRows:(next:typeof rows)=>{rows=next;now+=IDENTITY_TTL_MS+1;}};
+  return {index,fused,client,advance:(ms:number)=>{now+=ms;},failNext:()=>{fail=true;},setRows:(next:typeof rows)=>{rows=next;now+=IDENTITY_TTL_MS+1;}};
 }
 
 describe('full opportunity map summaries',()=>{
@@ -36,6 +36,8 @@ describe('full opportunity map summaries',()=>{
   it('retries a failed refinement instead of permanently losing those identities',async()=>{
     const f=fixture(4);f.failNext();await f.index.summary(raw);
     await vi.waitFor(()=>expect(f.fused).toHaveBeenCalledTimes(1));
+    for(let i=0;i<10;i++)expect((await f.index.summary(raw)).exact).toBe(false);
+    expect(f.fused).toHaveBeenCalledTimes(1);f.advance(RETRY_BASE_MS+1);
     await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
     expect(f.fused.mock.calls[1]![0]).toEqual(f.fused.mock.calls[0]![0]);
   });
@@ -75,7 +77,7 @@ describe('full opportunity map summaries',()=>{
     f.fused.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
     await f.index.summary(raw);
     await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
-    f.index.invalidate([row(0).object_id]);
+    for(let i=0;i<100;i++)f.index.invalidate([row(0).object_id]);
     await f.index.summary(raw);finish([row(0)]);
     await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
     expect(f.fused).toHaveBeenCalledTimes(2);
@@ -98,6 +100,38 @@ describe('full opportunity map summaries',()=>{
     expect(near.cells).toBeNull();expect(near.candidates).toEqual([]);
     const dense=fixture(1000);await dense.index.summary({...raw,south:38,north:40},details);
     expect(details).toHaveBeenCalledTimes(1);
+  });
+  it('backs off cold identity failures exponentially and resets after recovery',async()=>{
+    const f=fixture(1),read=f.client.query.getMockImplementation()!;let attempts=0,fail=true;
+    f.client.query.mockImplementation(async(sql,params)=>{
+      if(sql.includes('FROM rockdev.discovery_candidates WHERE')&&!sql.includes('discovery_effective_candidate_read')){attempts++;if(fail)throw Error('database timeout');}
+      return read(sql,params);
+    });
+    await expect(f.index.summary(raw)).rejects.toThrow('database timeout');
+    for(let i=0;i<10;i++)await expect(f.index.summary(raw)).rejects.toMatchObject({statusCode:503});
+    expect(attempts).toBe(1);f.advance(RETRY_BASE_MS);
+    await expect(f.index.summary(raw)).rejects.toThrow('database timeout');
+    f.advance(RETRY_BASE_MS);await expect(f.index.summary(raw)).rejects.toMatchObject({statusCode:503});
+    expect(attempts).toBe(2);f.advance(RETRY_BASE_MS);fail=false;
+    expect((await f.index.summary(raw)).total).toBe(1);expect(attempts).toBe(3);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    f.setRows([row(0),row(1)]);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).total).toBe(2));
+  });
+  it('preserves cached counts during refresh failure and reuses stable detail reads',async()=>{
+    const f=fixture(2);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    const detail=vi.fn(async()=>[]),near={...raw,south:38,north:40};
+    await f.index.summary(near,detail);await f.index.summary(near,detail);expect(detail).toHaveBeenCalledTimes(1);
+    const read=f.client.query.getMockImplementation()!;let attempts=0;
+    f.client.query.mockImplementation(async(sql,params)=>{
+      if(sql.includes('FROM rockdev.discovery_candidates WHERE')&&!sql.includes('discovery_effective_candidate_read')){attempts++;throw Error('refresh timeout');}
+      return read(sql,params);
+    });
+    f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(false));
+    for(let i=0;i<10;i++)expect((await f.index.summary(raw)).total).toBe(2);
+    expect(attempts).toBe(1);
   });
   it('never merges summary cells across a region boundary',()=>{
     const entry={objectId:'a',signature:'a',kind:'BOULDER',areaType:null,point:[-9,39],sources:['OSM'],score:.8,excluded:false,present:true,exact:true,country:'country:PT',region:'region:a'} as MapIndexEntry;

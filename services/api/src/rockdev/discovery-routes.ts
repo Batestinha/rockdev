@@ -109,9 +109,10 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   const route=(method:"get"|"post",path:string,permission:RockdevPermissionKey,handler:(request:FastifyRequest,reply:FastifyReply,actor:RockdevActor)=>Promise<unknown>,bodyLimit=8*1024**2)=>{
     server[method](path,{bodyLimit},async(request,reply)=>authorize(request,reply,permission,async actor=>{
       try{if(input.sharedGeography){const forwarded=geographyRoute(input.sharedGeography,path,request,reply,actor.topomareUserId);if(forwarded)return await forwarded;}const result=await handler(request,reply,actor);
-        if(method==='post'){
-          const fields={...(request.params as Record<string,unknown>),...(request.body as Record<string,unknown>)};
-          mapIndex.invalidate([fields.id,fields.candidateId,fields.objectId].filter((id):id is string=>typeof id==='string'));
+        if(method==='post'&&reply.statusCode<400){
+          if(path==='/v7/rockdev/detector/candidates/:id/review')mapIndex.invalidate([Id.parse(request.params).id]);
+          if(path==='/v5/rockdev/detector/area-exclusions')mapIndex.invalidateAll();
+          if(['/v1/rockdev/discovery/imports/:id/activate','/v1/rockdev/discovery/sources/:key/enabled','/v5/rockdev/detector/canaries'].includes(path))mapIndex.invalidateIdentities();
         }
         return result;}catch(error){return domainError(error,reply);}
     }));
@@ -411,7 +412,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
           capabilities:z.array(z.literal('PUBLISHED_RGB_OVERVIEWS_V1')).max(1).optional()}).strict().parse(request.body);
         return await service.claim(body.serviceClass,body.capabilities?.includes('PUBLISHED_RGB_OVERVIEWS_V1')??false)??reply.code(204).send();
       }
-      if(action==="publish")return await service.publish(request.body);
+      if(action==="publish"){const result=await service.publish(request.body);mapIndex.invalidateIdentities();return result;}
       if(action==="register-source")return await service.register(request.body,null);
       if(action==="register-scene")return await service.learning.registerScene(request.body);
       if(action==="raw-missing") {const b=z.object({sourceManifestSha256:Sha256Schema,fileName:z.string().max(200)}).strict().parse(request.body);return await new NationalRawAssetsService(pool).missing(b.sourceManifestSha256,b.fileName);}

@@ -75,7 +75,7 @@ export function useDiscoveryMapModel(input:Input,language='en'):DiscoveryMapMode
   const {hierarchyPlaces,detectorCandidates=EMPTY,showDetectorCandidates,discoverySummary}=input;
   const locate=useMemo(()=>{
     const points=new Map(mapOpportunities(hierarchyPlaces,detectorCandidates,Boolean(showDetectorCandidates)).map(item=>[item.key,item.coordinate]));
-    for(const place of hierarchyPlaces){const point=(place.location??place.labelPoint)?.coordinates;if(point)points.set('place:'+place.placeId,point);}
+    for(const place of hierarchyPlaces){const point=('location' in place?place.location:place.labelPoint)?.coordinates;if(point)points.set('place:'+place.placeId,point);}
     const identities=new Map<string,{country:string|null;region:string|null}>();
     if(showDetectorCandidates){
       for(const cell of discoverySummary?.cells??[])identities.set('cell:'+cell.key,cell);

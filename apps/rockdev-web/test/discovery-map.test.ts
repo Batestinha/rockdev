@@ -18,7 +18,7 @@ describe('the discovery presentation shared by 2D, Google and Cesium',()=>{
     const assignments=await locateAdministrativeAreas(new Map([['place:search',position],['cell:local',position]]));
     const area=assignments.get('place:search')!;
     for(const entry of summary.areas)assignments.set('area:'+entry.id,area);
-    const place={...search,kind:'REGION',placeId:'place',administrative:area} as RockdevPlaceV4;
+    const place={...search,kind:'REGION',placeId:'place',administrative:area} as RockdevPlaceV4&{administrative:typeof area};
     const model=discoveryMapModel({hierarchyPlaces:[place,search],discoverySummary:summary,showDetectorCandidates:true},assignments);
     const nodes=model.nodes(3);
     expect(nodes.map(n=>[n.family,n.count,n.offset])).toEqual([['CANDIDATE',40000,[38,0]],['SEARCH_AREA',1,[-38,0]]]);

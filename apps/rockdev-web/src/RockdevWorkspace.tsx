@@ -1,3 +1,4 @@
+import {discoverySummaryRetry,discoverySummaryTimer} from './discovery-summary-refresh.js';
 import {loadDiscoveryMapSummary} from './discovery-map-api.js';
 import {FacilityEditor} from './FacilityEditor.js';
 import {FacilityDetails} from '@topomare/rockexplorer';
@@ -1135,21 +1136,23 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(characteristicFilters.length||!candidateStages.includes('UNREVIEWED')||inventoryLifecycle&&inventoryLifecycle!=='UNREVIEWED'){
         setDetectorCandidates([]);setDiscoverySummaryState(undefined);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);return;
       }
-      const controller=new AbortController();let timer:number|undefined;
+      const controller=new AbortController();let running=false,progress:ReturnType<typeof discoverySummaryRetry>|undefined;
+      const timer=discoverySummaryTimer(()=>{void load();});
       startTransition(()=>{setDetectorLoading(true);setDetectorError(undefined);});
       const load=async()=>{
+        if(running||controller.signal.aborted||document.hidden)return;running=true;
         try{
           const summary=await loadDiscoveryMapSummary(viewport,{artworks:candidateKinds,sources:opportunitySources,recordKind:inventoryKind,
             minimumScore:lidarOnly?detectorMinimumScore:0,includeExcluded:lidarOnly&&detectorExcluded},controller.signal);
           if(controller.signal.aborted)return;
           startTransition(()=>{setDiscoverySummaryState({filters:discoverySummaryFilters,summary});setDetectorCandidates(summary.candidates??[]);setDetectorTruncated(false);setDetectorError(undefined);});
           // Counts are complete identities from the start; the evidence refinement marks provisional counts explicitly.
-          if(!summary.exact)timer=window.setTimeout(()=>{void load();},30000);
-        }catch(error){if(!controller.signal.aborted)startTransition(()=>setDetectorError(error instanceof Error?error.message:'Could not load opportunities.'));}
-        finally{if(!controller.signal.aborted)startTransition(()=>setDetectorLoading(false));}
+          if(summary.exact)timer.complete();else{progress=discoverySummaryRetry(progress,summary.revision);timer.schedule(progress.delay);}
+        }catch(error){if(!controller.signal.aborted){startTransition(()=>setDetectorError(error instanceof Error?error.message:'Could not load opportunities.'));progress=discoverySummaryRetry(progress,'error');timer.schedule(progress.delay);}}
+        finally{running=false;if(!controller.signal.aborted)startTransition(()=>setDetectorLoading(false));}
       };
-      timer=window.setTimeout(()=>{void load();},180);
-      return()=>{window.clearTimeout(timer);controller.abort();};
+      timer.schedule(180);
+      return()=>{timer.destroy();controller.abort();};
     }
     setDiscoverySummaryState(undefined);
     if (detectorViewportRefused||!detectorBounds) {
