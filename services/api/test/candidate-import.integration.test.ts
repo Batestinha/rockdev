@@ -47,7 +47,7 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
       const records=[record('node/pt',[-9.39,38.79]),record('node/es',[-8.15786292,41.966685])];
       expect(await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',91,records),f.actor)).toMatchObject({candidates:2,skipped:0});
       active.mockReturnValue(profile);
-      const bounds={west:-10,south:36,east:-5,north:44};
+      const bounds={west:-10,south:38,east:-6,north:43};
       const index=new DiscoveryMapIndex(pool,locateMapAreas,()=>100,async()=>{});
       expect((await index.summary({...bounds,zoom:5})).total).toBe(1);
       await vi.waitFor(async()=>expect((await index.summary({...bounds,zoom:5})).exact).toBe(true));
