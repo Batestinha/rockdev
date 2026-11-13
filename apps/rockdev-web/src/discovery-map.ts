@@ -7,6 +7,7 @@ import {discoveryGroupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import {MARKER_IMAGE_CSS_PIXELS,markerDisplaySize} from '@topomare/rockexplorer/map/place-artwork';
 import type {RockdevPlaceV4} from './current-places.js';
 import {mapOpportunities,opportunityChoice,opportunitySelected,candidateOpportunityGeoJson,searchAreaGeoJson} from './map-opportunities.js';
+import {retainDiscoveryAssignments,type LocatedDiscovery} from './discovery-assignments.js';
 
 type LocatedPlace=RockdevPlaceV4&{administrative?:AdministrativeAssignment|undefined};
 type Input={hierarchyPlaces:readonly RockdevPlaceV4[];detectorCandidates?:readonly DiscoveryMapMarker[]|undefined;
@@ -78,18 +79,23 @@ export function useDiscoveryMapModel(input:Input,language='en'):DiscoveryMapMode
     for(const place of hierarchyPlaces){const point=('location' in place?place.location:place.labelPoint)?.coordinates;if(point)points.set('place:'+place.placeId,point);}
     const identities=new Map<string,{country:string|null;region:string|null}>();
     if(showDetectorCandidates){
-      for(const cell of discoverySummary?.cells??[])identities.set('cell:'+cell.key,cell);
+      for(const cell of discoverySummary?.cells??[])identities.set('cell:'+cell.key,{country:cell.country,region:cell.region});
       for(const area of discoverySummary?.areas??[])identities.set('area:'+area.id,{country:area.country,region:area.id.startsWith('region:')?area.id:null});
     }
-    return {points,identities,signature:JSON.stringify([[...points],[...identities],language])};
+    return {points,identities,language,signature:JSON.stringify([[...points],[...identities],language])};
   },[hierarchyPlaces,detectorCandidates,showDetectorCandidates,discoverySummary,language]);
-  const [located,setLocated]=useState<{signature:string;assignments:Map<string,AdministrativeAssignment>}>();
+  const [located,setLocated]=useState<LocatedDiscovery>();
+  const refresh=useMemo(()=>retainDiscoveryAssignments(locate,located),[locate.signature,located]);
   useEffect(()=>{let active=true;
-    void Promise.all([locateAdministrativeAreas(locate.points,language),resolveAdministrativeAreas(locate.identities,language)]).then(([points,areas])=>{
-      if(active)setLocated({signature:locate.signature,assignments:new Map([...points,...areas])});
+    if(located?.request.signature===locate.signature)return;
+    void Promise.all([
+      refresh.points.size?locateAdministrativeAreas(refresh.points,language):new Map<string,AdministrativeAssignment>(),
+      refresh.identities.size?resolveAdministrativeAreas(refresh.identities,language):new Map<string,AdministrativeAssignment>(),
+    ]).then(([points,areas])=>{
+      if(active)setLocated({request:locate,assignments:new Map([...refresh.assignments,...points,...areas])});
     }).catch(()=>{});
     return()=>{active=false;};
-  },[locate.signature]);
-  return useMemo(()=>discoveryMapModel(input,located?.signature===locate.signature?located.assignments:undefined),
-    [hierarchyPlaces,detectorCandidates,showDetectorCandidates,discoverySummary,located,locate.signature]);
+  },[locate.signature,located,refresh]);
+  return useMemo(()=>discoveryMapModel(input,refresh.assignments),
+    [hierarchyPlaces,detectorCandidates,showDetectorCandidates,discoverySummary,refresh]);
 }
