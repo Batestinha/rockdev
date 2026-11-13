@@ -91,7 +91,8 @@ export class DiscoveryMapIndex {
     if(this.refining)return;this.refining=true;
     try{
       while(this.queue.length){
-        const chunk=[...new Set(this.queue.slice(0,REFINE_CHUNK))].filter(id=>this.entries.has(id));if(!chunk.length){this.queue.splice(0,REFINE_CHUNK);continue;}
+        const queued=Math.min(this.queue.length,REFINE_CHUNK);
+        const chunk=[...new Set(this.queue.slice(0,queued))].filter(id=>this.entries.has(id));if(!chunk.length){this.queue.splice(0,queued);continue;}
         const snapshots=new Map(chunk.map(id=>[id,this.entries.get(id)!]));
         const candidateIds=chunk.flatMap(id=>this.entries.get(id)!.signature.split(','));
         const rows=await budgetMapRead(this.pool,()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
@@ -116,7 +117,7 @@ export class DiscoveryMapIndex {
           if(moved.has(id)){const area=areas?.get(id);next.country=area?.country??null;next.region=area?.region??null;}
           this.entries.set(id,next);
         }
-        this.queue.splice(0,REFINE_CHUNK);
+        this.queue.splice(0,queued);
         if(changed)this.revision++;
         if(this.queue.length)await this.sleep(REFINE_PAUSE_MS);
       }

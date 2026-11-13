@@ -70,6 +70,16 @@ describe('full opportunity map summaries',()=>{
     f.client.query.mockImplementation(read);
     expect((await f.index.summary(raw)).total).toBe(1);
   });
+  it('retains work appended while a short refinement chunk is in flight',async()=>{
+    const f=fixture(1);let finish!:(rows:ReturnType<typeof row>[])=>void;
+    f.fused.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    await f.index.summary(raw);
+    await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    f.index.invalidate([row(0).object_id]);
+    await f.index.summary(raw);finish([row(0)]);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    expect(f.fused).toHaveBeenCalledTimes(2);
+  });
   it('refreshes removals and changed records, even when their immutable IDs do not change',async()=>{
     const f=fixture(3);await f.index.summary(raw);
     await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
