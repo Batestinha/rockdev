@@ -19,7 +19,7 @@ async function boulderWithCrops(owner:PoolClient){
   await owner.query("ALTER TABLE rockdev.drawing_documents DROP CONSTRAINT rockdev_drawing_locked_background_contract, DROP CONSTRAINT rockdev_drawing_provisioning_shape");
   await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
   const record=(id:string,kind:ClimbingRecord['kind'],parentId:string|null,subjectId?:string)=>ClimbingRecordSchema.parse({id,kind,parentId,
-    revision:1,name:'Owner '+kind,description:'',visibility:'MEMBERS',stage:'DEVELOPMENT_STARTED',generated:false,
+    revision:1,name:'Owner '+kind,description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:subjectId?[{sourceId,subjectId}]:[],characteristics:[],media:[],establishment:[],grade:null,
     sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
