@@ -17,7 +17,7 @@ const summary:DiscoveryMapSummary={schemaVersion:1,contract:'topomare.rockdev.di
 describe('the discovery presentation shared by 2D, Google and Cesium',()=>{
   it('opens and closes all country families at the viewport fit boundary after a screen resize',async()=>{
     const assignments=await locateAdministrativeAreas(new Map([['place:search',position],['cell:local',position]]));
-    const area=assignments.get('place:search')!,place={...search,kind:'REGION',placeId:'place',administrative:area} as RockdevPlaceV4;
+    const area=assignments.get('place:search')!,place={...search,kind:'REGION',placeId:'place',administrative:area} as RockdevPlaceV4&{administrative:typeof area};
     for(const entry of summary.areas)assignments.set('area:'+entry.id,area);
     const model=discoveryMapModel({hierarchyPlaces:[place,search],discoverySummary:summary,showDetectorCandidates:true},assignments);
     const [w,s,e,n]=area.country.openBounds;

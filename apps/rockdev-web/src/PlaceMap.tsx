@@ -215,10 +215,10 @@ export function PlaceMap({
   const annotations={namesEnabled,roadsEnabled,trailsEnabled,viaFerratasEnabled,poisEnabled,poiCategories,buildingsEnabled};
   const latest=useRef({annotations,hillshadeEnabled,terrainEnabled,baseSourceId,overlaySourceIds,hierarchyPlaces,selectedPlaceId,detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates,
     onSelect,onNodeSelect,hierarchyExpansion,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
-    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog});
+    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog,mapBottomInset});
   latest.current={annotations,hillshadeEnabled,terrainEnabled,baseSourceId,overlaySourceIds,hierarchyPlaces,selectedPlaceId,detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates,
     onSelect,onNodeSelect,hierarchyExpansion,onDetectorCandidateSelect,onCandidateGroupSelect,onCoordinatePick,onTerrainMeasurement,coordinatePicking,markerPlacementEnabled,onDraftMarkerChange,onTrailSegment,terrainTool,
-    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog};
+    inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog,mapBottomInset};
   const samplerRef=useRef(new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online));
   samplerRef.current=new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online);
   const lastCenteredDetectorCandidateRef=useRef<string|undefined>(undefined);

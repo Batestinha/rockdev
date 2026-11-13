@@ -192,8 +192,8 @@ export function candidateQueryBounds(viewport:{west:number;south:number;east:num
 }
 
 export function mapViewportNeedsUpdate(
-  current: (MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>;containerScreen?:{width:number;height:number;bearing?:number|undefined}}) | undefined,
-  next: MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>;containerScreen?:{width:number;height:number;bearing?:number|undefined}},
+  current: (MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>;containerScreen?:{width:number;height:number;bearing?:number|undefined}|undefined}) | undefined,
+  next: MapViewportSnapshot & {sectorOpeningZooms?:Readonly<Record<string,number>>;containerScreen?:{width:number;height:number;bearing?:number|undefined}|undefined},
 ): boolean {
   if (!current) return true;
   const coordinateTolerance = 1e-7;
