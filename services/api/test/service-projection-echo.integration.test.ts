@@ -126,7 +126,7 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       const region=randomUUID(),change={sequence:'100',actor:'service:rockingest',decisionId:'isolated-source-approval',
         mutationId:randomUUID(),occurredAt:new Date().toISOString()};
       const record=ClimbingRecordSchema.parse({id:region,revision:1,kind:'REGION',name:'Owner-only region',description:'',parentId:null,
-        visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+        visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
       await owner.query('UPDATE rockdev.service_projection_dirty_v6 SET processed_at=clock_timestamp() WHERE actor_user_id=$1',[actor]);
       await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
@@ -219,7 +219,7 @@ describe.skipIf(!file)("v6 service projection native echo against PostGIS",()=>{
       const orphan=randomUUID(),change={sequence:'101',actor:'service:rockingest',decisionId:'isolated-orphan',
         mutationId:randomUUID(),occurredAt:new Date().toISOString()};
       const record=ClimbingRecordSchema.parse({id:orphan,revision:1,kind:'PROBLEM',name:'Problem without a boulder',description:'',parentId:null,
-        visibility:'MEMBERS',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+        visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
         sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
       await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
       await owner.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record,owner_provenance) VALUES($1,1,true,$2,$3,$4)`,

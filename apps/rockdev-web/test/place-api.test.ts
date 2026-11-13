@@ -20,7 +20,7 @@ describe("current place browsing transport", () => {
 
   it('opens a canonical landmark through a saved alias and keeps its scouted stage on the map',async()=>{
     const record=ClimbingRecordSchema.parse({id:'source:opaque',revision:4,kind:'PLACE',name:'Source landmark',description:'',parentId:null,
-      visibility:'PRIVATE',stage:'SCOUTED',generated:false,spatial:{point:{type:'Point',coordinates:[-9,38]},footprint:null,
+      visibility:'PUBLIC',stage:'SCOUTED',generated:false,spatial:{point:{type:'Point',coordinates:[-9,38]},footprint:null,
         horizontalUncertaintyMetres:500,precision:'APPROXIMATE',evidenceIds:['guide:page']},sources:[],media:[],characteristics:[],establishment:[],
       grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
     const owner=new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([{record,updatedAt:date}],new Map([['saved:alias',record.id]]),'epoch'));
