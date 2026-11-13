@@ -46,12 +46,22 @@ describe('configured import countries, including features spilling over a region
     expect((await service.map(bounds)).candidates.map(m=>m.candidateId)).toEqual([row(1,portuguese).id]);
     expect((await service.mapObjects([row(1,portuguese).object_id,row(2,spanish).object_id],false,false)).map(m=>m.candidateId)).toEqual([row(1,portuguese).id]);
   });
-  it('preserves independent non-OSM evidence and honours a newly allowed country without relabelling coordinates',async()=>{
+  it('preserves independent non-import evidence and honours a newly allowed country without relabelling coordinates',async()=>{
     const settings=scope();const {pool}=fixture([row(1,portuguese),row(2,spanish),row(3,spanish,'CUSTOM_WORLD')]);
     const index=new DiscoveryMapIndex(pool,locateMapAreas,()=>100,async()=>{}),view={west:-10,south:38,east:-6,north:43,zoom:5};
     expect((await index.summary(view)).total).toBe(2);
     settings.mockReturnValue({...profile,imports:{...profile.imports!,countryCodes:['PT','ES']}});
     expect((await index.summary(view)).total).toBe(3);
+  });
+  it('keeps merged OSM and espeleoPT evidence within the same country scope after refinement',async()=>{
+    scope();const mixed={...row(2,spanish),payload:{pipeline:'OSM_FEATURES',importPipelines:['OSM_FEATURES','ESPELEO_PT']}};
+    const {pool}=fixture([row(1,portuguese),mixed]),index=new DiscoveryMapIndex(pool,locateMapAreas,()=>100,async()=>{});
+    const view={west:-10,south:38,east:-6,north:43,zoom:5};
+    expect((await index.summary(view)).total).toBe(1);
+    await vi.waitFor(async()=>expect((await index.summary(view)).exact).toBe(true));
+    expect((await index.summary(view)).areas.every(a=>a.country==='country:PT')).toBe(true);
+    expect(await new DiscoveryService(pool).mapObjects([row(1,portuguese).object_id,mixed.object_id],false,false)).toHaveLength(1);
+    expect(await allowedImportCountryKeys('ESPELEO_PT',new Map([['es',spanish]]),['PT'])).toEqual(new Set());
   });
   it('reports an out-of-country staging record without writing its geometry or deleting existing provenance',async()=>{
     scope();const query=vi.fn(async(sql:string)=>{

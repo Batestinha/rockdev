@@ -41,11 +41,12 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
     const profile=GeographyProfileSchema.parse(JSON.parse(await readFile(new URL('../../../ops/geography/portugal.json',import.meta.url),'utf8')));
     const active=vi.spyOn(geography,'geographyProfile').mockReturnValue({...profile,imports:{...profile.imports!,countryCodes:[]}});
     try{
-      const f=await setup(c,pool);await f.enable('OSM_FEATURES');
+      const f=await setup(c,pool);await f.enable('OSM_FEATURES');await f.enable('ESPELEO_PT');
       const record=(recordKey:string,coordinates:[number,number])=>({scope:'DIRECT',recordKey,location:{type:'Point',coordinates},footprint:null,
         uncertaintyMetres:10,label:recordKey,recordUrl:null,scoreAdjustment:0,details:{}});
       const records=[record('node/pt',[-9.39,38.79]),record('node/es',[-8.15786292,41.966685])];
       expect(await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',91,records),f.actor)).toMatchObject({candidates:2,skipped:0});
+      await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',93,[records[1]]),f.actor);
       active.mockReturnValue(profile);
       const bounds={west:-10,south:38,east:-6,north:43};
       const index=new DiscoveryMapIndex(pool,locateMapAreas,()=>100,async()=>{});
@@ -57,9 +58,9 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
       expect(map.candidates[0]!.location.coordinates).toEqual(records[0]!.location.coordinates);
       const objectIds=(await c.query<{object_id:string}>('SELECT object_id FROM rockdev.discovery_candidates')).rows.map(r=>r.object_id);
       expect(await f.discovery.mapObjects(objectIds,false,false)).toHaveLength(1);
-      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates')).rows[0].n).toBe(2);
-      expect(await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',92,records),f.actor)).toMatchObject({candidates:1,skipped:1,skippedRecords:['node/es']});
       expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates')).rows[0].n).toBe(3);
+      expect(await publishCandidateImport(pool,f.snapshot('OSM_FEATURES',92,records),f.actor)).toMatchObject({candidates:1,skipped:1,skippedRecords:['node/es']});
+      expect((await c.query('SELECT count(*)::int n FROM rockdev.discovery_candidates')).rows[0].n).toBe(4);
     }finally{active.mockRestore();}
   }));
 
