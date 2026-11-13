@@ -1,4 +1,5 @@
 import {runDiscoveryImport} from '../services/api/src/rockdev/discovery-import-worker.js';
+import {useActiveGeographyProfile} from '../services/api/src/rockdev/geography-profile.js';
 import type {DatabasePool} from '../services/api/src/database.js';
 import {mkdir,realpath,readFile} from 'node:fs/promises';
 import {isAbsolute,resolve} from 'node:path';
@@ -42,8 +43,10 @@ async function main(){
         AND (claim_token=$4 OR claim_until IS NULL OR claim_until<clock_timestamp()) RETURNING version_id`,[plan.versionId,token,id,previousToken])).rows[0];
     if(!row)throw Error('Publication recovery is not owned by this attempt');return {versionId:plan.versionId,token};
   }
-  if(action==='discovery-import')return {processed:await runDiscoveryImport(pool as unknown as DatabasePool,
-    {root:root!,scripts:resolve(import.meta.dirname),signal,jobId:UuidSchema.parse(inputFile)})};
+  // The API activates the geography profile in its own process; this one reads it, for the OSM extract
+  // and the working area that imported records must fall in.
+  if(action==='discovery-import'){await useActiveGeographyProfile(pool as unknown as DatabasePool);return {processed:await runDiscoveryImport(pool as unknown as DatabasePool,
+    {root:root!,scripts:resolve(import.meta.dirname),signal,jobId:UuidSchema.parse(inputFile)})};}
   if(action==='plan'){
     const queued=(await pool.query(`SELECT id,pipeline FROM rockdev.discovery_import_jobs WHERE state IN ('QUEUED','RUNNING','ACTIVATING')
       AND (claim_until IS NULL OR claim_until<clock_timestamp()) ORDER BY created_at,id LIMIT 1`)).rows[0];

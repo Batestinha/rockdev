@@ -1,11 +1,12 @@
 import {randomUUID} from 'node:crypto';
-import {mkdtemp,rm,readdir} from 'node:fs/promises';
+import {mkdtemp,rm,readdir,readFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {describe,it,expect} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {configureDiscoverySource,requestDiscoveryImport,commandDiscoveryImport,toggleDiscoverySource,discoverySources} from '../src/rockdev/discovery-source-service.js';
 import {runDiscoveryImport} from '../src/rockdev/discovery-import-worker.js';
+import {useActiveGeographyProfile} from '../src/rockdev/geography-profile.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
 import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 
@@ -145,6 +146,33 @@ describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>
         .rejects.toMatchObject({code:'discovery_import_stale'});
       expect((await c.query('SELECT count(*)::int n FROM rockdev.candidate_import_activations WHERE pipeline=$1',[source.key])).rows[0].n).toBe(1);
       expect(await readdir(join(root,'candidate-imports'))).toEqual([]);
+    });}finally{await rm(root,{recursive:true,force:true});}
+  },60_000);
+  it('downloads the OSM extract that the active geography profile names, read from the database as the import process does',async()=>{
+    // 11-12: job 093bda00 failed "OSM import source is not configured" because only the API process loaded the profile.
+    const root=await mkdtemp(join(tmpdir(),'rockdev-source-geography-test-'));
+    console.info(JSON.stringify({owner:'discovery-sources-test',root,removalCondition:'test finally'}));
+    try{await discoveryDatabaseFixture(file!,async(c,pool)=>{
+      const actor=randomUUID(),osmUrl='https://osm.invalid/rockdev-import-process-test.osm.pbf';
+      const shipped=JSON.parse(await readFile(resolve('../../ops/geography/portugal.json'),'utf8'));
+      const body={...shipped,revision:'import-process-test',imports:{...shipped.imports,osmUrl}};
+      await c.query('INSERT INTO rockdev.geography_profiles(id,revision,sha256,body) VALUES($1,$2,$3,$4)',[body.id,body.revision,'0'.repeat(64),JSON.stringify(body)]);
+      await c.query(`INSERT INTO rockdev.geography_active_profile(singleton,profile_id,revision) VALUES(true,$1,$2)
+        ON CONFLICT(singleton) DO UPDATE SET profile_id=excluded.profile_id,revision=excluded.revision`,[body.id,body.revision]);
+      // What scripts/dataset-refresh.ts does before it runs the import.
+      expect((await useActiveGeographyProfile(pool))?.imports?.osmUrl).toBe(osmUrl);
+      await c.query("UPDATE rockdev.candidate_pipelines SET enabled=true WHERE key='OSM_FEATURES'");
+      await c.query('SET LOCAL ROLE rockdev_api');
+      const source=(await discoverySources(c)).sources.find(s=>s.key==='OSM_FEATURES')!;
+      const job=await requestDiscoveryImport(pool,actor,source.key,{requestId:randomUUID(),expectedRevision:source.revision});
+      const requested:string[]=[];
+      await c.query('SET LOCAL ROLE rockdev_operator');
+      await runDiscoveryImport(pool,{root,scripts:resolve('../../scripts'),jobId:job.id,signal:new AbortController().signal,
+        fetch:async url=>{requested.push(String(url));return new Response('Unavailable',{status:503});}});
+      await c.query('SET LOCAL ROLE rockdev_api');
+      expect(requested).toEqual([osmUrl+'.md5']);
+      expect((await c.query('SELECT state,failure FROM rockdev.discovery_import_jobs WHERE id=$1',[job.id])).rows[0])
+        .toMatchObject({state:'FAILED',failure:'OSM checksum unavailable.'});
     });}finally{await rm(root,{recursive:true,force:true});}
   },60_000);
 });
