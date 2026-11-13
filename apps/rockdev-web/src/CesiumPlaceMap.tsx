@@ -394,7 +394,7 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;
     if(node.kind==='PLACE'||node.area||props.exploreNode?.fitBounds){const target=containerCamera(node,
-      {width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing},props.exploreNode?.direction,props.exploreNode?.maximumZoom);
+      {width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing},props.exploreNode?.direction,props.exploreNode?.maximumZoom,camera.current.zoom);
       if(target){moveCamera({...camera.current,...target});return;}}
     if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;fitCamera([[w,s],[e,s],[e,n],[w,n]],props.exploreNode.maximumZoom??node.nextExpansionZoom??18);}
     else if(node.nextExpansionZoom!==null)moveCamera({...camera.current,center:node.point,zoom:Math.max(camera.current.zoom,node.nextExpansionZoom)});

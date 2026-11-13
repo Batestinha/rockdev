@@ -184,7 +184,7 @@ export function GooglePlaceMap(input: Props) {
   const openingViewport=osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing});
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,openingViewport,props.hierarchyExpansion,discovery.hierarchyOptions),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset,discovery]);
   const containerTarget=(node:Parameters<typeof containerCamera>[0],direction:'open'|'close'='open',maximumZoom=22)=>containerCamera(node,
-    {width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},direction,maximumZoom);
+    {width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},direction,maximumZoom,camera.current.zoom);
   // A reloaded feed brings sectors the last camera report could not fit.
   useEffect(()=>{if(!props.active||!osmViewport)return;
     props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing}));
