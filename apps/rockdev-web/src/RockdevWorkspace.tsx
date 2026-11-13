@@ -247,7 +247,8 @@ import {
 } from "./site-map-policy.js";
 import {themedConfirm} from './antd-feedback.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
-import {PlaceBreadcrumb,PlaceChildList,placeAncestry} from './PlaceHierarchyNavigation.js';
+import {PlaceBreadcrumb,placeAncestry} from './PlaceHierarchyNavigation.js';
+import {PlaceChildren} from './PlaceChildren.js';
 
 function TrailPanel(props:import('react').ComponentProps<typeof LazyTrailPanel>){
   const visited=useRef(false);if(props.model.open)visited.current=true;
@@ -1482,7 +1483,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // describes the previous selection, which made Escape re-select the place just navigated to.
   const selectedAncestry=useMemo(()=>selectedAncestorChain.length&&selectedAncestorChain.at(-1)?.placeId===selectedPlace?.parentPlaceId?
     selectedAncestorChain:placeAncestry(selectedPlace,contextPlaces),[selectedAncestorChain,selectedPlace,contextPlaces]);
-  const visibleSelectedChildren=useMemo(()=>mapHierarchyPlaces.filter(place=>place.parentPlaceId===selectedPlaceId),[mapHierarchyPlaces,selectedPlaceId]);
   // A container with sketch-placed Boulders, or one of those Boulders, offers the whole cluster for correction.
   // Online, the editor loads the full sibling list itself, so a lone selected sketch Boulder is enough to start.
   const selectedSketchCluster=useMemo<SketchClusterIntent|undefined>(()=>{
@@ -2770,7 +2770,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <PlaceDetailContent>
             <PlaceBreadcrumb ancestors={selectedAncestry} current={selectedPlace.name} onSelect={selectMapPlace}/>
             {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)}/>:null}
-            {selectedPlace.kind!=='BOULDER'?<PlaceChildList children={visibleSelectedChildren} onSelect={selectMapPlace}
+            {selectedPlace.kind!=='BOULDER'?<PlaceChildren placeId={selectedPlace.placeId} online={offline.online} offlinePlaces={offlinePlaces} revision={reloadVersion} onSelect={selectMapPlace}
               onHighlight={place=>setHighlightedHit(place?placeMapHit(place):undefined)}/>:null}
             <PlaceSections kind={selectedPlace.kind} active={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)}
               extra={[{key:'sync',label:t('Sync')},{key:'rockdb',label:'RockDB'}]}/>
