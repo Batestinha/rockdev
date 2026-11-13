@@ -108,7 +108,7 @@ function installRockdevLayers(instance:MapLibreMap,hierarchyPlaces:RockdevPlaceV
   if(instance.getSource("rockdev-detector-candidates"))return;
   // The shared pipeline supplies final nodes. MapLibre does no additional clustering.
   const data=discovery.features(instance.getZoom(),expansion,selectedPlaceId,selectedDetectorCandidateId);
-  const clusterLayout=(_family:keyof typeof DISCOVERY_CLUSTER_SOURCES):maplibregl.SymbolLayerSpecification['layout']=>({'icon-image':['get','iconId'],'icon-size':discoveryClusterIconSize,
+  const clusterLayout=(_family:keyof typeof DISCOVERY_CLUSTER_SOURCES):NonNullable<maplibregl.SymbolLayerSpecification['layout']>=>({'icon-image':['get','iconId'],'icon-size':discoveryClusterIconSize,
     'icon-offset':['get','iconOffset'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'});
   instance.addSource('rockdev-detector-candidates',{type:'geojson',data:data.OPPORTUNITY,maxzoom:22});
   instance.addSource('rockdev-search-areas',{type:'geojson',data:data.SEARCH_AREA,maxzoom:22});
