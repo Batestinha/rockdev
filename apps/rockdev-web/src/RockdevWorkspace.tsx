@@ -314,6 +314,8 @@ interface CreateFields {
   longitude: number;
   latitude: number;
   radiusMetres?: number;
+  /** What a scouting area searches for (user, 2026-11-12). */
+  searchTarget?: "BOULDERS" | "CLIFFS";
 }
 
 interface TransitionFields {
@@ -1694,6 +1696,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             ...common,
             kind: "SEARCH_AREA",
             radiusMetres: SearchAreaRadiusMetresSchema.parse(values.radiusMetres),
+            searchTarget: values.searchTarget ?? "BOULDERS",
           })
           : values.kind === "REGION"
           ? await createPointProposal({ ...common, kind: "REGION" })
@@ -2600,6 +2603,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   <Form.Item name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
                   </Form.Item>
+                  {createKind==="SEARCH_AREA"?<Form.Item name="searchTarget" label={t("Search for")} initialValue="BOULDERS"
+                    extra={t("The map marks it with a magnifying glass over a boulder or over a cliff.")}>
+                    <Segmented aria-label={t("Search for")} options={[{value:"BOULDERS",label:t("Boulders")},{value:"CLIFFS",label:t("Cliffs")}]}/>
+                  </Form.Item>:null}
                   {createKind==="SEARCH_AREA"?<Form.Item name="radiusMetres" label={t("Radius (m)")} initialValue={SEARCH_AREA_RADIUS_DEFAULT_METRES}
                     extra={t("Circle around the marked point. From 5 to 500 m.")}
                     rules={[{required:true,type:"number",min:SEARCH_AREA_RADIUS_MIN_METRES,max:SEARCH_AREA_RADIUS_MAX_METRES}]}>

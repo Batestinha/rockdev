@@ -25,7 +25,7 @@ export function candidateProvenance(payload:Record<string,unknown>) {
  * different detectors or pipelines never merge into one object. */
 export function isAreaKind(kind:DiscoveryKind) { return kind==='SCOUTING_AREA'||kind==='CLIFF_TO_APRON'; }
 
-const DETECTOR_AREA_TYPES:Record<string,DiscoveryAreaType>={COMPLEX_CLUSTERS:'COMPLEX_CLUSTER',ROCKFALL_RECEIVING:'ROCKFALL_RECEIVING',WEATHERED_BEDROCK:'EXPOSED_BEDROCK'};
+const DETECTOR_AREA_TYPES:Record<string,DiscoveryAreaType>={COMPLEX_CLUSTERS:'COMPLEX_CLUSTER',ROCKFALL_RECEIVING:'ROCKFALL_RECEIVING'};
 /** Mirrors rockdev.discovery_area_type for a scanner proposal before it is stored. */
 export function scannerAreaType(candidate:{kind:DiscoveryKind;detectionEvidence?:{detectors:readonly string[]}|undefined}):DiscoveryAreaType|null {
   if(candidate.kind==='CLIFF_TO_APRON')return 'ROCKFALL_RECEIVING';

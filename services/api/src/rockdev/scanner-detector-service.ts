@@ -168,7 +168,7 @@ export class ScannerDetectorService {
       reasons.push(...qualificationReasons(values));
       const receipt=ScannerQualificationV1Schema.parse({schemaVersion:1,contract:'rockdev.scanner-qualification.v1',detector:q.detector,policy:SCANNER_MODULAR_POLICY,
         algorithmSha256:[...algorithms][0]??'0'.repeat(64),configurationSha256:[...configurations][0]??'0'.repeat(64),benchmarkSha256:benchmark.sha,
-        reviewedBy:actor,reviewedAt:new Date().toISOString(),qualificationUnit:['COMPLEX_CLUSTERS','ROCKFALL_RECEIVING','WEATHERED_BEDROCK'].includes(q.detector)?'AREA':'FEATURE',
+        reviewedBy:actor,reviewedAt:new Date().toISOString(),qualificationUnit:['COMPLEX_CLUSTERS','ROCKFALL_RECEIVING'].includes(q.detector)?'AREA':'FEATURE',
         partitionMetrics:Object.fromEntries(Object.entries(partitions).map(([key,n])=>[key,{truePositives:n.tp,falsePositives:n.fp,falseNegatives:n.fn}])),
         ...values,maximumPeakRssMiB:Math.max(maxRss,.001),maximumWindowSeconds:Math.max(maxSeconds,.001),passed:reasons.length===0,reasons:[...new Set(reasons)]});
       const sha=discoveryDigest(receipt);

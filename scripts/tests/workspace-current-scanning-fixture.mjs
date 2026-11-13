@@ -5,7 +5,7 @@ import {ScanningSelectionSchema,ScanningSelectionListSchema,ScanningSelectionCom
   ScannerDetectorStatusV1Schema,SCANNER_MODULAR_POLICY} from '@topomare/rockdev-contracts';
 export function currentScannerDetectorStatus(){
   return ScannerDetectorStatusV1Schema.parse({schemaVersion:1,contract:'rockdev.scanner-detector-status.v1',policy:SCANNER_MODULAR_POLICY,
-    detectors:['STEEP_FACES','HEIGHT_DISCONTINUITIES','ISOLATED_RELIEF','COMPLEX_CLUSTERS','ROCKFALL_RECEIVING','WEATHERED_BEDROCK']
+    detectors:['STEEP_FACES','HEIGHT_DISCONTINUITIES','ISOLATED_RELIEF','COMPLEX_CLUSTERS','ROCKFALL_RECEIVING']
       .map(id=>({id,enabled:false,qualificationSha256:null,qualification:null}))});
 }
 const id=n=>`10000000-0000-4000-8000-${String(n).padStart(12,'0')}`;

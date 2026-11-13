@@ -13,8 +13,6 @@ export const portugueseCandidatePipelines:Record<string,string>={'Rock clusters'
     'Os blocos encontrados dentro de uma área de prospeção aumentam a sua classificação.',
   '{value1} boulders created within {value2} m since this area was predicted.':'{value1} blocos criados até {value2} m desde a previsão desta área.',
   '{value1} boulders found inside this area since it was proposed.':'{value1} blocos encontrados dentro desta área desde que foi proposta.',
-  'Saved from a search-area candidate.':'Guardada a partir de um candidato a área de prospeção.',
-  'Drawn by hand; not a candidate.':'Desenhada manualmente; não é um candidato.',
   '{value1} boulders found inside so far.':'{value1} blocos encontrados no interior até agora.',
   'Imported record':'Registo importado',
   'District':'Distrito','Municipality':'Concelho','Parish':'Freguesia','Massif':'Maciço',

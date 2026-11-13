@@ -39,7 +39,9 @@ remain distinguishable from current heads.
 | Isolated relief | Direct | Feature | Multiscale prominence in original returns |
 | Complex clusters | Direct | Scouting area | Relief and surface-normal variation |
 | Rockfall receiving terrain | Environment | Scouting area | Upslope face and connected gentle receiving terrain |
-| Weathered bedrock landscape | Environment | Scouting area | Several rounded residual summits; lithology supports interpretation |
+
+A weathered bedrock detector was removed on 2026-11-12: LiDAR cannot tell bare rock from other terrain (user decision),
+so exposed bedrock opportunities come from OpenStreetMap only.
 
 No detector requires a proposal from another. Shared native geometry primitives
 are reused, but a cap-only feature may survive an unresolved face or landing.

@@ -61,6 +61,10 @@ describe("map vector filters",()=>{
     const searched={...places[3]!,placeId:"searched",lifecycle:"BUSTED"} as RockdevPlaceV4;
     expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"])).toEqual([]);
     expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"],{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual(["searched"]);
+    // A search for cliffs is its own kind on the map and in the filters.
+    const cliffs={...places[3]!,placeId:"cliffs",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0,target:"CLIFFS"}} as unknown as RockdevPlaceV4;
+    expect(placeVectorKind(cliffs)).toBe("CLIFF_SEARCH_AREA");
+    expect(filterMapPlaces([cliffs],["BOULDER_SEARCH_AREA"],[])).toEqual([]);
   });
 
   it("presents every direct candidate as a boulder and areas by type",()=>{

@@ -23,7 +23,6 @@ export const portugueseSpatialScanner:Record<string,string>={
   'Protected topo and photo reference; media remain protected':'Referência ao topo e à fotografia protegidos; os ficheiros mantêm-se protegidos',
   'Climbing-feature detectors':'Detetores de formas escaláveis','Steep faces':'Faces íngremes','Height discontinuities':'Descontinuidades de altura',
   'Isolated relief features':'Relevos isolados','Complex rock clusters':'Conjuntos complexos de blocos','Rockfall receiving areas':'Zonas de acumulação de queda de rochas',
-  'Weathered bedrock landscapes':'Paisagens de rocha alterada',
   'Direct geometry and environment prospects are evaluated separately. Each detector needs independent field qualification before it can publish results.':'A geometria direta e as áreas promissoras por contexto são avaliadas separadamente. Cada detetor precisa de validação de campo independente antes de publicar resultados.',
   'Field qualification passed':'Validação de campo aprovada','Field qualification required':'Validação de campo necessária',
   'Enable qualified detector':'Ativar detetor validado','Precision':'Precisão','Recall':'Sensibilidade','field positives':'positivos de campo','reviewed negatives':'negativos revistos',

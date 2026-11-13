@@ -22,7 +22,7 @@ export const ScannerBenchmarkManifestV1Schema=z.object({schemaVersion:z.literal(
     groups.set(item.spatialGroup,item.partition);
     for(const o of item.observations){
       if(observations.has(o.id))c.addIssue({code:'custom',message:'A field observation can appear only once in a benchmark'});observations.add(o.id);
-      if(o.detectors.some(d=>(['COMPLEX_CLUSTERS','ROCKFALL_RECEIVING','WEATHERED_BEDROCK'].includes(d)?'AREA':'FEATURE')!==o.scope))
+      if(o.detectors.some(d=>(['COMPLEX_CLUSTERS','ROCKFALL_RECEIVING'].includes(d)?'AREA':'FEATURE')!==o.scope))
         c.addIssue({code:'custom',message:'Observation scope must agree with the detector qualification unit'});
     }
     if(item.fullyReviewedCoverage&&(!item.coverage||item.observations.some(o=>!o.geometry||o.provenance.scannerDerived||o.provenance.origin!=='FIELD')))
