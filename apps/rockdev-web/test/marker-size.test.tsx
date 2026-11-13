@@ -15,9 +15,13 @@ describe('marker sizes',()=>{
 });
 
 describe('legend badges',()=>{
-  it('never badges search areas or opportunities (user, 2026-11-12)',()=>{
-    for(const kind of ['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MACHINE_BOULDER','MACHINE_CLIFF','BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA'] as const)
+  it('badges every opportunity and keeps search areas without badges (user, 2026-11-13)',()=>{
+    for(const kind of ['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA'] as const)
       expect(renderToStaticMarkup(<MapVectorSymbol kind={kind}/>)).not.toContain('<text');
+    for(const kind of ['COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK','MACHINE_BOULDER','MACHINE_CLIFF'] as const){
+      const html=renderToStaticMarkup(<MapVectorSymbol kind={kind}/>);
+      expect(html).toContain('data-badge="opportunity"');expect(html).toContain('>?</text>');
+    }
     expect(renderToStaticMarkup(<MapVectorSymbol kind="BOULDER_SEARCH_AREA"/>)).toContain('data-role="SEARCH"');
     expect(renderToStaticMarkup(<MapVectorSymbol kind="EXPOSED_BEDROCK"/>)).toContain('data-role="OPPORTUNITY"');
   });

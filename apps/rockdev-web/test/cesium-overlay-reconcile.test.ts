@@ -46,7 +46,7 @@ describe('incremental OSM entities',()=>{
     const view={west:-9.01,east:-8.99,south:38.99,north:39.01,zoom:16};
     try{
       overlays.sync(props as never,view);
-      expect(overlays.data.entities.values.filter(e=>e.id.startsWith('candidate-group:'))).toHaveLength(1);
+      expect(overlays.data.entities.values.filter(e=>e.billboard)).toHaveLength(1);
       expect(overlays.data.entities.values.filter(e=>e.id.startsWith('candidate-area:'))).toHaveLength(0);
       for(const candidate of candidates){
         overlays.sync({...props,selectedDetectorCandidateId:candidate.candidateId} as never,view);
