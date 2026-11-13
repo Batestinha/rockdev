@@ -14,10 +14,10 @@ const complete=async (request:DiscoveryLocations):Promise<LocatedDiscovery>=>({r
 
 describe('discovery assignment refresh without removing existing administrative groups',()=>{
   it('keeps country totals visible immediately when viewport cells, counts and centroids change',async()=>{
-    const before=await complete(request(new Map([['place:one',position]]),new Map([
+    const before=await complete(request(new Map([['place:one',position]]),new Map<string,{country:string;region:string|null}>([
       ['cell:old',pt],['area:country:PT',{country:pt.country,region:null}],['area:'+pt.region,pt],
     ])));
-    const after=request(before.request.points,new Map([
+    const after=request(before.request.points,new Map<string,{country:string;region:string|null}>([
       ['cell:new',pt],['area:country:PT',{country:pt.country,region:null}],['area:'+pt.region,pt],
     ]));
     const refresh=retainDiscoveryAssignments(after,before);
