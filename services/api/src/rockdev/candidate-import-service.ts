@@ -5,6 +5,7 @@ import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 import {assessDiscoveryCandidate,matchDiscoveryObject} from './discovery-candidate-support.js';
 import {discoveryFail,discoveryTransaction,discoveryUuid,type DiscoveryDatabase} from './discovery-support.js';
+import {allowedImportCountryKeys} from './import-country-scope.js';
 
 /** Direct records closer than this to an existing object of the same kind are the same physical lead. */
 const POINT_MATCH_METRES=15;
@@ -71,11 +72,13 @@ export async function importCandidateSnapshot(pool:DatabasePool,rawSource:unknow
       options.signal?.throwIfAborted();
       if(!batch.length)return;
       const records=batch;batch=[];
+      const allowed=await allowedImportCountryKeys(source.pipeline,new Map(records.map(r=>[r.recordKey,r.location.coordinates])));
       await discoveryTransaction(pool,async c=>{
         await c.query(importLock(source.pipeline));
         const staged=new Set((await c.query<{key:string}>(`SELECT source_record_key key FROM rockdev.discovery_candidates
           WHERE import_snapshot_id=$1 AND source_record_key=ANY($2::text[])`,[snapshotId,records.map(r=>r.recordKey)])).rows.map(r=>r.key));
         for(const record of records){
+          if(allowed&&!allowed.has(record.recordKey)){skipped++;if(skippedRecords.length<20)skippedRecords.push(record.recordKey);continue;}
           if(staged.has(record.recordKey))continue;
           const result=await publishRecord(c,{pipeline:source.pipeline,snapshotId,previous:opened.previous,sourceSha256:source.sourceSha256,
             defaultScore:opened.pipeline.default_score,attribution:opened.pipeline.attribution??opened.pipeline.label,record});

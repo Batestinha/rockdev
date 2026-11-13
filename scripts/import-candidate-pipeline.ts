@@ -9,6 +9,7 @@ import { candidatePipelineSettings, importCandidateSnapshot, publishCandidateImp
 import { ESPELEO_PT_KML_URL, ESPELEO_PT_MAX_BYTES, parseEspeleoPtKml } from "../services/api/src/rockdev/espeleopt-import.js";
 import { osmCandidateRecordStream } from "../services/api/src/rockdev/osm-candidate-import.js";
 import { readTextLines } from "./lib/read-text-lines.js";
+import { useActiveGeographyProfile } from "../services/api/src/rockdev/geography-profile.js";
 
 const usage = `Usage:
   import-candidate-pipeline status
@@ -38,6 +39,7 @@ async function main() {
   if (!connectionString) throw new Error("Set ROCKDEV_CANDIDATE_IMPORT_DATABASE_URL for the owned Rockdev database");
   const pool = new pg.Pool({ connectionString, max: 1, statement_timeout: 900_000 }) as unknown as DatabasePool;
   try {
+    await useActiveGeographyProfile(pool);
     if (command === "status") return console.info(JSON.stringify(await candidatePipelineSettings(pool), null, 2));
     if (command === "enable" || command === "disable") {
       const key = z.enum(["ESPELEO_PT", "OSM_FEATURES"]).parse(args[0]);

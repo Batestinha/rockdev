@@ -6,6 +6,7 @@ import type {DatabasePool} from '../database.js';
 import {discoveryTransaction} from './discovery-support.js';
 import {budgetMapRead,tryBudgetBackgroundMapRead} from './map-read-budget.js';
 import {VISIBLE_MAP_CANDIDATES,markerSourceKeys} from './discovery-service.js';
+import {importCountryAllowed} from './import-country-scope.js';
 
 /**
  * Opportunity counts for the map (user, 2026-11-13: opportunities group like every other marker). Far zooms collapse
@@ -36,8 +37,8 @@ type Point=[number,number];
 export type MapIndexEntry={objectId:string;signature:string;kind:string;areaType:string|null;point:Point;sources:string[];
   score:number;excluded:boolean;present:boolean;exact:boolean;country:string|null;region:string|null};
 export type AreaLocator=(points:ReadonlyMap<string,Point>)=>Promise<ReadonlyMap<string,{country:string;region:string|null}>>;
-type IdentityRow={id:string;object_id:string;kind:string;x:number;y:number;score:number;excluded:boolean;payload:Record<string,unknown>};
-type FusedRow={id:string;object_id:string;kind:string;x:number;y:number;score:number;excluded:boolean;payload:Record<string,unknown>};
+type IdentityRow={id:string;object_id:string;kind:string;x:number;y:number;score:number;excluded:boolean;pipeline?:string;payload:Record<string,unknown>};
+type FusedRow=IdentityRow;
 
 async function withActiveRevision<T>(client:PoolClient,read:()=>Promise<T>):Promise<T>{
   await client.query('SET LOCAL statement_timeout=8000');
@@ -46,7 +47,7 @@ async function withActiveRevision<T>(client:PoolClient,read:()=>Promise<T>):Prom
   return read();
 }
 const entryFields=(row:IdentityRow|FusedRow)=>({kind:row.kind,areaType:typeof row.payload.areaType==='string'?row.payload.areaType:null,
-  point:[Number(row.x),Number(row.y)] as Point,sources:markerSourceKeys(row.payload),score:Number(row.score),excluded:row.excluded,present:true});
+  point:[Number(row.x),Number(row.y)] as Point,sources:markerSourceKeys({...row.payload,...(row.pipeline?{pipeline:row.pipeline}:{})}),score:Number(row.score),excluded:row.excluded,present:true});
 
 export class DiscoveryMapIndex {
   private entries=new Map<string,MapIndexEntry>();
@@ -62,7 +63,7 @@ export class DiscoveryMapIndex {
   private async loadIdentities(){
     const invalidation=this.invalidation;
     const query=()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
-      (await client.query<IdentityRow>(`SELECT id,object_id,kind,ST_X(location) x,ST_Y(location) y,score,excluded,
+      (await client.query<IdentityRow>(`SELECT id,object_id,kind,pipeline,ST_X(location) x,ST_Y(location) y,score,excluded,
           jsonb_build_object('pipeline',payload->'pipeline','importPipelines',payload->'importPipelines','areaType',payload->'areaType') payload
         FROM rockdev.discovery_candidates WHERE ${VISIBLE_MAP_CANDIDATES} ORDER BY object_id,id`)).rows));
     const read=this.hasSnapshot?await tryBudgetBackgroundMapRead(this.pool,query):{admitted:true as const,value:await budgetMapRead(this.pool,query)};
@@ -73,7 +74,7 @@ export class DiscoveryMapIndex {
     const fresh=new Map<string,Point>();
     const signatures=new Map<string,string>();
     for(const [objectId,list] of byObject){
-      const rawSignature=JSON.stringify(list.map(row=>[row.id,row.kind,row.x,row.y,row.score,row.excluded,row.payload]));
+      const rawSignature=JSON.stringify(list.map(row=>[row.id,row.kind,row.pipeline,row.x,row.y,row.score,row.excluded,row.payload]));
       signatures.set(objectId,rawSignature);
       if(this.rawSignatures.get(objectId)!==rawSignature)fresh.set(objectId,entryFields(list.find(r=>!r.excluded)??list[0]!).point);
     }
@@ -177,6 +178,7 @@ export class DiscoveryMapIndex {
     const matches:MapIndexEntry[]=[];
     for(const entry of this.entries.values()){
       if(!entry.present)continue;
+      if(!entry.sources.some(source=>importCountryAllowed(source,entry.country)))continue;
       if(entry.excluded&&!q.includeExcluded||entry.score<q.minimumScore)continue;
       if(kinds&&!kinds.has(entry.kind))continue;
       if(artworks&&!artworks.has(candidateArtwork({candidateKind:entry.kind as never,areaType:(entry.areaType??undefined) as never})))continue;

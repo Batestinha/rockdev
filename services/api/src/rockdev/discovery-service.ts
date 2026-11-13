@@ -39,6 +39,7 @@ import { discoveryScanConfiguration as scanConfiguration, discoveryPointPolicy }
 
 import {pendingManualDiscoveryScans,queueManualDiscoveryScans,refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
 import {budgetMapRead} from './map-read-budget.js';
+import {allowedImportCountryKeys} from './import-country-scope.js';
 import {applyUseFeedback,pendingUseFeedback,discoveryFeedbackPolicy,admitRockfallArea} from './discovery-use-feedback.js';
 
 const CELL=512,HALO=256;
@@ -88,6 +89,11 @@ export function markerSourceKeys(payload:Record<string,unknown>):string[]{
 }
 
 type MapMarkerRow={id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>};
+async function mapRowsInImportCountries(rows:readonly MapMarkerRow[]){
+  const points=new Map(rows.filter(r=>markerSourceKeys(r.payload).every(source=>source==='OSM_FEATURES')).map(r=>[r.id,(r.location as {coordinates:[number,number]}).coordinates]));
+  const allowed=await allowedImportCountryKeys('OSM_FEATURES',points);
+  return allowed?rows.filter(r=>!points.has(r.id)||allowed.has(r.id)):rows;
+}
 function mapMarkers(rows:readonly MapMarkerRow[],sourceLabels:ReadonlyMap<string,string>){
   return rows.map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
       sourceSummaries:markerSourceKeys(r.payload).map(key=>({key,label:sourceLabels.get(key)??key})),
@@ -612,7 +618,7 @@ export class DiscoveryService {
           'UNREVIEWED'=$9)
       ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))],options.footprints===true]):{rows:[]};
     const sourceLabels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
-    const markers=mapMarkers(rows.rows.slice(0,q.limit),sourceLabels);
+    const markers=mapMarkers(await mapRowsInImportCountries(rows.rows.slice(0,q.limit)),sourceLabels);
     return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-map.v6",candidates:markers,
       nextCursor:batch.length>q.limit?ids.at(-1)!:null});
     }),signal);
@@ -634,7 +640,7 @@ export class DiscoveryService {
         FROM rockdev.discovery_effective_candidate_read($1::uuid[]) c JOIN visible v ON v.id=c.id
         WHERE $2 OR NOT c.excluded ORDER BY c.id`,[ids,includeExcluded,footprints]);
       const labels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
-      return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',candidates:mapMarkers(rows.rows,labels),nextCursor:null}).candidates;
+      return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',candidates:mapMarkers(await mapRowsInImportCountries(rows.rows),labels),nextCursor:null}).candidates;
     }),signal);
   }
   async candidate(id:string,pointCloud=false):Promise<DiscoveryCandidate|undefined> {
