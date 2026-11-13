@@ -86,22 +86,28 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
     assert(result.changed>100,`Missing ${result.mark} pixels: ${result.key}`);assert(result.plainBoulder<20,`A saved boulder must not carry the ${result.mark}`);
   }
   await evaluate(`viewFixture.setLegendVisible(true)`);
-  const groups=page.locator('.map-key-object-group');await groups.first().waitFor();
-  const rows=await groups.locator('.legend-row > span').allTextContents();
-  for(const label of ['Boulder search area','Cliff search area','Rock cluster','Exposed bedrock','Rockfall receiving area'])assert(rows.includes(label),`Legend row missing: ${label}`);
+  // The map key is the shared explorer legend: one <details> per section, keyed by data-legend-section.
+  const section=key=>page.locator(`.rockdev-map-key .map-key-section[data-legend-section="${key}"]`);
+  await section('search-areas').waitFor();await section('opportunities').waitFor();
+  const rows=await page.locator('.rockdev-map-key .legend-row > span').allTextContents();
+  for(const label of ['Boulder search area','Cliff search area','Rock cluster','Exposed bedrock','Rockfall receiving area','Nearby search areas','Nearby opportunities'])
+    assert(rows.includes(label),`Legend row missing: ${label}`);
   assert(!rows.some(row=>/Search area · created by hand|Exposed Bedrock/u.test(row)),'Retired legend wording');
-  assert.match(await groups.nth(0).textContent(),/Boulders being explored and developed/);
-  // Search areas and opportunities are separate families: magnifying glasses for one, amber outlines for the other.
-  assert.match(await groups.nth(1).textContent(),/Places someone chose to search/);
-  assert.match(await groups.nth(2).textContent(),/suggested by machine and map sources/);
-  assert.equal(await groups.nth(1).locator('svg[data-role="SEARCH"]').count(),await groups.nth(1).locator('svg').count());
-  assert.equal(await groups.nth(2).locator('svg[data-role="OPPORTUNITY"]').count(),await groups.nth(2).locator('svg').count());
-  assert.equal(await groups.locator('svg line').count(),await groups.nth(1).locator('svg line').count(),'Only search areas draw a magnifying glass');
+  // Search areas and opportunities are separate families: magnifying glasses for one, amber outlines for the other,
+  // and each has its own group marker (user, 2026-11-13).
+  assert.match(await section('search-areas').textContent(),/Places someone chose to search/);
+  assert.match(await section('opportunities').textContent(),/suggested by machine and map sources/);
+  const searchSymbols=section('search-areas').locator('svg[data-role="SEARCH"]'),searchGroup=section('search-areas').locator('svg.discovery-group-symbol[data-family="SEARCH_AREA"]');
+  assert.equal(await searchGroup.count(),1);assert.equal(await searchSymbols.count()+1,await section('search-areas').locator('svg').count());
+  const opportunitySymbols=section('opportunities').locator('svg[data-role="OPPORTUNITY"]'),opportunityGroup=section('opportunities').locator('svg.discovery-group-symbol[data-family="OPPORTUNITY"]');
+  assert.equal(await opportunityGroup.count(),1);assert.equal(await opportunitySymbols.count()+1,await section('opportunities').locator('svg').count());
+  assert.match(await opportunityGroup.textContent(),/\?/u,'The opportunity group carries the ? badge');
+  assert.equal(await page.locator('.rockdev-map-key svg line').count(),await section('search-areas').locator('svg line').count(),'Only search areas draw a magnifying glass');
   if(screenshot)await page.locator('.rockdev-map-key').screenshot({path:screenshot});
   return ['2D and Google cluster search areas and opportunities apart at close and wide zooms',
     'boulder and cliff search areas share one plain magnifier group; opportunities use the ? badge group',
     'overlapping markers expand into typed choices and open both saved areas and machine suggestions',
     'development boulders stay separate',
     'machine visibility and area filters remove the correct members',
-    'canvas and legend icons carry magnifiers, with two explained legend groups'];
+    'canvas and legend icons carry magnifiers, with two explained legend sections and their group markers'];
 }

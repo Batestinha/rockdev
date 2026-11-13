@@ -37,10 +37,10 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
     // Search areas and opportunities are separate families (user, 2026-11-12): a magnifying glass for what someone
     // chose to search, an amber outline for what a machine or map source suggests. They also group apart (2026-11-13).
     groups:content.candidates?[{key:'search-areas',title:SEARCH_AREAS_SECTION,toggle:sectionToggle(SEARCH_AREAS_SECTION),body:<><MapObjectRows title={SEARCH_AREAS_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
-      <span className="legend-row"><DiscoveryGroupSymbol family="SEARCH_AREA"/>{t('Nearby search areas')}</span>
+      <span className="legend-row"><DiscoveryGroupSymbol family="SEARCH_AREA"/><span>{t('Nearby search areas')}</span></span>
       <SearchAreasKey/></>},
       {key:'opportunities',title:OPPORTUNITIES_SECTION,toggle:sectionToggle(OPPORTUNITIES_SECTION),body:<><MapObjectRows title={OPPORTUNITIES_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
-      <span className="legend-row"><DiscoveryGroupSymbol family="OPPORTUNITY"/>{t('Nearby opportunities')}</span>
+      <span className="legend-row"><DiscoveryGroupSymbol family="OPPORTUNITY"/><span>{t('Nearby opportunities')}</span></span>
       <Typography.Paragraph type="secondary">{t(OPPORTUNITY_MARK_TEXT)}</Typography.Paragraph>
       <CandidateEvidenceKey/></>}]:[],
     lifecycle:content.places||content.candidates?{stages,stageToggle,toggle:content.onStages?{checked:content.stages.length>0,onChange:(on:boolean)=>content.onStages!(on?[...defaultMapVectorStages]:[])}:undefined}:false,
