@@ -11,6 +11,7 @@ import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
+import {OBJECT_SELECTION_ZOOM} from '@topomare/rockexplorer/map/selection-camera';
 import {moveSceneCamera,viewCamera,sceneViewport,pickSceneCoordinateAfterRender,fitSceneCoordinates,zoomSceneCamera,type SceneRayPicker} from './cesium-map-camera.js';
 import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {CompositeRasterProvider,compositeRasterStack} from './cesium-raster-provider.js';
@@ -38,7 +39,7 @@ import type {CesiumRuntimeState} from './cesium-runtime-state.js';
 import {MapResourceError,httpMapError,mapRetryDelay,transientMapError} from './map-resource-error.js';
 import {AdmittedRootResource} from './cesium-admitted-root.js';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
-import {AREA_SELECTION_MAX_ZOOM} from './detector-map-policy.js';
+import {AREA_SELECTION_MAX_ZOOM,candidateFramingBounds} from './detector-map-policy.js';
 import {geometryCoordinates} from '@topomare/rockexplorer/map/map-hits';
 
 export type CesiumPlaceMapProps=WorkspaceMapProps&{
@@ -408,20 +409,20 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
     const v=viewer.current;if(!v||!props.active)return;
     const selectedCandidate=props.detectorCandidates?.find(c=>c.candidateId===props.selectedDetectorCandidateId);
     const key=JSON.stringify([props.discoveryLocate?.revision,props.geographicSelection?.featureId,props.geographicLocateRevision,
-      props.selectedDetectorCandidateId,Boolean(selectedCandidate?.footprint),props.mapRevealRevision]);
+      props.selectedDetectorCandidateId,Boolean(candidateFramingBounds(selectedCandidate)),props.mapRevealRevision]);
     if(lastLocate.current===key)return;
     if(lastLocate.current===undefined&&props.cameraRequest&&lastReveal.current===(props.mapRevealRevision??0)){lastLocate.current=key;return;}
     const exploreFitted=props.exploreNode?.fitBounds===true&&props.exploreNode.node.kind==='PLACE'&&
       props.exploreNode.node.placeId===props.selectedPlaceId&&!props.discoveryLocate&&!props.geographicSelection&&!props.selectedDetectorCandidateId;
     if(exploreFitted){lastLocate.current=key;return;}
     lastLocate.current=key;lastReveal.current=props.mapRevealRevision??0;
-    const ring=selectedCandidate?.footprint?.coordinates[0];
+    const ring=candidateFramingBounds(selectedCandidate)?selectedCandidate?.footprint?.coordinates[0]:undefined;
     if(ring?.length&&!props.discoveryLocate&&!props.geographicSelection){fitCamera(ring,AREA_SELECTION_MAX_ZOOM);return;}
     const place=props.hierarchyPlaces.find(p=>p.placeId===props.selectedPlaceId);
     const target=props.discoveryLocate?.coordinate??props.geographicSelection?.location.coordinates??
       selectedCandidate?.location.coordinates??
       (place?.kind==='BOULDER'?place.location?.coordinates:place?.labelPoint?.coordinates);
-    if(target)moveCamera({...camera.current,center:target,zoom:Math.max(camera.current.zoom,props.discoveryLocate?17:15)});
+    if(target)moveCamera({...camera.current,center:target,zoom:selectedCandidate?OBJECT_SELECTION_ZOOM:Math.max(camera.current.zoom,props.discoveryLocate?17:15)});
   },[props.active,props.discoveryLocate?.revision,props.geographicSelection,props.geographicLocateRevision,
     props.selectedDetectorCandidateId,props.detectorCandidates,props.exploreNode?.revision,props.mapRevealRevision,revision]);
   useEffect(()=>{

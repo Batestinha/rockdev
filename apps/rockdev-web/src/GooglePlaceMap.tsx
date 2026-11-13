@@ -15,7 +15,7 @@ import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,isCountGroup,isGymGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import {discoveryGroupImage,discoveryGroupImageId,groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import {disciplineMixes,placeIcon} from './map-icons.js';
-import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
+import {sectorOpeningViewport,OBJECT_SELECTION_ZOOM} from '@topomare/rockexplorer/map/selection-camera';
 import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
 import {placeNameOnMap} from './map-overlay-policy.js';
 import { GoogleMapSession } from "./google-map-session.js";
@@ -30,7 +30,7 @@ import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googl
 import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStageLabel, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
 import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
-import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, polygonBounds } from "./detector-map-policy.js";
+import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, candidateFramingBounds } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
@@ -616,7 +616,7 @@ export function GooglePlaceMap(input: Props) {
       coordinate = props.geographicSelection.location.coordinates; nextZoom = Math.max(15, nextZoom);
     } else if (props.selectedDetectorCandidateId) {
       const candidate = props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId);
-      const bounds = candidate?.footprint ? polygonBounds(candidate.footprint) : undefined;
+      const bounds = candidateFramingBounds(candidate);
       if (candidate && bounds) {
         const height = container.current?.clientHeight || 700;
         const width = container.current?.clientWidth || 1000;
@@ -628,7 +628,7 @@ export function GooglePlaceMap(input: Props) {
         moveCamera({ ...camera.current, center: [(bounds[0][0] + bounds[1][0]) / 2, (bounds[0][1] + bounds[1][1]) / 2], zoom: targetZoom });
         return;
       }
-      coordinate = candidate?.location.coordinates;
+      coordinate = candidate?.location.coordinates; nextZoom = OBJECT_SELECTION_ZOOM;
     }
     if (coordinate) { centered.current = key; moveCamera({ ...camera.current, center: coordinate, zoom: nextZoom }); }
     else if (!key) centered.current = undefined;
@@ -833,7 +833,7 @@ function googleMarkerTemplate(document:Document,url:string,size:number):HTMLTemp
 function selectionKey(props: Props): string | undefined {
   if (props.geographicSelection) return `geo:${props.geographicSelection.featureId}:${props.geographicLocateRevision}`;
   if (props.selectedDetectorCandidateId) {
-    const footprint = props.detectorCandidates?.some(item => item.candidateId === props.selectedDetectorCandidateId && item.footprint);
+    const footprint = candidateFramingBounds(props.detectorCandidates?.find(item => item.candidateId === props.selectedDetectorCandidateId));
     return `candidate:${props.selectedDetectorCandidateId}${footprint ? ":footprint" : ""}`;
   }
   if (props.selectedPlaceId) return `place:${props.selectedPlaceId}`;

@@ -7,7 +7,7 @@ import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {DISCOVERY_CLUSTER_LAYERS,DISCOVERY_CLUSTER_SOURCES,discoveryClusterIconSize,installDiscoveryGroupImages} from './discovery-group-images.js';
 import {activateGymGroup} from '@topomare/rockexplorer/map/gym-group-interaction';
-import {mapHierarchyViewport,mapContainerScreen} from '@topomare/rockexplorer/map/selection-camera';
+import {mapHierarchyViewport,mapContainerScreen,OBJECT_SELECTION_ZOOM} from '@topomare/rockexplorer/map/selection-camera';
 import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
 import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapView,type MapClickDetail,type MapFocusRequest,type MapFrameRequest} from '@topomare/rockexplorer';
@@ -34,7 +34,7 @@ import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-ma
 import {preserveCameraHandoffSelection} from "./map-view-policy.js";
 import {installPersistentPmtilesProtocol} from "./offline-pmtiles.js";
 import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,SEARCH_AREA_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,mapSelectionNeedsCenter,terrainConfigurationNeedsApply} from "./site-map-policy.js";
-import {AREA_SELECTION_MAX_ZOOM,candidatesFromMapHits,detectorAreaFootprintsGeoJson,detectorSelectionFrameKey,polygonBounds} from "./detector-map-policy.js";
+import {AREA_SELECTION_MAX_ZOOM,candidatesFromMapHits,detectorAreaFootprintsGeoJson,detectorSelectionFrameKey,candidateFramingBounds} from "./detector-map-policy.js";
 import {discoveryMarkerImage,discoveryMarkerImageId} from "./discovery-marker.js";
 import {placeArtworkKeys} from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
@@ -513,11 +513,11 @@ export function PlaceMap({
     if(!selectedDetectorCandidateId){lastCenteredDetectorCandidateRef.current=undefined;return;}
     const instance=map.current;
     const selected=detectorCandidates.find(candidate=>candidate.candidateId===selectedDetectorCandidateId);
-    const frameKey=detectorSelectionFrameKey(selectedDetectorCandidateId,Boolean(selected?.footprint));
+    const bounds=candidateFramingBounds(selected);
+    const frameKey=detectorSelectionFrameKey(selectedDetectorCandidateId,Boolean(bounds));
     if(!instance||!loaded.current||!active||!mapSelectionNeedsCenter(lastCenteredDetectorCandidateRef.current,frameKey))return;
     if(!selected)return;
     lastCenteredDetectorCandidateRef.current=frameKey;
-    const bounds=selected.footprint?polygonBounds(selected.footprint):undefined;
     if(bounds){
       const [[west,south],[east,north]]=bounds;
       const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
@@ -525,7 +525,7 @@ export function PlaceMap({
       const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:AREA_SELECTION_MAX_ZOOM});
       if(camera){instance.easeTo({...camera,duration:300});return;}
     }
-    instance.easeTo({center:selected.location.coordinates,zoom:Math.max(instance.getZoom(),16),offset:[0,-mapBottomInset/2],duration:300});
+    instance.easeTo({center:selected.location.coordinates,zoom:OBJECT_SELECTION_ZOOM,offset:[0,-mapBottomInset/2],duration:300});
   },[detectorCandidates,mapRevision,selectedDetectorCandidateId,active,mapBottomInset]);
 
   // What the shared map frames, focuses and marks, expressed as Rockdev's revisions.

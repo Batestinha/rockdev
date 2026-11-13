@@ -74,6 +74,12 @@ export function detectorSelectionFrameKey(candidateId: string | undefined, hasFo
   return hasFootprint ? `${candidateId}:footprint` : candidateId;
 }
 
+/** Only area opportunities need footprint framing. A boulder stays at the shared object zoom when its outline arrives. */
+export function candidateFramingBounds(candidate: DiscoveryMapMarker | undefined) {
+  return candidate?.footprint && candidatePresentation[candidate.candidateKind]?.group !== 'DIRECT'
+    ? polygonBounds(candidate.footprint) : undefined;
+}
+
 export function polygonBounds(polygon: GeoJSON.Polygon): [[number, number], [number, number]] | undefined {
   const ring = polygon.coordinates[0];
   if (!ring?.length) return undefined;
