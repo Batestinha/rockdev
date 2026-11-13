@@ -107,6 +107,8 @@ export type WorkspaceMapProps = {
   footprintFocusRevision?: number;
   imageryRefresh?:number;
   detectorCandidates?: DiscoveryMapMarker[];
+  discoverySummary?:import('@topomare/rockdev-contracts').DiscoveryMapSummary|undefined;
+  discoveryModel?:import('./discovery-map.js').DiscoveryMapModel|undefined;
   showDetectorCandidates?: boolean;
   selectedDetectorCandidateId?: string;
   mapCatalog?: RockdevMapCatalog;

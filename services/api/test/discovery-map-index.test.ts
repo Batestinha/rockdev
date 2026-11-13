@@ -1,0 +1,141 @@
+import {describe,expect,it,vi} from 'vitest';
+import {DiscoveryMapIndex,IDENTITY_TTL_MS,REFINE_CHUNK,RETRY_BASE_MS,summaryCells,type MapIndexEntry} from '../src/rockdev/discovery-map-index.js';
+import type {DatabasePool} from '../src/database.js';
+
+const raw={west:-10,south:36,east:-6,north:43,zoom:5};
+const row=(id:number)=>({id:`00000000-0000-4000-8000-${String(id).padStart(12,'0')}`,object_id:`10000000-0000-4000-8000-${String(id).padStart(12,'0')}`,
+  kind:'BOULDER',x:-9+id/100000,y:39,score:.8,excluded:false,payload:{pipeline:'OSM'}});
+function fixture(count:number){
+  let rows=Array.from({length:count},(_,i)=>row(i)),fail=false,now=100;
+  const fused=vi.fn(async(ids:string[])=>{if(fail){fail=false;throw Error('temporary read failure');}return rows.filter(r=>ids.includes(r.object_id));});
+  const client={release:vi.fn(),query:vi.fn(async(sql:string,parameters?:unknown[])=>{
+    if(sql.includes('discovery_effective_candidate_read'))return {rows:await fused(parameters![0] as string[])};
+    if(sql.includes('FROM rockdev.discovery_candidates WHERE'))return {rows};
+    if(sql.includes('discovery_current_scanner_revision'))return {rows:[{revision:null}]};
+    return {rows:[]};
+  })};
+  const pool={connect:async()=>client} as unknown as DatabasePool;
+  const locate=async(points:ReadonlyMap<string,[number,number]>)=>new Map([...points.keys()].map(id=>[id,{country:'country:PT',region:'region:nuts:PT1A'}]));
+  const index=new DiscoveryMapIndex(pool,locate,()=>now,async()=>{});
+  return {index,fused,client,advance:(ms:number)=>{now+=ms;},failNext:()=>{fail=true;},setRows:(next:typeof rows)=>{rows=next;now+=IDENTITY_TTL_MS+1;}};
+}
+
+describe('full opportunity map summaries',()=>{
+  it('counts the whole filtered set and whole areas without a first-page sample',async()=>{
+    const f=fixture(1200),first=await f.index.summary(raw);
+    expect(first.total).toBe(1200);expect(first.areas).toContainEqual({id:'country:PT',country:'country:PT',count:1200});
+    expect(first.cells?.reduce((sum,c)=>sum+c.count,0)).toBe(1200);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    expect(f.fused.mock.calls.every(([ids])=>ids.length<=REFINE_CHUNK)).toBe(true);
+    const restricted=await f.index.summary({...raw,east:-8.995});
+    expect(restricted.total).toBeLessThan(1200);
+    expect(restricted.areas.find(a=>a.id==='country:PT')?.count).toBe(1200);
+    expect((await f.index.summary({...raw,sources:'LIDAR_SCANNER'})).total).toBe(0);
+    expect((await f.index.summary({...raw,artworks:'MACHINE_CLIFF'})).total).toBe(0);
+  });
+  it('retries a failed refinement instead of permanently losing those identities',async()=>{
+    const f=fixture(4);f.failNext();await f.index.summary(raw);
+    await vi.waitFor(()=>expect(f.fused).toHaveBeenCalledTimes(1));
+    for(let i=0;i<10;i++)expect((await f.index.summary(raw)).exact).toBe(false);
+    expect(f.fused).toHaveBeenCalledTimes(1);f.advance(RETRY_BASE_MS+1);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    expect(f.fused.mock.calls[1]![0]).toEqual(f.fused.mock.calls[0]![0]);
+  });
+  it('keeps unmatched filtered counts provisional until all evidence is fused',async()=>{
+    const f=fixture(1);let finish!:(rows:ReturnType<typeof row>[])=>void;
+    f.fused.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    const before=await f.index.summary({...raw,sources:'LIDAR_SCANNER'});
+    expect(before.total).toBe(0);expect(before.exact).toBe(false);
+    await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    finish([{...row(0),payload:{pipeline:'LIDAR_SCANNER'}}]);
+    await vi.waitFor(async()=>expect((await f.index.summary({...raw,sources:'LIDAR_SCANNER'})).total).toBe(1));
+    expect((await f.index.summary(raw)).exact).toBe(true);
+  });
+  it('omits identities absent from fused evidence even when excluded markers are requested',async()=>{
+    const f=fixture(1);f.fused.mockResolvedValue([]);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    const summary=await f.index.summary({...raw,includeExcluded:'true'});
+    expect(summary.total).toBe(0);expect(summary.areas).toEqual([]);
+  });
+  it('does not mark a snapshot current when a write invalidates its pending identity read',async()=>{
+    const f=fixture(1);let finish!:()=>void;
+    const read=f.client.query.getMockImplementation()!;
+    f.client.query.mockImplementation(async(sql,params)=>{
+      const result=await read(sql,params);
+      if(sql.includes('FROM rockdev.discovery_candidates WHERE'))await new Promise<void>(resolve=>{finish=resolve;});
+      return result;
+    });
+    const pending=f.index.summary(raw);
+    await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    f.index.invalidate([row(0).object_id]);finish();
+    expect((await pending).exact).toBe(false);
+    f.client.query.mockImplementation(read);
+    expect((await f.index.summary(raw)).total).toBe(1);
+  });
+  it('retains work appended while a short refinement chunk is in flight',async()=>{
+    const f=fixture(1);let finish!:(rows:ReturnType<typeof row>[])=>void;
+    f.fused.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    await f.index.summary(raw);
+    await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    for(let i=0;i<100;i++)f.index.invalidate([row(0).object_id]);
+    await f.index.summary(raw);finish([row(0)]);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    expect(f.fused).toHaveBeenCalledTimes(2);
+  });
+  it('refreshes removals and changed records, even when their immutable IDs do not change',async()=>{
+    const f=fixture(3);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    f.setRows([{...row(0),excluded:true},{...row(1),kind:'POTENTIAL_CLIFF'}]);
+    await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).total).toBe(1));
+    expect((await f.index.summary({...raw,artworks:'MACHINE_CLIFF'})).total).toBe(1);
+  });
+  it('hydrates a bounded view by the summary identities and does not read detail for dense views',async()=>{
+    const small=fixture(2),details=vi.fn(async(_ids:readonly string[],_includeExcluded:boolean,_footprints:boolean,_signal?:AbortSignal)=>[]);
+    const response=await small.index.summary(raw,details);
+    // Wide views remain aggregates even when sparse; bounded views hydrate actual selected identities.
+    expect(details).not.toHaveBeenCalled();expect(response.cells).not.toBeNull();
+    const near=await small.index.summary({...raw,south:38,north:40},details);
+    expect(details.mock.calls[0]?.[0]).toEqual([row(0).object_id,row(1).object_id]);
+    expect(near.cells).toBeNull();expect(near.candidates).toEqual([]);
+    const dense=fixture(1000);await dense.index.summary({...raw,south:38,north:40},details);
+    expect(details).toHaveBeenCalledTimes(1);
+  });
+  it('backs off cold identity failures exponentially and resets after recovery',async()=>{
+    const f=fixture(1),read=f.client.query.getMockImplementation()!;let attempts=0,fail=true;
+    f.client.query.mockImplementation(async(sql,params)=>{
+      if(sql.includes('FROM rockdev.discovery_candidates WHERE')&&!sql.includes('discovery_effective_candidate_read')){attempts++;if(fail)throw Error('database timeout');}
+      return read(sql,params);
+    });
+    await expect(f.index.summary(raw)).rejects.toThrow('database timeout');
+    for(let i=0;i<10;i++)await expect(f.index.summary(raw)).rejects.toMatchObject({statusCode:503});
+    expect(attempts).toBe(1);f.advance(RETRY_BASE_MS);
+    await expect(f.index.summary(raw)).rejects.toThrow('database timeout');
+    f.advance(RETRY_BASE_MS);await expect(f.index.summary(raw)).rejects.toMatchObject({statusCode:503});
+    expect(attempts).toBe(2);f.advance(RETRY_BASE_MS);fail=false;
+    expect((await f.index.summary(raw)).total).toBe(1);expect(attempts).toBe(3);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    f.setRows([row(0),row(1)]);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).total).toBe(2));
+  });
+  it('preserves cached counts during refresh failure and reuses stable detail reads',async()=>{
+    const f=fixture(2);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    const detail=vi.fn(async()=>[]),near={...raw,south:38,north:40};
+    await f.index.summary(near,detail);await f.index.summary(near,detail);expect(detail).toHaveBeenCalledTimes(1);
+    const read=f.client.query.getMockImplementation()!;let attempts=0;
+    f.client.query.mockImplementation(async(sql,params)=>{
+      if(sql.includes('FROM rockdev.discovery_candidates WHERE')&&!sql.includes('discovery_effective_candidate_read')){attempts++;throw Error('refresh timeout');}
+      return read(sql,params);
+    });
+    f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(false));
+    for(let i=0;i<10;i++)expect((await f.index.summary(raw)).total).toBe(2);
+    expect(attempts).toBe(1);
+  });
+  it('never merges summary cells across a region boundary',()=>{
+    const entry={objectId:'a',signature:'a',kind:'BOULDER',areaType:null,point:[-9,39],sources:['OSM'],score:.8,excluded:false,present:true,exact:true,country:'country:PT',region:'region:a'} as MapIndexEntry;
+    const cells=summaryCells([entry,{...entry,objectId:'b',region:'region:b'}],5);
+    expect(cells).toHaveLength(2);expect(cells.every(c=>c.count===1)).toBe(true);
+  });
+});

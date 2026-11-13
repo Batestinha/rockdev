@@ -1,8 +1,18 @@
-import {describe,it,expect} from 'vitest';
+import {describe,it,expect,vi} from 'vitest';
 import type {DatabasePool} from '../src/database.js';
-import {budgetMapRead,budgetOverlayRead} from '../src/rockdev/map-read-budget.js';
+import {budgetMapRead,budgetOverlayRead,tryBudgetBackgroundMapRead} from '../src/rockdev/map-read-budget.js';
 
 describe('map database capacity',()=>{
+  it('admits background work only while foreground reads are idle, without queueing it',async()=>{
+    const pool={} as DatabasePool,releases:(()=>void)[]=[],read=()=>new Promise<void>(resolve=>releases.push(resolve));
+    const first=budgetMapRead(pool,read),second=budgetMapRead(pool,read),queued=budgetMapRead(pool,read),background=vi.fn(async()=>1);
+    expect(await tryBudgetBackgroundMapRead(pool,background)).toEqual({admitted:false});
+    releases.shift()!();await first;
+    expect(await tryBudgetBackgroundMapRead(pool,background)).toEqual({admitted:false});
+    releases.splice(0).forEach(release=>release());await Promise.all([second,queued]);
+    expect(background).not.toHaveBeenCalled();
+    expect(await tryBudgetBackgroundMapRead(pool,background)).toEqual({admitted:true,value:1});
+  });
   it('bounds tile bursts without blocking object reads',async()=>{
     const pool={} as DatabasePool,releases:(()=>void)[]=[],started:string[]=[];
     const read=(name:string)=>()=>new Promise<void>(resolve=>{started.push(name);releases.push(resolve);});

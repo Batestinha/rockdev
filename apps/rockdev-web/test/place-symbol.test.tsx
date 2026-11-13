@@ -8,11 +8,12 @@ import {LanguageProvider} from '../src/language.js';
 import {mapVectorKinds} from '../src/map-vector-filter.js';
 import {publishPreferences} from '../src/workspace-preferences.js';
 
-describe("search area and opportunity symbols (user, 2026-11-12)", () => {
-  it('outlines every opportunity in amber, never with a magnifying glass, and keeps development boulders plain',()=>{
+describe("search area and opportunity symbols (user, 2026-11-13)", () => {
+  it('outlines and badges every opportunity in amber and keeps development boulders plain',()=>{
     for(const kind of ['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING'] as const){
       const html=renderToStaticMarkup(createElement(MapVectorSymbol,{kind}));
-      expect(html).toContain('data-role="OPPORTUNITY"');expect(html).toContain('#e8930c');expect(html).not.toContain('<line');expect(html).not.toContain('<text');
+      expect(html).toContain('data-role="OPPORTUNITY"');expect(html).toContain('#e8930c');expect(html).not.toContain('<line');
+      expect(html).toContain('data-badge="opportunity"');expect(html).toContain('>?</text>');
     }
     const boulder=renderToStaticMarkup(createElement(MapVectorSymbol,{kind:'BOULDER'}));
     expect(boulder).toContain('data-role="PLACE"');expect(boulder).not.toContain('#e8930c');expect(boulder).not.toContain('data-protection-gear');

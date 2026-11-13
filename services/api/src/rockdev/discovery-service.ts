@@ -68,6 +68,33 @@ async function cellScannedByCurrentRevision(c:PoolClient,sourceId:string,crs:num
     [sourceId,crs,JSON.stringify(bounds),manifestSha256])).rowCount);
 }
 
+/** The candidate rows a map shows: the current scanner revision's LiDAR proposals and the active import snapshots,
+ * minus removed, reviewed and linked objects and NEGATIVE canary cells (boulder-free by choice: their candidates measure
+ * the scanner's false-positive density for the health card, and are not leads for review). Shared by the map read and
+ * the map summary index (discovery-map-index.ts), so counts and markers agree. Reads the scanner revision setting. */
+export const VISIBLE_MAP_CANDIDATES=`(EXISTS(SELECT 1 FROM rockdev.discovery_scan_revision_bindings binding WHERE binding.job_id=discovery_candidates.job_id AND rockdev.discovery_visible_scanner_revision(binding.revision_id)) AND modality='LIDAR'
+          OR pipeline<>'LIDAR_SCANNER' AND import_snapshot_id IN (SELECT DISTINCT ON(a.pipeline) a.snapshot_id FROM rockdev.candidate_import_activations a
+            JOIN rockdev.candidate_pipelines p ON p.key=a.pipeline AND p.enabled ORDER BY a.pipeline,a.id DESC))
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_removals removed WHERE removed.object_id=discovery_candidates.object_id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=discovery_candidates.object_id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_canary_cells canary WHERE canary.kind='NEGATIVE'
+          AND canary.cell_x=floor(ST_X(ST_Transform(discovery_candidates.location,3763))/512)::int
+          AND canary.cell_y=floor(ST_Y(ST_Transform(discovery_candidates.location,3763))/512)::int)`;
+/** The sources a map marker names: its own pipeline, then the import pipelines merged into it. */
+export function markerSourceKeys(payload:Record<string,unknown>):string[]{
+  return [...new Set([String(payload.pipeline??'LIDAR_SCANNER'),...(Array.isArray(payload.importPipelines)?payload.importPipelines.filter((v):v is string=>typeof v==='string'):[])])];
+}
+
+type MapMarkerRow={id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>};
+function mapMarkers(rows:readonly MapMarkerRow[],sourceLabels:ReadonlyMap<string,string>){
+  return rows.map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
+      sourceSummaries:markerSourceKeys(r.payload).map(key=>({key,label:sourceLabels.get(key)??key})),
+      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.detectionEvidence?{detectionEvidence:r.payload.detectionEvidence}:{}),...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{}),
+      ...candidateProvenance(r.payload),...(r.footprint?{footprint:r.footprint}:{})}));
+}
+
 export class DiscoveryService {
   readonly learning:DiscoveryLearningService;
   private statusRead:ReturnType<DiscoveryService['readStatus']>|undefined;
@@ -570,20 +597,9 @@ export class DiscoveryService {
     // A page can be empty after filtering; its cursor still advances over the
     // examined identities. Fusion always sees all evidence for each object.
     const batch=(await client.query<{id:string;object_id:string}>(`SELECT id,object_id FROM rockdev.discovery_candidates
-      WHERE (EXISTS(SELECT 1 FROM rockdev.discovery_scan_revision_bindings binding WHERE binding.job_id=discovery_candidates.job_id AND rockdev.discovery_visible_scanner_revision(binding.revision_id)) AND modality='LIDAR'
-          OR pipeline<>'LIDAR_SCANNER' AND import_snapshot_id IN (SELECT DISTINCT ON(a.pipeline) a.snapshot_id FROM rockdev.candidate_import_activations a
-            JOIN rockdev.candidate_pipelines p ON p.key=a.pipeline AND p.enabled ORDER BY a.pipeline,a.id DESC))
+      WHERE ${VISIBLE_MAP_CANDIDATES}
         AND location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND ($5::uuid IS NULL OR id>$5)
         AND ($7::text IS NULL OR discovery_candidates.kind=$7)
-        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_removals removed WHERE removed.object_id=discovery_candidates.object_id)
-        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=discovery_candidates.object_id)
-        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
-        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects o WHERE o.id=discovery_candidates.object_id AND o.boulder_id IS NOT NULL)
-        -- A NEGATIVE canary cell is boulder-free by choice: its candidates measure the scanner's
-        -- false-positive density for the health card, and are not leads for review.
-        AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_canary_cells canary WHERE canary.kind='NEGATIVE'
-          AND canary.cell_x=floor(ST_X(ST_Transform(discovery_candidates.location,3763))/512)::int
-          AND canary.cell_y=floor(ST_Y(ST_Transform(discovery_candidates.location,3763))/512)::int)
       ORDER BY id LIMIT $6`,[q.west,q.south,q.east,q.north,q.cursor??null,q.limit+1,q.kind??null])).rows;
     const examined=batch.slice(0,q.limit),ids=examined.map(r=>r.id);
     const rows=ids.length?await client.query<{id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>}>(`
@@ -596,12 +612,29 @@ export class DiscoveryService {
           'UNREVIEWED'=$9)
       ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))],options.footprints===true]):{rows:[]};
     const sourceLabels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
-    const markers=rows.rows.slice(0,q.limit).map(r=>({candidateId:r.id,objectId:r.object_id,candidateKind:r.kind,location:r.location,
-      sourceSummaries:[...new Set([String(r.payload.pipeline??'LIDAR_SCANNER'),...(Array.isArray(r.payload.importPipelines)?r.payload.importPipelines.filter((v):v is string=>typeof v==='string'):[])])].map(key=>({key,label:sourceLabels.get(key)??key})),
-      score:r.score,modalities:r.modalities,geologicalDecision:r.geological_decision,status:"UNREVIEWED",scannerRevision:r.payload.scannerRevision,superseded:r.payload.superseded,...(r.payload.detectionEvidence?{detectionEvidence:r.payload.detectionEvidence}:{}),...(r.payload.measurementStatus?{measurementStatus:r.payload.measurementStatus}:{}),
-      ...candidateProvenance(r.payload),...(r.footprint?{footprint:r.footprint}:{})}));
+    const markers=mapMarkers(rows.rows.slice(0,q.limit),sourceLabels);
     return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:"topomare.rockdev.discovery-map.v6",candidates:markers,
       nextCursor:batch.length>q.limit?ids.at(-1)!:null});
+    }),signal);
+  }
+  /** Hydrate the summary's bounded set of object identities, never an arbitrary first page of the viewport. */
+  async mapObjects(objectIds:readonly string[],includeExcluded:boolean,footprints:boolean,signal?:AbortSignal){
+    const ids=[...new Set(objectIds)].slice(0,800);
+    if(!ids.length)return [];
+    return budgetMapRead(this.pool,()=>discoveryTransaction(this.pool,async client=>{
+      await client.query('SET LOCAL statement_timeout=8000');
+      const active=(await client.query<{revision:string|null}>('SELECT rockdev.discovery_current_scanner_revision() revision')).rows[0]!.revision;
+      if(active)await client.query("SELECT set_config('rockdev.scanner_revisions',$1,true)",[JSON.stringify([active])]);
+      const rows=await client.query<MapMarkerRow>(`WITH visible AS MATERIALIZED (
+        SELECT id,object_id FROM rockdev.discovery_candidates WHERE object_id=ANY($1::uuid[]) AND ${VISIBLE_MAP_CANDIDATES}
+      ) SELECT c.id,c.object_id,c.kind,ST_AsGeoJSON(c.location)::jsonb location,c.score,c.presence,c.modalities,
+        CASE WHEN $3 AND c.payload ? 'areaType' THEN (SELECT ST_AsGeoJSON(CASE WHEN ST_IsEmpty(simple) OR GeometryType(simple)<>'POLYGON' THEN c.footprint ELSE simple END,7)::jsonb
+          FROM ST_SimplifyPreserveTopology(c.footprint,0.00001) simple) END footprint,
+        c.payload,c.geological_gate->>'decision' geological_decision
+        FROM rockdev.discovery_effective_candidate_read($1::uuid[]) c JOIN visible v ON v.id=c.id
+        WHERE $2 OR NOT c.excluded ORDER BY c.id`,[ids,includeExcluded,footprints]);
+      const labels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
+      return DiscoveryMapPageSchema.parse({schemaVersion:6,contract:'topomare.rockdev.discovery-map.v6',candidates:mapMarkers(rows.rows,labels),nextCursor:null}).candidates;
     }),signal);
   }
   async candidate(id:string,pointCloud=false):Promise<DiscoveryCandidate|undefined> {

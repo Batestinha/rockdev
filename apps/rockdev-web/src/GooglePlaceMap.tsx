@@ -1,3 +1,4 @@
+import {useDiscoveryMapModel} from './discovery-map.js';
 import {Minus,Navigation2,Plus} from 'lucide-react';
 import {authoredTrailHit} from './trail-map.js';
 import {authorityRouteHit} from './map-hits.js';
@@ -33,13 +34,7 @@ import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
 import {orderedContainerFootprints} from './container-footprint-style.js';
-import {GoogleClusterIdentity} from './google-cluster-identity.js';
-import {mapCandidateOpportunities,mapSearchAreas,opportunityChoice,opportunityHit,opportunitySelected,type DiscoveryFamily,type MapOpportunity} from './map-opportunities.js';
-import {
-  GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
-  googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
-  type GoogleClusterPointProperties,
-} from "./google-map-clusters.js";
+import {opportunityHit} from './map-opportunities.js';
 import {PublishedTerrainSampler} from './published-terrain-sampler.js';
 import {markerHit,placeMapHit,candidateMapHit,osmMapHit,accessMapHits,scanMapHit,geometryCoordinates,type MapHit} from './map-hits.js';
 import {collectSpatialMapHits,type MapHitTarget} from './map-hit-spatial.js';
@@ -70,11 +65,13 @@ const sameGoogleView=(a:GoogleViewState,b:GoogleViewState)=>
 type GoogleMarkerItem = {
   id:string;coordinate:[number,number];selected:boolean;title:string;label?:string;icon:string;image:()=>ImageData;size:number;
   collisionBehavior:"REQUIRED_AND_HIDES_OPTIONAL"|"OPTIONAL_AND_HIDES_LOWER_PRIORITY";
-  sizePreserved:boolean;zIndex:number;activate:()=>void;hits?:()=>MapHit[];
+  sizePreserved:boolean;zIndex:number;offset?:[number,number];activate:()=>void;hits?:()=>MapHit[];
 };
 
-export function GooglePlaceMap(props: Props) {
-  const {t}=useLanguage();
+export function GooglePlaceMap(input: Props) {
+  const {t,language}=useLanguage();
+  const discovery=useDiscoveryMapModel(input,language);
+  const props={...input,hierarchyPlaces:discovery.places};
   const container = useRef<HTMLDivElement>(null);
   const pickInput=useMapPickInput(container);
   useEffect(()=>{
@@ -115,7 +112,6 @@ export function GooglePlaceMap(props: Props) {
   const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string;road:boolean;hit?:MapHit}>());
   const coverageHits=useRef<MapHit[]>([]);
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; item:GoogleMarkerItem; activate: () => void }>());
-  const clusterIdentity=useRef(new GoogleClusterIdentity());
   const polygons=useRef(new Map<string,{element:HTMLElement;signature:string;interactive:boolean}>());
   const selectedPolygons=useRef<HTMLElement[]>([]);
   const accessElements=useRef<HTMLElement[]>([]);
@@ -184,17 +180,7 @@ export function GooglePlaceMap(props: Props) {
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
-  // Search areas and opportunities cluster apart (user, 2026-11-13), one index per family.
-  const clusterIndex=(items:readonly MapOpportunity[])=>googleMarkerClusterIndex(items.map(item=>({
-    type:'Feature' as const,geometry:{type:'Point' as const,coordinates:item.coordinate},properties:{id:item.key,
-      selected:false} satisfies GoogleClusterPointProperties,
-  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM);
-  const searchAreaItems=useMemo(()=>mapSearchAreas(props.hierarchyPlaces),[props.hierarchyPlaces]);
-  const candidateItems=useMemo(()=>mapCandidateOpportunities(currentCandidates),[currentCandidates]);
-  const opportunitiesById=useMemo(()=>new Map([...searchAreaItems,...candidateItems].map(item=>[item.key,item])),[searchAreaItems,candidateItems]);
-  const discoveryClusterIndexes=useMemo(()=>([['SEARCH_AREA',clusterIndex(searchAreaItems)],['OPPORTUNITY',clusterIndex(candidateItems)]] as const),
-    [searchAreaItems,candidateItems]);
-  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}),props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset]);
+  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}),props.hierarchyExpansion,discovery.hierarchyOptions),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset,discovery]);
   // A reloaded feed brings sectors the last camera report could not fit.
   useEffect(()=>{if(!props.active||!osmViewport)return;
     props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}));
@@ -373,7 +359,7 @@ export function GooglePlaceMap(props: Props) {
       for (const event of cameraEvents) map.current?.removeEventListener(event, scheduleReport);
       map.current?.removeEventListener('gmp-steadychange',initialSceneReady);
       for(const event of ['pointerdown','wheel','keydown'])map.current?.removeEventListener(event,cancelGroundTarget,true);
-      markers.current.clear(); icons.current.clear();clusterIdentity.current.clear();
+      markers.current.clear(); icons.current.clear();
       for (const value of osmElements.current.values()) value.element.remove();
       osmElements.current.clear();
       for(const polygon of polygons.current.values())polygon.element.remove();polygons.current.clear();
@@ -667,7 +653,7 @@ export function GooglePlaceMap(props: Props) {
           title:isGymGroup(node)?t('{count} climbing gyms',{count:node.immediateMemberCount}):t('{count} places',{count:node.immediateMemberCount}),
           icon:`${icon}:${artworkRevision()}`,image:groupImageFactory(icon)!,
           size:markerDisplaySize(zoom,selected),sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?320:300,
-          activate:()=>latest.current.onNodeSelect?.(node)});
+          activate:()=>node.nextExpansionZoom!==null?moveCamera({...camera.current,center:node.point,zoom:node.nextExpansionZoom}):latest.current.onNodeSelect?.(node)});
         continue;
       }
       if(node.kind!=='PLACE')continue;
@@ -687,24 +673,19 @@ export function GooglePlaceMap(props: Props) {
           else latest.current.onSelect(place.placeId);
         }});
     }
-    const clustered=discoveryClusterIndexes.flatMap(([family,index])=>googleMarkerClusters(index,bounds,zoom).map(result=>({family:family as DiscoveryFamily,index,result})));
-    const groups=clustered.flatMap(({index,result})=>result.kind==='cluster'?[{result,members:googleClusterLeafIds(index,result.clusterId)}]:[]);
-    const stableIds=clusterIdentity.current.reconcile(groups);
-    const groupsByResult=new Map(groups.map((group,index)=>[group.result,{...group,id:stableIds[index]!}]));
-    for(const {family,index,result} of clustered){
-      if(result.kind==='cluster'){
-        const group=groupsByResult.get(result)!,members=group.members.flatMap(id=>{const item=opportunitiesById.get(id);return item?[item]:[];}),
-          selected=members.some(item=>opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId));
-        const nextZoom=index.getClusterExpansionZoom(result.clusterId),size=markerDisplaySize(zoom,selected),icon=discoveryGroupImageId(family,result.abbreviatedCount,selected);
-        items.push({id:group.id,coordinate:result.coordinate,selected,
-          hits:()=>members.slice(0,1001).map(opportunityHit),
-          title:t(family==='SEARCH_AREA'?'{count} search areas':'{count} opportunities',{count:result.count.toLocaleString()}),
-          icon:`${icon}:${size}`,image:()=>discoveryGroupImage(family,result.abbreviatedCount,selected),size,sizePreserved:true,
+    for(const node of discovery.nodes(zoom,props.hierarchyExpansion)){
+      const family=discovery.family(node);
+      if(node.kind==='GROUP'){
+        const selected=discovery.selected(node,props.selectedPlaceId,props.selectedDetectorCandidateId),label=discovery.label(node),size=markerDisplaySize(zoom,selected),icon=discoveryGroupImageId(family,label,selected);
+        items.push({id:node.key,coordinate:node.point,selected,offset:node.offset,
+          ...(node.nextExpansionZoom===null?{hits:()=>discovery.members(node).slice(0,1001).map(opportunityHit)}:{}),
+          title:t(family==='SEARCH_AREA'?'{count} search areas':'{count} opportunities',{count:node.count.toLocaleString()}),
+          icon:`${icon}:${size}`,image:()=>discoveryGroupImage(family,label,selected),size,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?110:family==='SEARCH_AREA'?40:30,
-          activate:()=>latest.current.onCandidateGroupSelect?.(opportunityChoice(members,result.coordinate,nextZoom))});
+          activate:()=>node.nextExpansionZoom!==null?moveCamera({...camera.current,center:node.point,zoom:node.nextExpansionZoom}):latest.current.onCandidateGroupSelect?.(discovery.choice(node))});
         continue;
       }
-      const opportunity=opportunitiesById.get(result.id);if(!opportunity)continue;
+      const opportunity=discovery.byKey.get(node.key);if(!opportunity)continue;
       if(opportunity.kind==='PLACE'){
         const place=opportunity.place,selected=place.placeId===props.selectedPlaceId;
         items.push({id:opportunity.key,coordinate:opportunity.coordinate,selected,hits:()=>[opportunityHit(opportunity)],
@@ -760,7 +741,7 @@ export function GooglePlaceMap(props: Props) {
     const added:GoogleMarkerElement[]=[];
     for (const item of items) {
       let marker = markers.current.get(item.id);
-      const signature = JSON.stringify([item.coordinate,item.title,item.label,item.icon,item.selected,item.size,item.sizePreserved,item.collisionBehavior,item.zIndex]);
+      const signature = JSON.stringify([item.coordinate,item.title,item.label,item.icon,item.selected,item.size,item.sizePreserved,item.collisionBehavior,item.zIndex,item.offset]);
       if(marker?.signature===signature){marker.activate=item.activate;marker.item=item;continue;}
       const iconKey=`${item.icon}:${item.size}`;
       let icon = icons.current.get(iconKey);
@@ -776,7 +757,10 @@ export function GooglePlaceMap(props: Props) {
         const created=new frameGlobal.URL(canvas.toDataURL());icons.current.set(iconKey,created);icon=created;
       }
       if(!marker){
-        const element = new sdk.Marker3DInteractiveElement({ altitudeMode: sdk.AltitudeMode.CLAMP_TO_GROUND,
+        const slotted=Boolean(item.offset?.some(Boolean));
+        const element = slotted?new sdk.MarkerElement({altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,
+          anchorLeft:`calc(-50% + ${item.offset![0]}px)`,anchorTop:`calc(-100% + ${item.offset![1]}px)`,collisionBehavior:item.collisionBehavior}):
+          new sdk.Marker3DInteractiveElement({ altitudeMode: sdk.AltitudeMode.CLAMP_TO_GROUND,
           collisionBehavior:item.collisionBehavior,sizePreserved:true,drawsWhenOccluded:true });
         const record={element,signature,item,activate:item.activate};
         element.position={lng:item.coordinate[0],lat:item.coordinate[1]};element.title=item.title;
@@ -787,7 +771,9 @@ export function GooglePlaceMap(props: Props) {
         // The optimized renderer requires images inside a frame-owned template.
         // A direct <img> is silently ignored. This keeps the shared MapLibre
         // artwork without thousands of custom-HTML overlays in Google's scene.
-        element.append(googleMarkerTemplate((props.frameWindow??window).document,icon.href,item.size));
+        if(slotted){const button=googleSlotButton((props.frameWindow??window).document,icon.href,item.size,item.title);
+          button.addEventListener('click',event=>{event.stopPropagation();record.activate();});element.append(button);
+        }else element.append(googleMarkerTemplate((props.frameWindow??window).document,icon.href,item.size));
         marker=record;markers.current.set(item.id,marker);added.push(element);
         continue;
       }
@@ -801,13 +787,16 @@ export function GooglePlaceMap(props: Props) {
       if(previous.label!==item.label)marker.element.label=item.label??'';
       if(previous.zIndex!==item.zIndex)marker.element.zIndex=item.zIndex;
       if(previous.collisionBehavior!==item.collisionBehavior)marker.element.collisionBehavior=item.collisionBehavior;
-      if(previous.icon!==item.icon||previous.size!==item.size)
-        marker.element.replaceChildren(googleMarkerTemplate((props.frameWindow??window).document,icon.href,item.size));
+      if(previous.icon!==item.icon||previous.size!==item.size){
+        if(item.offset?.some(Boolean)){const button=googleSlotButton((props.frameWindow??window).document,icon.href,item.size,item.title);
+          const current=marker;button.addEventListener('click',event=>{event.stopPropagation();current.activate();});marker.element.replaceChildren(button);
+        }else marker.element.replaceChildren(googleMarkerTemplate((props.frameWindow??window).document,icon.href,item.size));
+      }
       marker.item=item;
     }
     if(added.length)instance.append(...added);
   },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,t,
-    discoveryClusterIndexes,opportunitiesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
+    discovery,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label={t("Google 3D locations map")}
     onPointerDown={touchContext.onPointerDown} onPointerMove={touchContext.onPointerMove}
@@ -822,6 +811,12 @@ export function GooglePlaceMap(props: Props) {
     </div>
     {osmMessage||coverageMessage?<div className="google-map-error" role="status">{[osmMessage,coverageMessage].filter((value):value is string=>Boolean(value)).map(value=>t(value)).join(' ')}</div>:null}
   </div>;
+}
+
+function googleSlotButton(document:Document,url:string,size:number,title:string):HTMLButtonElement{
+  const button=document.createElement('button');button.type='button';button.ariaLabel=title;
+  button.style.cssText='padding:0;border:0;background:transparent;cursor:pointer;display:block;line-height:0';
+  const image=document.createElement('img');image.src=url;image.alt='';image.width=size;image.height=size;button.append(image);return button;
 }
 
 function googleMarkerTemplate(document:Document,url:string,size:number):HTMLTemplateElement{

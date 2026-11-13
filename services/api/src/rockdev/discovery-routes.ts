@@ -1,5 +1,6 @@
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {reviewPotentialCliff} from './cliff-review.js';
+import {DiscoveryMapIndex,locateMapAreas} from './discovery-map-index.js';
 import type {GeographyClient} from '@topomare/geography-client';
 import {geographyRoute} from './shared-geography-routes.js';
 import {savedOpportunitySources,discoverySources,configureDiscoverySource,toggleDiscoverySource,requestDiscoveryImport,commandDiscoveryImport} from './discovery-source-service.js';
@@ -88,7 +89,7 @@ async function sendImportedSourcePhoto(pool:DatabasePool,reply:FastifyReply,id:s
 
 export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:DatabasePool;sharedClimbing?:ClimbingClient;climbingCredential?:(request:FastifyRequest)=>string;sharedGeography?:GeographyClient;places:RockdevPlaceService;
   authorize:Authorize;domainError:(error:unknown,reply:FastifyReply)=>FastifyReply;
-  serviceAuthorized:(request:FastifyRequest)=>boolean;mediaGateway:RockdevMediaGateway|undefined;service:DiscoveryService}) {
+  serviceAuthorized:(request:FastifyRequest)=>boolean;mediaGateway:RockdevMediaGateway|undefined;service:DiscoveryService;mapIndex?:DiscoveryMapIndex}) {
   const {server,pool,authorize,domainError,service}=input;
   const selectionRead=async<T>(read:(client:import('pg').PoolClient)=>Promise<T>)=>{
     const client=await pool.connect();
@@ -107,9 +108,18 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   const search=new GeographicSearchService(pool,input.places,input.sharedGeography),observations=new DiscoveryObservationService(pool,service.learning,input.places.correctFromObservation.bind(input.places));
   const route=(method:"get"|"post",path:string,permission:RockdevPermissionKey,handler:(request:FastifyRequest,reply:FastifyReply,actor:RockdevActor)=>Promise<unknown>,bodyLimit=8*1024**2)=>{
     server[method](path,{bodyLimit},async(request,reply)=>authorize(request,reply,permission,async actor=>{
-      try{if(input.sharedGeography){const forwarded=geographyRoute(input.sharedGeography,path,request,reply,actor.topomareUserId);if(forwarded)return await forwarded;}return await handler(request,reply,actor);}catch(error){return domainError(error,reply);}
+      try{if(input.sharedGeography){const forwarded=geographyRoute(input.sharedGeography,path,request,reply,actor.topomareUserId);if(forwarded)return await forwarded;}const result=await handler(request,reply,actor);
+        if(method==='post'&&reply.statusCode<400){
+          if(path==='/v7/rockdev/detector/candidates/:id/review')mapIndex.invalidate([Id.parse(request.params).id]);
+          if(path==='/v5/rockdev/detector/area-exclusions')mapIndex.invalidateAll();
+          if(['/v1/rockdev/discovery/imports/:id/activate','/v1/rockdev/discovery/sources/:key/enabled','/v5/rockdev/detector/canaries'].includes(path))mapIndex.invalidateIdentities();
+        }
+        return result;}catch(error){return domainError(error,reply);}
     }));
   };
+  // Opportunity counts for the map: whole countries and regions far out, counts on a fine grid in dense views
+  // (user, 2026-11-13: opportunities group like every other marker). Served from memory; see discovery-map-index.ts.
+  const mapIndex=input.mapIndex??new DiscoveryMapIndex(pool,locateMapAreas);
   route('post','/v1/rockdev/discovery/opportunity-sources','rockdev.view',async r=>savedOpportunitySources(pool,r.body));
   route('get','/v1/rockdev/discovery/sources','rockdev.view',async()=>discoverySources(pool));
   route('post','/v1/rockdev/discovery/sources','rockdev.admin',async(r,_reply,a)=>configureDiscoverySource(pool,a.topomareUserId,r.body));
@@ -256,6 +266,9 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     reply.header('cache-control','private, no-store');return cameraRead(reply,signal=>discoveryScanCoverage(pool,request.query,undefined,signal));
   });
   route("get","/v6/rockdev/detector/candidates/map","rockdev.view",async(request,reply)=>cameraRead(reply,async signal=>{
+    // Negotiate summaries through this catalogued, independently authorized map operation.
+    const {summaryContract,...summaryQuery}=z.object({summaryContract:z.literal('1').optional()}).passthrough().parse(request.query);
+    if(summaryContract){reply.header('cache-control','private, no-store');return mapIndex.summary(summaryQuery,service.mapObjects.bind(service),signal);}
     // Negotiate the expanded response on the existing independently authorized
     // read operation, just as place details negotiate their detail contract.
     const {detailContract,geometry,...query}=z.object({detailContract:z.enum(['8','9','10','11','13']).optional(),geometry:z.literal('footprint').optional()}).passthrough().parse(request.query);
@@ -399,7 +412,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
           capabilities:z.array(z.literal('PUBLISHED_RGB_OVERVIEWS_V1')).max(1).optional()}).strict().parse(request.body);
         return await service.claim(body.serviceClass,body.capabilities?.includes('PUBLISHED_RGB_OVERVIEWS_V1')??false)??reply.code(204).send();
       }
-      if(action==="publish")return await service.publish(request.body);
+      if(action==="publish"){const result=await service.publish(request.body);mapIndex.invalidateIdentities();return result;}
       if(action==="register-source")return await service.register(request.body,null);
       if(action==="register-scene")return await service.learning.registerScene(request.body);
       if(action==="raw-missing") {const b=z.object({sourceManifestSha256:Sha256Schema,fileName:z.string().max(200)}).strict().parse(request.body);return await new NationalRawAssetsService(pool).missing(b.sourceManifestSha256,b.fileName);}

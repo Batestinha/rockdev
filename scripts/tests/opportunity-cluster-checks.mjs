@@ -34,20 +34,11 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
       if(document.elementFromPoint(x,y)!==m.getCanvas())return;return {x,y}})()`));
     await page.mouse.click(point.x,point.y);
   };
-  // The area's 44 px magnifier overlaps the cluster beside it, so the tap offers both families as typed choices.
+  // A separable group uses the same first-tap zoom rule as place groups.
   await clickFlatCluster();
-  await eventually(()=>evaluate(`viewFixture.hits?.hits.filter(h=>h.key.startsWith('candidate:')).length===4&&viewFixture.hits.hits.some(h=>h.key==='place:manual-opportunity')`));
-  await page.locator('.map-hit-choice').filter({hasText:'Hand-drawn opportunity'}).click();
-  await eventually(()=>evaluate(`viewFixture.selected==='manual-opportunity'&&!viewFixture.selectedCandidate`));
-  await eventually(()=>evaluate(`viewFixture.flat.queryRenderedFeatures({layers:['rockdev-selected-footprint-fill']}).some(f=>f.properties.placeId==='manual-opportunity')`));
-  await evaluate(`viewFixture.setSelected(undefined);viewFixture.setHits(undefined);viewFixture.flat.jumpTo({zoom:16});undefined`);
-  await eventually(()=>evaluate(`!viewFixture.selected&&!viewFixture.hits`));
-  await eventually(()=>opportunityCluster(4));await clickFlatCluster();
-  await eventually(()=>evaluate(`viewFixture.hits?.hits.filter(h=>h.key.startsWith('candidate:')).length===4`));
-  await page.locator('[data-map-hit-category="CANDIDATE"]').click();
-  await page.locator('.map-hit-choice').filter({hasText:'Rock cluster'}).click();
-  await eventually(()=>evaluate(`viewFixture.selectedCandidate==='opportunity-1'&&!viewFixture.selected`));
-  await evaluate(`viewFixture.setSelectedCandidate(undefined);viewFixture.setHits(undefined);viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:21});undefined`);
+  await eventually(()=>evaluate(`viewFixture.flat.getZoom()>16&&!viewFixture.flat.isMoving()`));
+  assert.equal(await evaluate(`!!viewFixture.hits`),false,'A reachable expansion zoom opens the group before a chooser');
+  await evaluate(`viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:21});undefined`);
   await eventually(()=>evaluate(`new Set(viewFixture.flat.queryRenderedFeatures({layers:['rockdev-detector-candidates']}).map(f=>f.properties.opportunityKey)).size===4`));
   await eventually(()=>searchAreaMarker('manual-opportunity'));
   await evaluate(`viewFixture.flat.jumpTo({zoom:12});undefined`);await eventually(apart);
@@ -68,7 +59,8 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   const googleCluster='test-google-3d-marker[title="4 opportunities"]',googleArea='test-google-3d-marker[title^="Hand-drawn opportunity"]';
   await eventually(()=>evaluate(`!!document.querySelector('${googleCluster}')&&document.querySelectorAll('${googleArea}').length===1`));
   await evaluate(`document.querySelector('${googleCluster}').dispatchEvent(new Event('gmp-click'))`);
-  await eventually(()=>evaluate(`viewFixture.hits?.hits.filter(h=>h.key.startsWith('candidate:')).length===4`));
+  await eventually(()=>evaluate(`!document.querySelector('${googleCluster}')`));
+  assert.equal(await evaluate(`!!viewFixture.hits`),false,'Google opens the same separable group instead of a renderer-specific chooser');
   await evaluate(`viewFixture.setHits(undefined);document.querySelector('${googleArea}').dispatchEvent(new Event('gmp-click'))`);
   await eventually(()=>evaluate(`viewFixture.selected==='manual-opportunity'||viewFixture.hits?.hits.some(h=>h.key==='place:manual-opportunity')`));
   await evaluate(`viewFixture.setSelected(undefined);viewFixture.setHits(undefined);viewFixture.setGoogleZoom(20)`);
@@ -80,6 +72,21 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   await eventually(()=>evaluate(`!!document.querySelector('${googleArea}')&&!document.querySelector('${googleCluster}')`));
   await evaluate(`viewFixture.setPlaces([developmentPlace])`);
   await eventually(()=>evaluate(`!document.querySelector('${googleArea}')`));
+  await evaluate(`viewFixture.setCandidates(true);viewFixture.setPlaces([opportunityArea,cliffSearchArea,developmentPlace]);
+    viewFixture.maps.at(-1).center={lng:-8.2,lat:39.6};viewFixture.setGoogleZoom(3)`);
+  await eventually(()=>evaluate(`document.querySelectorAll('test-google-marker button[aria-label]').length===2`));
+  const slots=await evaluate(`[...document.querySelectorAll('test-google-marker')].filter(m=>m.querySelector('button')).map(m=>m.anchorLeft).sort()`);
+  assert.deepEqual(slots,['calc(-50% + -38px)','calc(-50% + 38px)']);
+  await evaluate(`viewFixture.setMode('DGT_2D')`);
+  await eventually(()=>evaluate(`viewFixture.flat.getCanvas().isConnected&&viewFixture.flat.isStyleLoaded()`));
+  await evaluate(`viewFixture.flat.jumpTo({center:[-8.2,39.6],zoom:3});undefined`);
+  await eventually(async()=>await searchAreaCluster(2)&&await opportunityCluster(4));
+  const countries=await evaluate(`(async()=>{const m=viewFixture.flat,search=await m.getSource('rockdev-search-areas').getData(),opportunities=await m.getSource('rockdev-detector-candidates').getData(),places=await m.getSource('rockdev-places').getData();
+    return {search:search.features.map(f=>f.properties),opportunities:opportunities.features.map(f=>f.properties),places:places.features.map(f=>f.properties)}})()`);
+  assert(countries.search.some(p=>p.nodeKey==='area:country:PT|SEARCH_AREA'));
+  assert(countries.opportunities.some(p=>p.nodeKey==='area:country:PT|CANDIDATE'));
+  assert(countries.places.some(p=>p.nodeKey==='area:country:PT'));
+
 
   await eventually(()=>evaluate('!!viewFixture.markPixels()'));
   for(const result of await evaluate('viewFixture.markPixels()')){
@@ -106,7 +113,7 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   if(screenshot)await page.locator('.rockdev-map-key').screenshot({path:screenshot});
   return ['2D and Google cluster search areas and opportunities apart at close and wide zooms',
     'boulder and cliff search areas share one plain magnifier group; opportunities use the ? badge group',
-    'overlapping markers expand into typed choices and open both saved areas and machine suggestions',
+    'group taps expand at the core split zoom; country groups occupy separate screen slots',
     'development boulders stay separate',
     'machine visibility and area filters remove the correct members',
     'canvas and legend icons carry magnifiers, with two explained legend sections and their group markers'];
