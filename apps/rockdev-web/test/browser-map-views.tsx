@@ -67,7 +67,7 @@ class FakeMap extends HTMLElement {
     setTimeout(() => this.dispatchEvent(Object.assign(new Event("gmp-steadychange"), { isSteady: true })), 5); }
 }
 class FakeMarker extends HTMLElement {
-  constructor() { super(); throw new Error('RockDev symbols must not regress to the slow custom-HTML marker renderer'); }
+  constructor(options:any) { super(); if(!options?.anchorLeft?.includes('px'))throw new Error('Only administrative side slots may use HTML markers; ordinary RockDev markers stay optimized');Object.assign(this,options); }
 }
 class Fake3DMarker extends HTMLElement {
   private coordinate:any;

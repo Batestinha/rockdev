@@ -242,6 +242,36 @@ export const DiscoveryMapQuerySchema = z.object({
 export const DiscoveryMapPageSchema = z.object({ schemaVersion: z.literal(6), contract: z.literal("topomare.rockdev.discovery-map.v6"),
   candidates: z.array(DiscoveryMapMarkerSchema).max(1000), nextCursor: UuidSchema.nullable(),
 }).strict();
+/** Opportunity counts for a map view (user, 2026-11-13: opportunities group like every other marker, so far zooms need
+ * whole-country and whole-region totals and dense views need counts, never a sample). Filters mirror the map's own. */
+const csv=<T extends z.ZodTypeAny>(item:T,max:number)=>z.string().max(4000).transform(v=>v?v.split(','):[]).pipe(z.array(item).max(max)).optional();
+export const DiscoveryMapSummaryQuerySchema = z.object({
+  west: z.coerce.number().min(-180).max(180), south: z.coerce.number().min(-85.0511).max(85.0511),
+  east: z.coerce.number().min(-180).max(180), north: z.coerce.number().min(-85.0511).max(85.0511),
+  zoom: z.coerce.number().min(0).max(22),
+  /** Allowed presentation artworks, candidate kinds and source keys; absent means all. */
+  artworks: csv(z.string().regex(/^[A-Z_]{1,40}$/u),32), candidateKinds: csv(z.string().regex(/^[A-Z_]{1,40}$/u),16),
+  sources: csv(z.string().regex(/^[A-Za-z0-9_:-]{1,80}$/u),64),
+  minimumScore: z.coerce.number().min(0).max(1).default(0), includeExcluded: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
+}).strict().refine(q => q.east > q.west && q.north > q.south, "choose a viewport");
+/** Areas are the ids of @topomare/administrative-areas (`country:PT`, `region:nuts:PT1A`). */
+export const DiscoveryMapSummarySchema = z.object({
+  schemaVersion: z.literal(1), contract: z.literal("topomare.rockdev.discovery-map-summary.v1"),
+  /** Changes whenever the counted set changes. */
+  revision: z.string().max(64),
+  /** False while the server still refines some counts from the cheap identity read. */
+  exact: z.boolean(),
+  /** Opportunities in the view. */
+  total: z.number().int().min(0),
+  /** Whole-area totals for every country and region holding an opportunity in the view. */
+  areas: z.array(z.object({ id: z.string().max(80), country:z.string().max(80), count: z.number().int().min(1) }).strict()).max(10000),
+  /** Individual markers only when the entire filtered view fits the detail budget. */
+  candidates:z.array(DiscoveryMapMarkerSchema).max(800).nullable(),
+  /** Counts on a grid of a few pixels at this zoom, split by region; null when the view holds few enough to load one by one. */
+  cells: z.array(z.object({ key: z.string().max(120), point: z.tuple([z.number(), z.number()]), bounds: z.tuple([z.number(), z.number(), z.number(), z.number()]),
+    count: z.number().int().min(1), country: z.string().max(80).nullable(), region: z.string().max(80).nullable() }).strict()).max(60000).nullable(),
+}).strict();
+export type DiscoveryMapSummary = z.infer<typeof DiscoveryMapSummarySchema>;
 export const DiscoveryPlaceReviewRequestSchema = z.object({
   parentId:z.string().min(1).max(512).optional(),requestId:UuidSchema, expectedObservationRevision:z.number().int().nonnegative(),
   lifecycle:RockdevPlaceLifecycleSchema, name:z.string().trim().min(1).max(240),

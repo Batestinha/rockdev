@@ -1,0 +1,66 @@
+import {describe,expect,it,vi} from 'vitest';
+import {DiscoveryMapIndex,IDENTITY_TTL_MS,REFINE_CHUNK,summaryCells,type MapIndexEntry} from '../src/rockdev/discovery-map-index.js';
+import type {DatabasePool} from '../src/database.js';
+
+const raw={west:-10,south:36,east:-6,north:43,zoom:5};
+const row=(id:number)=>({id:`00000000-0000-4000-8000-${String(id).padStart(12,'0')}`,object_id:`10000000-0000-4000-8000-${String(id).padStart(12,'0')}`,
+  kind:'BOULDER',x:-9+id/100000,y:39,score:.8,excluded:false,payload:{pipeline:'OSM'}});
+function fixture(count:number){
+  let rows=Array.from({length:count},(_,i)=>row(i)),fail=false,now=100;
+  const fused=vi.fn(async(ids:string[])=>{if(fail){fail=false;throw Error('temporary read failure');}return rows.filter(r=>ids.includes(r.object_id));});
+  const client={release:vi.fn(),query:vi.fn(async(sql:string,parameters?:unknown[])=>{
+    if(sql.includes('discovery_effective_candidate_read'))return {rows:await fused(parameters![0] as string[])};
+    if(sql.includes('FROM rockdev.discovery_candidates WHERE'))return {rows};
+    if(sql.includes('discovery_current_scanner_revision'))return {rows:[{revision:null}]};
+    return {rows:[]};
+  })};
+  const pool={connect:async()=>client} as unknown as DatabasePool;
+  const locate=async(points:ReadonlyMap<string,[number,number]>)=>new Map([...points.keys()].map(id=>[id,{country:'country:PT',region:'region:nuts:PT1A'}]));
+  const index=new DiscoveryMapIndex(pool,locate,()=>now,async()=>{});
+  return {index,fused,client,failNext:()=>{fail=true;},setRows:(next:typeof rows)=>{rows=next;now+=IDENTITY_TTL_MS+1;}};
+}
+
+describe('full opportunity map summaries',()=>{
+  it('counts the whole filtered set and whole areas without a first-page sample',async()=>{
+    const f=fixture(1200),first=await f.index.summary(raw);
+    expect(first.total).toBe(1200);expect(first.areas).toContainEqual({id:'country:PT',country:'country:PT',count:1200});
+    expect(first.cells?.reduce((sum,c)=>sum+c.count,0)).toBe(1200);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    expect(f.fused.mock.calls.every(([ids])=>ids.length<=REFINE_CHUNK)).toBe(true);
+    const restricted=await f.index.summary({...raw,east:-8.995});
+    expect(restricted.total).toBeLessThan(1200);
+    expect(restricted.areas.find(a=>a.id==='country:PT')?.count).toBe(1200);
+    expect((await f.index.summary({...raw,sources:'LIDAR_SCANNER'})).total).toBe(0);
+    expect((await f.index.summary({...raw,artworks:'MACHINE_CLIFF'})).total).toBe(0);
+  });
+  it('retries a failed refinement instead of permanently losing those identities',async()=>{
+    const f=fixture(4);f.failNext();await f.index.summary(raw);
+    await vi.waitFor(()=>expect(f.fused).toHaveBeenCalledTimes(1));
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    expect(f.fused.mock.calls[1]![0]).toEqual(f.fused.mock.calls[0]![0]);
+  });
+  it('refreshes removals and changed records, even when their immutable IDs do not change',async()=>{
+    const f=fixture(3);await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
+    f.setRows([{...row(0),excluded:true},{...row(1),kind:'POTENTIAL_CLIFF'}]);
+    await f.index.summary(raw);
+    await vi.waitFor(async()=>expect((await f.index.summary(raw)).total).toBe(1));
+    expect((await f.index.summary({...raw,artworks:'MACHINE_CLIFF'})).total).toBe(1);
+  });
+  it('hydrates a bounded view by the summary identities and does not read detail for dense views',async()=>{
+    const small=fixture(2),details=vi.fn(async(_ids:readonly string[],_includeExcluded:boolean,_footprints:boolean,_signal?:AbortSignal)=>[]);
+    const response=await small.index.summary(raw,details);
+    // Wide views remain aggregates even when sparse; bounded views hydrate actual selected identities.
+    expect(details).not.toHaveBeenCalled();expect(response.cells).not.toBeNull();
+    const near=await small.index.summary({...raw,south:38,north:40},details);
+    expect(details.mock.calls[0]?.[0]).toEqual([row(0).object_id,row(1).object_id]);
+    expect(near.cells).toBeNull();expect(near.candidates).toEqual([]);
+    const dense=fixture(1000);await dense.index.summary({...raw,south:38,north:40},details);
+    expect(details).toHaveBeenCalledTimes(1);
+  });
+  it('never merges summary cells across a region boundary',()=>{
+    const entry={objectId:'a',signature:'a',kind:'BOULDER',areaType:null,point:[-9,39],sources:['OSM'],score:.8,excluded:false,exact:true,country:'country:PT',region:'region:a'} as MapIndexEntry;
+    const cells=summaryCells([entry,{...entry,objectId:'b',region:'region:b'}],5);
+    expect(cells).toHaveLength(2);expect(cells.every(c=>c.count===1)).toBe(true);
+  });
+});

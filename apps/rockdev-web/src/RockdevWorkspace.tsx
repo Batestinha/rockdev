@@ -1,3 +1,4 @@
+import {loadDiscoveryMapSummary} from './discovery-map-api.js';
 import {FacilityEditor} from './FacilityEditor.js';
 import {FacilityDetails} from '@topomare/rockexplorer';
 import {RopedRoutesPanel} from './RopedEditor.js';
@@ -607,6 +608,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorDetailsError,setDetectorDetailsError]=useState<string>();
   const [detectorLoading,setDetectorLoading]=useState(false);
   const [detectorTruncated,setDetectorTruncated]=useState(false);
+  const [discoverySummaryState,setDiscoverySummaryState]=useState<{filters:string;summary:import('@topomare/rockdev-contracts').DiscoveryMapSummary}>();
   const detectorSnapshot=useRef({candidates:detectorCandidates,truncated:detectorTruncated});
   detectorSnapshot.current={candidates:detectorCandidates,truncated:detectorTruncated};
   const [imageryRefresh,setImageryRefresh]=useState(0);
@@ -1111,6 +1113,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return()=>controller.abort();
   },[selectedDetectorCandidateId,offline.online,detectorReloadVersion]);
 
+  const discoverySummaryFilters=JSON.stringify([visibleVectorKinds,visibleVectorStages,opportunitySources,inventoryKind,inventoryLifecycle,characteristicFilters.length,lidarOnly,detectorMinimumScore,detectorExcluded,scannerRevisions]);
   const detectorQuery=useRef<CandidateQueryBounds>(undefined);
   // A refused viewport is never read, so it leaves no bounds for a later viewport to reuse.
   const detectorViewportRefused=Boolean(viewport&&candidateViewportRefused(viewport));
@@ -1124,9 +1127,31 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const candidateKinds=visibleVectorKinds.filter(kind=>kind!=="BOULDER"&&kind!=="CLIFF"&&kind!=="CLIMBING_FACILITY"&&kind!=="SECTOR"&&kind!=="AREA"&&kind!=="REGION"&&kind!=="PLACE"&&kind!=="BOULDER_SEARCH_AREA"&&kind!=="CLIFF_SEARCH_AREA");
     const candidateStages=visibleVectorStages.filter(stage=>stage!=='ARCHIVED');
     if(candidateKinds.length===0||candidateStages.length===0) {
-      setDetectorCandidates([]);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
+      setDetectorCandidates([]);setDiscoverySummaryState(undefined);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;
     }
+    // Historical scanner inspection keeps its revision-pinned reader. The ordinary map uses full-set summaries.
+    if(!(lidarOnly&&scannerRevisions)){
+      if(characteristicFilters.length||!candidateStages.includes('UNREVIEWED')||inventoryLifecycle&&inventoryLifecycle!=='UNREVIEWED'){
+        setDetectorCandidates([]);setDiscoverySummaryState(undefined);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);return;
+      }
+      const controller=new AbortController();let timer:number|undefined;
+      startTransition(()=>{setDetectorLoading(true);setDetectorError(undefined);});
+      const load=async()=>{
+        try{
+          const summary=await loadDiscoveryMapSummary(viewport,{artworks:candidateKinds,sources:opportunitySources,recordKind:inventoryKind,
+            minimumScore:lidarOnly?detectorMinimumScore:0,includeExcluded:lidarOnly&&detectorExcluded},controller.signal);
+          if(controller.signal.aborted)return;
+          startTransition(()=>{setDiscoverySummaryState({filters:discoverySummaryFilters,summary});setDetectorCandidates(summary.candidates??[]);setDetectorTruncated(false);setDetectorError(undefined);});
+          // Counts are complete identities from the start; the evidence refinement marks provisional counts explicitly.
+          if(!summary.exact)timer=window.setTimeout(()=>{void load();},30000);
+        }catch(error){if(!controller.signal.aborted)startTransition(()=>setDetectorError(error instanceof Error?error.message:'Could not load opportunities.'));}
+        finally{if(!controller.signal.aborted)startTransition(()=>setDetectorLoading(false));}
+      };
+      timer=window.setTimeout(()=>{void load();},180);
+      return()=>{window.clearTimeout(timer);controller.abort();};
+    }
+    setDiscoverySummaryState(undefined);
     if (detectorViewportRefused||!detectorBounds) {
       setDetectorCandidates([]);
       setDetectorLoading(false);setDetectorTruncated(false);
@@ -1166,7 +1191,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       controller.abort();
     };
   }, [
-    active, view, mapReady,
+    active, view, mapReady, viewport, discoverySummaryFilters,
     visibleVectorKinds, visibleVectorStages, detectorExcluded,
     detectorMinimumScore, lidarOnly, scannerRevisions,scannerHistory?.currentRevision,
     detectorReloadVersion,
@@ -2258,6 +2283,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(selectedFootprint?{selectedFootprint}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={mapDetectorCandidates}
+                  discoverySummary={discoverySummaryState?.filters===discoverySummaryFilters?discoverySummaryState.summary:undefined}
                   {...(discoveryProgress.coverage?{scanCoverage:discoveryProgress.coverage}:{})}
                   showScanCoverage={scanCoverageVisible}
                   scanCoverageStale={discoveryProgress.coverageStale}

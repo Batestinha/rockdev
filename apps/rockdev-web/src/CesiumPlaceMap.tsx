@@ -1,3 +1,4 @@
+import {useDiscoveryMapModel} from './discovery-map.js';
 import {Minus,Navigation2,Plus} from 'lucide-react';
 import {attachCesiumLocation} from './cesium-location-overlay.js';
 import {useMapPickInput} from './use-map-pick-input.js';
@@ -46,8 +47,10 @@ export type CesiumPlaceMapProps=WorkspaceMapProps&{
 };
 const missingSurface='The 3D surface is not ready here. Zoom in or wait for tiles before placing a point.';
 const failed='Cesium 3D could not render this view. Continue in 2D.';
-export function CesiumPlaceMap(props:CesiumPlaceMapProps){
-  const {t}=useLanguage(),host=useRef<HTMLDivElement>(null),handles=useRef<HTMLDivElement>(null),credits=useRef<HTMLDivElement>(null);
+export function CesiumPlaceMap(input:CesiumPlaceMapProps){
+  const {t,language}=useLanguage();
+  const discovery=useDiscoveryMapModel(input,language),props={...input,hierarchyPlaces:discovery.places,discoveryModel:discovery};
+  const host=useRef<HTMLDivElement>(null),handles=useRef<HTMLDivElement>(null),credits=useRef<HTMLDivElement>(null);
   const pickInput=useMapPickInput(host);
   const renderReady=useRef(false);
   const pendingReport=useRef<(()=>void)|undefined>(undefined);
@@ -324,7 +327,7 @@ export function CesiumPlaceMap(props:CesiumPlaceMapProps){
     const fitted=sectorOpeningViewport(view,props.hierarchyPlaces,{width:viewer.current.canvas.clientWidth,height:viewer.current.canvas.clientHeight,bottomInset:props.mapBottomInset});
     overlays.current.sync(props,fitted,profile);
   },[revision,props.active,view,profile,props.hierarchyPlaces,props.hierarchyExpansion,props.containerFootprints,props.containerColors,props.selectedPlaceId,props.selectedNodeKey,props.selectedNodePlaceIds,
-    props.fanNode,props.detectorCandidates,props.showDetectorCandidates,props.selectedDetectorCandidateId,props.geographicSelection,
+    discovery,props.fanNode,props.detectorCandidates,props.showDetectorCandidates,props.selectedDetectorCandidateId,props.geographicSelection,
     props.scanningOrigin,props.draftMarker,props.selectedFootprint,props.scanCoverage,props.showScanCoverage,props.scanCoverageStale,
     props.selectedScanCellIds,props.coverageMode,props.coverageOpacity,props.prioritySelection,props.priorityRulePreview,
     props.priorityRuleArea,props.geologyOutline,props.scanningCells,props.geometryDraft,props.approachDraft,props.accessOverlay,props.namesEnabled,props.thematicFeatures]);

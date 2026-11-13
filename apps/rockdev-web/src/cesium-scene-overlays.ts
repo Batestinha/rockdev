@@ -1,3 +1,5 @@
+import {discoveryMapModel} from './discovery-map.js';
+import {moveSceneCamera,viewCamera} from './cesium-map-camera.js';
 import {authoredTrailHit} from './trail-map.js';
 import {accessLinePieces} from './access-line-pieces.js';
 import {CesiumRockPatternFills,isRockPatternFeature} from './cesium-rock-patterns.js';
@@ -20,10 +22,7 @@ import {markerImage,lifecyclePresentation,candidateDisplay,candidateStageLabel,p
 import {candidateMarkerImageId,discoveryMarkerImage} from './discovery-marker.js';
 import {artworkRevision,markerDisplaySize} from './place-artwork.js';
 import {detectorAreaVisible,isCurrentDetectorCandidate} from './detector-map-policy.js';
-import {googleMarkerClusterIndex,googleMarkerClusters,googleClusterLeafIds} from './google-map-clusters.js';
-import {GoogleClusterIdentity} from './google-cluster-identity.js';
-import {mapCandidateOpportunities,mapSearchAreas,opportunityChoice,opportunityHit,opportunitySelected,type DiscoveryFamily,type MapOpportunity} from './map-opportunities.js';
-import {DISCOVERY_CLUSTER_MAX_ZOOM,DISCOVERY_CLUSTER_RADIUS} from './discovery-group-images.js';
+import {opportunityHit} from './map-opportunities.js';
 import {mapPlacePriority,isHumanMapPlace} from './map-place-priority.js';
 import {geometryDraftGeoJson} from './place-geometry-map.js';
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
@@ -76,7 +75,6 @@ export class CesiumSceneOverlays {
   private readonly thematicActions=new Map<string,Action>();
   private readonly images=new Map<string,HTMLCanvasElement>();
   private readonly rockPatterns:CesiumRockPatternFills|undefined;
-  private readonly clusters=new GoogleClusterIdentity();
   private readonly osmCredit=new Credit(OSM_CREDIT_HTML,true);
   private readonly anchors:CesiumSurfaceAnchors;
   private readonly boundaryAnchors:CesiumSurfaceAnchors;
@@ -230,7 +228,8 @@ export class CesiumSceneOverlays {
       source.entities.removeAll();this.actions.clear();
       const places=new Map(props.hierarchyPlaces.map(p=>[p.placeId,p]));
       const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
-      const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion);
+      const discovery=props.discoveryModel??discoveryMapModel(props);
+      const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion,discovery.hierarchyOptions);
       // Groups and containers are ringed by the disciplines they hold, as on the 2D map (Rockexplorer 1.21.0).
       const mixes=disciplineMixes(props.hierarchyPlaces);
       for(const node of nodes){
@@ -238,7 +237,7 @@ export class CesiumSceneOverlays {
           const active=node.children.some(child=>selected.has(child.placeId)),icon=groupImageId(node,mixes);
           this.marker(source,node.key,node.point,String(node.immediateMemberCount),
             this.image(`${icon}:${artworkRevision()}`,groupImageFactory(icon)!),markerDisplaySize(view.zoom,active));
-          this.actions.set(node.key,{priority:active?320:300,gymGroup:true,run:()=>props.onNodeSelect?.(node)});
+          this.actions.set(node.key,{priority:active?320:300,gymGroup:true,run:()=>node.nextExpansionZoom!==null?moveSceneCamera(this.viewer,{...viewCamera(this.viewer),center:node.point,zoom:node.nextExpansionZoom}):props.onNodeSelect?.(node)});
           continue;
         }
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
@@ -252,17 +251,6 @@ export class CesiumSceneOverlays {
         }});
       }
       const candidates=props.showDetectorCandidates?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[];
-      // Search areas and opportunities cluster apart (user, 2026-11-13): one index per family, with MapLibre's radius
-      // and final expansion level.
-      const families:readonly (readonly [DiscoveryFamily,readonly MapOpportunity[]])[]=[['SEARCH_AREA',mapSearchAreas(props.hierarchyPlaces)],['OPPORTUNITY',mapCandidateOpportunities(candidates)]];
-      const byId=new Map(families.flatMap(([,items])=>items.map(item=>[item.key,item] as const)));
-      const clustered=families.flatMap(([family,items])=>{
-        const index=googleMarkerClusterIndex(items.map(item=>({type:'Feature' as const,geometry:{type:'Point' as const,coordinates:item.coordinate},
-          properties:{id:item.key,selected:opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId)}})),DISCOVERY_CLUSTER_RADIUS,DISCOVERY_CLUSTER_MAX_ZOOM);
-        return googleMarkerClusters(index,[view.west,view.south,view.east,view.north],view.zoom).map(item=>({...item,family,index}));
-      });
-      const groups=clustered.flatMap(item=>item.kind==='cluster'?[{result:item,members:googleClusterLeafIds(item.index,item.clusterId)}]:[]);
-      const stableIds=this.clusters.reconcile(groups),groupByResult=new Map(groups.map((g,i)=>[g.result,{...g,id:stableIds[i]!}]));
       const areaAction=(candidate:typeof candidates[number],active:boolean):Action=>({priority:active?100:1,
         hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
       // Cluster point markers independently of their area geometry, as in 2D and Google 3D.
@@ -273,29 +261,30 @@ export class CesiumSceneOverlays {
         this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
           display.color,active?.22:.1,active?3:1.6,display.color,areaAction(candidate,active),true);
       }
-      for(const item of clustered){
-        if(item.kind==='cluster'){
-          const group=groupByResult.get(item)!,members=group.members.flatMap(id=>{const member=byId.get(id);return member?[member]:[];}),active=item.selected;
-          const id=(item.family==='SEARCH_AREA'?'search-area-group:':'candidate-group:')+group.id,icon=discoveryGroupImageId(item.family,item.abbreviatedCount,active);
-          this.marker(source,id,item.coordinate,item.count+(item.family==='SEARCH_AREA'?' search areas':' opportunities'),
-            this.image(icon,()=>discoveryGroupImage(item.family,item.abbreviatedCount,active)),markerDisplaySize(view.zoom,active));
-          this.actions.set(id,{priority:active?110:item.family==='SEARCH_AREA'?40:30,hits:()=>members.slice(0,1001).map(opportunityHit),
-            run:()=>props.onCandidateGroupSelect?.(opportunityChoice(members,item.coordinate,item.index.getClusterExpansionZoom(item.clusterId)))});
-        }else{
-          const opportunity=byId.get(item.id)!;
-          if(opportunity.kind==='PLACE'){
-            const place=opportunity.place,kind=placeMarkerKey(place),active=item.selected;
-            this.marker(source,opportunity.key,item.coordinate,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
-              this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
-            this.actions.set(opportunity.key,{priority:active?100:1,hits:()=>[opportunityHit(opportunity)],run:()=>props.onSelect(place.placeId)});
-            continue;
-          }
-          const candidate=opportunity.candidate;const id=opportunity.key,active=item.selected;
-          const display=candidateDisplay(candidate);
-          this.marker(source,id,candidate.location.coordinates,display.label+' · '+candidateStageLabel(candidate.status),
-            this.image(candidateMarkerImageId(candidate)+artworkRevision(),()=>discoveryMarkerImage(display.artwork,candidate.status)),markerDisplaySize(view.zoom,active));
-          this.actions.set(id,{priority:active?100:1,hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
+      for(const node of discovery.nodes(view.zoom,props.hierarchyExpansion)){
+        const family=discovery.family(node),active=discovery.selected(node,props.selectedPlaceId,props.selectedDetectorCandidateId);
+        if(node.kind==='GROUP'){
+          const label=discovery.label(node),icon=discoveryGroupImageId(family,label,active);
+          const marker=this.marker(source,node.key,node.point,node.count+(family==='SEARCH_AREA'?' search areas':' opportunities'),
+            this.image(icon,()=>discoveryGroupImage(family,label,active)),markerDisplaySize(view.zoom,active));
+          marker.billboard!.pixelOffset=new ConstantProperty(new Cartesian2(...node.offset));
+          this.actions.set(node.key,{priority:active?110:family==='SEARCH_AREA'?40:30,gymGroup:node.nextExpansionZoom!==null,
+            hits:()=>discovery.members(node).slice(0,1001).map(opportunityHit),
+            run:()=>node.nextExpansionZoom!==null?moveSceneCamera(this.viewer,{...viewCamera(this.viewer),center:node.point,zoom:node.nextExpansionZoom}):props.onCandidateGroupSelect?.(discovery.choice(node))});
+          continue;
         }
+        const opportunity=discovery.byKey.get(node.key);if(!opportunity)continue;
+        if(opportunity.kind==='PLACE'){
+          const place=opportunity.place,kind=placeMarkerKey(place);
+          this.marker(source,opportunity.key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
+            this.image(kind+place.lifecycle+artworkRevision(),()=>markerImage(kind,place.lifecycle)),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
+          this.actions.set(opportunity.key,{priority:active?100:1,hits:()=>[opportunityHit(opportunity)],run:()=>props.onSelect(place.placeId)});
+          continue;
+        }
+        const candidate=opportunity.candidate,id=opportunity.key,display=candidateDisplay(candidate);
+        this.marker(source,id,candidate.location.coordinates,display.label+' · '+candidateStageLabel(candidate.status),
+          this.image(candidateMarkerImageId(candidate)+artworkRevision(),()=>discoveryMarkerImage(display.artwork,candidate.status)),markerDisplaySize(view.zoom,active));
+        this.actions.set(id,{priority:active?100:1,hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
       }
       if(props.fanNode?.kind==='COUNT_GROUP'){
         const children=props.fanNode.children.slice(0,32),radius=Math.min(110,Math.max(48,children.length*12));
