@@ -21,7 +21,7 @@ export function usePublicationStatus(placeId:string|undefined,online:boolean,rev
 export function StagePublicationNotice({to}:{status:ClimbingSharing|undefined;from:RockdevPlaceLifecycle;to:RockdevPlaceLifecycle|undefined}){
   const {t}=useLanguage();
   return <Alert type="info" showIcon message={t(to==='ARCHIVED'?'Archiving hides this place from the viewer. Its history remains available in Rockdev.':
-    'The new stage is shared across apps. Access permissions still apply.')}/>;
+    'The new stage is shared across apps.')}/>;
 }
 
 export function PublicationPanel({placeId,online,revision=0}:{placeId:string;online:boolean;revision?:number}){
@@ -30,15 +30,14 @@ export function PublicationPanel({placeId,online,revision=0}:{placeId:string;onl
   if(loading&&!status)return <Skeleton active/>;
   if(error)return <Alert type="warning" message={t('RockDB status is unavailable')} description={tm(error)}/>;
   if(!status)return null;
-  const active=status.audiences.length>0,audience=status.audiences.includes('PUBLIC')?'Public':status.audiences.includes('MEMBERS')?'Members':'Restricted access';
+  const active=status.audiences.length>0;
   return <Space direction="vertical" size="middle" style={{width:'100%'}}>
     <Typography.Title level={4}>RockDB</Typography.Title>
-    <Typography.Paragraph>{t('Rockdev and RockDB use the same climbing record. Saved edits, photos, topos and access information are shared automatically.')}</Typography.Paragraph>
+    <Typography.Paragraph>{t('Rockdev and RockDB use the same climbing record. Saved climbing records are public and shared automatically.')}</Typography.Paragraph>
     <Descriptions size="small" column={1} items={[
-      {key:'access',label:t('Access'),children:<Tag>{t(active?audience:'Archived')}</Tag>},
+      {key:'access',label:t('Access'),children:<Tag>{t(active?'Public':'Archived')}</Tag>},
       {key:'revision',label:t('Revision'),children:status.revision},
     ]}/>
-    <Typography.Text type="secondary">{t('Access includes restrictions inherited from the sector, area and region.')}</Typography.Text>
     {active?<Button icon={<ExternalLink size={16}/>} href={rockdbRecordUrl(ROCKDB_ORIGIN,status.id)} target="_blank" rel="noopener noreferrer">{t('Open in RockDB')}</Button>:null}
   </Space>;
 }

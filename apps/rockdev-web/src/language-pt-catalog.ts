@@ -1,4 +1,9 @@
 export const portugueseCatalog:Record<string,string>={
+ "Cliff created and shared with RockDB.":"Falésia criada e partilhada com o RockDB.",
+ "Rockdev and RockDB use the same climbing record. Saved climbing records are public and shared automatically.":"O Rockdev e o RockDB usam o mesmo registo de escalada. Os registos guardados são públicos e partilhados automaticamente.",
+ "The new stage is shared across apps.":"A nova fase é partilhada entre aplicações.",
+ "I reviewed these facts and their locations":"Revi estes factos e as suas localizações",
+
  "Pitch visibility":"Visibilidade do largo",
  "Obligatory grade (French)":"Grau obrigatório (francês)",
  "Observation date":"Data da observação",
@@ -195,7 +200,7 @@ export const portugueseCatalog:Record<string,string>={
  "Multi-pitch":"Várias enfiadas",
  "Choose the sector this cliff belongs to":"Escolha o setor a que esta falésia pertence",
  "Connect to add a cliff. A boulder can also be saved offline.":"Ligue-se para adicionar uma falésia. Um bloco também pode ser guardado offline.",
- "Cliff saved. It stays private until you change its visibility.":"Falésia guardada. Fica privada até alterar a sua visibilidade.",
+ "Cliff saved and shared with RockDB.":"Falésia guardada e partilhada com o RockDB.",
  "Finish or discard your current scouting area before adding a climbing place.":"Termine ou descarte a sua área de prospeção atual antes de adicionar um local de escalada.",
  "Finish or discard your current climbing place before marking a scouting area.":"Termine ou descarte o seu local de escalada atual antes de marcar uma área de prospeção.",
 };

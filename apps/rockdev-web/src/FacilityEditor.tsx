@@ -4,11 +4,11 @@ import {PlaceSymbol} from '@topomare/rockexplorer';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {canonicalValue,type ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
 import {facilityCreationRecord} from '@topomare/rockexplorer/climbing/facility-command';
-import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels,publicClimbingFacility,facilityVerification,type FacilityDetails} from '@topomare/rockexplorer/climbing/facility';
+import {FacilityDetailsSchema,facilityAccessLabels,facilityStatusLabels,facilityBoardLabels,facilityVerification,type FacilityDetails} from '@topomare/rockexplorer/climbing/facility';
 import {loadClimbingRecord,saveClimbingBatch} from './climbing-record-api.js';
 import {useLanguage} from './language.js';
 
-export function FacilityEditor({id,coordinate,canPublish,onClose,onSaved}:{id?:string;coordinate?:[number,number];canPublish:boolean;onClose:()=>void;onSaved:(id:string)=>void}){
+export function FacilityEditor({id,coordinate,onClose,onSaved}:{id?:string;coordinate?:[number,number];canPublish:boolean;onClose:()=>void;onSaved:(id:string)=>void}){
  const {t}=useLanguage(),[record,setRecord]=useState<ClimbingRecord>(),[original,setOriginal]=useState<ClimbingRecord>(),[error,setError]=useState(''),[busy,setBusy]=useState(false),[reload,setReload]=useState(0);
  const [latitude,setLatitude]=useState<number|null>(null),[longitude,setLongitude]=useState<number|null>(null),[uncertainty,setUncertainty]=useState<number|null>(null);
  const pending=useRef<{payload:string;mutationId:string}|undefined>(undefined);
@@ -20,14 +20,14 @@ export function FacilityEditor({id,coordinate,canPublish,onClose,onSaved}:{id?:s
  },[id,reload]);
  const f=record?.facility,update=(patch:Partial<ClimbingRecord>)=>setRecord(r=>r?{...r,...patch}:r);
  const verification=facilityVerification(f);
- const change=(patch:Partial<FacilityDetails>)=>{if(!f||!record)return;const facility={...f,...patch};update({facility,...(!publicClimbingFacility(facility)&&record.visibility==='PUBLIC'?{visibility:'PRIVATE' as const}:{})});};
+ const change=(patch:Partial<FacilityDetails>)=>{if(!f||!record)return;const facility={...f,...patch};update({facility});};
  const save=async()=>{if(!record||!f)return;setBusy(true);setError('');try{
   if((latitude===null)!==(longitude===null))throw Error(t('Enter both latitude and longitude'));
   const point=latitude===null?null:{type:'Point' as const,coordinates:[longitude!,latitude] as [number,number]};
   const spatial=canonicalValue(point)===canonicalValue(record.spatial.point)&&uncertainty===record.spatial.horizontalUncertaintyMetres?record.spatial:
    {...record.spatial,point,horizontalUncertaintyMetres:point?uncertainty:null,precision:point?'APPROXIMATE' as const:'UNKNOWN' as const,evidenceIds:[]};
   const next=ClimbingRecordSchema.parse({...record,name:record.name.trim(),facility:FacilityDetailsSchema.parse(f),spatial});
-  const fields=['name','description','visibility','facility','spatial'] as const;
+  const fields=['name','description','facility','spatial'] as const;
   const patch=Object.fromEntries(fields.filter(key=>canonicalValue(next[key])!==canonicalValue(original?.[key])).map(key=>[key,next[key]]));
   if(original&&!Object.keys(patch).length){onClose();return;}
   const commands:ClimbingCommandBatch['commands']=original?[{operation:'EDIT',id:next.id,edit:{expectedRevision:original.revision,patch,reset:[]}}]:[{operation:'CREATE',record:next}];
@@ -64,8 +64,6 @@ export function FacilityEditor({id,coordinate,canPublish,onClose,onSaved}:{id?:s
     <Button onClick={()=>change({references:f.references.filter((_,j)=>j!==i)})}>{t('Remove source')}</Button>
    </div>)}
    <Button disabled={f.references.length>=32} onClick={()=>change({references:[...f.references,{url:'',note:'',checkedAt:new Date().toISOString()}]})}>{t('Add source')}</Button>
-   {field('Visibility',<Select aria-label={t('Visibility')} value={record.visibility} disabled={!canPublish} options={[{value:'PRIVATE',label:t('Private draft')},{value:'PUBLIC',label:t('Public'),disabled:!publicClimbingFacility(f)}]} onChange={visibility=>update({visibility})}/>)}
-   {!publicClimbingFacility(f)?<Typography.Paragraph type="secondary">{t('Public listings require an open facility with public access, booking or public membership.')}</Typography.Paragraph>:null}
   </Form>:null}
  </Modal>;
 }

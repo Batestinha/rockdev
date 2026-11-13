@@ -17,7 +17,7 @@ it.skipIf(!file)('reads the committed basis after waiting for another workspace 
   const pool=new pg.Pool({connectionString:url.toString(),max:3});
   const writer=await pool.connect(),reader=await pool.connect(),id=randomUUID(),actor=randomUUID();
   const record=ClimbingRecordSchema.parse({id,parentId:null,kind:'REGION',revision:1,name:'Concurrent owner workspace',
-    description:'',visibility:'PRIVATE',stage:'DEVELOPMENT_STARTED',generated:false,
+    description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_STARTED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
   const owner={editorWorkspace:async()=>({revision:'fixture',places:[{record,placeId:id,kind:'REGION'}],problems:[],access:[]})} as unknown as ClimbingClient;

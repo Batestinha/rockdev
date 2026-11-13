@@ -15,7 +15,7 @@ const hash=(v:unknown)=>createHash('sha256').update(JSON.stringify(v)).digest('h
 const actor={topomareUserId:randomUUID(),displayName:'Fixture',credentialKind:'BEARER' as const,
   providerDecisionId:randomUUID(),providerDecisionSha256:'a'.repeat(64)};
 function record(id:string,name:string):ClimbingRecord{
-  return ClimbingRecordSchema.parse({id,revision:1,kind:'REGION',name,parentId:null,description:'',visibility:'MEMBERS',stage:'SCOUTED',generated:false,
+  return ClimbingRecordSchema.parse({id,revision:1,kind:'REGION',name,parentId:null,description:'',visibility:'PUBLIC',stage:'SCOUTED',generated:false,
     spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 }
