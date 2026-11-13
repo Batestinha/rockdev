@@ -13,7 +13,7 @@ import type {MapHierarchyExpansion} from '@topomare/rockexplorer/map/hierarchy';
 import {mapHierarchyViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {authorityRouteHit,accessMapHits,candidateMapHit,collectMapHits,markerHit,osmMapHit,placeMapHit,MAXIMUM_MAP_HITS,type MapHit,type MapHitCollection} from './map-hits.js';
 export type MapLibreHitContext={places:readonly RockdevPlaceV4[];footprints:readonly MapContainerFootprint[]|undefined;
-  candidates:readonly DiscoveryMapMarker[];candidatesVisible:boolean;discovery?:DiscoveryMapModel;hierarchyExpansion?:MapHierarchyExpansion|undefined;access:WorkspaceAccessOverlay|undefined};
+  candidates:readonly DiscoveryMapMarker[];candidatesVisible:boolean;bottomInset?:number|undefined;discovery?:DiscoveryMapModel;hierarchyExpansion?:MapHierarchyExpansion|undefined;access:WorkspaceAccessOverlay|undefined};
 type HitContextReader=MapLibreHitContext|(()=>MapLibreHitContext);
 /** Resolve final painted nodes against the current model and filters. No worker-owned cluster identities or delayed leaves. */
 export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:HitContextReader,extra:readonly MapHit[]=[]):MapHitCollection{
@@ -53,7 +53,7 @@ export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:Hi
   }
   const keys=new Set(features.filter(feature=>discoveryClusterFamily(feature.source)).map(feature=>feature.properties?.nodeKey));
   let truncated=features.length>2000;
-  if(context.discovery)for(const node of context.discovery.nodes(map.getZoom(),context.hierarchyExpansion,mapHierarchyViewport(map,context.places))){
+  if(context.discovery)for(const node of context.discovery.nodes(map.getZoom(),context.hierarchyExpansion,mapHierarchyViewport(map,context.places,context.bottomInset))){
     if(!keys.has(node.key))continue;
     const members=context.discovery.members(node).filter(item=>item.kind==='PLACE'||context.candidatesVisible);
     truncated||=members.length>MAXIMUM_MAP_HITS;

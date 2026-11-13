@@ -100,7 +100,7 @@ function installDiscoveryImages(instance:MapLibreMap){
 
 /** Rockdev's own sources and layers, below the shared place markers. Idempotent per style. */
 function installRockdevLayers(instance:MapLibreMap,hierarchyPlaces:RockdevPlaceV4[],selectedPlaceId:string|undefined,
-  detectorCandidates:DiscoveryMapMarker[],selectedDetectorCandidateId:string|undefined,showDetectorCandidates:boolean,discovery:DiscoveryMapModel,expansion?:MapHierarchyExpansion){
+  detectorCandidates:DiscoveryMapMarker[],selectedDetectorCandidateId:string|undefined,showDetectorCandidates:boolean,discovery:DiscoveryMapModel,expansion?:MapHierarchyExpansion,bottomInset=0){
   installDiscoveryImages(instance);
   const before=instance.getLayer(PLACE_LAYER)?PLACE_LAYER:undefined;
   if(!instance.getSource("rockdev-profile")){
@@ -109,7 +109,7 @@ function installRockdevLayers(instance:MapLibreMap,hierarchyPlaces:RockdevPlaceV
   }
   if(instance.getSource("rockdev-detector-candidates"))return;
   // The shared pipeline supplies final nodes. MapLibre does no additional clustering.
-  const data=discovery.features(instance.getZoom(),expansion,selectedPlaceId,selectedDetectorCandidateId,mapHierarchyViewport(instance,hierarchyPlaces));
+  const data=discovery.features(instance.getZoom(),expansion,selectedPlaceId,selectedDetectorCandidateId,mapHierarchyViewport(instance,hierarchyPlaces,bottomInset));
   const clusterLayout=(_family:keyof typeof DISCOVERY_CLUSTER_SOURCES):NonNullable<maplibregl.SymbolLayerSpecification['layout']>=>({'icon-image':['get','iconId'],'icon-size':discoveryClusterIconSize,
     'icon-offset':['get','iconOffset'],'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'});
   instance.addSource('rockdev-detector-candidates',{type:'geojson',data:data.OPPORTUNITY,maxzoom:22});
@@ -190,8 +190,8 @@ export function PlaceMap({
   const nativeThematic=useRef<NativeThematicLayers|undefined>(undefined);
   const geologyShown=rasterStates.some(state=>state.id==='lneg-geological-sheets'&&state.visible);
   const mapHitsRef=useRef(onMapHits);
-  const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay,discovery,hierarchyExpansion}),
-    [hierarchyPlaces,containerFootprints,detectorCandidates,showDetectorCandidates,accessOverlay,discovery,hierarchyExpansion]);
+  const context=useMemo<MapLibreHitContext>(()=>({places:hierarchyPlaces,footprints:containerFootprints,candidates:detectorCandidates,candidatesVisible:showDetectorCandidates,access:accessOverlay,discovery,hierarchyExpansion,bottomInset:mapBottomInset}),
+    [hierarchyPlaces,containerFootprints,detectorCandidates,showDetectorCandidates,accessOverlay,discovery,hierarchyExpansion,mapBottomInset]);
   const hitContext=useRef(context);
   const [hitDispatch]=useState(createMapLibreHitDispatcher);
   // Native events must see committed props, never speculative transition renders.
@@ -297,7 +297,7 @@ export function PlaceMap({
   };
   const onStyleReady=(instance:MapLibreMap)=>{
     const p=latest.current;
-    installRockdevLayers(instance,p.hierarchyPlaces,p.selectedPlaceId,p.detectorCandidates,p.selectedDetectorCandidateId,p.showDetectorCandidates,discoveryRef.current,p.hierarchyExpansion);
+    installRockdevLayers(instance,p.hierarchyPlaces,p.selectedPlaceId,p.detectorCandidates,p.selectedDetectorCandidateId,p.showDetectorCandidates,discoveryRef.current,p.hierarchyExpansion,p.mapBottomInset);
     loaded.current=true;
     applyLayerSelection(p.mapCatalog,instance,p.baseSourceId,p.overlaySourceIds);
     activeTerrainSource.current=applyTerrainSource(p.mapCatalog,instance,p.terrainEnabled,p.hillshadeEnabled);
