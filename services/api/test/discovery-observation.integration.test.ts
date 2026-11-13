@@ -14,7 +14,7 @@ import { DiscoveryEvidenceService } from "../src/rockdev/discovery-evidence-serv
 import { DiscoveryObservationService } from "../src/rockdev/discovery-observation-service.js";
 import { DiscoveryService } from "../src/rockdev/discovery-service.js";
 import { RockdevPlaceService } from "../src/rockdev/place-service.js";
-import type { RockdevMediaGateway } from "../src/rockdev/photo-service.js";
+import { RockdevPhotoService, type RockdevMediaGateway } from "../src/rockdev/photo-service.js";
 import {applyUseFeedback} from "../src/rockdev/discovery-use-feedback.js";
 import { pendingHumanFindSources, queueHumanFindSources } from "../src/rockdev/discovery-human-finds.js";
 import { pendingDiscoveryReconciliation, reconcileDiscoveryScans } from "../src/rockdev/discovery-scan-reconciliation.js";
@@ -179,8 +179,25 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       if(!(await c.query("SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2")).rowCount)
         await c.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-fixture',$2)",[sha,actor]);
       const places=new RockdevPlaceService(pool,{check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:actor})} as never);
-      const found=await places.createBoulder(actor,{mutationId:randomUUID(),name:"Human discovered fixture block",parentPlaceId:null,
-        expectedParentAggregateRevision:null,location:await point(c,30803,-24787),positionSource:"MANUAL"});
+      // A human find teaches the scanner as an object label only once its development is established and its position
+      // accuracy is documented (stageLearningEvidence): the block is added, photographed (development starts), advanced,
+      // then positioned from field GPS.
+      const added=await places.createBoulder(actor,{mutationId:randomUUID(),name:"Human discovered fixture block",parentPlaceId:null,
+        expectedParentAggregateRevision:null});
+      const photos=new RockdevPhotoService(pool,{check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:actor})} as never,{
+        authorizeUpload:async()=>({uploadUrl:"https://fixture.invalid/upload",uploadMethod:"PUT",requiredHeaders:{}}),
+        finalizeUpload:async()=>({objectKey:`sha256/aa/${"a".repeat(64)}`,sha256:"a".repeat(64),byteSize:2048,mimeType:"image/jpeg",
+          width:100,height:100,canonicalPixelSha256:"b".repeat(64),pixelDecoderSha256:"c".repeat(64),verifiedAt:new Date().toISOString()}),
+        authorizeRead:async()=>({url:"https://fixture.invalid/photo",expiresAt:new Date(Date.now()+60_000).toISOString()}),
+      });
+      const upload=await photos.createUploadIntent(actor,added.place.placeId,{mutationId:randomUUID(),fileName:"fixture.jpg",byteSize:2048,
+        mimeType:"image/jpeg",sha256:"a".repeat(64),width:100,height:100,capturedAt:new Date().toISOString()});
+      await photos.completeUpload(actor,upload.uploadId,{});
+      await c.query("UPDATE rockdev.boulders SET standalone_lifecycle='DEVELOPMENT_ADVANCED',aggregate_revision=aggregate_revision+1 WHERE id=$1",[added.place.placeId]);
+      const developed=(await c.query<{aggregate_revision:string;geometry_revision:number}>("SELECT aggregate_revision,geometry_revision FROM rockdev.boulders WHERE id=$1",[added.place.placeId])).rows[0]!;
+      const found=await places.positionBoulder(actor,added.place.placeId,{mutationId:randomUUID(),expectedAggregateRevision:Number(developed.aggregate_revision),
+        expectedGeometryRevision:Number(developed.geometry_revision),location:await point(c,30803,-24787),positionSource:"GPS",accuracyMetres:4,
+        observedAt:new Date().toISOString()});
       const unlocated=await places.createBoulder(actor,{mutationId:randomUUID(),name:"Unlocated fixture block",parentPlaceId:null,expectedParentAggregateRevision:null});
       const lidar=await source(c,service,"LIDAR"),visual=await source(c,service,"VISUAL");
       await c.query("UPDATE rockdev.national_processing_control SET paused=true");
@@ -216,7 +233,8 @@ describe.skipIf(!file)("discovery observations and human learning sources (isola
       expect((await c.query("SELECT id FROM rockdev.discovery_boulder_changes WHERE object_id=$1",[rows[0].object_id])).rowCount).toBe(0);
       const positioned=await places.positionBoulder(actor,found.place.placeId,{mutationId:randomUUID(),
         expectedAggregateRevision:found.place.aggregateRevision+1,expectedGeometryRevision:found.place.geometryRevision,
-        location:await point(c,30883,-24787),positionSource:"MANUAL",reason:"Corrected the recorded block position from field GPS."});
+        location:await point(c,30883,-24787),positionSource:"GPS",accuracyMetres:4,observedAt:new Date().toISOString(),
+        reason:"Corrected the recorded block position from field GPS."});
       expect((await c.query("SELECT revision FROM rockdev.discovery_effective_observations WHERE object_id=$1",[rows[0].object_id])).rows).toEqual([{revision:2}]);
       expect(await service.learning.isStale(snapshot)).toBe(true);
       expect((await c.query("SELECT state,failure_code FROM rockdev.discovery_jobs WHERE id=$1",[trainingJob])).rows[0])
