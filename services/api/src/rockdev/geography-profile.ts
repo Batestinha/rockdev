@@ -14,6 +14,12 @@ export async function loadGeographyProfile(path:string):Promise<GeographyProfile
   try{const stat=await h.stat();if(!stat.isFile()||stat.size<2||stat.size>8*1024**2)throw Error('Invalid geography profile file');return GeographyProfileSchema.parse(JSON.parse(await h.readFile('utf8')));}
   finally{await h.close();}
 }
+/** A worker process (the discovery import, for one) uses the profile the API activated: it reads it
+ * from the database and never activates one itself. Needs SELECT on the profile tables (rockdev_owner). */
+export async function useActiveGeographyProfile(db:Pick<DatabasePool,'query'>):Promise<GeographyProfile|undefined>{
+  const row=(await db.query('SELECT p.body FROM rockdev.geography_active_profile a JOIN rockdev.geography_profiles p ON p.id=a.profile_id AND p.revision=a.revision WHERE a.singleton')).rows[0];
+  active=row?GeographyProfileSchema.parse(row.body):undefined;return active;
+}
 export async function activateGeographyProfile(pool:DatabasePool,profile:GeographyProfile){
   const parsed=GeographyProfileSchema.parse(profile),json=JSON.stringify(parsed),digest=createHash('sha256').update(json).digest('hex');
   const c=await pool.connect();try{await c.query('BEGIN');await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:geography-profile',0))");
