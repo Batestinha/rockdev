@@ -16,6 +16,7 @@ export interface RockdevMapViewport {
   east: number;
   north: number;
   zoom: number;
+  containerScreen?:{width:number;height:number;bearing?:number|undefined}|undefined;
 }
 
 export function RockdevOfflinePanel({

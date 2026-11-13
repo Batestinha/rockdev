@@ -16,6 +16,7 @@ import {buildMapNodesV1,isCountGroup,isGymGroup,mapNodeSelectionAncestors,mapPla
 import {discoveryGroupImage,discoveryGroupImageId,groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import {disciplineMixes,placeIcon} from './map-icons.js';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
+import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
 import {placeNameOnMap} from './map-overlay-policy.js';
 import { GoogleMapSession } from "./google-map-session.js";
 import {createGoogleParkingMarker} from './google-parking-marker.js';
@@ -180,10 +181,13 @@ export function GooglePlaceMap(input: Props) {
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
-  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}),props.hierarchyExpansion,discovery.hierarchyOptions),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset,discovery]);
+  const openingViewport=osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing});
+  const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,openingViewport,props.hierarchyExpansion,discovery.hierarchyOptions),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset,discovery]);
+  const containerTarget=(node:Parameters<typeof containerCamera>[0],direction:'open'|'close'='open',maximumZoom=22)=>containerCamera(node,
+    {width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},direction,maximumZoom);
   // A reloaded feed brings sectors the last camera report could not fit.
   useEffect(()=>{if(!props.active||!osmViewport)return;
-    props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}));
+    props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing}));
   },[props.active,props.hierarchyPlaces,props.mapBottomInset]);
   const selectedAncestors=useMemo(()=>mapNodeSelectionAncestors(
     [...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces),
@@ -291,7 +295,7 @@ export function GooglePlaceMap(input: Props) {
       camera.current = { center, zoom: googleZoom(center[1], instance.range, cameraHeight()), bearing: instance.heading };
       latest.current.onCameraChange(camera.current);
       const viewport=googleViewport(camera.current, instance.range, instance.tilt, instance.clientWidth||element.clientWidth, cameraHeight());
-      latest.current.onViewportChange?.(sectorOpeningViewport(viewport,latest.current.hierarchyPlaces,{width:instance.clientWidth||element.clientWidth,height:cameraHeight(),bottomInset:latest.current.mapBottomInset}));setOsmViewport(viewport);
+      latest.current.onViewportChange?.(sectorOpeningViewport(viewport,latest.current.hierarchyPlaces,{width:instance.clientWidth||element.clientWidth,height:cameraHeight(),bottomInset:latest.current.mapBottomInset,bearing:camera.current.bearing}));setOsmViewport(viewport);
       setZoom(camera.current.zoom);
     };
     const scheduleReport = () => {
@@ -574,6 +578,8 @@ export function GooglePlaceMap(input: Props) {
     const node=props.exploreNode?.node;
     if(!props.active||!map.current||!node||node.nextExpansionZoom===null||focused.current.explore===props.exploreNode?.revision)return;
     focused.current.explore=props.exploreNode?.revision;
+    if(node.kind==='PLACE'||node.area||props.exploreNode?.fitBounds){const target=containerTarget(node,props.exploreNode?.direction,props.exploreNode?.maximumZoom);
+      if(target){moveCamera({...camera.current,...target});return;}}
     const height=container.current?.clientHeight||700;
     const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
     const width=container.current?.clientWidth||1000;
@@ -653,7 +659,7 @@ export function GooglePlaceMap(input: Props) {
           title:isGymGroup(node)?t('{count} climbing gyms',{count:node.immediateMemberCount}):t('{count} places',{count:node.immediateMemberCount}),
           icon:`${icon}:${artworkRevision()}`,image:groupImageFactory(icon)!,
           size:markerDisplaySize(zoom,selected),sizePreserved:true,collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?320:300,
-          activate:()=>node.nextExpansionZoom!==null?moveCamera({...camera.current,center:node.point,zoom:node.nextExpansionZoom}):latest.current.onNodeSelect?.(node)});
+          activate:()=>node.nextExpansionZoom!==null?moveCamera({...camera.current,...(node.kind==='COUNT_GROUP'&&node.area?containerTarget(node):undefined)??{center:node.point,zoom:node.nextExpansionZoom}}):latest.current.onNodeSelect?.(node)});
         continue;
       }
       if(node.kind!=='PLACE')continue;
@@ -673,7 +679,7 @@ export function GooglePlaceMap(input: Props) {
           else latest.current.onSelect(place.placeId);
         }});
     }
-    for(const node of discovery.nodes(zoom,props.hierarchyExpansion)){
+    for(const node of discovery.nodes(zoom,props.hierarchyExpansion,openingViewport)){
       const family=discovery.family(node);
       if(node.kind==='GROUP'){
         const selected=discovery.selected(node,props.selectedPlaceId,props.selectedDetectorCandidateId),label=discovery.label(node),size=markerDisplaySize(zoom,selected),icon=discoveryGroupImageId(family,label,selected);
@@ -682,7 +688,7 @@ export function GooglePlaceMap(input: Props) {
           title:t(family==='SEARCH_AREA'?'{count} search areas':'{count} opportunities',{count:node.count.toLocaleString()}),
           icon:`${icon}:${size}`,image:()=>discoveryGroupImage(family,label,selected),size,sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?110:family==='SEARCH_AREA'?40:30,
-          activate:()=>node.nextExpansionZoom!==null?moveCamera({...camera.current,center:node.point,zoom:node.nextExpansionZoom}):latest.current.onCandidateGroupSelect?.(discovery.choice(node))});
+          activate:()=>node.nextExpansionZoom!==null?moveCamera({...camera.current,...(node.area?containerTarget(node):undefined)??{center:node.point,zoom:node.nextExpansionZoom}}):latest.current.onCandidateGroupSelect?.(discovery.choice(node))});
         continue;
       }
       const opportunity=discovery.byKey.get(node.key);if(!opportunity)continue;

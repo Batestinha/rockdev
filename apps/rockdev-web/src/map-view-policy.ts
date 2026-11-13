@@ -2,7 +2,7 @@ import {mapQueryBounds} from '@topomare/rockexplorer/map/primitives';
 export type MapViewMode = "DGT_2D" | "CESIUM_3D" | "GOOGLE_3D";
 export interface MapCamera { center: [number, number]; zoom: number; bearing: number; tilt?:number }
 export interface MapCameraRequest extends MapCamera { revision: number; origin?:'LOCATION'|'USER' }
-export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number }
+export interface MapViewport { west: number; south: number; east: number; north: number; zoom: number;containerScreen?:{width:number;height:number;bearing?:number|undefined}|undefined }
 export function rockdevMapViewports(viewport:MapViewport):MapViewport[]{
   try{return mapQueryBounds([viewport.west,viewport.south,viewport.east,viewport.north])
     .map(([west,south,east,north])=>({west,south,east,north,zoom:viewport.zoom}));}catch{return [];}

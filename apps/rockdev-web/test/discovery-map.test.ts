@@ -2,6 +2,7 @@ import {describe,expect,it} from 'vitest';
 import {locateAdministrativeAreas,resolveAdministrativeAreas} from '@topomare/rockexplorer/map/administrative-areas';
 import {buildMapNodesV1} from '@topomare/rockexplorer/map/hierarchy';
 import {parseDiscoveryGroupImageId} from '@topomare/rockexplorer/map/group-artwork';
+import {containerZoomSteps} from '@topomare/rockexplorer/map/container-zoom';
 import type {DiscoveryMapMarker,DiscoveryMapSummary} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV4} from '../src/current-places.js';
 import {discoveryMapModel} from '../src/discovery-map.js';
@@ -14,6 +15,23 @@ const summary:DiscoveryMapSummary={schemaVersion:1,contract:'topomare.rockdev.di
   cells:[{key:'local',point:position,bounds:[...position,...position],country:'country:PT',region:'region:nuts:PT1A',count:250}]};
 
 describe('the discovery presentation shared by 2D, Google and Cesium',()=>{
+  it('opens and closes all country families at the viewport fit boundary after a screen resize',async()=>{
+    const assignments=await locateAdministrativeAreas(new Map([['place:search',position],['cell:local',position]]));
+    const area=assignments.get('place:search')!,place={...search,kind:'REGION',placeId:'place',administrative:area} as RockdevPlaceV4;
+    for(const entry of summary.areas)assignments.set('area:'+entry.id,area);
+    const model=discoveryMapModel({hierarchyPlaces:[place,search],discoverySummary:summary,showDetectorCandidates:true},assignments);
+    const [w,s,e,n]=area.country.openBounds;
+    for(const screen of [{width:390,height:740},{width:1748,height:880}]){
+      const view={west:-30,south:30,east:5,north:50,containerScreen:screen},steps=containerZoomSteps([[w,s],[e,n]],screen)!;
+      for(const zoom of [steps.close,steps.open,steps.close]){
+        const closed=zoom===steps.close,main=buildMapNodesV1(model.places,zoom,view,undefined,model.hierarchyOptions);
+        expect(main.some(node=>node.key==='area:country:PT')).toBe(closed);
+        expect(model.nodes(zoom,undefined,view).some(node=>node.area?.id==='country:PT')).toBe(closed);
+        const features=model.features(zoom,undefined,undefined,undefined,view);
+        expect(features.OPPORTUNITY.features.some(feature=>String(feature.properties?.nodeKey).includes('country:PT'))).toBe(closed);
+      }
+    }
+  });
   it('opens three separate country markers together, using complete country totals and side slots',async()=>{
     const assignments=await locateAdministrativeAreas(new Map([['place:search',position],['cell:local',position]]));
     const area=assignments.get('place:search')!;

@@ -492,7 +492,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelSnapshotRef=useRef<PanelSnapshot>(HOME_PANEL);
   const [offlineQueueOpen,setOfflineQueueOpen]=useState(false);
   const [pendingContainerExploreId,setPendingContainerExploreId]=useState<string|undefined>(()=>initialLocation().place);
-  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number}>();
+  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'}>();
+  const openedContainer=useRef<ReturnType<typeof containerSelection>>(undefined);
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
   const [highlightedHit,setHighlightedHit]=useState<MapHit>();
@@ -829,7 +830,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // Callbacks created in earlier renders reach the current panel functions through this ref.
   const panelNavigation=useRef({openPanel,restorePanel,closePanel,backPanel});
   panelNavigation.current={openPanel,restorePanel,closePanel,backPanel};
-  const closeMapSelection=useCallback(()=>panelNavigation.current.closePanel(),[]);
+  const closeMapSelection=useCallback(()=>{
+    const container=openedContainer.current;openedContainer.current=undefined;
+    panelNavigation.current.closePanel();
+    if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});
+  },[]);
   const changeMobileSheet=useCallback((next:SheetDetent)=>{
     if(next==='closed'){
       if(createOpen&&!createdInline&&!queuedInline&&(createForm.isFieldsTouched()||pendingPhotos(manualPhotos).length>0)){
@@ -1208,6 +1213,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
+  useEffect(()=>{if(!detailsOpen||!selectedPlace||selectedPlace.kind==='BOULDER')openedContainer.current=undefined;},[detailsOpen,selectedPlace]);
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
   useEffect(()=>{
     if(!selectedPlace)return;
@@ -1517,7 +1523,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   },[compactLayout,detailsOpen,selectedPlace,selectedAncestry,selectMapPlace,closeMapSelection,measuring,inspectingPoint]);
   useEffect(()=>{
     if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
-    if(selectedPlace.kind==='BOULDER'){setPendingContainerExploreId(undefined);return;}
+    if(selectedPlace.kind==='BOULDER'){openedContainer.current=undefined;setPendingContainerExploreId(undefined);return;}
     if(selectedPlace.kind==='SECTOR'&&mapContainerContext.accessSectorIds.includes(selectedPlace.placeId)&&!selectedSectorAccess&&!mapAccess.failed.includes(selectedPlace.placeId))return;
     setPendingContainerExploreId(undefined);
     const access=selectedPlace.kind==='SECTOR'?selectedSectorAccess:undefined;
@@ -1525,6 +1531,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     // approach paths: a long winding trail pushed the frame far out (user 2026-11-10).
     const selection=containerSelection(selectedPlace,access?access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates):[]);
     if(!selection){setActionStatus(t('Not positioned'));return;}
+    openedContainer.current=selection;
     setExploreNode({...selection,revision:Date.now(),fitBounds:true});
   },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess,mapAccess.failed,mapContainerContext.accessSectorIds]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:

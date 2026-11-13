@@ -2,7 +2,7 @@ import {useEffect,useMemo,useState} from 'react';
 import type {DiscoveryMapMarker,DiscoveryMapSummary} from '@topomare/rockdev-contracts';
 import {administrativeKeepOpen,administrativeOpening,discoveryNodes,type DiscoveryItem,type DiscoveryNode} from '@topomare/rockexplorer/map/marker-collapse';
 import {locateAdministrativeAreas,resolveAdministrativeAreas,type AdministrativeAssignment} from '@topomare/rockexplorer/map/administrative-areas';
-import type {MapHierarchyExpansion} from '@topomare/rockexplorer/map/hierarchy';
+import type {MapHierarchyExpansion,MapNodeViewportBoundsV1} from '@topomare/rockexplorer/map/hierarchy';
 import {discoveryGroupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import {MARKER_IMAGE_CSS_PIXELS,markerDisplaySize} from '@topomare/rockexplorer/map/place-artwork';
 import type {RockdevPlaceV4} from './current-places.js';
@@ -28,9 +28,9 @@ export function discoveryMapModel(input:Input,assignments:ReadonlyMap<string,Adm
   const otherAssignments=[...places.map(p=>p.administrative),...assignments.values()];
   const hierarchyOptions={otherAssignments};
   const areaTotals=new Map(summary?.areas.map(area=>[area.id+'|CANDIDATE',area.count]));
-  const nodes=(zoom:number,expansion?:MapHierarchyExpansion)=>{
+  const nodes=(zoom:number,expansion?:MapHierarchyExpansion,viewport?:MapNodeViewportBoundsV1)=>{
     const keepOpen=administrativeKeepOpen(new Map(places.map(p=>[p.placeId,p])),expansion?.openContainerIds);
-    const opening=administrativeOpening(otherAssignments,zoom,keepOpen),visible=[...items];
+    const opening=administrativeOpening(otherAssignments,zoom,keepOpen,viewport?.containerScreen),visible=[...items];
     // Whole-area representatives keep far markers stable even when a viewport contains the label but no leaf.
     const represented=new Set(visible.filter(i=>i.family==='CANDIDATE').map(i=>opening.collapsedInto(i.administrative)?.id));
     for(const area of summary?.areas??[]){
@@ -41,7 +41,7 @@ export function discoveryMapModel(input:Input,assignments:ReadonlyMap<string,Adm
       visible.push({key:'summary:'+collapsed.id,family:'CANDIDATE',point:collapsed.label,weight:areaTotals.get(collapsed.id+'|CANDIDATE')??area.count,
         aggregate:true,bounds:[[w,s],[e,n]],administrative});
     }
-    return discoveryNodes(visible,zoom,{otherAssignments,keepOpen,areaTotals});
+    return discoveryNodes(visible,zoom,{otherAssignments,keepOpen,areaTotals,screen:viewport?.containerScreen});
   };
   const members=(node:DiscoveryNode)=>node.itemKeys.flatMap(key=>{const item=byKey.get(key);return item?[item]:[];});
   const selected=(node:DiscoveryNode,placeId?:string,candidateId?:string)=>members(node).some(item=>opportunitySelected(item,placeId,candidateId));
@@ -51,12 +51,12 @@ export function discoveryMapModel(input:Input,assignments:ReadonlyMap<string,Adm
     return node.family==='CANDIDATE'&&summary&&!summary.exact?'~'+count:count;
   };
   const choice=(node:DiscoveryNode)=>opportunityChoice(members(node),node.point,node.nextExpansionZoom??undefined);
-  const features=(zoom:number,expansion?:MapHierarchyExpansion,placeId?:string,candidateId?:string)=>{
+  const features=(zoom:number,expansion?:MapHierarchyExpansion,placeId?:string,candidateId?:string,viewport?:MapNodeViewportBoundsV1)=>{
     const singles=new Map([...searchAreaGeoJson([...places],placeId).features,
       ...candidateOpportunityGeoJson([...(input.detectorCandidates??EMPTY)],candidateId,Boolean(input.showDetectorCandidates)).features].map(f=>[String(f.id),f]));
     const collections={SEARCH_AREA:{type:'FeatureCollection' as const,features:[] as GeoJSON.Feature<GeoJSON.Point>[]},
       OPPORTUNITY:{type:'FeatureCollection' as const,features:[] as GeoJSON.Feature<GeoJSON.Point>[]}};
-    for(const node of nodes(zoom,expansion)){
+    for(const node of nodes(zoom,expansion,viewport)){
       const group=node.kind==='GROUP',active=selected(node,placeId,candidateId),target=collections[family(node)];
       if(!group){const single=singles.get(node.key);if(single)target.features.push(single);continue;}
       target.features.push({type:'Feature',id:node.key,geometry:{type:'Point',coordinates:node.point},properties:{

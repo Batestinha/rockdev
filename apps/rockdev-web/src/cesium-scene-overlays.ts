@@ -1,5 +1,6 @@
 import {discoveryMapModel} from './discovery-map.js';
 import {moveSceneCamera,viewCamera} from './cesium-map-camera.js';
+import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
 import {authoredTrailHit} from './trail-map.js';
 import {accessLinePieces} from './access-line-pieces.js';
 import {CesiumRockPatternFills,isRockPatternFeature} from './cesium-rock-patterns.js';
@@ -230,6 +231,8 @@ export class CesiumSceneOverlays {
       const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
       const discovery=props.discoveryModel??discoveryMapModel(props);
       const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion,discovery.hierarchyOptions);
+      const containerTarget=(node:Parameters<typeof containerCamera>[0])=>containerCamera(node,view.containerScreen??{
+        width:this.viewer.canvas.clientWidth,height:Math.max(1,this.viewer.canvas.clientHeight-(props.mapBottomInset??0)),bearing:viewCamera(this.viewer).bearing});
       // Groups and containers are ringed by the disciplines they hold, as on the 2D map (Rockexplorer 1.21.0).
       const mixes=disciplineMixes(props.hierarchyPlaces);
       for(const node of nodes){
@@ -237,7 +240,7 @@ export class CesiumSceneOverlays {
           const active=node.children.some(child=>selected.has(child.placeId)),icon=groupImageId(node,mixes);
           this.marker(source,node.key,node.point,String(node.immediateMemberCount),
             this.image(`${icon}:${artworkRevision()}`,groupImageFactory(icon)!),markerDisplaySize(view.zoom,active));
-          this.actions.set(node.key,{priority:active?320:300,gymGroup:true,run:()=>node.nextExpansionZoom!==null?moveSceneCamera(this.viewer,{...viewCamera(this.viewer),center:node.point,zoom:node.nextExpansionZoom}):props.onNodeSelect?.(node)});
+          this.actions.set(node.key,{priority:active?320:300,gymGroup:true,run:()=>node.nextExpansionZoom!==null?moveSceneCamera(this.viewer,{...viewCamera(this.viewer),...(node.kind==='COUNT_GROUP'&&node.area?containerTarget(node):undefined)??{center:node.point,zoom:node.nextExpansionZoom}}):props.onNodeSelect?.(node)});
           continue;
         }
         if(node.kind!=='PLACE')continue;const place=places.get(node.placeId);if(!place||place.kind==='SEARCH_AREA')continue;
@@ -261,7 +264,7 @@ export class CesiumSceneOverlays {
         this.area(source,'candidate-area:'+candidate.candidateId,candidate.footprint,
           display.color,active?.22:.1,active?3:1.6,display.color,areaAction(candidate,active),true);
       }
-      for(const node of discovery.nodes(view.zoom,props.hierarchyExpansion)){
+      for(const node of discovery.nodes(view.zoom,props.hierarchyExpansion,view)){
         const family=discovery.family(node),active=discovery.selected(node,props.selectedPlaceId,props.selectedDetectorCandidateId);
         if(node.kind==='GROUP'){
           const label=discovery.label(node),icon=discoveryGroupImageId(family,label,active);
@@ -270,7 +273,7 @@ export class CesiumSceneOverlays {
           marker.billboard!.pixelOffset=new ConstantProperty(new Cartesian2(...node.offset));
           this.actions.set(node.key,{priority:active?110:family==='SEARCH_AREA'?40:30,gymGroup:node.nextExpansionZoom!==null,
             hits:()=>discovery.members(node).slice(0,1001).map(opportunityHit),
-            run:()=>node.nextExpansionZoom!==null?moveSceneCamera(this.viewer,{...viewCamera(this.viewer),center:node.point,zoom:node.nextExpansionZoom}):props.onCandidateGroupSelect?.(discovery.choice(node))});
+            run:()=>node.nextExpansionZoom!==null?moveSceneCamera(this.viewer,{...viewCamera(this.viewer),...(node.area?containerTarget(node):undefined)??{center:node.point,zoom:node.nextExpansionZoom}}):props.onCandidateGroupSelect?.(discovery.choice(node))});
           continue;
         }
         const opportunity=discovery.byKey.get(node.key);if(!opportunity)continue;
