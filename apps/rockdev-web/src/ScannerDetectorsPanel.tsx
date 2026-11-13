@@ -7,16 +7,16 @@ import type {z} from 'zod';
 import {useLanguage} from './language.js';
 type DetectorId=z.infer<typeof ScannerDetectorIdSchema>;
 export const detectorLabels:Record<DetectorId,string>={CLIFF_FACES:'Cliff faces',STEEP_FACES:'Steep faces',HEIGHT_DISCONTINUITIES:'Height discontinuities',
-  ISOLATED_RELIEF:'Isolated relief features',COMPLEX_CLUSTERS:'Complex rock clusters',ROCKFALL_RECEIVING:'Rockfall receiving areas',WEATHERED_BEDROCK:'Weathered bedrock landscapes'};
+  ISOLATED_RELIEF:'Isolated relief features',COMPLEX_CLUSTERS:'Complex rock clusters',ROCKFALL_RECEIVING:'Rockfall receiving areas'};
 const descriptions:Record<DetectorId,string>={
   CLIFF_FACES:'Supported cliff faces at least 8 m high and 6 m wide; climbing suitability remains unverified.',
   STEEP_FACES:'Supported steep rock surfaces.',HEIGHT_DISCONTINUITIES:'Sharp elevation changes and crest-to-toe relief.',
   ISOLATED_RELIEF:'Protruding blocks, tors and isolated rock masses.',COMPLEX_CLUSTERS:'Dense rock assemblages; individual blocks may remain unresolved.',
-  ROCKFALL_RECEIVING:'Connected receiving terrain below potential rockfall sources.',WEATHERED_BEDROCK:'Rounded residual relief and possible weathered bedrock landscapes.',
+  ROCKFALL_RECEIVING:'Connected receiving terrain below potential rockfall sources.',
 };
 export const detectorGroups:readonly {label:string;ids:readonly DetectorId[]}[]=[
   {label:'Direct feature detection',ids:['CLIFF_FACES','STEEP_FACES','HEIGHT_DISCONTINUITIES','ISOLATED_RELIEF','COMPLEX_CLUSTERS']},
-  {label:'Boulder-forming environments',ids:['ROCKFALL_RECEIVING','WEATHERED_BEDROCK']},
+  {label:'Boulder-forming environments',ids:['ROCKFALL_RECEIVING']},
 ];
 async function request(path:string,body?:unknown){const r=await apiRequest(`/v1/rockdev/${path}`,body===undefined?{cache:'no-store'}:
   {method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});const value=await r.json();if(!r.ok)throw Error(value.error??`Request failed (${r.status})`);return value;}

@@ -13,6 +13,8 @@ export const portugueseMapUpdates:Record<string,string>={
   'A magnifying glass marks a place someone chose to search. What is in its glass is what they are looking for. Search areas carry no lifecycle badge.':'Uma lupa assinala um local que alguém escolheu prospetar. O que está na lente é o que se procura. As áreas de prospeção não têm distintivo de ciclo de vida.',
   'How search areas work':'Como funcionam as áreas de prospeção','Opportunity types':'Tipos de oportunidade',
   'Opportunity':'Oportunidade','Not searched yet':'Ainda por prospetar',
+  'Search for':'Procurar','The map marks it with a magnifying glass over a boulder or over a cliff.':'O mapa assinala-a com uma lupa sobre um bloco ou sobre uma falésia.',
+  'Saved from an opportunity.':'Guardada a partir de uma oportunidade.','Marked by hand.':'Assinalada à mão.',
   '{count} opportunities':'{count} oportunidades','Show Rockdev trails':'Mostrar trilhos Rockdev','Browse Rockdev trails':'Explorar trilhos Rockdev',
   'Draw trail':'Desenhar trilho','Drawn in Rockdev':'Desenhado no Rockdev','Trail name':'Nome do trilho','Trail difficulty':'Dificuldade do trilho','Trail notes':'Notas do trilho',
   'Drawn in Rockdev · colour indicates difficulty':'Desenhado no Rockdev · a cor indica a dificuldade',

@@ -5,7 +5,6 @@ it('derives scanner classes from registered detectors without requiring detectio
   const source={key:'LIDAR_SCANNER',enabled:true};
   // LiDAR finds rock clusters and cliffs but never bare rock (user, 2026-11-12): Exposed bedrock is OSM's alone.
   expect(discoverySourceClasses(source)).toEqual(['MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','MACHINE_CLIFF']);
-  expect(discoverySourceClasses(source,['WEATHERED_BEDROCK'])).toEqual([]);
   expect(discoverySourceClasses(source,['COMPLEX_CLUSTERS'])).toEqual(['COMPLEX_CLUSTER']);
   expect(discoverySourceClasses(source,['ISOLATED_RELIEF','HEIGHT_DISCONTINUITIES'])).toEqual(['MACHINE_BOULDER']);
 });

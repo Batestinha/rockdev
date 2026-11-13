@@ -90,7 +90,6 @@ export const portugueseScannerUi:Record<string,string>={
   'Protruding blocks, tors and isolated rock masses.':'Blocos salientes, tors e massas rochosas isoladas.',
   'Dense rock assemblages; individual blocks may remain unresolved.':'Conjuntos densos de rochas; os blocos individuais podem continuar por identificar.',
   'Connected receiving terrain below potential rockfall sources.':'Terreno de acumulação ligado a possíveis origens de queda de rochas a montante.',
-  'Rounded residual relief and possible weathered bedrock landscapes.':'Relevos residuais arredondados e possíveis paisagens de rocha alterada.',
   'Shared candidate evaluation':'Avaliação comum dos candidatos',
   'Height, face geometry, landings, concentration, observation confidence and access are evaluated together. Unresolved measurements stay unknown; a missing face or landing is not a universal rejection.':'A altura, a geometria das faces, as receções, a concentração, a confiança na observação e o acesso são avaliados em conjunto. As medições por esclarecer continuam desconhecidas; a falta de uma face ou receção não implica uma rejeição universal.',
   'RockDB boulder and sector records can guide scouting. A sector position does not locate its individual boulders or define a surveyed field boundary.':'Os registos de blocos e setores no RockDB podem orientar a prospeção. A posição de um setor não localiza os seus blocos individuais nem define o limite de um campo levantado no terreno.',

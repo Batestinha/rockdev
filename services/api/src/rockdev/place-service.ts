@@ -96,7 +96,8 @@ interface ContainerRow {
  * a candidate, the candidate's area type, and the boulders found inside. */
 function prospectColumn(place:string) {
   return `CASE WHEN ${place}.kind='SEARCH_AREA' THEN (SELECT jsonb_build_object('origin',CASE WHEN review.candidate_id IS NULL THEN 'MANUAL' ELSE 'CANDIDATE' END,
-      'areaType',nullif(rockdev.discovery_area_type(candidate.kind,candidate.payload),'UNCLASSIFIED'),'foundBoulders',coalesce(rockdev.search_area_found_boulders(${place}.id),0))
+      'areaType',nullif(rockdev.discovery_area_type(candidate.kind,candidate.payload),'UNCLASSIFIED'),'foundBoulders',coalesce(rockdev.search_area_found_boulders(${place}.id),0),
+      'target',coalesce(${place}.search_target,'BOULDERS'))
     FROM (SELECT 1) one LEFT JOIN rockdev.discovery_place_reviews review ON review.place_id=${place}.id
     LEFT JOIN rockdev.discovery_candidates candidate ON candidate.id=review.candidate_id) END AS prospect`;
 }
@@ -911,7 +912,7 @@ export class RockdevPlaceService {
       const inserted = await client.query<ContainerRow>(`
         INSERT INTO rockdev.development_place_containers (
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
-          footprint_mode, source_kind, created_by
+          footprint_mode, source_kind, created_by, search_target
         ) VALUES (
           $1, $2::rockdev.place_kind, $3, $4, $5, 'POTENTIAL_UNVISITED',
           ST_SetSRID(ST_GeomFromGeoJSON($6),4326)::geometry(Point,4326),
@@ -1088,7 +1089,7 @@ export class RockdevPlaceService {
       const inserted = await client.query<ContainerRow>(`
         INSERT INTO rockdev.development_place_containers (
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
-          footprint_mode, source_kind, created_by
+          footprint_mode, source_kind, created_by, search_target
         ) VALUES (
           $1, 'REGION', NULL, 0, $2, 'POTENTIAL_UNVISITED',
           ST_SetSRID(ST_GeomFromGeoJSON($3),4326)::geometry(Point,4326),
@@ -1140,11 +1141,16 @@ export class RockdevPlaceService {
       name: string;
       location: { type: "Point"; coordinates: [number, number] };
       radiusMetres?: number;
+      /** What a search area searches for (user, 2026-11-12); boulders unless the person marked cliffs. */
+      searchTarget?: "BOULDERS" | "CLIFFS";
     },
     transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED", nativeFootprint?:unknown,
   ): Promise<RockdevPlaceMutationResponse> {
-    // Keep the existing immutable action binding so accepted point requests still replay.
-    const request = { kind:input.kind, mutationId: input.mutationId, name: input.name, location: input.location };
+    // Keep the existing immutable action binding so accepted point requests still replay: a boulder search, the
+    // default, binds exactly as before; only a cliff search adds its target.
+    const searchTarget = input.kind === "SEARCH_AREA" && input.searchTarget === "CLIFFS" ? "CLIFFS" : null;
+    const request = { kind:input.kind, mutationId: input.mutationId, name: input.name, location: input.location,
+      ...(searchTarget ? { searchTarget } : {}) };
     const radiusMetres = input.kind === "SEARCH_AREA"
       ? SearchAreaRadiusMetresSchema.parse(input.radiusMetres ?? SEARCH_AREA_RADIUS_DEFAULT_METRES)
       : POINT_PROPOSAL_RADIUS_METRES;
@@ -1185,7 +1191,7 @@ export class RockdevPlaceService {
       const inserted = await client.query<ContainerRow>(`
         INSERT INTO rockdev.development_place_containers (
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
-          footprint_mode, source_kind, created_by
+          footprint_mode, source_kind, created_by, search_target
         ) VALUES (
           $1, $8::rockdev.place_kind, NULL, 0, $2, $7::rockdev.place_lifecycle,
           ST_SetSRID(ST_Point($3, $4), 4326)::geometry(Point,4326),
@@ -1193,7 +1199,7 @@ export class RockdevPlaceService {
             ST_SetSRID(ST_Point($3, $4), 4326)::geography,
             $5::double precision
           )::geometry(Polygon,4326) ELSE ST_SetSRID(ST_GeomFromGeoJSON($9),4326)::geometry(Polygon,4326) END,
-          'PROVISIONAL', 'DIRECT', $6
+          'PROVISIONAL', 'DIRECT', $6, $10
         )
         RETURNING ${this.containerReturning()}
       `, [
@@ -1203,6 +1209,7 @@ export class RockdevPlaceService {
         request.location.coordinates[1],
         radiusMetres,
         actorUserId, initialLifecycle, request.kind,nativeFootprint?JSON.stringify(nativeFootprint):null,
+        input.kind === "SEARCH_AREA" ? (searchTarget ?? "BOULDERS") : null,
       ]);
       const row = inserted.rows[0];
       if (!row) throw new RockdevPlaceError("place_not_found", "point Region was not created");
@@ -1511,7 +1518,7 @@ export class RockdevPlaceService {
       const inserted = await client.query<ContainerRow>(`
         INSERT INTO rockdev.development_place_containers (
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
-          footprint_mode, source_kind, created_by
+          footprint_mode, source_kind, created_by, search_target
         ) VALUES (
           $1, $2::rockdev.place_kind, $3, $4, $5, 'POTENTIAL_UNVISITED',
           ST_SetSRID(ST_GeomFromGeoJSON($6),4326)::geometry(Point,4326),
@@ -1714,8 +1721,10 @@ export class RockdevPlaceService {
         ?await this.createBoulder(actorUserId,{mutationId,name,location,positionSource:'MANUAL',featureKind:'BOULDER',parentPlaceId:null,expectedParentAggregateRevision:null},client,request.lifecycle)
         :await this.createPointRegion(actorUserId,{kind:'SEARCH_AREA',mutationId,name,location},client,request.lifecycle,candidate.kind==='SCOUTING_AREA'?candidate.footprint:undefined);
       result.place.management.deletion={status:'BLOCKED',blockers:['HAS_DISCOVERY_EVIDENCE']};
+      // Terrain opportunities (rock clusters, rockfall slopes, exposed bedrock) are where boulders form: their search
+      // areas search for boulders.
       if(result.place.kind==='SEARCH_AREA')result.place.prospect=SearchAreaProspectSchema.parse({origin:'CANDIDATE',
-        areaType:candidate.area_type==='UNCLASSIFIED'?null:candidate.area_type,foundBoulders:result.place.prospect?.foundBoulders??0});
+        areaType:candidate.area_type==='UNCLASSIFIED'?null:candidate.area_type,foundBoulders:result.place.prospect?.foundBoulders??0,target:'BOULDERS'});
       await client.query(`INSERT INTO rockdev.discovery_place_reviews(object_id,candidate_id,place_id,place_kind,request_id,request_sha256,actor_user_id,reason,response_snapshot)
         VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)`,[identity.object_id,candidateId,result.place.placeId,result.place.kind,request.requestId,sha,actorUserId,request.reason??"",JSON.stringify(result.place)]);
       if(result.place.kind==='BOULDER')await recordPhysicalStage(client,this.pool,actorUserId,result.place.placeId,request.requestId,identity.object_id);

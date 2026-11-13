@@ -100,24 +100,20 @@ class ClimbingFeatures(unittest.TestCase):
                                    native.robust_base, native.component_indices, Counter(), selection)
         self.assertEqual(result, [])
 
-    def test_flat_ground_is_not_weathered_bedrock_evidence(self):
-        self.assertEqual(detect(grid(), ['WEATHERED_BEDROCK']), [])
+    def test_the_retired_weathered_bedrock_detector_is_refused(self):
+        # LiDAR cannot tell bare rock from other terrain (user, 2026-11-12): the detector no longer exists.
+        with self.assertRaises(ValueError):
+            detect(grid(), ['WEATHERED_BEDROCK'])
 
-    def test_flat_crest_is_not_a_field_of_rounded_residual_summits(self):
-        self.assertEqual(detect(grid(height=lambda x,y: 4. if x>0 else 0.), ['WEATHERED_BEDROCK']), [])
-
-    def test_dense_block_geometry_and_weathered_prospects_are_complementary(self):
+    def test_dense_block_geometry_is_a_complex_cluster(self):
         centres = [(x, y) for x in (2, 6, 10, 14) for y in (2, 6, 10, 14)]
         def height(x, y):
             caps = [2+np.sqrt(max(0, 4-(x-cx)**2-(y-cy)**2)) for cx, cy in centres if (x-cx)**2+(y-cy)**2 < 4]
             return max(caps) if caps else 0.
         cloud = grid(0, 16, 0, 16, .3, height)
-        result = detect(cloud, ['COMPLEX_CLUSTERS', 'WEATHERED_BEDROCK'])
+        result = detect(cloud, ['COMPLEX_CLUSTERS'])
         found = {d for c, _ in result for d in c['detectionEvidence']['detectors']}
-        self.assertIn('COMPLEX_CLUSTERS', found)
-        self.assertIn('WEATHERED_BEDROCK', found)
-        weathered = [c for c, _ in result if 'WEATHERED_BEDROCK' in c['detectionEvidence']['detectors']]
-        self.assertTrue(all('WEATHERING_LITHOLOGY_UNKNOWN' in c['reviewFlags'] for c in weathered))
+        self.assertEqual(found, {'COMPLEX_CLUSTERS'})
         self.assertTrue(all(c['kind'] == 'SCOUTING_AREA' for c, _ in result))
 
     def test_a_different_implementation_cannot_reuse_qualification(self):

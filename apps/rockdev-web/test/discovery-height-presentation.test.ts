@@ -121,7 +121,7 @@ describe("discovery height review presentation",()=>{
 
 import {ScannerDetectorsPanel} from '../src/ScannerDetectorsPanel.js';
 function modular(kind:'CLIMBING_FEATURE'|'SCOUTING_AREA'):DiscoveryCandidate {
- const area=kind==='SCOUTING_AREA',id=area?'WEATHERED_BEDROCK':'STEEP_FACES';
+ const area=kind==='SCOUTING_AREA',id=area?'ROCKFALL_RECEIVING':'STEEP_FACES';
  return DiscoveryCandidateSchema.parse({...candidate(area?null:15,[],kind),detectionEvidence:{schemaVersion:1,contract:'rockdev.scanner-detection-evidence.v1',
   policy:'modular-climbing-features-v1',scope:area?'AREA':'FEATURE',detectors:[id],pathways:[area?'ENVIRONMENT':'DIRECT'],
   observation:area?'INFERRED_ENVIRONMENT':'OBSERVED_GEOMETRY',qualification:{[id]:'a'.repeat(64)},
@@ -134,14 +134,15 @@ describe('modular scanner presentation',()=>{
   expect(html).toContain('15.0 m');expect(html).toContain('Landing unresolved');expect(html).toContain('Steep faces');
   expect(html).not.toContain('Earlier scanner height rules');expect(html).not.toContain('2–10 m');expect(html).not.toContain('over 20 m');
  });
- it('explains weathered bedrock without requiring a cliff or asserting individual boulder heights',()=>{
+ it('explains an environment area without asserting individual boulder heights',()=>{
   const html=render(modular('SCOUTING_AREA'));
-  expect(html).toContain('Weathered bedrock landscapes');expect(html).toContain('Individual boulders and their heights remain unverified');
+  expect(html).toContain('Rockfall receiving areas');expect(html).toContain('Individual boulders and their heights remain unverified');
   expect(html).not.toContain('source cliff over 20 m');expect(html).not.toContain('Earlier scanner height rules');
  });
- it('shows all six paths offline without inventing their activation status',()=>{
+ it('shows every path offline without inventing their activation status; weathered bedrock is gone (user, 2026-11-12)',()=>{
   const html=renderLocalized(createElement(ScannerDetectorsPanel,{online:false,canAdmin:false}));
-  for(const label of ['Direct feature detection','Boulder-forming environments','Steep faces','Height discontinuities','Isolated relief features','Complex rock clusters','Rockfall receiving areas','Weathered bedrock landscapes'])expect(html).toContain(label);
+  for(const label of ['Direct feature detection','Boulder-forming environments','Steep faces','Height discontinuities','Isolated relief features','Complex rock clusters','Rockfall receiving areas'])expect(html).toContain(label);
+  expect(html).not.toContain('Weathered bedrock');
   expect(html).toContain('Connect to check which detectors are enabled');expect(html).not.toContain('No new detector is enabled');
   expect(html).not.toContain('Enable qualified detector');expect(html).not.toContain('Field benchmark file');
  });

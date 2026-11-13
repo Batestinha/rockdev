@@ -17,8 +17,9 @@ from scipy.spatial import cKDTree
 
 POLICY = 'modular-climbing-features-v1'
 DETECTORS = ('STEEP_FACES', 'HEIGHT_DISCONTINUITIES', 'ISOLATED_RELIEF',
-             'COMPLEX_CLUSTERS', 'ROCKFALL_RECEIVING', 'WEATHERED_BEDROCK', 'CLIFF_FACES')
-ENVIRONMENT = {'ROCKFALL_RECEIVING', 'WEATHERED_BEDROCK'}
+             'COMPLEX_CLUSTERS', 'ROCKFALL_RECEIVING', 'CLIFF_FACES')
+# WEATHERED_BEDROCK was removed on 2026-11-12: LiDAR cannot tell bare rock from other terrain (user decision).
+ENVIRONMENT = {'ROCKFALL_RECEIVING'}
 CELL = 3.
 
 
@@ -200,9 +201,7 @@ def detect_candidates(points, owner, configuration, excluded, to_geo,
                 if len(joined) >= 24:
                     emit('HEIGHT_DISCONTINUITIES', joined, height=float(jump), partial=True, flags=('FACE_GEOMETRY_UNRESOLVED',))
 
-    summits = []
-    residual_peaks = []
-    if enabled & {'ISOLATED_RELIEF', 'WEATHERED_BEDROCK'}:
+    if 'ISOLATED_RELIEF' in enabled:
         for nodes, prominence, summit, _ in prominence_objects(xyz[observed], diagnostics):
             polygon, clipped = supported_polygon(nodes[:, :2], excluded, .5)
             if polygon is None or polygon.area > 1200:
@@ -216,9 +215,7 @@ def detect_candidates(points, owner, configuration, excluded, to_geo,
             height = float(max(0, prominence-(summit[2]-np.quantile(xyz[ids, 2], .95))))
             if height < 1.5:
                 continue
-            summits.append((ids, polygon, height))
-            if 'ISOLATED_RELIEF' in enabled:
-                emit('ISOLATED_RELIEF', ids, polygon, height=height, prominence=float(prominence), partial=clipped)
+            emit('ISOLATED_RELIEF', ids, polygon, height=height, prominence=float(prominence), partial=clipped)
 
     if 'COMPLEX_CLUSTERS' in enabled:
         for px in range(math.floor(owner[0]/16), math.ceil(owner[2]/16)):
@@ -269,27 +266,6 @@ def detect_candidates(points, owner, configuration, excluded, to_geo,
                 receiving_ids = np.asarray(sorted({i for c in receivers for i in cells[c] if gentle[i] and polygon.covers(Point(xyz[i, :2]))}), dtype=int)
                 emit('ROCKFALL_RECEIVING', receiving_ids, polygon, area=True, source_face=source_face, inferred=True, partial=partial,
                      extra={'sourceCliffHeightMetres': height, 'connectedReceivingCells': len(receivers)}, flags=('RUNOUT_MODEL_INFERRED', 'DEPOSITION_NOT_FIELD_VERIFIED'))
-
-    if 'WEATHERED_BEDROCK' in enabled:
-        # Separate topographic summits remain useful even when adjacent blocks
-        # join in the object watershed. Every peak is an original source return.
-        nodes = xyz[observed][point_graph(xyz[observed])]
-        tree = cKDTree(nodes[:, :2])
-        top = radius_extreme(tree, nodes[:, :2], nodes[:, 2], 1.25, True)
-        floor = radius_extreme(tree, nodes[:, :2], nodes[:, 2], 4., False)
-        for i in sorted(np.flatnonzero((nodes[:, 2] >= top-1e-7) & (nodes[:, 2]-floor >= 2)), key=lambda i: (-nodes[i, 2], nodes[i, 0], nodes[i, 1])):
-            local = np.flatnonzero(observed & (np.linalg.norm(xyz[:, :2]-nodes[i, :2], axis=1) <= 2))
-            rounded = len(local) >= 24 and 1-np.linalg.eigvalsh(normals[local].T @ normals[local]/len(local))[-1] >= .12
-            if rounded and all(np.linalg.norm(nodes[i, :2]-p[:2]) >= 2 for p in residual_peaks):
-                residual_peaks.append(nodes[i])
-        lithology = configuration.get('weatheringLithologySupported')
-        # Lithology supports an interpretation; rounded positive relief is still
-        # required. No lithology data means an explicitly uncertain prospect.
-        if lithology is not False and len(residual_peaks) >= 3 and summits:
-            ids = np.asarray(sorted({int(i) for group, _, _ in summits for i in group}), dtype=int)
-            polygon, partial = footprint(ids, 1.)
-            emit('WEATHERED_BEDROCK', ids, polygon, area=True, inferred=True, partial=partial,
-                 extra={'residualReliefFeatures': len(residual_peaks)}, flags=(() if lithology is True else ('WEATHERING_LITHOLOGY_UNKNOWN',)))
 
     # Merge complementary direct evidence only when it describes the same
     # supported footprint. Area prospects remain separate from physical objects.

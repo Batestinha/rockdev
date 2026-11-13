@@ -1,5 +1,5 @@
 import {SpatialEvidenceSchema,FootprintSchema} from '@topomare/rockexplorer/climbing/model';
-import { SearchAreaProspectSchema } from "./discovery-area-types.js";
+import { SearchAreaProspectSchema, SearchAreaTargetSchema } from "./discovery-area-types.js";
 import { z } from "zod";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 import {
@@ -374,6 +374,8 @@ export const RockdevPointPlaceProposalRequestSchema = z.discriminatedUnion("kind
     ...PointProposalCommon,
     kind: z.literal("SEARCH_AREA"),
     radiusMetres: SearchAreaRadiusMetresSchema.default(SEARCH_AREA_RADIUS_DEFAULT_METRES),
+    /** Boulders unless the person marks a search for cliffs. */
+    searchTarget: SearchAreaTargetSchema.default("BOULDERS"),
   }).strict(),
   z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("AREA") }).strict(),
   z.object({ ...ParentBoundPointProposalCommon, kind: z.literal("SECTOR") }).strict(),
