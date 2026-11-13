@@ -39,7 +39,7 @@ import { discoveryScanConfiguration as scanConfiguration, discoveryPointPolicy }
 
 import {pendingManualDiscoveryScans,queueManualDiscoveryScans,refreshManualDiscoveryCells} from "./discovery-scan-controls.js";
 import {budgetMapRead} from './map-read-budget.js';
-import {allowedImportCountryKeys} from './import-country-scope.js';
+import {allowedImportCountryKeys,isCountryScopedImport} from './import-country-scope.js';
 import {applyUseFeedback,pendingUseFeedback,discoveryFeedbackPolicy,admitRockfallArea} from './discovery-use-feedback.js';
 
 const CELL=512,HALO=256;
@@ -90,7 +90,7 @@ export function markerSourceKeys(payload:Record<string,unknown>):string[]{
 
 type MapMarkerRow={id:string;object_id:string;kind:string;location:unknown;footprint:unknown;score:number;presence:string|null;modalities:string[];geological_decision:string;payload:Record<string,unknown>};
 async function mapRowsInImportCountries(rows:readonly MapMarkerRow[]){
-  const points=new Map(rows.filter(r=>markerSourceKeys(r.payload).every(source=>source==='OSM_FEATURES')).map(r=>[r.id,(r.location as {coordinates:[number,number]}).coordinates]));
+  const points=new Map(rows.filter(r=>markerSourceKeys(r.payload).every(isCountryScopedImport)).map(r=>[r.id,(r.location as {coordinates:[number,number]}).coordinates]));
   const allowed=await allowedImportCountryKeys('OSM_FEATURES',points);
   return allowed?rows.filter(r=>!points.has(r.id)||allowed.has(r.id)):rows;
 }
