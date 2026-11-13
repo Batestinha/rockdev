@@ -46,32 +46,42 @@ const entryFields=(row:IdentityRow|FusedRow)=>({kind:row.kind,areaType:typeof ro
 export class DiscoveryMapIndex {
   private entries=new Map<string,MapIndexEntry>();
   private rawSignatures=new Map<string,string>();
-  private identitiesAt=0;private refinedAt=0;private revision=0;
+  private identitiesAt=0;private refinedAt=0;private revision=0;private invalidation=0;
   private identities?:Promise<void>|undefined;private refining=false;private queue:string[]=[];
   constructor(private readonly pool:DatabasePool,private readonly locate:AreaLocator,private readonly now=()=>Date.now(),
     private readonly sleep=(ms:number)=>new Promise<void>(resolve=>setTimeout(resolve,ms))){}
 
   /** Which objects are on the map, by their own rows. Unchanged objects keep their fused state. */
   private async loadIdentities(){
+    const invalidation=this.invalidation;
     const rows=await budgetMapRead(this.pool,()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
       (await client.query<IdentityRow>(`SELECT id,object_id,kind,ST_X(location) x,ST_Y(location) y,score,excluded,
           jsonb_build_object('pipeline',payload->'pipeline','importPipelines',payload->'importPipelines','areaType',payload->'areaType') payload
         FROM rockdev.discovery_candidates WHERE ${VISIBLE_MAP_CANDIDATES} ORDER BY object_id,id`)).rows)));
     const byObject=new Map<string,IdentityRow[]>();
     for(const row of rows){const list=byObject.get(row.object_id)??[];list.push(row);byObject.set(row.object_id,list);}
-    const next=new Map<string,MapIndexEntry>(),fresh=new Map<string,Point>();let changed=byObject.size!==this.entries.size;
+    const fresh=new Map<string,Point>();
+    const signatures=new Map<string,string>();
+    for(const [objectId,list] of byObject){
+      const rawSignature=JSON.stringify(list.map(row=>[row.id,row.kind,row.x,row.y,row.score,row.excluded,row.payload]));
+      signatures.set(objectId,rawSignature);
+      if(this.rawSignatures.get(objectId)!==rawSignature)fresh.set(objectId,entryFields(list.find(r=>!r.excluded)??list[0]!).point);
+    }
+    const areas=fresh.size?await this.locate(fresh):new Map<string,{country:string;region:string|null}>();
+    // A write during the read invalidates this snapshot. The next request refreshes it.
+    if(invalidation!==this.invalidation)return;
+    const next=new Map<string,MapIndexEntry>();let changed=byObject.size!==this.entries.size;
     for(const [objectId,list] of byObject){
       const signature=list.map(row=>row.id).join(','),known=this.entries.get(objectId);
-      const rawSignature=JSON.stringify(list.map(row=>[row.id,row.kind,row.x,row.y,row.score,row.excluded,row.payload]));
+      const rawSignature=signatures.get(objectId)!;
       if(known?.signature===signature&&this.rawSignatures.get(objectId)===rawSignature){next.set(objectId,known);continue;}
       changed=true;this.rawSignatures.set(objectId,rawSignature);
       // Until fused, an object counts by its first row that is not excluded on its own.
       const row=list.find(r=>!r.excluded)??list[0]!;
-      const entry:MapIndexEntry={objectId,signature,...entryFields(row),exact:false,country:known?.country??null,region:known?.region??null};
-      next.set(objectId,entry);fresh.set(objectId,entry.point);this.queue.push(objectId);
+      const area=areas.get(objectId);
+      const entry:MapIndexEntry={objectId,signature,...entryFields(row),exact:false,country:area?.country??null,region:area?.region??null};
+      next.set(objectId,entry);this.queue.push(objectId);
     }
-    if(fresh.size){const areas=await this.locate(fresh);
-      for(const [id] of fresh){const entry=next.get(id)!,area=areas.get(id);entry.country=area?.country??null;entry.region=area?.region??null;}}
     for(const id of this.rawSignatures.keys())if(!next.has(id))this.rawSignatures.delete(id);
     this.entries=next;this.identitiesAt=this.now();
     if(changed)this.revision++;
@@ -88,8 +98,8 @@ export class DiscoveryMapIndex {
           (await client.query<FusedRow>(`SELECT c.id,c.object_id,c.kind,ST_X(c.location) x,ST_Y(c.location) y,c.score,c.excluded,
               jsonb_build_object('pipeline',c.payload->'pipeline','importPipelines',c.payload->'importPipelines','areaType',c.payload->'areaType') payload
             FROM rockdev.discovery_effective_candidate_read($1::uuid[]) c WHERE c.id=ANY($2::uuid[])`,[chunk,candidateIds])).rows)));
-        this.queue.splice(0,REFINE_CHUNK);
         const fused=new Map(rows.map(row=>[row.object_id,row]));let changed=false;
+        const updates=new Map<string,MapIndexEntry>();
         const moved=new Map<string,Point>();
         for(const id of chunk){
           const entry=this.entries.get(id);if(!entry||entry!==snapshots.get(id))continue;
@@ -98,10 +108,15 @@ export class DiscoveryMapIndex {
           const next=row?{...entry,...entryFields(row),exact:true}:{...entry,excluded:true,exact:true};
           if(next.point[0]!==entry.point[0]||next.point[1]!==entry.point[1])moved.set(id,next.point);
           changed||=next.exact!==entry.exact||next.excluded!==entry.excluded||next.kind!==entry.kind||next.areaType!==entry.areaType||next.score!==entry.score||next.sources.join()!==entry.sources.join()||moved.has(id);
+          updates.set(id,next);
+        }
+        const areas=moved.size?await this.locate(moved):undefined;
+        for(const [id,next] of updates){
+          if(this.entries.get(id)!==snapshots.get(id))continue;
+          if(moved.has(id)){const area=areas?.get(id);next.country=area?.country??null;next.region=area?.region??null;}
           this.entries.set(id,next);
         }
-        if(moved.size){const areas=await this.locate(moved);
-          for(const [id] of moved){const entry=this.entries.get(id)!,area=areas.get(id);entry.country=area?.country??null;entry.region=area?.region??null;}}
+        this.queue.splice(0,REFINE_CHUNK);
         if(changed)this.revision++;
         if(this.queue.length)await this.sleep(REFINE_PAUSE_MS);
       }
@@ -120,7 +135,7 @@ export class DiscoveryMapIndex {
   }
   /** Mark objects for fusing again after a write in this process (a review, an observation). */
   invalidate(ids:readonly string[]=[]){
-    this.identitiesAt=0;
+    this.identitiesAt=0;this.invalidation++;
     const changed=new Set(ids);
     for(const [id,entry] of this.entries)if(changed.has(id)||entry.signature.split(',').some(candidate=>changed.has(candidate))){
       this.entries.set(id,{...entry,exact:false});this.queue.push(id);
@@ -150,7 +165,7 @@ export class DiscoveryMapIndex {
       (!sources||c.sourceSummaries?.some(source=>sources.includes(source.key)))):null;
     const cells=candidates===null?summaryCells(inView,q.zoom):null;
     return DiscoveryMapSummarySchema.parse({schemaVersion:1,contract:'topomare.rockdev.discovery-map-summary.v1',
-      revision:String(this.revision),exact:matches.every(e=>e.exact),total:candidates?.length??inView.length,
+      revision:String(this.revision),exact:this.identitiesAt>0&&[...this.entries.values()].every(e=>e.exact),total:candidates?.length??inView.length,
       areas:[...totals].sort((a,b)=>a[0].localeCompare(b[0])).map(([id,value])=>({id,...value})),cells,candidates});
   }
 }
@@ -173,8 +188,7 @@ export function summaryCells(entries:readonly MapIndexEntry[],zoom:number){
 }
 
 let locateFailure=false;
-/** Countries and regions from the same data and rule the web map uses for places. Without the data package (an image
- * that lacks it) objects simply have no area, and the map keeps them out of area groups. */
+/** Countries and regions from the same data and rule the web map uses for places. A missing dataset fails the read. */
 export const locateMapAreas:AreaLocator=async points=>{
   try{
     const found=await locateAdministrativeAreas(points);

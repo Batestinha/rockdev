@@ -39,6 +39,31 @@ describe('full opportunity map summaries',()=>{
     await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
     expect(f.fused.mock.calls[1]![0]).toEqual(f.fused.mock.calls[0]![0]);
   });
+  it('keeps unmatched filtered counts provisional until all evidence is fused',async()=>{
+    const f=fixture(1);let finish!:(rows:ReturnType<typeof row>[])=>void;
+    f.fused.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+    const before=await f.index.summary({...raw,sources:'LIDAR_SCANNER'});
+    expect(before.total).toBe(0);expect(before.exact).toBe(false);
+    await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    finish([{...row(0),payload:{pipeline:'LIDAR_SCANNER'}}]);
+    await vi.waitFor(async()=>expect((await f.index.summary({...raw,sources:'LIDAR_SCANNER'})).total).toBe(1));
+    expect((await f.index.summary(raw)).exact).toBe(true);
+  });
+  it('does not mark a snapshot current when a write invalidates its pending identity read',async()=>{
+    const f=fixture(1);let finish!:()=>void;
+    const read=f.client.query.getMockImplementation()!;
+    f.client.query.mockImplementation(async(sql,params)=>{
+      const result=await read(sql,params);
+      if(sql.includes('FROM rockdev.discovery_candidates WHERE'))await new Promise<void>(resolve=>{finish=resolve;});
+      return result;
+    });
+    const pending=f.index.summary(raw);
+    await vi.waitFor(()=>expect(finish).toBeTypeOf('function'));
+    f.index.invalidate([row(0).object_id]);finish();
+    expect((await pending).exact).toBe(false);
+    f.client.query.mockImplementation(read);
+    expect((await f.index.summary(raw)).total).toBe(1);
+  });
   it('refreshes removals and changed records, even when their immutable IDs do not change',async()=>{
     const f=fixture(3);await f.index.summary(raw);
     await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
