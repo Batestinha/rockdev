@@ -1524,16 +1524,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{
     if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
     if(selectedPlace.kind==='BOULDER'){openedContainer.current=undefined;setPendingContainerExploreId(undefined);return;}
-    if(selectedPlace.kind==='SECTOR'&&mapContainerContext.accessSectorIds.includes(selectedPlace.placeId)&&!selectedSectorAccess&&!mapAccess.failed.includes(selectedPlace.placeId))return;
     setPendingContainerExploreId(undefined);
     const access=selectedPlace.kind==='SECTOR'?selectedSectorAccess:undefined;
-    // Frame the sector and its parkings, where its approaches start (approaches carry a parkingId), not the
-    // approach paths: a long winding trail pushed the frame far out (user 2026-11-10).
+    // The shared click policy uses the declared footprint. Optional access metadata must not delay opening it.
     const selection=containerSelection(selectedPlace,access?access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates):[]);
     if(!selection){setActionStatus(t('Not positioned'));return;}
     openedContainer.current=selection;
     setExploreNode({...selection,revision:Date.now(),fitBounds:true});
-  },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess,mapAccess.failed,mapContainerContext.accessSectorIds]);
+  },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
       matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
