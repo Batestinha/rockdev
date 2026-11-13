@@ -3,7 +3,7 @@ import {mapFailure} from '@topomare/rockexplorer/map/map-health';
 import {imageryTileRefresh} from './workspace-map-layers.js';
 import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
-import {clusterImageExpression,installOpportunityClusterImages} from './opportunity-cluster-images.js';
+import {DISCOVERY_CLUSTER_LAYERS,DISCOVERY_CLUSTER_MAX_ZOOM,DISCOVERY_CLUSTER_RADIUS,DISCOVERY_CLUSTER_SOURCES,discoveryClusterFamily,discoveryClusterIconSize,discoveryClusterImageExpression,installDiscoveryGroupImages} from './discovery-group-images.js';
 import {activateGymGroup} from '@topomare/rockexplorer/map/gym-group-interaction';
 import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapView,type MapClickDetail,type MapFocusRequest,type MapFrameRequest} from '@topomare/rockexplorer';
@@ -29,13 +29,13 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
 import {preserveCameraHandoffSelection} from "./map-view-policy.js";
 import {installPersistentPmtilesProtocol} from "./offline-pmtiles.js";
-import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,mapSelectionNeedsCenter,terrainConfigurationNeedsApply} from "./site-map-policy.js";
+import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,SEARCH_AREA_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,mapSelectionNeedsCenter,terrainConfigurationNeedsApply} from "./site-map-policy.js";
 import {AREA_SELECTION_MAX_ZOOM,candidatesFromMapHits,detectorAreaFootprintsGeoJson,detectorSelectionFrameKey,polygonBounds} from "./detector-map-policy.js";
 import {discoveryMarkerImage,discoveryMarkerImageId} from "./discovery-marker.js";
 import {placeArtworkKeys} from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
-import {mapOpportunities,opportunityChoice,opportunityGeoJson} from './map-opportunities.js';
+import {candidateOpportunityGeoJson,mapCandidateOpportunities,mapSearchAreas,opportunityChoice,searchAreaGeoJson} from './map-opportunities.js';
 import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
 import {geometryDraftGeoJson} from "./place-geometry-map.js";
 import {mapLibreRasterSource} from "./map-catalog-api.js";
@@ -105,22 +105,34 @@ function installRockdevLayers(instance:MapLibreMap,hierarchyPlaces:RockdevPlaceV
     instance.addLayer({id:"rockdev-profile",type:"line",source:"rockdev-profile",paint:{"line-color":"#d4380d","line-width":3,"line-dasharray":[2,1]}},before);
   }
   if(instance.getSource("rockdev-detector-candidates"))return;
+  // Search areas and opportunities cluster apart (user, 2026-11-13): each family has its own clustered source and
+  // its own group marker from the core, a plain magnifying glass or an amber-ringed count with the ? badge.
+  const clustered={cluster:true,maxzoom:22,clusterMaxZoom:DISCOVERY_CLUSTER_MAX_ZOOM,clusterRadius:DISCOVERY_CLUSTER_RADIUS,
+    clusterProperties:{selectedCount:["+",["case",["get","selected"],1,0]]}} as const;
+  const clusterLayout=(family:keyof typeof DISCOVERY_CLUSTER_SOURCES)=>({'icon-image':discoveryClusterImageExpression(family),'icon-size':discoveryClusterIconSize,
+    'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'} as const);
   instance.addSource("rockdev-detector-candidates",{type:"geojson",
-    data:opportunityGeoJson(hierarchyPlaces,detectorCandidates,selectedPlaceId,selectedDetectorCandidateId,showDetectorCandidates),
-    cluster:true,maxzoom:22,clusterMaxZoom:20,clusterRadius:30,clusterProperties:{selectedCount:["+",["case",["get","selected"],1,0]]}});
+    data:candidateOpportunityGeoJson(detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates),...clustered});
+  instance.addSource("rockdev-search-areas",{type:"geojson",data:searchAreaGeoJson(hierarchyPlaces,selectedPlaceId),...clustered});
   instance.addSource("rockdev-detector-areas",{type:"geojson",data:detectorAreaFootprintsGeoJson(detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates)});
   instance.addLayer({id:"rockdev-detector-area-selected-fill",type:"fill",source:"rockdev-detector-areas",filter:["==",["get","selected"],true],
     paint:{"fill-color":["get","color"],"fill-opacity":0.22}},before);
   instance.addLayer({id:"rockdev-detector-area-selected-line",type:"line",source:"rockdev-detector-areas",filter:["==",["get","selected"],true],
     paint:{"line-color":["get","color"],"line-width":3,"line-dasharray":[3,2]}},before);
-  instance.addLayer({id:'rockdev-detector-clusters',type:'symbol',source:'rockdev-detector-candidates',filter:['has','point_count'],
-    layout:{'icon-image':clusterImageExpression,'icon-size':1,'icon-allow-overlap':true,'icon-ignore-placement':true,'icon-pitch-alignment':'viewport','icon-rotation-alignment':'viewport'}},before);
+  instance.addLayer({id:DISCOVERY_CLUSTER_LAYERS.OPPORTUNITY,type:'symbol',source:'rockdev-detector-candidates',filter:['has','point_count'],layout:clusterLayout('OPPORTUNITY')},before);
   instance.addLayer({id:"rockdev-detector-candidate-halo",type:"circle",source:"rockdev-detector-candidates",filter:["!",["has","point_count"]],
     paint:{"circle-radius":markerScale(23/44,17/36),"circle-color":"#102a43","circle-opacity":["case",["get","selected"],0.9,0]}},before);
   instance.addLayer({id:"rockdev-detector-candidates",type:"symbol",source:"rockdev-detector-candidates",filter:["!",["has","point_count"]],
     layout:{"icon-image":["get","iconId"],"icon-size":markerIconSize,"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-pitch-alignment":"viewport",
       "icon-rotation-alignment":"viewport","symbol-sort-key":["case",["get","selected"],1,0]}},before);
-  instance.addLayer({id:'rockdev-opportunity-labels',type:'symbol',source:'rockdev-detector-candidates',filter:['has','placeId'],
+  // Search areas draw above opportunities: someone chose them.
+  instance.addLayer({id:DISCOVERY_CLUSTER_LAYERS.SEARCH_AREA,type:'symbol',source:'rockdev-search-areas',filter:['has','point_count'],layout:clusterLayout('SEARCH_AREA')},before);
+  instance.addLayer({id:"rockdev-search-area-halo",type:"circle",source:"rockdev-search-areas",filter:["!",["has","point_count"]],
+    paint:{"circle-radius":markerScale(23/44,17/36),"circle-color":"#102a43","circle-opacity":["case",["get","selected"],0.9,0]}},before);
+  instance.addLayer({id:"rockdev-search-areas",type:"symbol",source:"rockdev-search-areas",filter:["!",["has","point_count"]],
+    layout:{"icon-image":["get","iconId"],"icon-size":markerIconSize,"icon-allow-overlap":true,"icon-ignore-placement":true,"icon-pitch-alignment":"viewport",
+      "icon-rotation-alignment":"viewport","symbol-sort-key":["case",["get","selected"],1,0]}},before);
+  instance.addLayer({id:'rockdev-search-area-labels',type:'symbol',source:'rockdev-search-areas',filter:['!',['has','point_count']],
     layout:{'text-field':['get','name'],'text-font':[MAP_FONT],'text-size':['case',['get','selected'],13,12],'text-anchor':'top','text-offset':[0,1.25],'text-max-width':10,'text-padding':2,'text-optional':true},
     paint:{'text-color':'#102a43','text-halo-color':'#ffffff','text-halo-width':1.5}},before);
 }
@@ -239,20 +251,22 @@ export function PlaceMap({
   /** Legacy embedded map consumers retain their one-feature callbacks: clusters, candidates and basemap features, in layer order. */
   const onUnhandledClick=(coordinate:[number,number],detail:MapClickDetail)=>{
     const instance=map.current,p=latest.current;if(!instance)return;
-    const cluster=instance.getLayer("rockdev-detector-clusters")?instance.queryRenderedFeatures(detail.point,{layers:["rockdev-detector-clusters"]})[0]:undefined;
-    const clusterId=cluster?.properties?.cluster_id;
-    if(cluster&&typeof clusterId==="number"){
-      const source=instance.getSource("rockdev-detector-candidates") as GeoJSONSource;
+    const clusterLayers=Object.values(DISCOVERY_CLUSTER_LAYERS).filter(id=>instance.getLayer(id));
+    const cluster=clusterLayers.length?instance.queryRenderedFeatures(detail.point,{layers:clusterLayers})[0]:undefined;
+    const clusterId=cluster?.properties?.cluster_id,family=discoveryClusterFamily(cluster?.source);
+    if(cluster&&family&&typeof clusterId==="number"){
+      const source=instance.getSource(DISCOVERY_CLUSTER_SOURCES[family]) as GeoJSONSource;
       const clickedCandidates=p.detectorCandidates,clickedPlaces=p.hierarchyPlaces;
       void Promise.all([source.getClusterLeaves(clusterId,5000,0),source.getClusterExpansionZoom(clusterId)]).then(([leaves,zoom])=>{
         if(map.current!==instance||latest.current.detectorCandidates!==clickedCandidates||latest.current.hierarchyPlaces!==clickedPlaces)return;
         const keys=new Set(leaves.map(leaf=>leaf.properties?.opportunityKey));
-        const choices=mapOpportunities(clickedPlaces,clickedCandidates,latest.current.showDetectorCandidates).filter(item=>keys.has(item.key));
+        const members=family==='SEARCH_AREA'?mapSearchAreas(clickedPlaces):mapCandidateOpportunities(clickedCandidates,latest.current.showDetectorCandidates);
+        const choices=members.filter(item=>keys.has(item.key));
         if(choices.length&&cluster.geometry.type==="Point")latest.current.onCandidateGroupSelect?.(opportunityChoice(choices,cluster.geometry.coordinates as [number,number],zoom));
       }).catch(()=>{/* A viewport refresh can retire this cluster before its leaves arrive. */});
       return;
     }
-    const detectorLayers=DETECTOR_CANDIDATE_HIT_LAYER_IDS.filter(id=>instance.getLayer(id));
+    const detectorLayers=[...SEARCH_AREA_HIT_LAYER_IDS,...DETECTOR_CANDIDATE_HIT_LAYER_IDS].filter(id=>instance.getLayer(id));
     const detectorHits=detectorLayers.length?instance.queryRenderedFeatures(detail.point,{layers:detectorLayers}):[];
     const searchAreaId=detectorHits.find(hit=>typeof hit.properties?.placeId==='string')?.properties?.placeId;
     if(typeof searchAreaId==='string'){p.onSelect(searchAreaId);return;}
@@ -292,7 +306,7 @@ export function PlaceMap({
   };
   const attach=(instance:MapLibreMap)=>{
     map.current=instance;
-    const releaseClusterImages=installOpportunityClusterImages(instance);
+    const releaseClusterImages=installDiscoveryGroupImages(instance);
     return()=>{hitDispatch.cancel();releaseClusterImages();nativeThematic.current?.dispose();nativeThematic.current=undefined;loaded.current=false;if(map.current===instance)map.current=null;};
   };
 
@@ -484,7 +498,8 @@ export function PlaceMap({
 
   useEffect(()=>{
     const instance=map.current;if(!instance||!loaded.current||!active)return;
-    setMapSourceData(instance.getSource("rockdev-detector-candidates") as GeoJSONSource|undefined,opportunityGeoJson(hierarchyPlaces,detectorCandidates,selectedPlaceId,selectedDetectorCandidateId,showDetectorCandidates));
+    setMapSourceData(instance.getSource("rockdev-detector-candidates") as GeoJSONSource|undefined,candidateOpportunityGeoJson(detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates));
+    setMapSourceData(instance.getSource("rockdev-search-areas") as GeoJSONSource|undefined,searchAreaGeoJson(hierarchyPlaces,selectedPlaceId));
     setMapSourceData(instance.getSource("rockdev-detector-areas") as GeoJSONSource|undefined,detectorAreaFootprintsGeoJson(detectorCandidates,selectedDetectorCandidateId,showDetectorCandidates));
   },[hierarchyPlaces,selectedPlaceId,detectorCandidates,mapRevision,selectedDetectorCandidateId,showDetectorCandidates,active]);
 
@@ -558,7 +573,7 @@ export function PlaceMap({
       geographicSelection={geographic}
       navigation={navigation} navigationMode={navigationMode} allowPitch={terrainEnabled||navigation?.phase==='NAVIGATING'} maxPitch={55} onNavigationPan={onNavigationPan}
       locationSource={locationSource}
-      cursor={picking?'crosshair':undefined} hoverLayers={[...PLACE_HIT_LAYER_IDS,...DETECTOR_CANDIDATE_HIT_LAYER_IDS,'rockdev-detector-clusters']}
+      cursor={picking?'crosshair':undefined} hoverLayers={[...PLACE_HIT_LAYER_IDS,...SEARCH_AREA_HIT_LAYER_IDS,...DETECTOR_CANDIDATE_HIT_LAYER_IDS,...Object.values(DISCOVERY_CLUSTER_LAYERS)]}
       onMapPoint={onMapPoint} onUnhandledClick={onUnhandledClick}
       onContextPoint={point=>{if(point&&(latest.current.selectingScanCells||latest.current.terrainTool!=="NONE"||latest.current.coordinatePicking||latest.current.markerPlacementEnabled))return;latest.current.onMapContextMenu?.(point);}}
       onStyleReady={onStyleReady} attach={attach}

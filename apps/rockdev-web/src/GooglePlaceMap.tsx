@@ -12,7 +12,7 @@ import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEv
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,isCountGroup,isGymGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
-import {groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
+import {discoveryGroupImage,discoveryGroupImageId,groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import {disciplineMixes,placeIcon} from './map-icons.js';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {placeNameOnMap} from './map-overlay-policy.js';
@@ -25,7 +25,7 @@ import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type Goog
   type GoogleMaps3DLibrary } from "./google-maps-loader.js";
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
-import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStageLabel, candidateClusterColor, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
+import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStageLabel, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
 import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
 import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, polygonBounds } from "./detector-map-policy.js";
@@ -34,7 +34,7 @@ import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
 import {orderedContainerFootprints} from './container-footprint-style.js';
 import {GoogleClusterIdentity} from './google-cluster-identity.js';
-import {mapOpportunities,opportunityChoice,opportunityHit,opportunitySelected} from './map-opportunities.js';
+import {mapCandidateOpportunities,mapSearchAreas,opportunityChoice,opportunityHit,opportunitySelected,type DiscoveryFamily,type MapOpportunity} from './map-opportunities.js';
 import {
   GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM, GOOGLE_CANDIDATE_CLUSTER_RADIUS,
   googleClusterLeafIds, googleMarkerClusterIndex, googleMarkerClusters,
@@ -184,12 +184,16 @@ export function GooglePlaceMap(props: Props) {
 
   const currentCandidates=useMemo(()=>props.showDetectorCandidates
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
-  const opportunities=useMemo(()=>mapOpportunities(props.hierarchyPlaces,currentCandidates),[props.hierarchyPlaces,currentCandidates]);
-  const opportunitiesById=useMemo(()=>new Map(opportunities.map(item=>[item.key,item])),[opportunities]);
-  const candidateClusterIndex=useMemo(()=>googleMarkerClusterIndex(opportunities.map(item=>({
+  // Search areas and opportunities cluster apart (user, 2026-11-13), one index per family.
+  const clusterIndex=(items:readonly MapOpportunity[])=>googleMarkerClusterIndex(items.map(item=>({
     type:'Feature' as const,geometry:{type:'Point' as const,coordinates:item.coordinate},properties:{id:item.key,
       selected:false} satisfies GoogleClusterPointProperties,
-  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM),[opportunities]);
+  })),GOOGLE_CANDIDATE_CLUSTER_RADIUS,GOOGLE_CANDIDATE_CLUSTER_MAX_ZOOM);
+  const searchAreaItems=useMemo(()=>mapSearchAreas(props.hierarchyPlaces),[props.hierarchyPlaces]);
+  const candidateItems=useMemo(()=>mapCandidateOpportunities(currentCandidates),[currentCandidates]);
+  const opportunitiesById=useMemo(()=>new Map([...searchAreaItems,...candidateItems].map(item=>[item.key,item])),[searchAreaItems,candidateItems]);
+  const discoveryClusterIndexes=useMemo(()=>([['SEARCH_AREA',clusterIndex(searchAreaItems)],['OPPORTUNITY',clusterIndex(candidateItems)]] as const),
+    [searchAreaItems,candidateItems]);
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset}),props.hierarchyExpansion),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset]);
   // A reloaded feed brings sectors the last camera report could not fit.
   useEffect(()=>{if(!props.active||!osmViewport)return;
@@ -683,21 +687,20 @@ export function GooglePlaceMap(props: Props) {
           else latest.current.onSelect(place.placeId);
         }});
     }
-    const clustered=googleMarkerClusters(candidateClusterIndex,bounds,zoom);
-    const groups=clustered.filter(result=>result.kind==='cluster').map(result=>({result,members:googleClusterLeafIds(candidateClusterIndex,result.clusterId)}));
+    const clustered=discoveryClusterIndexes.flatMap(([family,index])=>googleMarkerClusters(index,bounds,zoom).map(result=>({family:family as DiscoveryFamily,index,result})));
+    const groups=clustered.flatMap(({index,result})=>result.kind==='cluster'?[{result,members:googleClusterLeafIds(index,result.clusterId)}]:[]);
     const stableIds=clusterIdentity.current.reconcile(groups);
-    const groupsById=new Map(groups.map((group,index)=>[group.result.clusterId,{...group,id:stableIds[index]!}]));
-    for(const result of clustered){
+    const groupsByResult=new Map(groups.map((group,index)=>[group.result,{...group,id:stableIds[index]!}]));
+    for(const {family,index,result} of clustered){
       if(result.kind==='cluster'){
-        const group=groupsById.get(result.clusterId)!,members=group.members.flatMap(id=>{const item=opportunitiesById.get(id);return item?[item]:[];}),
+        const group=groupsByResult.get(result)!,members=group.members.flatMap(id=>{const item=opportunitiesById.get(id);return item?[item]:[];}),
           selected=members.some(item=>opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId));
-        const nextZoom=candidateClusterIndex.getClusterExpansionZoom(result.clusterId),size=clusterMarkerSize(result.count);
+        const nextZoom=index.getClusterExpansionZoom(result.clusterId),size=markerDisplaySize(zoom,selected),icon=discoveryGroupImageId(family,result.abbreviatedCount,selected);
         items.push({id:group.id,coordinate:result.coordinate,selected,
           hits:()=>members.slice(0,1001).map(opportunityHit),
-          title:t('{count} opportunities',{count:result.count.toLocaleString()}),
-          icon:`cluster:candidate:${result.abbreviatedCount}:${size}:${selected}`,
-          image:()=>clusterMarkerImage(result.count,result.abbreviatedCount,selected),size,sizePreserved:true,
-          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?110:30,
+          title:t(family==='SEARCH_AREA'?'{count} search areas':'{count} opportunities',{count:result.count.toLocaleString()}),
+          icon:`${icon}:${size}`,image:()=>discoveryGroupImage(family,result.abbreviatedCount,selected),size,sizePreserved:true,
+          collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?110:family==='SEARCH_AREA'?40:30,
           activate:()=>latest.current.onCandidateGroupSelect?.(opportunityChoice(members,result.coordinate,nextZoom))});
         continue;
       }
@@ -804,7 +807,7 @@ export function GooglePlaceMap(props: Props) {
     }
     if(added.length)instance.append(...added);
   },[props.active,props.selectedPlaceId,props.selectedDetectorCandidateId,props.geographicSelection,props.scanningOrigin,t,
-    candidateClusterIndex,opportunitiesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
+    discoveryClusterIndexes,opportunitiesById,mapNodes,placesById,osmViewport,revision,zoom,props.selectedNodeKey,props.fanNode,selectedAncestors]);
 
   return <div ref={container} className="site-map google-place-map" role="region" aria-label={t("Google 3D locations map")}
     onPointerDown={touchContext.onPointerDown} onPointerMove={touchContext.onPointerMove}
@@ -842,19 +845,6 @@ function geographicMarkerImage(): ImageData {
   context.fillStyle = "#ffffff"; context.font = "24px sans-serif";
   context.textAlign = "center"; context.textBaseline = "middle"; context.fillText("⌖", 16, 16);
   return context.getImageData(0, 0, 32, 32);
-}
-
-function clusterMarkerSize(count:number):number{return count<25?32:count<100?42:54;}
-
-function clusterMarkerImage(count:number,label:string,selected:boolean):ImageData{
-  const size=clusterMarkerSize(count),scale=2,canvas=document.createElement('canvas');canvas.width=size*scale;canvas.height=size*scale;
-  const context=canvas.getContext('2d',{willReadFrequently:true});if(!context)throw new Error('Browser cannot draw map clusters');
-  context.scale(scale,scale);context.beginPath();context.arc(size/2,size/2,size/2-(selected?2:1),0,Math.PI*2);
-  context.fillStyle=candidateClusterColor(count);context.fill();
-  context.strokeStyle=selected?'#102a43':'#ffffff';context.lineWidth=selected?4:2;context.stroke();
-  context.fillStyle='#102a43';context.font='bold 14px sans-serif';context.textAlign='center';context.textBaseline='middle';
-  context.fillText(label,size/2,size/2+.5);
-  return context.getImageData(0,0,canvas.width,canvas.height);
 }
 
 function normalizeGoogleMarkerImage(pixels:ImageData,size:number):ImageData{

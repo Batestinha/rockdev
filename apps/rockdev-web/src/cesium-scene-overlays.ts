@@ -11,18 +11,19 @@ import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   Cartographic,ConstantProperty,type ConstantPositionProperty,type Entity,type Viewer} from 'cesium';
 import {buildMapNodesV1,isCountGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
-import {groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
+import {discoveryGroupImage,discoveryGroupImageId,groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import {disciplineMixes,placeIcon} from './map-icons.js';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
 import type {MapViewport} from './map-view-policy.js';
 import {markerImage,lifecyclePresentation,candidateDisplay,candidateStageLabel,placeMarkerKey,
-  candidateClusterColor,RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
+  RESTRICTED_TRAIL_CASING} from './presentation-registry.js';
 import {candidateMarkerImageId,discoveryMarkerImage} from './discovery-marker.js';
 import {artworkRevision,markerDisplaySize} from './place-artwork.js';
 import {detectorAreaVisible,isCurrentDetectorCandidate} from './detector-map-policy.js';
 import {googleMarkerClusterIndex,googleMarkerClusters,googleClusterLeafIds} from './google-map-clusters.js';
 import {GoogleClusterIdentity} from './google-cluster-identity.js';
-import {mapOpportunities,opportunityChoice,opportunityHit,opportunitySelected} from './map-opportunities.js';
+import {mapCandidateOpportunities,mapSearchAreas,opportunityChoice,opportunityHit,opportunitySelected,type DiscoveryFamily,type MapOpportunity} from './map-opportunities.js';
+import {DISCOVERY_CLUSTER_MAX_ZOOM,DISCOVERY_CLUSTER_RADIUS} from './discovery-group-images.js';
 import {mapPlacePriority,isHumanMapPlace} from './map-place-priority.js';
 import {geometryDraftGeoJson} from './place-geometry-map.js';
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
@@ -251,13 +252,17 @@ export class CesiumSceneOverlays {
         }});
       }
       const candidates=props.showDetectorCandidates?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[];
-      const opportunities=mapOpportunities(props.hierarchyPlaces,candidates),byId=new Map(opportunities.map(item=>[item.key,item]));
-      // Same 30px radius and final expansion level as MapLibre.
-      const index=googleMarkerClusterIndex(opportunities.map(item=>({type:'Feature',geometry:{type:'Point',coordinates:item.coordinate},
-        properties:{id:item.key,selected:opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId)}})),30,20);
-      const clustered=googleMarkerClusters(index,[view.west,view.south,view.east,view.north],view.zoom);
-      const groups=clustered.filter(c=>c.kind==='cluster').map(result=>({result,members:googleClusterLeafIds(index,result.clusterId)}));
-      const stableIds=this.clusters.reconcile(groups),groupById=new Map(groups.map((g,i)=>[g.result.clusterId,{...g,id:stableIds[i]!}]));
+      // Search areas and opportunities cluster apart (user, 2026-11-13): one index per family, with MapLibre's radius
+      // and final expansion level.
+      const families:readonly (readonly [DiscoveryFamily,readonly MapOpportunity[]])[]=[['SEARCH_AREA',mapSearchAreas(props.hierarchyPlaces)],['OPPORTUNITY',mapCandidateOpportunities(candidates)]];
+      const byId=new Map(families.flatMap(([,items])=>items.map(item=>[item.key,item] as const)));
+      const clustered=families.flatMap(([family,items])=>{
+        const index=googleMarkerClusterIndex(items.map(item=>({type:'Feature' as const,geometry:{type:'Point' as const,coordinates:item.coordinate},
+          properties:{id:item.key,selected:opportunitySelected(item,props.selectedPlaceId,props.selectedDetectorCandidateId)}})),DISCOVERY_CLUSTER_RADIUS,DISCOVERY_CLUSTER_MAX_ZOOM);
+        return googleMarkerClusters(index,[view.west,view.south,view.east,view.north],view.zoom).map(item=>({...item,family,index}));
+      });
+      const groups=clustered.flatMap(item=>item.kind==='cluster'?[{result:item,members:googleClusterLeafIds(item.index,item.clusterId)}]:[]);
+      const stableIds=this.clusters.reconcile(groups),groupByResult=new Map(groups.map((g,i)=>[g.result,{...g,id:stableIds[i]!}]));
       const areaAction=(candidate:typeof candidates[number],active:boolean):Action=>({priority:active?100:1,
         hits:()=>[markerHit(candidateMapHit(candidate))],run:()=>props.onDetectorCandidateSelect?.(candidate.candidateId)});
       // Cluster point markers independently of their area geometry, as in 2D and Google 3D.
@@ -270,12 +275,12 @@ export class CesiumSceneOverlays {
       }
       for(const item of clustered){
         if(item.kind==='cluster'){
-          const group=groupById.get(item.clusterId)!,members=group.members.flatMap(id=>{const member=byId.get(id);return member?[member]:[];}),active=item.selected;
-          const id='candidate-group:'+group.id;
-          this.marker(source,id,item.coordinate,item.count+' opportunities',this.glyph(item.abbreviatedCount,candidateClusterColor(item.count),active),
-            item.count<25?32:item.count<100?42:54);
-          this.actions.set(id,{priority:active?110:30,hits:()=>members.slice(0,1001).map(opportunityHit),
-            run:()=>props.onCandidateGroupSelect?.(opportunityChoice(members,item.coordinate,index.getClusterExpansionZoom(item.clusterId)))});
+          const group=groupByResult.get(item)!,members=group.members.flatMap(id=>{const member=byId.get(id);return member?[member]:[];}),active=item.selected;
+          const id=(item.family==='SEARCH_AREA'?'search-area-group:':'candidate-group:')+group.id,icon=discoveryGroupImageId(item.family,item.abbreviatedCount,active);
+          this.marker(source,id,item.coordinate,item.count+(item.family==='SEARCH_AREA'?' search areas':' opportunities'),
+            this.image(icon,()=>discoveryGroupImage(item.family,item.abbreviatedCount,active)),markerDisplaySize(view.zoom,active));
+          this.actions.set(id,{priority:active?110:item.family==='SEARCH_AREA'?40:30,hits:()=>members.slice(0,1001).map(opportunityHit),
+            run:()=>props.onCandidateGroupSelect?.(opportunityChoice(members,item.coordinate,item.index.getClusterExpansionZoom(item.clusterId)))});
         }else{
           const opportunity=byId.get(item.id)!;
           if(opportunity.kind==='PLACE'){

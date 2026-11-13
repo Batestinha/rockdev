@@ -24,17 +24,27 @@ describe('MapLibre native typed hit collection',()=>{
     expect(deliver.mock.calls[0]![0].hits[0].stage).toBeUndefined();
     expect((await mapLibreHits(native as never,{x:20,y:30},{...latest,places:[]})).hits).toEqual([]);
   });
-  it('opens mixed opportunity clusters without losing saved areas when machine suggestions are hidden',async()=>{
+  it('opens search-area and opportunity clusters from their own sources, keeping saved areas when suggestions are hidden',async()=>{
+    // Search areas and opportunities cluster apart (user, 2026-11-13); cluster ids are only unique within a source.
     const searchArea={...place,placeId:'same-id',kind:'SEARCH_AREA'} as RockdevPlaceV4;
-    const native=map([feature('rockdev-selected-footprint','footprints',{placeId:'same-id'},footprint),feature('rockdev-detector-candidates','cluster',{cluster_id:7})],
-      [{properties:{id:'same-id',placeId:'same-id'}},{properties:{id:'same-id'}}]);
+    const native=map([feature('rockdev-selected-footprint','footprints',{placeId:'same-id'},footprint),
+      feature('rockdev-search-areas','rockdev-search-area-clusters',{cluster_id:7}),feature('rockdev-detector-candidates','rockdev-detector-clusters',{cluster_id:7})]);
+    const leaves:Record<string,unknown[]>={'rockdev-search-areas':[{properties:{id:'same-id',placeId:'same-id'}}],'rockdev-detector-candidates':[{properties:{id:'same-id'}}]};
+    const requested:string[]=[];
+    native.getSource=((name:string)=>({getClusterLeaves:vi.fn(async()=>{requested.push(name);return leaves[name]??[];})})) as never;
     let latest={...context,places:[searchArea],candidates:[candidate('same-id')],footprints:[{place:searchArea as never,active:false,interactive:true}]};
     expect(preferMarkerHits(await mapLibreHits(native as never,{x:0,y:0},()=>latest)).hits.map(h=>h.key).sort()).toEqual(['candidate:same-id','place:same-id']);
+    expect(requested.sort()).toEqual(['rockdev-detector-candidates','rockdev-search-areas']);
     const pending=mapLibreHits(native as never,{x:0,y:0},()=>latest);
     latest={...latest,candidatesVisible:false};
     expect((await pending).hits.map(h=>h.key)).toEqual(['place:same-id']);
     const filtered=mapLibreHits(native as never,{x:0,y:0},()=>latest);latest={...latest,places:[]};
     expect((await filtered).hits).toEqual([]);
+  });
+  it('selects a single search area from its own layer',async()=>{
+    const searchArea={...place,placeId:'area',kind:'SEARCH_AREA'} as RockdevPlaceV4;
+    const native=map([feature('rockdev-search-areas','rockdev-search-areas',{id:'area',placeId:'area'})]);
+    expect((await mapLibreHits(native as never,{x:0,y:0},{...context,places:[searchArea]})).hits.map(h=>h.key)).toEqual(['place:area']);
   });
   it('combines cross-type hits, deduplicates symbols/outlines/casings, and never moves the camera',async()=>{
     const native=map([feature('rockdev-places','rockdev-places',{id:'sector'}),
