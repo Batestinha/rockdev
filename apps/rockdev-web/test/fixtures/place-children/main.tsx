@@ -12,6 +12,7 @@ const records=[ClimbingRecordSchema.parse({id:'offline-cliff',kind:'CLIFF',paren
  description:'',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
  spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
  sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null})];
+records.push(ClimbingRecordSchema.parse({...records[0],id:'other-sector',kind:'SECTOR',parentId:null,name:'Offline sector'}));
 const offlinePlaces=new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex(records.map(record=>({record,updatedAt:'2026-11-13T00:00:00Z'})),new Map(),'offline-fixture')).workspace().places;
 function Fixture(){
  const [id,setId]=useState('sector'),[online,setOnline]=useState(true);

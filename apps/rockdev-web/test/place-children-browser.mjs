@@ -17,8 +17,9 @@ const server=await createServer({root,configFile:false,esbuild:{jsx:'automatic'}
 let browser;
 try{
  await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox']});
- const page=await browser.newPage(),errors=[],requests=[];let fail=true;
- page.on('pageerror',error=>errors.push(error.message));
+ const page=await browser.newPage(),errors=[],requests=[];let fail=true;page.setDefaultTimeout(15000);
+ page.on('pageerror',error=>{errors.push(error.message);console.error('Fixture page error:',error.message);});
+ page.on('console',message=>{if(message.type()==='error')console.error('Fixture console:',message.text());});
  await page.route('**/api/v5/rockdev/places?**',route=>{
   const query=new URL(route.request().url()).searchParams;requests.push(query);
   assert.equal(query.get('maximumDepth'),'1');assert.equal(query.get('includeArchived'),'false');
