@@ -9,6 +9,8 @@ try{
  await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:900,height:900}}),errors=[],batches=[];
  page.on('pageerror',e=>errors.push(e.message));
+ await page.route('**/platform-api/v1/auth/session',route=>route.fulfill({json:{authenticated:true,user:{id:'11111111-1111-4111-8111-111111111111',displayName:'Isolated fixture actor'}}}));
+ await page.route('**/api/health/live',route=>route.fulfill({json:{status:'ok'}}));
  await page.route('**/api/v1/rockdev/climbing/**',async route=>{
   if(route.request().method()==='GET')return route.fulfill({json:{schemaVersion:1,contract:'rockexplorer.explorer-page.v1',items:[],total:0,unlocated:0,offset:0,limit:5000,revision:'empty'}});
   const batch=route.request().postDataJSON();batches.push(batch);
@@ -16,6 +18,9 @@ try{
   return route.fulfill({json:{records:batch.commands.map(c=>c.record),sequence:'1',replayed:true}});
  });
  await page.goto(server.resolvedUrls.local[0]);
+ await page.getByRole('textbox',{name:'Name',exact:true}).waitFor({timeout:15000}).catch(async error=>{
+  console.log(JSON.stringify({errors,text:(await page.locator('body').innerText()).slice(-5000)}));throw error;
+ });
  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Two pitch trad route');
  assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).count(),0);
  await page.getByRole('textbox',{name:'Source grade',exact:true}).first().fill('6b/6b+');
