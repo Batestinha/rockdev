@@ -29,8 +29,9 @@ describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>
       await c.query("UPDATE rockdev.candidate_pipelines SET enabled=true WHERE key IN ('OSM_FEATURES','ESPELEO_PT')");
       await c.query('SET LOCAL ROLE rockdev_api');
       const classes=async(key:string)=>(await discoverySources(c)).sources.find(s=>s.key===key)?.candidateClasses;
-      expect(await classes('LIDAR_SCANNER')).toEqual(['MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK']);
-      expect(await classes('OSM_FEATURES')).toEqual(['MACHINE_BOULDER','EXPOSED_BEDROCK']);
+      // LiDAR cannot find bare rock (user, 2026-11-12); it finds cliffs, and OpenStreetMap maps both bedrock and cliffs.
+      expect(await classes('LIDAR_SCANNER')).toEqual(['MACHINE_BOULDER','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','MACHINE_CLIFF']);
+      expect(await classes('OSM_FEATURES')).toEqual(['MACHINE_BOULDER','EXPOSED_BEDROCK','MACHINE_CLIFF']);
       expect(await classes('ESPELEO_PT')).toEqual(['MACHINE_BOULDER']);
       const {key}=await configureDiscoverySource(pool,actor,{requestId:randomUUID(),expectedRevision:0,label:'Empty survey',attribution:'Fixture',referenceUrl:null});
       expect(await classes(key)).toEqual(['MACHINE_BOULDER','UNCLASSIFIED']);
