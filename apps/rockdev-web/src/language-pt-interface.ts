@@ -1465,7 +1465,7 @@ export const portugueseInterface: Record<string,string> = {
   "APPLIED counts feedback workflow events. Model evidence counts are deduplicated usable examples. Only TRAIN evidence advances the activation limits of 50 positive objects, 50 negative objects, and 3 areas per class; VALIDATION and TEST remain held out.": "APLICADO conta eventos do fluxo de comentários. As contagens de evidência do modelo são exemplos utilizáveis sem duplicados. Apenas a evidência de TREINO conta para os limites de ativação de 50 objetos positivos, 50 objetos negativos e 3 áreas por classe; VALIDAÇÃO e TESTE permanecem reservados.",
   "Delivery: {value1} applied · {value2} waiting for source · {value3} near candidate · {value4} held out · {value5} unusable": "Entrega: {value1} aplicados · {value2} aguardam fonte · {value3} perto de candidato · {value4} reservados · {value5} inutilizáveis",
   "Trails & paths": "Trilhos e caminhos",
-  "Lifecycle stages": "Fases do ciclo de vida",
+  "Development stages": "Fases de desenvolvimento",
   "Grades follow the SAC hiking scale and describe mapped tags; they do not guarantee access or route suitability.": "Os graus seguem a escala SAC e descrevem etiquetas cartografadas; não garantem acesso nem adequação do percurso.",
   "More path actions": "Mais ações de caminhos",
   "Recommended": "Recomendada",

@@ -39,7 +39,7 @@ export interface MapLegendControls {
 }
 export function MapLegend({controls,credits,scanCoverage=false,scanCellSize,...rest}:{controls?:MapLegendControls;credits?:ReactNode;scanCoverage?:boolean;scanCellSize?:number;[key:string]:unknown}){
   const {t,dateLocale}=useLanguage();
-  if(!controls)return <><Typography.Text strong>{t('Rock features')}</Typography.Text><LegendHelp label={t('Lifecycle stages')}>{t(LEGEND_LIFECYCLE_DESCRIPTION)}</LegendHelp><MapObjectKey kinds={mapVectorKinds} places={rest.places===true} candidates={rest.candidates===true}/>{Object.values(rest.candidates?candidateStatusPresentation:lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}<MapBehaviorKey/></>;
+  if(!controls)return <><Typography.Text strong>{t('Rock features')}</Typography.Text><LegendHelp label={t('Development stages')}>{t(LEGEND_LIFECYCLE_DESCRIPTION)}</LegendHelp><MapObjectKey kinds={mapVectorKinds} places={rest.places===true} candidates={rest.candidates===true}/>{Object.values(rest.candidates?candidateStatusPresentation:lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}<MapBehaviorKey/></>;
   return <MapLayers controls={{...controls,credits,extensions:<>
     <details className="legend-control-group" data-map-control-section="analysis"><summary>{t('Analysis')}</summary>
       <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch size="small" aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>
