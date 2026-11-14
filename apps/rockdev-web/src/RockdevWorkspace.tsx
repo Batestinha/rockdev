@@ -264,10 +264,7 @@ const states: NativeLifecycle[] = [
   "DEVELOPMENT_ADVANCED",
 ];
 
-const statePresentation: Record<RockdevPlaceLifecycle, { label: string; color: string }> = Object.fromEntries(
-  Object.entries(lifecyclePresentation)
-    .map(([key, value]) => [key, { label: value.label, color: value.color }]),
-) as Record<RockdevPlaceLifecycle, { label: string; color: string }>;
+const statePresentation = lifecyclePresentation;
 
 type WorkspaceView = "MAP" | "HIERARCHY";
 type TaskWorkspace="places"|"discovery"|"administration";
