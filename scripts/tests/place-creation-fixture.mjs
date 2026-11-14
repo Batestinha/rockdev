@@ -47,7 +47,7 @@ export function placeCreationFixture(base,raster){
         mutations.push(body);
         if(failNext){failNext=false;await json({message:'Owned fixture recoverable save failure'},503);return true;}
         const existing=[...created.values()].find(v=>v.mutation===body.mutationId);
-        const place=existing?.place??{...reviewedPlace({...body,lifecycle:'POTENTIAL_UNVISITED'}),placeId:randomUUID(),location:body.location};
+        const place=existing?.place??{...reviewedPlace({...body,lifecycle:'DEVELOPMENT_STARTED'}),placeId:randomUUID(),location:body.location};
         created.set(place.placeId,{mutation:body.mutationId,place});photos.places.set(place.placeId,place);await json({place,replayed:!!existing});return true;
       }
       const eligible=[...created.values()].map(v=>v.place);

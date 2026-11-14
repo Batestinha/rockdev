@@ -3,7 +3,7 @@ import {RockdevPlaceV5Schema,RockdevPlaceDetailV6Schema,RockdevBrowsePageV2Schem
 import {reviewedPlace} from './workspace-discovery-fixtures.mjs';
 
 export function createExplorationFixture(role){
-  const records=Array.from({length:36},(_,index)=>RockdevPlaceV5Schema.parse({...reviewedPlace({name:`Fixture boulder ${String(index+1).padStart(2,'0')}`,lifecycle:'POTENTIAL_UNVISITED'}),
+  const records=Array.from({length:36},(_,index)=>RockdevPlaceV5Schema.parse({...reviewedPlace({name:`Fixture boulder ${String(index+1).padStart(2,'0')}`,lifecycle:'DEVELOPMENT_STARTED'}),
     placeId:`60000000-0000-4000-8000-${String(index+1).padStart(12,'0')}`,location:{type:'Point',coordinates:[-9.09066+index*.00001,38.44043]}}));
   let fieldRevision=1;const mutations=new Map();const requests=[];
   const target=records.at(-1),leaseId='70000000-0000-4000-8000-000000000001';

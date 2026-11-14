@@ -79,10 +79,10 @@ try{
   if(review){
    const place=randomUUID(),observation=randomUUID();
    await db.query(`INSERT INTO rockdev.boulders(id,name,created_by,source_kind,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
-    VALUES($1,'Reviewed fixture',$2,'DIRECT',2,ST_GeomFromGeoJSON($3),'MANUAL','DIRECT',$4,'BOULDER')`,[place,actor,JSON.stringify(point),review==='PRESENT'?'POTENTIAL_UNVISITED':'BUSTED']);
+    VALUES($1,'Reviewed fixture',$2,'DIRECT',2,ST_GeomFromGeoJSON($3),'MANUAL','DIRECT',$4,'BOULDER')`,[place,actor,JSON.stringify(point),review==='PRESENT'?'DEVELOPMENT_STARTED':'BUSTED']);
    await db.query('INSERT INTO rockdev.discovery_boulder_links(boulder_id,object_id,actor_user_id) VALUES($1,$2,$3)',[place,object,actor]);
    await db.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
-    VALUES($1,$2,1,$3,$4,$5,$6,'PLACE_STAGE',clock_timestamp())`,[observation,object,actor,sha(id),JSON.stringify({requestId:observation,objectId:object,expectedRevision:0,kind:'BOULDER',location:point,method:'PLACE_STAGE',presence:review,placeId:place,lifecycle:review==='PRESENT'?'POTENTIAL_UNVISITED':'BUSTED',observedAt:new Date().toISOString()}),review]);
+    VALUES($1,$2,1,$3,$4,$5,$6,'PLACE_STAGE',clock_timestamp())`,[observation,object,actor,sha(id),JSON.stringify({requestId:observation,objectId:object,expectedRevision:0,kind:'BOULDER',location:point,method:'PLACE_STAGE',presence:review,placeId:place,lifecycle:review==='PRESENT'?'DEVELOPMENT_STARTED':'BUSTED',observedAt:new Date().toISOString()}),review]);
   }
   return {id,object};
  };
@@ -185,7 +185,7 @@ try{
  try{await db.query('DELETE FROM rockdev.discovery_scan_resolutions');}catch{rejected=true;}finally{await db.query('ROLLBACK TO SAVEPOINT immutable');}
  check('replacement-decisions-are-immutable',rejected);
  // Both ordinary creation orders use the same bounded association service.
- const createPlace=async(x,y,{stage=true,lifecycle='POTENTIAL_UNVISITED'}={})=>{
+ const createPlace=async(x,y,{stage=true,lifecycle='DEVELOPMENT_STARTED'}={})=>{
   const id=randomUUID(),mutation=randomUUID(),point=(await db.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point($1,$2),3763),4326),15)::jsonb g',[x,y])).rows[0].g;
   await db.query(`INSERT INTO rockdev.boulders(id,name,created_by,source_kind,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
    VALUES($1,'Independent fixture',$2,'DIRECT',2,ST_GeomFromGeoJSON($3),'MANUAL','DIRECT',$4,'BOULDER')`,[id,actor,JSON.stringify(point),lifecycle]);
@@ -254,7 +254,7 @@ try{
  check('empty-revision-selection-hides-everything',(await service.map({...mapBounds,scannerRevisions:'none'})).candidates.length===0);
  await db.query('SAVEPOINT actionable_old');
  const oldReview=await new RockdevPlaceService(pool,{check:async()=>({allowed:true})}).reviewDiscoveryCandidate(actor,versionedCandidate.id,
-   {requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'POTENTIAL_UNVISITED',name:'Old revision reviewed intentionally'});
+   {requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'DEVELOPMENT_STARTED',name:'Old revision reviewed intentionally'});
  check('server-accepts-unsuperseded-older-candidate',oldReview.place.kind==='BOULDER');
  await db.query('ROLLBACK TO SAVEPOINT actionable_old');
  await db.query("SELECT set_config('rockdev.scanner_revisions',$1,true),set_config('rockdev.scanner_history','true',true)",[JSON.stringify([scannerA])]);
@@ -270,7 +270,7 @@ try{
  check('scanner-history-retains-both-revisions',snapshots.history.revisions.some(r=>r.id===scannerA&&!r.current)&&snapshots.history.revisions.some(r=>r.id===scannerB&&r.current));
  const placeService=new RockdevPlaceService(pool,{check:async()=>({allowed:true})});
  let denied;
- try{await placeService.reviewDiscoveryCandidate(actor,versionedCandidate.id,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'POTENTIAL_UNVISITED',name:'Superseded must not create'});}catch(error){denied=error;}
+ try{await placeService.reviewDiscoveryCandidate(actor,versionedCandidate.id,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'DEVELOPMENT_STARTED',name:'Superseded must not create'});}catch(error){denied=error;}
  check('server-refuses-superseded-candidate-mutation',denied?.message.includes('superseded'));
  check('history-read-does-not-leak-into-default-map',(await visible(versionedCandidate)).every(c=>c.id!==versionedCandidate.id));
  const inputs1=await captureScanningInputs(db,['LIDAR']),inputs2=await captureScanningInputs(db,['LIDAR']);

@@ -45,10 +45,10 @@ const currentContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') 
 const oldContainerLocationCheck="CHECK (kind='BOULDER' OR geom IS NOT NULL)";
 const currentContainerLocationCheck="CHECK (geom IS NULL OR typeof(geom)='blob')";
 
-/** Field-v5 was published before automatic Potential groups existed. Upgrade
+/** Field-v5 was published before automatic early-development groups existed. Upgrade
  * the downloaded GeoPackage in one transaction, retaining its native schema
  * version, rows, feature IDs, and any indexes or triggers added by QGIS. */
-function permitPotentialContainers(database:DatabaseSync):void{
+function permitEarlyContainers(database:DatabaseSync):void{
   const definition=database.prepare(`SELECT sql FROM sqlite_master
     WHERE type='table' AND name='development_places'`).get() as {sql:string}|undefined;
   if(!definition?.sql)throw new TerminalPublicationError("field_schema_mismatch","Native place table is missing");
@@ -88,7 +88,7 @@ export function applyServiceProjectionV6(database:DatabaseSync,input:unknown):vo
     {schema_version?:unknown}|undefined;
   if(schema?.schema_version!=="rockdev-field-v5")throw new TerminalPublicationError("field_schema_mismatch",
     "Service projections require the current field-v5 GeoPackage");
-  permitPotentialContainers(database);
+  permitEarlyContainers(database);
   database.exec("PRAGMA foreign_keys = ON; BEGIN IMMEDIATE");
   try{
     database.exec(`CREATE TABLE IF NOT EXISTS rockdev_service_projection_v6 (

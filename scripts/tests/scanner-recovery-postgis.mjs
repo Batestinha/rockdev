@@ -103,7 +103,7 @@ try{
  await db.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,'BOULDER',ST_Centroid(ST_GeomFromGeoJSON($2)),ST_GeomFromGeoJSON($2))`,[missedObject,JSON.stringify(placeLocation)]);
  const location=(await db.query('SELECT ST_AsGeoJSON(location)::jsonb g FROM rockdev.discovery_objects WHERE id=$1',[missedObject])).rows[0].g;
  await db.query(`INSERT INTO rockdev.discovery_observations(id,object_id,revision,actor_user_id,request_sha256,observation,presence,method,observed_at)
- VALUES($1,$2,1,$3,$4,$5,'PRESENT','PLACE_STAGE',clock_timestamp())`,[observation,missedObject,actor,sha('independent positive'),JSON.stringify({kind:'BOULDER',location,method:'PLACE_STAGE',placeId:randomUUID(),lifecycle:'POTENTIAL_UNVISITED'})]);
+ VALUES($1,$2,1,$3,$4,$5,'PRESENT','PLACE_STAGE',clock_timestamp())`,[observation,missedObject,actor,sha('independent positive'),JSON.stringify({kind:'BOULDER',location,method:'PLACE_STAGE',placeId:randomUUID(),lifecycle:'DEVELOPMENT_STARTED'})]);
  await db.query('SET LOCAL ROLE rockdev_api');const missed=await capturePointFeedback(db,missedObject,observation);await capturePointFeedback(db,missedObject,observation);await db.query('RESET ROLE');
  check('independent-positive-is-retained-without-a-candidate',missed.state==='HELD_OUT'&&(await db.query('SELECT count(*)::int n FROM rockdev.discovery_point_proposal_examples WHERE object_id=$1',[missedObject])).rows[0].n===1);
  check('missed-positive-does-not-invent-ranker-features',!(await db.query('SELECT 1 FROM rockdev.discovery_point_examples WHERE object_id=$1',[missedObject])).rowCount);

@@ -3,7 +3,7 @@ import {RockdevPlaceV5Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceRespon
 const id=n=>`60000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 const point=coordinates=>({type:'Point',coordinates});
 export const phoneSector=RockdevPlaceV5Schema.parse({placeId:id(1),parentPlaceId:id(2),kind:'SECTOR',depth:2,
-  name:'Phone fixture sector with a long name',source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',aggregateRevision:1,geometryRevision:1,
+  name:'Phone fixture sector with a long name',source:'DIRECT',lifecycle:'DEVELOPMENT_STARTED',aggregateRevision:1,geometryRevision:1,
   characteristics:[],createdAt:'2026-10-01T00:00:00.000Z',updatedAt:'2026-10-01T00:00:00.000Z',
   management:{renameMode:'DIRECT',deletion:{status:'ALLOWED',blockers:[]}},labelPoint:point([-9.091,38.441]),
   footprint:{type:'Polygon',coordinates:[[[-9.094,38.439],[-9.089,38.439],[-9.089,38.443],[-9.094,38.443],[-9.094,38.439]]]},

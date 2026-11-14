@@ -33,7 +33,7 @@ try{
   await pool.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
     position_source,creation_origin,standalone_lifecycle,feature_kind)
     VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.5,40),4326),
-      'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[place,name,actor]);
+      'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[place,name,actor]);
   const gateway={authorizeUpload:async()=>({uploadUrl:'https://media.example/upload',uploadMethod:'PUT',requiredHeaders:{}}),
     finalizeUpload:async()=>({objectKey:`sha256/aa/${sourceSha}`,sha256:sourceSha,byteSize:2048,mimeType:'image/jpeg',
       width:100,height:100,canonicalPixelSha256:pixelSha,pixelDecoderSha256:'c'.repeat(64),
@@ -92,7 +92,7 @@ try{
   await pool.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
     position_source,creation_origin,standalone_lifecycle,feature_kind)
     VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.51,40),4326),
-      'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[photoPlace,photoLabel,actor]);
+      'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[photoPlace,photoLabel,actor]);
   const photoUpload=await photos.createUploadIntent(actor,photoPlace,{mutationId:randomUUID(),fileName:'capture.jpg',
     byteSize:2048,mimeType:'image/jpeg',sha256:sourceSha,width:100,height:100,capturedAt:new Date().toISOString()});
   await photos.completeUpload(actor,photoUpload.uploadId,{});

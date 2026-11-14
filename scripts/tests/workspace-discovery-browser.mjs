@@ -30,7 +30,7 @@ const capabilities=fixtureRole==="viewer"?baseBootstrap.capabilities:{...baseBoo
   ...(fixtureRole==="full"?{canAdmin:true}:{})};
 const bootstrap={...baseBootstrap,capabilities};
 const fixtureBoulderId='30000000-0000-4000-8000-000000000099';
-const fixtureBoulder={...reviewedPlace({name:'Fixture boulder',lifecycle:'POTENTIAL_UNVISITED'}),placeId:fixtureBoulderId};
+const fixtureBoulder={...reviewedPlace({name:'Fixture boulder',lifecycle:'DEVELOPMENT_STARTED'}),placeId:fixtureBoulderId};
 const scanningSeed=ScanningPlanSchema.parse({schemaVersion:1,name:'Fixture scanning plan',origin:[-9.04,38.47],manual:{},
   requiredModalities:['LIDAR'],stages:[{id:'10000000-0000-4000-8000-000000000001',parentId:null,name:'Fixture coverage',
     kind:'STAGE',enabled:true,selector:{kind:'REMAINING'}}]});
@@ -293,7 +293,7 @@ async function intercept({ requestId, request }) {
         linkedPlace=reviewedPlace(body);photoFixture.places.set(linkedPlace.placeId,linkedPlace);return await fulfill(requestId,{place:linkedPlace,replayed:false});
       }
       if(path==='/api/v4/rockdev/places/point-proposals'){
-        manualPlace={...reviewedPlace({...body,lifecycle:'POTENTIAL_UNVISITED'}),placeId:'30000000-0000-4000-8000-000000000002',location:body.location};
+        manualPlace={...reviewedPlace({...body,lifecycle:'DEVELOPMENT_STARTED'}),placeId:'30000000-0000-4000-8000-000000000002',location:body.location};
         requests.push({path,body});photoFixture.places.set(manualPlace.placeId,manualPlace);return await fulfill(requestId,{place:manualPlace,replayed:false});
       }
       if(path==='/api/v5/rockdev/detector/scanning/selection'){
@@ -395,7 +395,7 @@ async function intercept({ requestId, request }) {
     }
     if(path==='/api/v4/rockdev/places/inventory')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.rockexplorer-list-surface.v2',
       entries:[{recordType:'PLACE',placeId:'30000000-0000-4000-8000-000000000099',name:'Fixture boulder',kind:'BOULDER',
-        source:'DIRECT',featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,
+        source:'DIRECT',featureKind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',parentPlaceId:null,
         location:{type:'Point',coordinates:[-9.09066,38.44043]},breadcrumbs:[],createdAt:'2026-09-17T12:00:00.000Z',
         createdById:'30000000-0000-4000-8000-000000000098',lastHumanEditAt:'2026-09-18T12:00:00.000Z',
         lastHumanEditorId:'30000000-0000-4000-8000-000000000098'},
@@ -1186,7 +1186,7 @@ try {
   await record('candidate-saved-inline-without-photos',true);
   const reviews=requests.filter(r=>r.path.endsWith('/review'));
   assert.equal(reviews.length,2);assert.deepEqual(reviews[0].body,reviews[1].body,'A retry changed its review identity');
-  assert.equal(reviews[1].body.lifecycle,'POTENTIAL_UNVISITED');
+  assert.equal(reviews[1].body.lifecycle,'DEVELOPMENT_STARTED');
   assert(!('reason' in reviews[1].body));
   assert(await evaluate("document.querySelector('.explorer-detail-panel:not([hidden])').innerText.includes('Potential · Human')"));
   await button('Open place');

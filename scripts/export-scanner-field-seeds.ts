@@ -22,7 +22,7 @@ try{
       coalesce((SELECT jsonb_agg(jsonb_build_object('id',a.id,'name',a.name) ORDER BY a.id) FROM ancestors a WHERE a.leaf=b.parent_place_id),'[]') parents
     FROM rockdev.boulders b WHERE b.place_epoch=2 AND b.location IS NOT NULL AND b.position_source='MANUAL' AND b.creation_origin='DIRECT'
       AND b.originating_candidate_id IS NULL AND b.tombstoned_at IS NULL AND b.archived_at IS NULL
-      AND coalesce(b.standalone_lifecycle::text,'POTENTIAL_UNVISITED') NOT IN ('BUSTED','ARCHIVED') AND NOT rockdev.product_place_is_quarantined(NULL,b.id)
+      AND coalesce(b.standalone_lifecycle::text,'DEVELOPMENT_STARTED') NOT IN ('BUSTED','ARCHIVED') AND NOT rockdev.product_place_is_quarantined(NULL,b.id)
       AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews r WHERE r.place_id=b.id)
     ORDER BY b.id LIMIT 1001`)).rows;
   if(points.length>1000)throw Error('Export a bounded survey cohort before growing this artifact');

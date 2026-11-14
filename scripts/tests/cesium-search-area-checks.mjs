@@ -33,7 +33,7 @@ export async function checkCesiumSearchAreas({evaluate,until,click}){
   await evaluate("cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place],containerFootprints:[]})");
   await until("!cesiumFixture.entities().getById('footprint:saved-area:0')");
   await evaluate(`window.mixedArea={...cesiumFixture.place,placeId:'mixed-area',name:'Hand-drawn opportunity',kind:'SEARCH_AREA',
-    lifecycle:'POTENTIAL_UNVISITED',labelPoint:{type:'Point',coordinates:[-9.1495,38.751]},footprint:clusteredArea};
+    lifecycle:'DEVELOPMENT_STARTED',labelPoint:{type:'Point',coordinates:[-9.1495,38.751]},footprint:clusteredArea};
     window.mixedCandidates=[{candidateKind:'BOULDER'},{candidateKind:'SCOUTING_AREA',areaType:'COMPLEX_CLUSTER'},
       {candidateKind:'SCOUTING_AREA',areaType:'EXPOSED_BEDROCK'},{candidateKind:'CLIFF_TO_APRON'}].map((type,i)=>({
         ...type,candidateId:'mixed-'+i,status:'UNREVIEWED',score:.9,modalities:[],location:{type:'Point',coordinates:[-9.1495,38.751]}}));
