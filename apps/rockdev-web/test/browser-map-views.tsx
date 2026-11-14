@@ -123,7 +123,7 @@ const googleFrame=()=>nativeQuery('iframe[title="Google 3D map"]') as HTMLIFrame
 (document as any).querySelector=(selector:string)=>nativeQuery(selector)??googleFrame()?.contentDocument?.querySelector(selector)??null;
 (document as any).querySelectorAll=(selector:string)=>{const parent=[...nativeQueryAll(selector)];
   const child=googleFrame()?.contentDocument?.querySelectorAll(selector);return [...parent,...(child?[...child]:[])];};
-const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", featureKind: "BOULDER", lifecycle: "POTENTIAL_UNVISITED",source:'DIRECT',
+const place = { placeId: "place-one", name: "Test boulder", kind: "BOULDER", featureKind: "BOULDER", lifecycle: "DEVELOPMENT_STARTED",source:'DIRECT',
   parentPlaceId: null, location: { type: "Point", coordinates: [-9.09, 38.44] }, revealChildrenAtZoom: 15 };
 const sector = {placeId:'test-sector',name:'Test sector',kind:'SECTOR',lifecycle:'DEVELOPMENT_STARTED',
   parentPlaceId:null,revealChildrenAtZoom:17,labelPoint:{type:'Point',coordinates:[-9.09,38.44]},

@@ -41,7 +41,7 @@ export const serviceProjectionMarkerBytes=(snapshot:ServiceProjectionSnapshotV6)
 }),"utf8");
 
 const oldContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') OR lifecycle IN ('DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'))";
-const currentContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') OR lifecycle IN ('POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'))";
+const currentContainerStageCheck="CHECK (kind NOT IN ('REGION','AREA','SECTOR') OR lifecycle IN ('DEVELOPMENT_STARTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'))";
 const oldContainerLocationCheck="CHECK (kind='BOULDER' OR geom IS NOT NULL)";
 const currentContainerLocationCheck="CHECK (geom IS NULL OR typeof(geom)='blob')";
 

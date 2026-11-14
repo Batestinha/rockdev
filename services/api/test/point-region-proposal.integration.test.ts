@@ -20,7 +20,7 @@ describe.skipIf(!file)('retired manual Region proposals against PostgreSQL',()=>
       const created=await service.createBoulder(actor,{mutationId:randomUUID(),name:'Physical field observation',
         parentPlaceId:null,expectedParentAggregateRevision:null,location:{type:'Point',coordinates:[-9.101,38.44]},
         positionSource:'MANUAL'});
-      expect(created.place).toMatchObject({kind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',depth:3});
+      expect(created.place).toMatchObject({kind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',depth:3});
       expect(created.place.parentPlaceId).not.toBeNull();
       expect(Number((await owner.query('SELECT count(*)::int n FROM rockdev.development_place_containers')).rows[0].n)).toBeGreaterThan(before);
     });

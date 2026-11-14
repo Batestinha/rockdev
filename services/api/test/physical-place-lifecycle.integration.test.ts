@@ -23,9 +23,9 @@ describe.skipIf(!file)('current physical place lifecycle against PostgreSQL',()=
       const places=new RockdevPlaceService(pool,access),photos=new RockdevPhotoService(pool,access,gateway);
       const created=await places.createBoulder(actor,{mutationId:randomUUID(),name:'Field boulder',parentPlaceId:null,
         expectedParentAggregateRevision:null,location:{type:'Point',coordinates:[-8.5,40]},positionSource:'MANUAL'});
-      expect(created.place).toMatchObject({lifecycle:'POTENTIAL_UNVISITED',depth:3});
+      expect(created.place).toMatchObject({lifecycle:'DEVELOPMENT_STARTED',depth:3});
       const parentId=created.place.parentPlaceId!;
-      expect((await places.detail(actor,parentId))?.place).toMatchObject({kind:'SECTOR',lifecycle:'POTENTIAL_UNVISITED'});
+      expect((await places.detail(actor,parentId))?.place).toMatchObject({kind:'SECTOR',lifecycle:'DEVELOPMENT_STARTED'});
       await expect(places.transition(actor,created.place.placeId,{mutationId:randomUUID(),
         expectedAggregateRevision:created.place.aggregateRevision,lifecycle:'DEVELOPMENT_STARTED'}))
         .rejects.toMatchObject({code:'invalid_place_kind'});
@@ -43,8 +43,8 @@ describe.skipIf(!file)('current physical place lifecycle against PostgreSQL',()=
       await topo.archiveProblem(actor,line.lineId,{mutationId:randomUUID(),reason:'Fixture archive'});
       expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');
       await owner.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture archive' WHERE boulder_id=$1",[created.place.placeId,actor]);
-      expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('POTENTIAL_UNVISITED');
-      expect((await places.detail(actor,parentId))?.place.lifecycle).toBe('POTENTIAL_UNVISITED');
+      expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');
+      expect((await places.detail(actor,parentId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');
       await owner.query('UPDATE rockdev.photo_submissions SET archived_at=NULL,archived_by=NULL,archive_reason=NULL WHERE boulder_id=$1',[created.place.placeId]);
       await topo.restoreProblem(actor,line.lineId,{mutationId:randomUUID(),reason:'Fixture restore'});
       expect((await places.detail(actor,created.place.placeId))?.place.lifecycle).toBe('DEVELOPMENT_STARTED');

@@ -58,7 +58,7 @@ const NATIVE_CHANGESET = [
     table: "development_places",
     type: "update" as const,
     changes: [
-      { column: 4, name: "lifecycle", type: "text", old: "POTENTIAL_UNVISITED", new: "DEVELOPMENT_STARTED" },
+      { column: 4, name: "lifecycle", type: "text", old: new: "DEVELOPMENT_STARTED" },
     ],
   },
 ];

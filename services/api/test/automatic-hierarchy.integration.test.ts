@@ -31,7 +31,7 @@ async function boulder(client:PoolClient,metres:number,base=-8.5){
   const id=randomUUID();await client.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,
     location,position_source,creation_origin,standalone_lifecycle,feature_kind)
     VALUES($1,NULL,$2,'DIRECT',$3,2,ST_Project(ST_SetSRID(ST_Point($4,40),4326)::geography,
-      $5::double precision,pi()/2)::geometry,'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,
+      $5::double precision,pi()/2)::geometry,'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,
     [id,`Boulder ${id.slice(0,8)}`,actor,base,metres]);return id;
 }
 async function hierarchy(client:PoolClient,ids:string[]){return (await client.query<{id:string;sector:string;area:string;region:string;stage:string}>(`
@@ -136,11 +136,11 @@ describe.skipIf(!file)('automatic hierarchy and problem stages',()=>{
     await owner.query(`UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,
       archive_reason='Photo archived in test' WHERE boulder_id=$1`,[developed,actor]);
     await owner.query('SET LOCAL ROLE rockdev_api');
-    expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('POTENTIAL_UNVISITED');
+    expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('DEVELOPMENT_STARTED');
     expect((await owner.query(`SELECT previous_stage::text,next_stage::text FROM rockdev.automatic_stage_events
       WHERE boulder_id=$1 ORDER BY occurred_at`,[developed])).rows).toEqual([
-      {previous_stage:'POTENTIAL_UNVISITED',next_stage:'DEVELOPMENT_STARTED'},
-      {previous_stage:'DEVELOPMENT_ADVANCED',next_stage:'POTENTIAL_UNVISITED'}]);
+      {previous_stage:next_stage:'DEVELOPMENT_STARTED'},
+      {previous_stage:'DEVELOPMENT_ADVANCED',next_stage:'DEVELOPMENT_STARTED'}]);
     await owner.query(`UPDATE rockdev.boulders SET standalone_lifecycle='BUSTED',aggregate_revision=aggregate_revision+1
       WHERE id=$1`,[developed]);
     expect((await hierarchy(owner,[developed]))[0]!.stage).toBe('BUSTED');

@@ -1,3 +1,4 @@
+import {readRetiredDevelopmentStages} from '@topomare/rockexplorer/climbing/retired-stage';
 import {z} from 'zod';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {ClimbingExplorerIndex,type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
@@ -31,7 +32,7 @@ export function ropedOfflineView(places:readonly SavedPlace[],saved:(RockdevOffl
     (saved?.records??[]).map(({record,updatedAt})=>[record.id,{record,updatedAt,status:'SAVED' as const}]));
   for(const entry of entries){
     const batch=entry.batch;if(batch.schemaVersion!==13||batch.accountId!==accountId)continue;
-    const operation=batch.operations[0]!,receipt=entry.receipt&&'schemaVersion' in entry.receipt&&entry.receipt.schemaVersion===13?entry.receipt:undefined;
+    const operation=readRetiredDevelopmentStages(batch.operations[0]) as typeof batch.operations[0],receipt=entry.receipt&&'schemaVersion' in entry.receipt&&entry.receipt.schemaVersion===13?entry.receipt:undefined;
     const result=receipt?.results[0];
     if(result?.status==='APPLIED'){
       for(const record of result.records??[]){const known=records.get(record.id);
@@ -49,7 +50,7 @@ export function ropedOfflineView(places:readonly SavedPlace[],saved:(RockdevOffl
     }
   }
   const byId=new Map<string,{record:ClimbingRecord;updatedAt:string}>();
-  for(const place of places){const parsed=ClimbingRecordSchema.safeParse(place.record);
+  for(const place of places){const parsed=ClimbingRecordSchema.safeParse(readRetiredDevelopmentStages(place.record));
     if(parsed.success&&typeof place.updatedAt==='string')byId.set(parsed.data.id,{record:parsed.data,updatedAt:place.updatedAt});}
   const segments=(saved?.segments??[]).map(record=>({record,updatedAt:saved!.savedAt}));
   // The explorer needs a closed graph: the climbs, their segments and the

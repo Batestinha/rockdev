@@ -132,7 +132,7 @@ export function PlaceInventory(props:Props){
     const parent=offlineParents.get(p.boulderId??p.containerPlaceId);
     const path=[...(parent?.path??[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH' as const}]),{nodeId:`problem:${p.problemId}`,name:p.name,kind:'PROBLEM' as const}];
     return {nodeId:`problem:${p.problemId}`,parentNodeId:path.at(-2)!.nodeId,kind:'PROBLEM',name:p.name,path,placeId:p.boulderId??p.containerPlaceId,candidateId:null,photoId:null,problemId:p.problemId,
-      mapPlaceId:p.boulderId??p.containerPlaceId,stage:parent?.stage??'POTENTIAL_UNVISITED',archiveState:'ACTIVE',lastEditedAt:p.updatedAt,grade:p.grade,description:p.description,characteristics:[],matched:true,hasChildren:false};
+      mapPlaceId:p.boulderId??p.containerPlaceId,stage:parent?.stage??'DEVELOPMENT_STARTED',archiveState:'ACTIVE',lastEditedAt:p.updatedAt,grade:p.grade,description:p.description,characteristics:[],matched:true,hasChildren:false};
   });
   const rows=online?onlineRows:[...offlineRows,...(!unavailable?problemRows:[])];
   const byId=useMemo(()=>new Map((rows??[]).map(node=>[node.nodeId,node])),[rows]);

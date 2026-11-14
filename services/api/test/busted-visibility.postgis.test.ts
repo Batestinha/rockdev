@@ -14,7 +14,7 @@ describe.skipIf(!file)("busted visibility against isolated PostGIS",()=>{
       for(const [index,id] of ids.entries())await owner.query(`INSERT INTO rockdev.boulders
         (id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
         VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT',$4,'BOULDER')`,
-        [id,`Visibility fixture ${index}`,actor,index%2===0?"BUSTED":"POTENTIAL_UNVISITED"]);
+        [id,`Visibility fixture ${index}`,actor,index%2===0?"BUSTED":"DEVELOPMENT_STARTED"]);
       await owner.query("SET LOCAL ROLE rockdev_api");
       const browse=new RockdevBrowseV2Service(pool);
       const places=new RockdevPlaceService(pool,{check:async()=>({allowed:true})} as never);

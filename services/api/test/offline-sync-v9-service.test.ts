@@ -91,7 +91,7 @@ function fixture(owner?:Pick<ClimbingPlaces,'create'|'position'|'stage'|'detail'
   });
   const positionBoulder=vi.fn(async(_actor:string,boulderId:string,request:{mutationId:string;location:unknown;positionSource:string})=>{
     const place={placeId:boulderId,kind:"BOULDER",name:"Positioned",parentPlaceId:null,depth:0,
-      source:"DIRECT",lifecycle:"POTENTIAL_UNVISITED",featureKind:"BOULDER",aggregateRevision:2,geometryRevision:2,
+      source:"DIRECT",lifecycle:"DEVELOPMENT_STARTED",featureKind:"BOULDER",aggregateRevision:2,geometryRevision:2,
       location:request.location,positionSource:request.positionSource,originatingCandidateId:null,characteristics:[],
       createdAt:new Date().toISOString(),updatedAt:new Date().toISOString(),
       management:{renameMode:"DIRECT",deletion:{status:"ALLOWED",blockers:[]}}};
@@ -193,7 +193,7 @@ describe("offline sync v9 receipt boundary",()=>{
       observedAt:new Date().toISOString(),placeId:randomUUID(),expectedAggregateRevision:1,expectedGeometryRevision:1,
       location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS"};
     f.positionBoulder.mockRejectedValueOnce(new RockdevPlaceError("revision_conflict","Position changed"));
-    f.detail.mockResolvedValue({place:{aggregateRevision:4,geometryRevision:3,kind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED",
+    f.detail.mockResolvedValue({place:{aggregateRevision:4,geometryRevision:3,kind:"BOULDER",lifecycle:"DEVELOPMENT_STARTED",
       location:{type:"Point",coordinates:[-9.1,38.1]},positionSource:"MANUAL"}});
     expect(await f.service.submit(f.actor,f.batch([operation]))).toMatchObject({stage:"NEEDS_REVIEW",results:[{
       status:"STALE",aggregateRevision:4,geometryRevision:3,draftValue:operation,

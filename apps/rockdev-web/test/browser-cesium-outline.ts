@@ -49,7 +49,7 @@ const variants:Record<string,()=>void>={
 const overlays=new CesiumSceneOverlays(viewer,point=>tiles.getHeight(point,viewer.scene));
 const footprint={type:'Polygon',coordinates:[ring]};
 const footprintProps=(faded=false)=>({hierarchyPlaces:[],containerColors:{REGION:'#ff00ff',AREA:'#ff00ff',SECTOR:'#ff00ff'},
-  containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint,lifecycle:'POTENTIAL_UNVISITED'},active:!faded,interactive:false,faded}]}) as never;
+  containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint,lifecycle:'DEVELOPMENT_STARTED'},active:!faded,interactive:false,faded}]}) as never;
 const view={west:lon-.1,east:lon+.1,south:lat-.1,north:lat+.1,zoom:16};
 let churn:ReturnType<typeof setInterval>|undefined;
 Object.assign(variants,{

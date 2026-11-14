@@ -258,7 +258,6 @@ function TrailPanel(props:import('react').ComponentProps<typeof LazyTrailPanel>)
 }
 
 const states: NativeLifecycle[] = [
-  "POTENTIAL_UNVISITED",
   "BUSTED",
   "DEVELOPMENT_STARTED",
   "DEVELOPMENT_ADVANCED",

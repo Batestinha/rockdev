@@ -13,7 +13,7 @@ import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const location={type:'Point' as const,coordinates:[-8.5,40] as [number,number]};
 const footprint={type:'Polygon' as const,coordinates:[[[-8.501,39.999],[-8.499,39.999],[-8.499,40.001],[-8.501,40.001],[-8.501,39.999]]]};
-const place=(kind:'BOULDER'|'CLIFF'):ClimbingRecord=>({id:randomUUID(),revision:1,kind,name:'Created place',description:'',parentId:null,stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',generated:false,
+const place=(kind:'BOULDER'|'CLIFF'):ClimbingRecord=>({id:randomUUID(),revision:1,kind,name:'Created place',description:'',parentId:null,stage:'DEVELOPMENT_STARTED',visibility:'PUBLIC',generated:false,
  spatial:{point:location,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 describe.skipIf(!file)('opportunity consumption and retained lineage',()=>{
  it('consumes each terrain area for a newly created boulder, but not a cliff, old revision or later lead',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
@@ -51,7 +51,7 @@ describe.skipIf(!file)('opportunity consumption and retained lineage',()=>{
   const sector={...place('BOULDER'),id:randomUUID(),kind:'SECTOR' as const};let created:ClimbingRecord;
   const batch=vi.fn(async(_credential:string,request:{commands:{record:ClimbingRecord}[]})=>{created={...request.commands[0]!.record,parentId:sector.id};return {records:[created],sequence:'1',replayed:batch.mock.calls.length>1};});
   const owner={batch,editorRecord:vi.fn(async()=>sector),editorPlace:vi.fn(async()=>({place:new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([{record:sector,updatedAt:new Date().toISOString()},{record:created,updatedAt:new Date().toISOString()}],new Map(),'1')).place(created.id)}))} as unknown as ClimbingClient;
-  const actor=randomUUID(),request={requestId:randomUUID(),expectedObservationRevision:candidate.observationRevision,lifecycle:'POTENTIAL_UNVISITED',name:'Converted place',...(target==='CLIFF'?{parentId:sector.id}:{})};
+  const actor=randomUUID(),request={requestId:randomUUID(),expectedObservationRevision:candidate.observationRevision,lifecycle:'DEVELOPMENT_STARTED',name:'Converted place',...(target==='CLIFF'?{parentId:sector.id}:{})};
   const result=await reviewOpportunity(pool,owner,'original-user-credential',actor,candidate,request);expect('place' in result&&result.place.kind).toBe(target);
   expect((await c.query('SELECT outcome,scope,target_kind,place_id FROM rockdev.opportunity_consumptions')).rows).toEqual([{outcome:'SUCCEEDED',scope:'DIRECT',target_kind:target,place_id:created!.id}]);
   expect((await c.query('SELECT origin FROM rockdev.opportunity_provenance_outbox')).rows[0].origin).toMatchObject({target,scope:'DIRECT',sourceCandidateId:id,sourceSha256:'d'.repeat(64)});

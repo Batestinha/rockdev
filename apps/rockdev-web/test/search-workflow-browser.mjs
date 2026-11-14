@@ -45,7 +45,7 @@ const poi={...geo,featureId:'osm:poi:1',name:'Test viewpoint',category:'VIEWPOIN
   localityRelation:'WITHIN',location:{type:'Point',coordinates:[-9.10,38.43]},importance:.7};
 const geography=[geo,town,poi];
 const place={placeId:'11111111-1111-4111-8111-111111111111',name:'Test rock',kind:'BOULDER',featureKind:'BOULDER',
-  source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,depth:0,
+  source:'DIRECT',lifecycle:'DEVELOPMENT_STARTED',parentPlaceId:null,depth:0,
   location:{type:'Point',coordinates:[-9.091,38.441]},hasChildren:false,breadcrumbs:[],characteristics:[]};
 const requests=[],errors=[],checks=[];
 let browser;

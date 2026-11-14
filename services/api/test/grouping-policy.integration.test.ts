@@ -13,7 +13,7 @@ async function boulder(client:PoolClient,metres:number){
   const id=randomUUID();await client.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,
     location,position_source,creation_origin,standalone_lifecycle,feature_kind)
     VALUES($1,NULL,$2,'DIRECT',$3,2,ST_Project(ST_SetSRID(ST_Point(-4.2,40),4326)::geography,
-      $4::double precision,pi()/2)::geometry,'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,
+      $4::double precision,pi()/2)::geometry,'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,
     [id,'Distance test '+id.slice(0,8),actor,metres]);return id;
 }
 async function memberships(client:PoolClient,ids:string[]){return (await client.query(`SELECT b.id,b.parent_place_id sector,

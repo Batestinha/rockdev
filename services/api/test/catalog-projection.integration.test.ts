@@ -22,7 +22,7 @@ describe.skipIf(!url)('automatic projection against PostGIS',()=>{
         (id,site_id,name,source_kind,created_by,place_epoch,location,position_source,
          creation_origin,standalone_lifecycle,feature_kind,membership_mode)
         VALUES($1,NULL,'Projection fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),
-          'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[id,creator]);
+          'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER','AUTOMATIC')`,[id,creator]);
     const access={check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:creator})} as unknown as AccessService;
     const gateway:RockdevMediaGateway={
       authorizeUpload:async()=>({uploadUrl:'https://fixture.invalid/upload',uploadMethod:'PUT',requiredHeaders:{}}),

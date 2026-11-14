@@ -4,12 +4,12 @@ import { describe,expect,it } from "vitest";
 import { offlinePlacePage } from "../src/hierarchy-model.js";
 const id=(value:number)=>`10000000-0000-4000-8000-${String(value).padStart(12,"0")}`;
 // Browse uses only these current place fields. Geometry/actions are loaded by the selected-detail boundary.
-const place=(value:number,kind:RockdevPlaceV4["kind"],name:string,parent:number|null,depth:number,lifecycle="POTENTIAL_UNVISITED",located=true)=>({
+const place=(value:number,kind:RockdevPlaceV4["kind"],name:string,parent:number|null,depth:number,lifecycle="DEVELOPMENT_STARTED",located=true)=>({
   placeId:id(value),kind,name,parentPlaceId:parent===null?null:id(parent),depth,lifecycle,source:"DIRECT",
   ...(kind==="BOULDER"?{location:located?{type:"Point",coordinates:[-9,38]}:null}:{labelPoint:{type:"Point",coordinates:[-9,38]}}),
 } as RockdevPlaceV4);
 const places=[place(1,"REGION","Main",null,0),place(2,"AREA","Area",1,1),place(3,"SECTOR","Sector",2,2),
-  place(4,"BOULDER","Ｎｅｅｄｌｅ 100%",3,3),place(5,"BOULDER","Needle two",3,3,"POTENTIAL_UNVISITED",false),
+  place(4,"BOULDER","Ｎｅｅｄｌｅ 100%",3,3),place(5,"BOULDER","Needle two",3,3,"DEVELOPMENT_STARTED",false),
   place(10,"REGION","Busted",null,0,"BUSTED"),place(11,"AREA","Hidden Area",10,1),place(12,"SECTOR","Hidden Sector",11,2),place(13,"BOULDER","Hidden Boulder",12,3)];
 describe("current offline place browsing",()=>{
   it("loads immediate branches and bounded pages without promoting filtered descendants to roots",()=>{

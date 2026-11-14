@@ -25,7 +25,7 @@ describe.skipIf(!file)("offline replacement journal PostgreSQL boundaries",()=>{
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-replacement-journal',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",[sourceSha,actor]);
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Replacement journal','DIRECT',$2,2,
-        ST_SetSRID(ST_Point(-9,38),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[boulder,actor]);
+        ST_SetSRID(ST_Point(-9,38),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[boulder,actor]);
       const declarations=new Map<string,any>();
       const gateway:RockdevMediaGateway={
         authorizeUpload:async(request)=>{declarations.set(request.uploadId,request);return {uploadUrl:"https://media.example/upload",uploadMethod:"PUT",requiredHeaders:{}};},

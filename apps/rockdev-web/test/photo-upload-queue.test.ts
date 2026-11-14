@@ -76,7 +76,7 @@ describe("place-owned photo uploads", () => {
       fieldSchemaVersion: "rockdev-field-v4", batchId: crypto.randomUUID(), deviceId: crypto.randomUUID(), sequence: 1,
       projectId: "fixture", baseProjectVersion: 1, createdAt: time, submissionState: "NEVER_ATTEMPTED",
       operations: [{ kind: "PLACE_CREATE", operationId: placeId, featureId: placeId, placeKind: "BOULDER", parent: null,
-        name: "Standalone", lifecycle: "POTENTIAL_UNVISITED", featureKind: "BOULDER", location: { type: "Point", coordinates: [-9, 38] }, observedAt: time }, ...selected.operations],
+        name: "Standalone", lifecycle: "DEVELOPMENT_STARTED", featureKind: "BOULDER", location: { type: "Point", coordinates: [-9, 38] }, observedAt: time }, ...selected.operations],
       objects: selected.objects.map(object => object.manifest) });
     expect(batch.operations).toHaveLength(3); expect(new TextDecoder().decode(selected.objects[0]!.bytes)).toBe("fixture");
     queue.queued("manual", batch.batchId); expect(queue.hasPending()).toBe(false);

@@ -6,10 +6,10 @@ import {mapPointsGeoJson} from '../src/PlaceMap.js';
 
 const hit=(id:string,kind:MapHit['kind']='PLACE'):MapHit=>({key:`${kind}:${id}`,kind,id,name:id,objectType:'SECTOR',geometry:{type:'Point',coordinates:[0,0]}});
 const container=(placeId:string,kind:RockdevPlaceV4['kind'],parentPlaceId:string|null,point:[number,number]=[-9,38])=>({
-  placeId,kind,parentPlaceId,name:placeId,lifecycle:'POTENTIAL_UNVISITED',labelPoint:{type:'Point',coordinates:point},
+  placeId,kind,parentPlaceId,name:placeId,lifecycle:'DEVELOPMENT_STARTED',labelPoint:{type:'Point',coordinates:point},
 } as RockdevPlaceV4);
 const boulder=(placeId:string,parentPlaceId:string,point:[number,number])=>({
-  placeId,kind:'BOULDER',parentPlaceId,name:placeId,featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',location:{type:'Point',coordinates:point},
+  placeId,kind:'BOULDER',parentPlaceId,name:placeId,featureKind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',location:{type:'Point',coordinates:point},
 } as RockdevPlaceV4);
 
 describe('container drill-down',()=>{

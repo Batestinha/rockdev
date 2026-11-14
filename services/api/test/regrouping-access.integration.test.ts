@@ -26,7 +26,7 @@ describe.skipIf(!file)('access-preserving regrouping',()=>{
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind,parent_place_id,membership_mode)
         VALUES($1,NULL,'Moved member','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.51,40),4326),
-          'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER',$3,'AUTOMATIC')`,[boulder,actor,source]);
+          'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER',$3,'AUTOMATIC')`,[boulder,actor,source]);
       await owner.query(`INSERT INTO rockdev.access_parkings(id,name,location,provenance,created_by)
         VALUES($1,'Area parking',ST_SetSRID(ST_Point(-8.55,40),4326),'{"source":"MANUAL"}'::jsonb,$2)`,[parking,actor]);
       await owner.query(`INSERT INTO rockdev.access_parking_place_links(parking_id,place_id,linked_by) VALUES($1,$2,$3)`,[parking,area,actor]);

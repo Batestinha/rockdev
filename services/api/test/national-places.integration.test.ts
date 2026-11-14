@@ -18,7 +18,7 @@ describe.skipIf(!file)("national places (isolated PostgreSQL)",()=>{
       const request={mutationId:randomUUID(),name:`National root ${actor}`,parentPlaceId:null,expectedParentAggregateRevision:null,
         location:{type:"Point" as const,coordinates:[-25.5,37.8] as [number,number]},positionSource:"MANUAL" as const};
       const created=await places.createBoulder(actor,request);
-      expect(created.place).toMatchObject({kind:"BOULDER",depth:3,lifecycle:"POTENTIAL_UNVISITED"});
+      expect(created.place).toMatchObject({kind:"BOULDER",depth:3,lifecycle:"DEVELOPMENT_STARTED"});
       expect(created.place.parentPlaceId).not.toBeNull();
       expect((await places.createBoulder(actor,request)).replayed).toBe(true);
       expect(Number((await pool.query("SELECT count(*) AS n FROM rockdev.development_place_containers")).rows[0].n)).toBeGreaterThan(before);

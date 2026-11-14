@@ -4,7 +4,7 @@ import type {RockdevPlaceInventoryItem} from '@topomare/rockdev-contracts';
 
 const actor='00000000-0000-4000-8000-000000000001';
 const place:RockdevPlaceInventoryItem={recordType:'PLACE',placeId:'00000000-0000-4000-8000-000000000002',name:'Area',kind:'AREA',
-  source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,location:{type:'Point',coordinates:[-9.1,38.4]},breadcrumbs:[],
+  source:'DIRECT',lifecycle:'DEVELOPMENT_STARTED',parentPlaceId:null,location:{type:'Point',coordinates:[-9.1,38.4]},breadcrumbs:[],
   createdAt:'2026-09-18T10:00:00Z',createdById:actor,lastHumanEditAt:null,lastHumanEditorId:null};
 
 it('labels container coordinates as its label point and credits a resolved creator',()=>{

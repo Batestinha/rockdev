@@ -18,7 +18,7 @@ async function fixture(c:PoolClient,pool:DatabasePool){
     ($2,'SECTOR',$1,1,'A','DEVELOPMENT_STARTED',ST_SetSRID(ST_Point(-8.51,40),4326),ST_MakeEnvelope(-8.53,39.98,-8.49,40.02,4326),'AUTOMATIC','AUTOMATIC','DIRECT',$4),
     ($3,'SECTOR',$1,1,'B','DEVELOPMENT_STARTED',ST_SetSRID(ST_Point(-8.47,40),4326),ST_MakeEnvelope(-8.49,39.98,-8.45,40.02,4326),'AUTOMATIC','AUTOMATIC','DIRECT',$4)`,[area,a,b,actor]);
   await c.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,parent_place_id,membership_mode)
-    SELECT id,NULL,'Member','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.51,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER',$3,'AUTOMATIC'
+    SELECT id,NULL,'Member','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.51,40),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER',$3,'AUTOMATIC'
     FROM unnest($1::uuid[]) id`,[[memberA,memberB],actor,a]);
   await c.query(`INSERT INTO rockdev.access_parkings(id,name,location,notes,provenance,created_by)
     SELECT id,'Same name',ST_SetSRID(ST_Point(-8.55,40),4326),'Exact original note','{"source":"MANUAL"}',$2 FROM unnest($1::uuid[]) id`,[[parking,otherParking],actor]);

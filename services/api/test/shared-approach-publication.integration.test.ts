@@ -22,7 +22,7 @@ describe.skipIf(!file)('shared approach Catalog publication with real PostGIS gu
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind,parent_place_id,membership_mode)
         VALUES($1,NULL,'Unrelated topo draft','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),
-          'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER',NULL,'AUTOMATIC')`,[boulder,actor]);
+          'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER',NULL,'AUTOMATIC')`,[boulder,actor]);
       await owner.query('UPDATE rockdev.shared_approach_runtime_state SET enabled=true,activated_at=clock_timestamp() WHERE singleton');
       const access={check:async()=>({allowed:true})} as unknown as AccessService;
       const sha='a'.repeat(64),gateway:RockdevMediaGateway={

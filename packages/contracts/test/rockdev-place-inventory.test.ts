@@ -29,7 +29,7 @@ describe('written place inventory contract',()=>{
   it('carries creator and last human editor without assigning a human creator to detector candidates',()=>{
     const actor=uuid('7'),job=uuid('8');
     const response=RockdevPlaceInventoryResponseSchema.parse({schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
-      entries:[{recordType:'PLACE',placeId:uuid('4'),name:'Sector',kind:'SECTOR',source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',
+      entries:[{recordType:'PLACE',placeId:uuid('4'),name:'Sector',kind:'SECTOR',source:'DIRECT',lifecycle:'DEVELOPMENT_STARTED',
         parentPlaceId:null,location:null,breadcrumbs:[],createdAt:'2026-09-18T10:00:00.000Z',createdById:actor,
         lastHumanEditAt:'2026-09-18T12:00:00.000Z',lastHumanEditorId:actor},
       {recordType:'CANDIDATE',candidateId:uuid('5'),objectId:uuid('6'),name:'Potential boulder',kind:'BOULDER',
@@ -40,7 +40,7 @@ describe('written place inventory contract',()=>{
   it('preserves a null creator for service-published places',()=>{
     const response=RockdevPlaceInventoryResponseSchema.parse({schemaVersion:2,contract:'topomare.rockdev.place-inventory.v2',
       entries:[{recordType:'PLACE',placeId:uuid('9'),name:'Detector sector',kind:'SECTOR',source:'DETECTOR',
-        lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,location:null,breadcrumbs:[],
+        lifecycle:'DEVELOPMENT_STARTED',parentPlaceId:null,location:null,breadcrumbs:[],
         createdAt:'2026-09-18T10:00:00.000Z',createdById:null,lastHumanEditAt:null,lastHumanEditorId:null}],
       truncated:false,nextCursor:null});
     expect(response.entries[0]).toMatchObject({createdById:null});

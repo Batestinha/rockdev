@@ -12,7 +12,7 @@ import type {DatabasePool} from '../database.js';
 export async function reviewPotentialCliff(pool:DatabasePool,owner:ClimbingClient,credential:string,actor:string,
   candidate:DiscoveryCandidate,raw:unknown){
   const request=DiscoveryPlaceReviewRequestSchema.parse(raw);
-  if(candidate.candidateKind!=='POTENTIAL_CLIFF'||!request.parentId||!['POTENTIAL_UNVISITED','BUSTED'].includes(request.lifecycle))throw new ClimbingTransportError(400,'cliff_sector_and_review_stage_required');
+  if(candidate.candidateKind!=='POTENTIAL_CLIFF'||!request.parentId||!['DEVELOPMENT_STARTED','BUSTED'].includes(request.lifecycle))throw new ClimbingTransportError(400,'cliff_sector_and_review_stage_required');
   const hash=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex');
   const signature=hash({actor,candidateId:candidate.candidateId,request});
   const h=hash(['rockdev:cliff-candidate',candidate.objectId]),id=`${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;

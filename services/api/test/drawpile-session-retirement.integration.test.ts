@@ -52,7 +52,7 @@ async function boulderFixture(owner: PoolClient, actor: string, name: string): P
   const boulder = randomUUID();
   await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
     position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,$3,'DIRECT',$2,2,
-    ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`, [boulder, actor, name]);
+    ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`, [boulder, actor, name]);
   return boulder;
 }
 

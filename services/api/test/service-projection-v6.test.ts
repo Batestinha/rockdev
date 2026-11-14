@@ -52,7 +52,7 @@ describe("service-authored field-v6 projection",()=>{
         database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
         database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,
           aggregate_revision,geometry_revision,observed_at) VALUES(?,'BOULDER',NULL,
-          'Before','POTENTIAL_UNVISITED',1,1,?)`).run(boulder,observedAt);
+          'Before','DEVELOPMENT_STARTED',1,1,?)`).run(boulder,observedAt);
       }finally{database.close();}
       const files=new Map<string,Buffer>([["rockdev.gpkg",readFileSync(path)]]);
       const projectId="55555555-5555-4555-8555-555555555555",transaction="66666666-6666-4666-8666-666666666666";
@@ -106,7 +106,7 @@ describe("service-authored field-v6 projection",()=>{
         mutationId:mutation,recordKind:"PLACE",recordId:boulder,placeId:boulder,fieldKey:"NAME",
         fieldRevision:2,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
         record:{id:boulder,parent_feature_id:null,name:"After",feature_kind:"BOULDER",
-          lifecycle:"POTENTIAL_UNVISITED",aggregate_revision:2,geometry_revision:1,
+          lifecycle:"DEVELOPMENT_STARTED",aggregate_revision:2,geometry_revision:1,
           source_feature_id:boulder,location:null,updated_at:observedAt}};
       const transport=new MerginCeOfflinePublisherTransport("https://mergin.example.test",1000,fetcher);
       await expect(transport.publishServiceProjection({projectPath:"field/rockdev",
@@ -156,18 +156,18 @@ describe("service-authored field-v6 projection",()=>{
         .run(region,observedAt,geoPackagePoint(-8.5,40));
       database.prepare(`INSERT INTO development_places
         (id,kind,parent_id,name,lifecycle,aggregate_revision,geometry_revision,observed_at)
-        VALUES(?,'BOULDER',?,'Boulder','POTENTIAL_UNVISITED',1,1,?)`)
+        VALUES(?,'BOULDER',?,'Boulder','DEVELOPMENT_STARTED',1,1,?)`)
         .run(boulder,region,observedAt);
       const projection=(id:string,revision:number)=>({schemaVersion:6,
         contract:"topomare.rockdev.service-projection.v6",mutationId:id,
         recordKind:"PLACE",recordId:region,placeId:region,fieldKey:"STRUCTURAL",
         fieldRevision:1,actorUserId:actor,subjectKind:"CONTAINER_PLACE",characteristics:[],
         record:{id:region,kind:"REGION",parent_feature_id:null,name:"Region",
-          lifecycle:"POTENTIAL_UNVISITED",aggregate_revision:revision,geometry_revision:1,
+          lifecycle:"DEVELOPMENT_STARTED",aggregate_revision:revision,geometry_revision:1,
           source_feature_id:region,location:{type:"Point",coordinates:[-8.5,40]},updated_at:observedAt}});
       applyServiceProjectionV6(database,projection(mutation,2));
       expect(database.prepare("SELECT fid,lifecycle FROM development_places WHERE id=?").get(region))
-        .toMatchObject({fid:42,lifecycle:"POTENTIAL_UNVISITED"});
+        .toMatchObject({fid:42,lifecycle:"DEVELOPMENT_STARTED"});
       expect(database.prepare("SELECT parent_id FROM development_places WHERE id=?").get(boulder))
         .toMatchObject({parent_id:region});
       expect(database.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -182,7 +182,7 @@ describe("service-authored field-v6 projection",()=>{
       mutationId:mutation,recordKind:"PLACE",recordId:boulder,placeId:boulder,fieldKey:"NAME",
       fieldRevision:2,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
       record:{id:boulder,parent_feature_id:null,name:"Committed name",feature_kind:"BOULDER",
-        lifecycle:"POTENTIAL_UNVISITED",aggregate_revision:2,geometry_revision:1,
+        lifecycle:"DEVELOPMENT_STARTED",aggregate_revision:2,geometry_revision:1,
         source_feature_id:boulder,location:null,updated_at:"2026-09-24T12:00:00.000Z"}};
     const bytes=serviceProjectionMarkerBytes(snapshot as never);
     const sha256=(value:string|Buffer)=>createHash("sha256").update(value).digest("hex");
@@ -231,7 +231,7 @@ describe("service-authored field-v6 projection",()=>{
         .run(id,observedAt,geoPackagePoint(-8.5,40));
       database.prepare(`INSERT INTO development_places
         (id,kind,parent_id,feature_kind,name,lifecycle,aggregate_revision,geometry_revision,observed_at)
-        VALUES(?,'BOULDER',?,'BOULDER','Before','POTENTIAL_UNVISITED',1,1,?)`).run(boulder,firstParent,observedAt);
+        VALUES(?,'BOULDER',?,'BOULDER','Before','DEVELOPMENT_STARTED',1,1,?)`).run(boulder,firstParent,observedAt);
       applyServiceProjectionV6(database,{schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",
         mutationId:mutation,recordKind:"PLACE",recordId:boulder,placeId:boulder,fieldKey:"STRUCTURAL",
         fieldRevision:1,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
@@ -277,7 +277,7 @@ describe("service-authored field-v6 projection",()=>{
       database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
       database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
         geometry_revision,notes,observed_at,projection_intent_id,geom) VALUES(?,'BOULDER',NULL,'Boulder',
-        'POTENTIAL_UNVISITED',1,1,NULL,?,NULL,NULL)`).run(boulder,new Date().toISOString());
+        'DEVELOPMENT_STARTED',1,1,NULL,?,NULL,NULL)`).run(boulder,new Date().toISOString());
       const live={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",mutationId:mutation,
         recordKind:"PROBLEM",recordId:problem,placeId:boulder,fieldKey:"STRUCTURAL",fieldRevision:1,
         actorUserId:actor,subjectKind:"TOPO_LINE",characteristics:[],
@@ -333,7 +333,7 @@ describe("service-authored field-v6 projection",()=>{
       database.exec(readFileSync(new URL("../../../ops/mergin-project-v5/rockdev-field-v5.sql",import.meta.url),"utf8"));
       database.prepare(`INSERT INTO development_places(id,kind,parent_id,name,lifecycle,aggregate_revision,
         geometry_revision,notes,observed_at,projection_intent_id,geom) VALUES(?,'BOULDER',NULL,'Boulder',
-        'POTENTIAL_UNVISITED',1,1,NULL,?,NULL,NULL)`).run(boulder,new Date().toISOString());
+        'DEVELOPMENT_STARTED',1,1,NULL,?,NULL,NULL)`).run(boulder,new Date().toISOString());
       const first={schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",mutationId:mutation,
         recordKind:"PROBLEM",recordId:problem,placeId:boulder,fieldKey:"DESCRIPTION",fieldRevision:2,
         actorUserId:actor,subjectKind:"TOPO_LINE",characteristics:[],

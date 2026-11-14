@@ -88,7 +88,7 @@ export async function linkedPhysicalPlace(client:PoolClient,objectId:string) {
     AND b.place_epoch=2 AND b.tombstoned_at IS NULL FOR UPDATE`,[objectId])).rows[0];
 }
 export function correctedPhysicalStage(current:RockdevPlaceLifecycle,presence:'PRESENT'|'ABSENT'|'UNCERTAIN'):RockdevPlaceLifecycle {
-  return presence==='ABSENT'?'BUSTED':presence==='PRESENT'&&current==='BUSTED'?'POTENTIAL_UNVISITED':current;
+  return presence==='ABSENT'?'BUSTED':presence==='PRESENT'&&current==='BUSTED'?'DEVELOPMENT_STARTED':current;
 }
 
 /** Retryable delivery of spatial associations, including records predating the

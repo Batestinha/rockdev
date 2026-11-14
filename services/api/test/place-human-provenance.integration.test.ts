@@ -28,7 +28,7 @@ describe.skipIf(!file)('place human provenance against PostGIS',()=>{
         (id,site_id,name,source_kind,created_by,place_epoch,parent_place_id,location,position_source,
          creation_origin,standalone_lifecycle,feature_kind,membership_mode)
         VALUES($1,NULL,'Child','DIRECT',$2,2,$3,ST_SetSRID(ST_Point(-8.5,40),4326),
-          'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[child,editor,sector]);
+          'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER','AUTOMATIC')`,[child,editor,sector]);
       expect((await client.query(`SELECT last_human_editor_id,eligible_leaf_count,advanced_leaf_count
         FROM rockdev.development_place_containers WHERE id=$1`,[region])).rows[0]).toMatchObject({
         last_human_editor_id:creator,eligible_leaf_count:1,advanced_leaf_count:0});

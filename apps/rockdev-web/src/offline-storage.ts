@@ -1,3 +1,4 @@
+import {readRetiredDevelopmentStages} from '@topomare/rockexplorer/climbing/retired-stage';
 import {RockdevOfflineWorkspaceManifestV16Schema} from '@topomare/rockdev-contracts';
 import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
@@ -200,7 +201,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
     .passthrough().parse(value);
   if ([6,7,8,9,11,12,13,14,15,16].includes(candidate.workspace.schemaVersion)) {
     const metadata = currentOfflineMapMetadata(candidate.workspace);
-    return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
+    return { snapshot: SnapshotSchema.parse(readRetiredDevelopmentStages({ ...candidate, workspace: metadata.workspace })), migrated: metadata.changed,
       ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };
   }
   if (candidate.workspace.schemaVersion !== 5) {
@@ -536,11 +537,11 @@ export class RockdevEncryptedOfflineStore {
     const record=await this.getRecord('roped-climbs:'+accountId);if(!record)return;
     const value=SavedRopedClimbsSchema.parse(await this.decryptRecord(record));
     if(value.accountId!==accountId)throw Error('Saved roped climbing belongs to another account.');
-    const {accountId:_account,savedAt,...climbs}=value;return {...RockdevOfflineRopedClimbsV1Schema.parse(climbs),savedAt};
+    const {accountId:_account,savedAt,...climbs}=value;return {...RockdevOfflineRopedClimbsV1Schema.parse(readRetiredDevelopmentStages(climbs)),savedAt};
   }
   async saveRopedClimbs(accountId:string,climbs:RockdevOfflineRopedClimbsV1){
     const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
-    await this.putEncrypted('roped-climbs:'+accountId,SavedRopedClimbsSchema.parse({...RockdevOfflineRopedClimbsV1Schema.parse(climbs),accountId,savedAt:new Date().toISOString()}));
+    await this.putEncrypted('roped-climbs:'+accountId,SavedRopedClimbsSchema.parse({...RockdevOfflineRopedClimbsV1Schema.parse(readRetiredDevelopmentStages(climbs)),accountId,savedAt:new Date().toISOString()}));
   }
 
   async saveSnapshot(snapshot: RockdevOfflineSnapshot): Promise<void> {
@@ -736,17 +737,18 @@ export class RockdevEncryptedOfflineStore {
     await done;
     if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
     const raw = await this.decryptRecord(batchRecord);
-    if((raw as {schemaVersion?:unknown})?.schemaVersion===13)StoredBatchV13Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===12)StoredBatchV12Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===11)StoredBatchV11Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===10)StoredBatchV10Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===9)StoredBatchV9Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(raw);
-    else RockdevRetainedOfflineSyncBatchSchema.parse(raw);
+    const view=readRetiredDevelopmentStages(raw);
+    if((raw as {schemaVersion?:unknown})?.schemaVersion===13)StoredBatchV13Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===12)StoredBatchV12Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===11)StoredBatchV11Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===10)StoredBatchV10Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===9)StoredBatchV9Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(view);
+    else RockdevRetainedOfflineSyncBatchSchema.parse(view);
     // Validation must never rewrite the saved request used for idempotent retries.
     const batch = raw as RockdevQueuedOfflineBatch;
     if (batch.batchId !== batchId) throw new Error("Offline queue identity mismatch");
-    const state = stateRecord ? QueueStateSchema.parse(await this.decryptRecord(stateRecord)) : {
+    const state = stateRecord ? QueueStateSchema.parse(readRetiredDevelopmentStages(await this.decryptRecord(stateRecord))) : {
       attempts: 0, earlierAttemptsUnknown: index.submissionState !== "NEVER_ATTEMPTED" ||
         batch.submissionState !== "NEVER_ATTEMPTED",
     };

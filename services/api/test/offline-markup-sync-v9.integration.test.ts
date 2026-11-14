@@ -24,7 +24,7 @@ describe.skipIf(!file)("offline markup journal and native receipt boundary",()=>
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-markup-journal-fixture',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",[sha,actor]);
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Markup fixture','DIRECT',$2,2,
-        ST_SetSRID(ST_Point(-9,38),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[boulder,actor]);
+        ST_SetSRID(ST_Point(-9,38),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[boulder,actor]);
       const gateway:RockdevMediaGateway={
         authorizeUpload:async()=>({uploadUrl:"https://media.example/upload",uploadMethod:"PUT",requiredHeaders:{}}),
         finalizeUpload:async()=>({objectKey:`sha256/aa/${sha}`,sha256:sha,byteSize:2048,mimeType:"image/png",width:100,height:100,

@@ -296,7 +296,7 @@ export class CesiumSceneOverlays {
           const angle=-Math.PI/2+i*2*Math.PI/children.length,center=props.fanNode!.point,
             coordinate:[number,number]=[center[0]+Math.cos(angle)*radius*scale,center[1]-Math.sin(angle)*radius*scale*Math.cos(center[1]*Math.PI/180)],
             key='fan:'+child.placeId,place=places.get(child.placeId),kind=placeMarkerKey(place??{kind:child.kind}),
-            lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
+            lifecycle=place?.lifecycle??'DEVELOPMENT_STARTED';
           this.marker(source,key,coordinate,child.name,this.image(kind+lifecycle+artworkRevision(),()=>markerImage(kind,lifecycle)),markerDisplaySize(view.zoom),true);
           this.line(source,key+':line',[child.point,coordinate],'#102a43',2);
           this.actions.set(key,{priority:600,hits:()=>place?[markerHit(placeMapHit(place)!)]:[],run:()=>props.onSelect(child.placeId)});
@@ -353,7 +353,7 @@ export class CesiumSceneOverlays {
         }
         for(const parking of overlay.parkings){
           // The shared parking pin, the artwork the legend shows; it stands on its tip.
-          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.image('parking:'+artworkRevision(),()=>markerImage('PARKING','POTENTIAL_UNVISITED')),36,true,parking.name,VerticalOrigin.BOTTOM);
+          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.image('parking:'+artworkRevision(),()=>markerImage('PARKING','DEVELOPMENT_STARTED')),36,true,parking.name,VerticalOrigin.BOTTOM);
           if(!props.approachDraft)this.actions.set(key,{priority:160,hits:()=>hits.filter(hit=>hit.key==='parking:'+parking.parkingId),run:()=>overlay.onParking(parking.parkingId)});
         }
       }

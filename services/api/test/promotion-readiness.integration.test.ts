@@ -40,7 +40,7 @@ describe.skipIf(!file)('promotion readiness with real transaction modes',()=>{
     await owner.query(`INSERT INTO rockdev.boulders(id,name,source_kind,created_by,place_epoch,location,
       position_source,creation_origin,standalone_lifecycle,feature_kind,parent_place_id,membership_mode)
       VALUES($1,'Readiness Boulder','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40.001),4326),
-        'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER',$3,'AUTOMATIC')`,[boulder,actor,sector]);
+        'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER',$3,'AUTOMATIC')`,[boulder,actor,sector]);
     await owner.query(`INSERT INTO rockdev.access_parkings(id,name,location,provenance,created_by)
       VALUES($1,'Parking',ST_SetSRID(ST_Point(-8.505,40),4326),'{"source":"MANUAL"}',$2)`,[parking,actor]);
     await owner.query('INSERT INTO rockdev.access_parking_place_links(parking_id,place_id,linked_by) VALUES($1,$2,$3)',[parking,sector,actor]);

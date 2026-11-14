@@ -20,7 +20,7 @@ describe.skipIf(!process.env.ROCKDEV_TEST_DATABASE_URL)('scouting-area review on
     const service=new RockdevPlaceService(db,{currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})} as never);
     await c.query('SET LOCAL ROLE rockdev_api');
     await expect(service.reviewDiscoveryCandidate(actor,candidate,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'DEVELOPMENT_STARTED',name:'Prospecting area'})).rejects.toMatchObject({code:'invalid_place_kind'});
-    const saved=await service.reviewDiscoveryCandidate(actor,candidate,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'POTENTIAL_UNVISITED',name:'Prospecting area'});
+    const saved=await service.reviewDiscoveryCandidate(actor,candidate,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'DEVELOPMENT_STARTED',name:'Prospecting area'});
     expect(saved.place.kind).toBe('SEARCH_AREA');if(saved.place.kind==='BOULDER')throw Error('Expected area');
     expect(saved.place.footprint.coordinates).toHaveLength(2);
     const retained=(await c.query(`SELECT ST_NumInteriorRings(footprint) holes,ST_Area(ST_Transform(footprint,3763)) area,

@@ -53,7 +53,7 @@ describe("current place browsing transport", () => {
   it("binds paginated hierarchy children to parent filters with strict bounded responses", async () => {
     const query = { parentPlaceId: other, includeArchived: false, limit: 2 };
     const scope = rockdevPlacePageScope("CHILDREN", query);
-    const row = { placeId: id, name: "Needle %", kind: "BOULDER", source: "DIRECT", lifecycle: "POTENTIAL_UNVISITED",
+    const row = { placeId: id, name: "Needle %", kind: "BOULDER", source: "DIRECT", lifecycle: "DEVELOPMENT_STARTED",
       parentPlaceId: other, depth: 1, location: null, hasChildren: false, breadcrumbs: [] };
     const page = { schemaVersion: 2, contract: "topomare.rockdev.place-page.v2", scope, places: [row], nextCursor: null };
     api.mockResolvedValueOnce(response(page));
@@ -74,7 +74,7 @@ describe("current place browsing transport", () => {
   });
 
   it("loads selected detail independently of a viewport and rejects a crossed place identity", async () => {
-    const place = { placeId: id, name: "Unlocated Boulder", kind: "BOULDER", featureKind: "BOULDER", source: "DIRECT", lifecycle: "POTENTIAL_UNVISITED",
+    const place = { placeId: id, name: "Unlocated Boulder", kind: "BOULDER", featureKind: "BOULDER", source: "DIRECT", lifecycle: "DEVELOPMENT_STARTED",
       parentPlaceId: other, depth: 1, location: null, positionSource: null, originatingCandidateId: null,
       aggregateRevision: 1, geometryRevision: 1, createdAt: date, updatedAt: date,
       characteristics:[],

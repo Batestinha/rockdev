@@ -6,7 +6,7 @@ import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "../src/offl
 const actor="00000000-0000-4000-8000-000000000001",placeId="00000000-0000-4000-8000-000000000002";
 const time="2026-09-28T00:00:00.000Z";
 const place=RockdevPlaceV5Schema.parse({placeId,kind:"BOULDER",featureKind:"BOULDER",name:"Saved Boulder",
-  parentPlaceId:null,depth:0,source:"DIRECT",lifecycle:"POTENTIAL_UNVISITED",aggregateRevision:3,geometryRevision:2,
+  parentPlaceId:null,depth:0,source:"DIRECT",lifecycle:"DEVELOPMENT_STARTED",aggregateRevision:3,geometryRevision:2,
   location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS",originatingCandidateId:null,characteristics:[],
   createdAt:time,updatedAt:time,management:{renameMode:"DIRECT",deletion:{status:"ALLOWED",blockers:[]}}});
 const operations:RockdevOfflineOperationV9[]=[

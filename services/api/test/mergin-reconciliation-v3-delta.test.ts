@@ -88,7 +88,7 @@ describe("offline v3 reconciliation deltas", () => {
           kind: "BOULDER",
           parentFeatureId: "00000000-0000-4000-8000-000000000017",
           name: "Kind collision",
-          lifecycle: "POTENTIAL_UNVISITED",
+          lifecycle: "DEVELOPMENT_STARTED",
           aggregateRevision: 2,
           geometryRevision: 1,
           notes: null,
@@ -157,7 +157,7 @@ describe("offline v3 reconciliation deltas", () => {
           expectedGeometryRevision: 2,
         },
         name: "First name",
-        lifecycle: "POTENTIAL_UNVISITED",
+        lifecycle: "DEVELOPMENT_STARTED",
         location: { type: "Point", coordinates: [-9.104, 38.445] },
         observedAt: "2026-09-07T10:03:00.000Z",
       }, {

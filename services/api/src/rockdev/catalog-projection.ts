@@ -7,7 +7,7 @@ import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
 import {catalogTopoPresentation,hasVisibleTopoInk} from './catalog-topo-presentation.js';
 export const digest=(v:unknown)=>createHash('sha256').update(canonicalFactsJson(v)).digest('hex');
-export const ACTIVE_LIFECYCLES:readonly string[]=['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'];
+export const ACTIVE_LIFECYCLES:readonly string[]=['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'];
 export type ProjectionMode='V1'|'PAUSED'|'V2';
 /** STAGE: v1 advanced-stage roots; APPROVED: v2 readiness roots; explicit ids: a hypothetical root set for previews. */
 export type RootSelection='STAGE'|'APPROVED'|'AUTOMATIC'|{placeIds:readonly string[]};

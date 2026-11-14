@@ -14,7 +14,7 @@ import type {DatabasePool} from '../database.js';
 export async function reviewOpportunity(pool:DatabasePool,owner:ClimbingClient,credential:string,actor:string,candidate:DiscoveryCandidate,raw:unknown){
   const busted=BustOpportunityRequestSchema.safeParse(raw),request=busted.success?busted.data:DiscoveryPlaceReviewRequestSchema.parse(raw);
   const definition=opportunityDefinition(candidate.candidateKind),negative='outcome' in request;
-  if(!negative&&(definition.scope!=='DIRECT'||request.lifecycle!=='POTENTIAL_UNVISITED'))throw new ClimbingTransportError(400,'direct_opportunity_conversion_required');
+  if(!negative&&(definition.scope!=='DIRECT'||request.lifecycle!=='DEVELOPMENT_STARTED'))throw new ClimbingTransportError(400,'direct_opportunity_conversion_required');
   const hash=(value:unknown)=>createHash('sha256').update(canonicalValue(value)).digest('hex'),signature=hash({actor,candidateId:candidate.candidateId,request});
   const h=hash(['rockdev:opportunity',candidate.objectId]),id=`${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
   const c=await pool.connect();let record:ClimbingRecord;

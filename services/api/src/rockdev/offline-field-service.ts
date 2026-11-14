@@ -974,7 +974,7 @@ export class RockdevOfflineFieldService {
                 : operation.kind === "PROBLEM_CHARACTERISTICS_PATCH" ? "rockdev.topo.draw"
                 : "rockdev.view";
       permissions.add(permission);
-      if(operation.kind === "PLACE_CREATE" && operation.lifecycle!=="POTENTIAL_UNVISITED")permissions.add("rockdev.location.transition");
+      if(operation.kind === "PLACE_CREATE" && operation.lifecycle!=="DEVELOPMENT_STARTED")permissions.add("rockdev.location.transition");
     }
     await Promise.all([...permissions].map((permission) =>
       this.requirePermission(actorUserId, permission)));
@@ -1169,12 +1169,12 @@ export class RockdevOfflineFieldService {
           "Group stages are derived from physical descendants",
         );
       }
-      if(operation.kind==='PLACE_TRANSITION'&&target.kind==='SEARCH_AREA'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(operation.lifecycle))throw new RockdevOfflineFieldError('batch_not_uploadable','Search areas can only be Potential or Busted');
+      if(operation.kind==='PLACE_TRANSITION'&&target.kind==='SEARCH_AREA'&&!['DEVELOPMENT_STARTED','BUSTED'].includes(operation.lifecycle))throw new RockdevOfflineFieldError('batch_not_uploadable','Search areas can only be active or busted');
       if(operation.kind==='PLACE_TRANSITION'&&target.kind==='BOULDER'){
         const count=(await client.query<{count:number}>(
           "SELECT rockdev.active_boulder_photo_count($1) count",[target.placeId])).rows[0]!.count;
-        if((count===0&&['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(operation.lifecycle))||
-          (count>0&&['POTENTIAL_UNVISITED','BUSTED'].includes(operation.lifecycle)))throw new RockdevOfflineFieldError(
+        if((count===0&&operation.lifecycle==='DEVELOPMENT_ADVANCED')||
+          (count>0&&operation.lifecycle==='BUSTED'))throw new RockdevOfflineFieldError(
             'batch_not_uploadable','Boulder stage must follow its active photos');
       }
       if (operation.kind === "PLACE_RENAME" && target.name !== operation.expectedName) {

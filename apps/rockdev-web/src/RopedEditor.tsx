@@ -103,7 +103,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
    <ImportedClimbDetails id={r.id} record={r} online={source.online}/>
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
-   {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED'].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))} onChange={stage=>update({stage})}/>)}
+   {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))} onChange={stage=>update({stage})}/>)}
    <Space wrap>{field('Latitude',<InputNumber<number> aria-label={t('Latitude')} min={-90} max={90} value={latitude} onChange={setLatitude}/>)}
      {field('Longitude',<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude}/>)}
      {field('Position uncertainty (m)',<InputNumber<number> aria-label={t('Position uncertainty (m)')} min={0} max={20000000} value={uncertainty} onChange={setUncertainty}/>)}
@@ -164,7 +164,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
 }
 
 /** Scouted was retired on 2026-11-12 (user: a dead concept); it is offered nowhere. */
-const STAGES=['POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED'] as const;
+const STAGES=['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'] as const;
 const pointOf=(item:ClimbingExplorerItem):[number,number]|undefined=>item.geometry?.type==='Point'?[item.geometry.coordinates[0]!,item.geometry.coordinates[1]!]:undefined;
 export type RopedPositionRequest={id:string;kind:'CLIFF'|'ROUTE';name:string};
 /** Routes of a sector or cliff. Each route's stage changes here as a boulder's does on the map; its start point is

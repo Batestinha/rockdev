@@ -16,7 +16,7 @@ export const region=(mutationId:string,recordId:string,name:string,revision=1)=>
 export const boulder=(mutationId:string,recordId:string,name:string,parent:string|null,revision=1)=>({schemaVersion:6,
   contract:"topomare.rockdev.service-projection.v6",mutationId,recordKind:"PLACE",recordId,placeId:recordId,
   fieldKey:"STRUCTURAL",fieldRevision:1,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
-  record:{id:recordId,parent_feature_id:parent,name,feature_kind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED",
+  record:{id:recordId,parent_feature_id:parent,name,feature_kind:"BOULDER",lifecycle:"DEVELOPMENT_STARTED",
     aggregate_revision:revision,geometry_revision:1,source_feature_id:recordId,location:null,updated_at:observedAt}});
 export const problem=(mutationId:string,recordId:string,boulderId:string,name:string,revision=1)=>({schemaVersion:6,
   contract:"topomare.rockdev.service-projection.v6",mutationId,recordKind:"PROBLEM",recordId,placeId:boulderId,

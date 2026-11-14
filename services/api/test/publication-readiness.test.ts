@@ -3,7 +3,7 @@ import {RockdevCatalogProjectionV2Schema,PlacePublicationStatusV1Schema} from '@
 import {eligibleClosures,transitionFor} from '../src/rockdev/catalog-projection.js';
 import {deriveDelivery,ineligibleReason,mutationRequestSha256,policyFor,type DeliveryEvidence} from '../src/rockdev/publication-service.js';
 
-const place=(id:string,parent_id:string|null,lifecycle='POTENTIAL_UNVISITED',retired=false)=>({id,parent_id,kind:'BOULDER',name:id,lifecycle,retired,geometry:null,extent:null,aggregate_revision:'1',updated_at:new Date(),source:'DIRECT',scanner_derived:false});
+const place=(id:string,parent_id:string|null,lifecycle='DEVELOPMENT_STARTED',retired=false)=>({id,parent_id,kind:'BOULDER',name:id,lifecycle,retired,geometry:null,extent:null,aggregate_revision:'1',updated_at:new Date(),source:'DIRECT',scanner_derived:false});
 const evidence=(e:Partial<DeliveryEvidence>):DeliveryEvidence=>({targeted:true,withdrawn:false,inDelivered:true,deliveredNodeRevision:3,deliveredClosure:'a',pendingClosure:null,currentRevision:3,headFailed:false,...e});
 const uuid=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 
@@ -29,7 +29,7 @@ describe('approval closures',()=>{
 
 describe('eligibility',()=>{
   const base={lifecycle:'DEVELOPMENT_STARTED',deleted:false,archived:false,quarantined:false,ancestors_retired:false};
-  it('allows any active stage',()=>{for(const lifecycle of ['POTENTIAL_UNVISITED','SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'])expect(ineligibleReason({...base,lifecycle})).toBeNull();});
+  it('allows any active stage',()=>{for(const lifecycle of ['SCOUTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'])expect(ineligibleReason({...base,lifecycle})).toBeNull();});
   it('names the most specific exclusion',()=>{
     expect(ineligibleReason({...base,deleted:true,quarantined:true})).toBe('DELETED');
     expect(ineligibleReason({...base,quarantined:true})).toBe('QUARANTINED');
@@ -75,7 +75,7 @@ describe('v2 transition',()=>{
     expect(()=>transitionFor(uuid(9),5,'a'.repeat(64),4)).toThrow('projection_confirmed_head_ahead_of_producer');
   });
   it('produces a contract-valid first v2 snapshot',()=>{
-    const node={id:uuid(1),parentId:null,kind:'BOULDER',name:'Root',description:'',lifecycle:'POTENTIAL_UNVISITED',rootIds:[uuid(1)],context:false,
+    const node={id:uuid(1),parentId:null,kind:'BOULDER',name:'Root',description:'',lifecycle:'DEVELOPMENT_STARTED',rootIds:[uuid(1)],context:false,
       geometry:{type:'Point',coordinates:[-8.5,40]},extent:null,revision:2,updatedAt:new Date().toISOString(),details:{},media:[],
       provenance:{source:'DIRECT',scannerDerived:false},publication:{approvalId:uuid(5),approvedRevision:2,approvedAt:new Date().toISOString(),origin:'CURATOR'}};
     const payload={schemaVersion:2,contract:'rockdev.catalog-projection.v2',sourceId:uuid(7),snapshotId:uuid(8),revision:7,previousSha256:'a'.repeat(64),

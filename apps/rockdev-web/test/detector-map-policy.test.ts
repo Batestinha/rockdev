@@ -9,11 +9,11 @@ const marker = (candidateKind: DiscoveryMapMarker["candidateKind"], status: Disc
 });
 describe("discovery candidate map presentation", () => {
   it("keeps artwork and ring colour separate from review state and selection", () => {
-    const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("CLIFF_TO_APRON", "BUSTED", 2), marker("BOULDER", "POTENTIAL_UNVISITED", 3)];
+    const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("CLIFF_TO_APRON", "BUSTED", 2), marker("BOULDER", "DEVELOPMENT_STARTED", 3)];
     const collection = detectorCandidatesGeoJson(candidates, candidates[1]!.candidateId);
     expect(collection.features).toHaveLength(3);
     expect(collection.features.map(feature => feature.properties?.iconId)).toEqual([
-      "rockdev-discovery-MACHINE_BOULDER-UNREVIEWED","rockdev-discovery-ROCKFALL_RECEIVING-BUSTED","rockdev-discovery-MACHINE_BOULDER-POTENTIAL_UNVISITED"]);
+      "rockdev-discovery-MACHINE_BOULDER-UNREVIEWED","rockdev-discovery-ROCKFALL_RECEIVING-BUSTED","rockdev-discovery-MACHINE_BOULDER-DEVELOPMENT_STARTED"]);
     expect(collection.features.map(feature => feature.properties?.selected)).toEqual([false,true,false]);
     expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#1766b4","#b5470b","#1766b4"]);
     expect(collection.features.map(feature => feature.properties?.reviewColor)).toEqual(["#e8930c","#737373","#1677ff"]);

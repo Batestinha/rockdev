@@ -24,7 +24,7 @@ describe.skipIf(!url)('boulder photo order and saved numbering',()=>{
   const photos=new RockdevPhotoService(runtime,access,gateway),orders=new BoulderPhotoOrderService(runtime,access);
   await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'numbering-owner-fixture',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
   await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
-   VALUES($1,NULL,'Numbering fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[boulder,actor]);
+   VALUES($1,NULL,'Numbering fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER','AUTOMATIC')`,[boulder,actor]);
   const upload=async(capturedAt:string)=>{
    const intent=await photos.createUploadIntent(actor,boulder,{mutationId:randomUUID(),fileName:'fixture.jpg',byteSize:2048,
     mimeType:'image/jpeg',sha256:'a'.repeat(64),width:100,height:100,capturedAt});
@@ -99,6 +99,6 @@ describe.skipIf(!url)('boulder photo order and saved numbering',()=>{
   const newest=await upload('2025-01-01T00:00:00.000Z');expect((await orders.read(actor,boulder)).photoIds).toEqual([newest,a,b]);
   await owner.query(`UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture withdrawal' WHERE boulder_id=$1`,[boulder,actor]);
   expect((await orders.read(actor,boulder)).photoIds).toEqual([]);
-  expect((await owner.query('SELECT standalone_lifecycle FROM rockdev.boulders WHERE id=$1',[boulder])).rows[0].standalone_lifecycle).toBe('POTENTIAL_UNVISITED');
+  expect((await owner.query('SELECT standalone_lifecycle FROM rockdev.boulders WHERE id=$1',[boulder])).rows[0].standalone_lifecycle).toBe('DEVELOPMENT_STARTED');
  },30000);
 });

@@ -25,7 +25,7 @@ window.rockdevSymbolRegression=()=>{
     savedBoulder:equal(markerImage('BOULDER','DEVELOPMENT_STARTED'),markerImage(placeMarkerKey({kind:'BOULDER'}),'DEVELOPMENT_STARTED')),
     // A saved search area shows what it searches for, whatever opportunity it came from (user, 2026-11-12).
     savedArea:placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'CANDIDATE',areaType:'EXPOSED_BEDROCK',foundBoulders:0}})==='BOULDER_SEARCH_AREA'
-      &&!equal(markerImage('BOULDER_SEARCH_AREA','POTENTIAL_UNVISITED'),discoveryMarkerImage('EXPOSED_BEDROCK','UNREVIEWED')),
+      &&!equal(markerImage('BOULDER_SEARCH_AREA','DEVELOPMENT_STARTED'),discoveryMarkerImage('EXPOSED_BEDROCK','UNREVIEWED')),
     manualArea:placeMarkerKey({kind:'SEARCH_AREA',prospect:{origin:'MANUAL',areaType:null,foundBoulders:0}})==='BOULDER_SEARCH_AREA',
     distinctConcepts:['BOULDER',...areas].every((a,i,all)=>all.slice(i+1).every(b=>!equal(discoveryMarkerImage(a,'UNREVIEWED'),discoveryMarkerImage(b,'UNREVIEWED'))))};
 };

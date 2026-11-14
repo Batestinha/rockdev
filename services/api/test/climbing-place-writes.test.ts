@@ -11,7 +11,7 @@ import {createServer} from '../src/server.js';
 
 function fixture(){
   let current:ClimbingRecord=ClimbingRecordSchema.parse({id:'canonical:physical',revision:8,kind:'BOULDER',name:'Boulder',description:'',parentId:null,
-    stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+    stage:'DEVELOPMENT_STARTED',visibility:'PUBLIC',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
   let lost=false,allowed=true;const receipts=new Map<string,ClimbingRecord>();
   const transport=vi.fn<typeof fetch>(async(url,init)=>{

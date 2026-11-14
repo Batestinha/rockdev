@@ -4,7 +4,7 @@ import {candidateSourceKeys,placeSourceKeys,matchesOpportunitySource,orderedOppo
 
 const candidate={candidateId:'fused',objectId:'object',candidateKind:'BOULDER',status:'UNREVIEWED',modalities:['EXTERNAL'],score:.35,
   location:{type:'Point',coordinates:[-9,39]},sourceSummaries:[{key:'ESPELEO_PT',label:'espeleoPT'},{key:'OSM_FEATURES',label:'OpenStreetMap'}]} as DiscoveryMapMarker;
-const area={placeId:'manual',kind:'SEARCH_AREA',name:'Survey',labelPoint:{type:'Point',coordinates:[-9.001,39]},lifecycle:'POTENTIAL_UNVISITED'} as RockdevPlaceV4;
+const area={placeId:'manual',kind:'SEARCH_AREA',name:'Survey',labelPoint:{type:'Point',coordinates:[-9.001,39]},lifecycle:'DEVELOPMENT_STARTED'} as RockdevPlaceV4;
 describe('discovery opportunities',()=>{
   it('matches any contributing source without duplicating a fused opportunity',()=>{
     const selected=['ESPELEO_PT','OSM_FEATURES'];

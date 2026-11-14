@@ -24,7 +24,7 @@ function fixture(completeFails = false) {
     kind: "REGION",
     parentFeatureId: null,
     name: "Praia da Califórnia",
-    lifecycle: "POTENTIAL_UNVISITED",
+    lifecycle: "DEVELOPMENT_STARTED",
     aggregateRevision: 1,
     geometryRevision: 1,
     notes: null,

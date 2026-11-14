@@ -33,7 +33,7 @@ describe.skipIf(!url)('publication readiness against PostGIS',()=>{
     const [advanced,busted,potential,started,gone,hidden]=Array.from({length:6},()=>randomUUID());
     for(const [i,id] of [advanced,busted,potential,started,gone,hidden].entries())
       await admin.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
-        VALUES($1,NULL,$3,'DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5+$4::float8*0.00005,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,
+        VALUES($1,NULL,$3,'DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5+$4::float8*0.00005,40),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER','AUTOMATIC')`,
         [id,creator,`Readiness fixture ${i}`,i]);
     // A completed photo starts development; problems are independent.
     const access={check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:creator})} as unknown as AccessService;
@@ -204,7 +204,7 @@ describe.skipIf(!url)('publication readiness against PostGIS',()=>{
 
   it('serves publication routes with read, curator, conflict and eligibility status codes',async()=>{
     const viewer=randomUUID(),curator=randomUUID(),place=randomUUID(),busted=randomUUID();
-    for(const [id,stage] of [[place,'POTENTIAL_UNVISITED'],[busted,'BUSTED']])
+    for(const [id,stage] of [[place,'DEVELOPMENT_STARTED'],[busted,'BUSTED']])
       await admin.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
         VALUES($1,NULL,'HTTP readiness fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.4,40.1),4326),'MANUAL','DIRECT',$3::rockdev.place_lifecycle,'BOULDER','AUTOMATIC')`,[id,viewer,stage]);
     const access=new AccessService({authorize:async input=>{
@@ -241,7 +241,7 @@ describe.skipIf(!url)('publication readiness against PostGIS',()=>{
     await admin.query("UPDATE rockdev.catalog_projection_state SET publication_policy='STAGE_AUTOMATIC',generation=generation+1 WHERE singleton");
     const actor=randomUUID(),id=randomUUID();
     await admin.query(`INSERT INTO rockdev.boulders(id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
-      VALUES($1,'Photo-only boulder','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.4,40.1),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[id,actor]);
+      VALUES($1,'Photo-only boulder','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.4,40.1),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER','AUTOMATIC')`,[id,actor]);
     const access={check:async()=>({allowed:true}),currentActor:()=>({topomareUserId:actor})} as unknown as AccessService;
     const gateway:RockdevMediaGateway={authorizeUpload:async()=>({uploadUrl:'https://fixture.invalid/upload',uploadMethod:'PUT',requiredHeaders:{}}),
       finalizeUpload:async()=>({objectKey:`sha256/aa/${'a'.repeat(64)}`,sha256:'a'.repeat(64),byteSize:2048,mimeType:'image/jpeg',width:100,height:100,
