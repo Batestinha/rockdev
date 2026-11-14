@@ -56,23 +56,23 @@ export class ClimbingPlaces{
     const body=kind==='BOULDER'?RockdevBoulderCreateV3RequestSchema.innerType().extend({parentPlaceId:RecordIdSchema.nullable().default(null)})
       .refine(value=>(value.location===undefined)===(value.positionSource===undefined),'A position requires its measurement method').parse(input):
       z.object({mutationId:z.string().uuid(),name:CreatePlaceCommandSchema.shape.name,location:CreatePlaceCommandSchema.shape.position.unwrap(),
-        radiusMetres:CreatePlaceCommandSchema.shape.radiusMetres.unwrap().default(25)}).strict().parse(input);
+        radiusMetres:CreatePlaceCommandSchema.shape.radiusMetres.unwrap().default(25),searchTarget:z.enum(['BOULDERS','CLIFFS']).default('BOULDERS')}).strict().parse(input);
     const h=createHash('sha256').update(JSON.stringify(['rockdev:create-place',actor,body.mutationId])).digest('hex');
     const id=`${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;
     return this.execute(credential,{mutationId:body.mutationId,commands:[CreatePlaceCommandSchema.parse({operation:'CREATE_PLACE',id,
       kind:'featureKind' in body?body.featureKind:'SEARCH_AREA',name:body.name,description:'notes' in body?body.notes??'':'',
       parentId:'parentPlaceId' in body?body.parentPlaceId:null,expectedParentRevision:'expectedParentAggregateRevision' in body?body.expectedParentAggregateRevision:null,
       position:body.location??null,horizontalUncertaintyMetres:null,method:'positionSource' in body?body.positionSource??'MANUAL':'MANUAL',observedAt:null,
-      radiusMetres:'radiusMetres' in body?body.radiusMetres:null})]});
+      radiusMetres:'radiusMetres' in body?body.radiusMetres:null,...('searchTarget' in body?{searchTarget:body.searchTarget==='CLIFFS'?'CLIFF':'BOULDER'}:{})})]});
   }
   private query(view:ClimbingEditorPlacesQuery['view'],raw:unknown){
     const input=z.record(z.unknown()).parse(raw),{parentPlaceId,rootPlaceId,ancestorPlaceId,lifecycle,includeArchived,includeBusted,...query}=input;
     const boolean=z.union([z.boolean(),z.enum(['true','false']).transform(v=>v==='true')]);
-    return ClimbingEditorPlacesQuerySchema.parse({...query,view,
+    return ClimbingEditorPlacesQuerySchema.parse({...query,view,...(view==='VIEWPORT'?{archive:'ACTIVE'}:{}),
       ...(parentPlaceId!==undefined?{parent:RecordIdSchema.parse(parentPlaceId)}:{}),
       ...(rootPlaceId!==undefined||ancestorPlaceId!==undefined?{root:RecordIdSchema.parse(rootPlaceId??ancestorPlaceId)}:{}),
       ...(lifecycle!==undefined?{stage:DevelopmentStageSchema.parse(lifecycle)}:{}),
-      ...(includeArchived!==undefined&&query.archive===undefined?{archive:boolean.parse(includeArchived)?'ALL':'ACTIVE'}:{}),
+      ...(view!=='VIEWPORT'&&includeArchived!==undefined&&query.archive===undefined?{archive:boolean.parse(includeArchived)?'ALL':'ACTIVE'}:{}),
       ...(includeBusted!==undefined?{includeBusted:boolean.parse(includeBusted)}:{})});
   }
   page(credential:string,view:ClimbingEditorPlacesQuery['view'],raw:unknown){return this.owner.editorPlaces(credential,this.query(view,raw));}

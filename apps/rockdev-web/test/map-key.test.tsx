@@ -20,6 +20,11 @@ const render=(change:Partial<MapKeyContent>={},language:'en'|'pt'='en')=>{publis
   return renderToStaticMarkup(createElement(LanguageProvider,{children:createElement(LocalizedKey,{change})}));};
 
 describe('Rockdev map legend',()=>{
+  it('offers independent negative-lead toggles and no successful or archived visibility control',()=>{
+    const html=render({bustedSearchAreas:{checked:false,onChange(){}},bustedOpportunities:{checked:true,onChange(){}}});
+    expect(html).toContain('aria-label="Show busted search areas"');expect(html).toContain('aria-label="Show busted opportunities"');
+    expect(html).not.toContain('Show successfully consumed');expect(html).not.toContain('Show Archived');
+  });
   it('builds the shared places and lifecycle sections, with opportunities between them and scan coverage last',()=>{
     const html=render();
     const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="CLIFF"','data-artwork="SPORT_ROUTE"','data-artwork="TRAD_ROUTE"','data-legend-kind="SECTOR"','data-artwork="PARKING"','Approach path · Rockdev','Container marker behavior',
@@ -30,7 +35,7 @@ describe('Rockdev map legend',()=>{
     expect(html).not.toContain('Places in development');expect(html).not.toContain('legend-parking-symbol');
     // The machine stage is Opportunities and Scouted is gone (user, 2026-11-12).
     const lifecycle=html.slice(html.indexOf('data-legend-section="lifecycle"'),html.indexOf('data-legend-section="scan"'));
-    expect(lifecycle).toContain('Opportunities');expect(lifecycle).toContain('>Potential<');
+    expect(lifecycle).not.toContain('Opportunities');expect(lifecycle).not.toContain('Busted');expect(lifecycle).not.toContain('Archived');expect(lifecycle).toContain('>Potential<');
     for(const retired of ['Potential · Machine','Potential · Human','Scouted'])expect(html).not.toContain(retired);
   });
   it('leaves opportunities and machine stages out offline, and keeps the places section when candidates are off',()=>{

@@ -1,3 +1,4 @@
+import {reviewOpportunity} from './opportunity-review.js';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {reviewPotentialCliff} from './cliff-review.js';
 import {DiscoveryMapIndex,locateMapAreas} from './discovery-map-index.js';
@@ -350,10 +351,13 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     reply.header('cache-control','private, no-store');return service.pointExcerpt(Id.parse(request.params).id,query.sha256);
   });
   route("post","/v7/rockdev/detector/candidates/:id/review","rockdev.location.create",async(request,_reply,actor)=>
-    {const id=Id.parse(request.params).id,candidate=await service.candidate(id,true);
-      if(candidate?.candidateKind==='POTENTIAL_CLIFF'){if(!input.sharedClimbing||!input.climbingCredential)return discoveryFail('climbing_unavailable','Climbing owner is unavailable');
-        return reviewPotentialCliff(pool,input.sharedClimbing,input.climbingCredential(request),actor.topomareUserId,candidate,request.body);}
-      return input.places.reviewDiscoveryCandidate(actor.topomareUserId,id,request.body);});
+    {const id=Id.parse(request.params).id;
+      const retained=(await pool.query('SELECT evidence FROM rockdev.opportunity_conversion_intents WHERE candidate_id=$1 UNION ALL SELECT evidence FROM rockdev.opportunity_consumptions WHERE candidate_id=$1 LIMIT 1',[id])).rows[0];
+      const candidate=retained?.evidence??await service.candidate(id,true);
+      if(!candidate)return discoveryFail('candidate_missing','Opportunity is unavailable');
+      if(!input.sharedClimbing||!input.climbingCredential)return discoveryFail('climbing_unavailable','Climbing owner is unavailable');
+      const result=await reviewOpportunity(pool,input.sharedClimbing,input.climbingCredential(request),actor.topomareUserId,candidate,request.body);
+      mapIndex.invalidateIdentities();return result;});
   route("get","/v6/rockdev/detector/places/:id/source","rockdev.view",async request=>
     (await pool.query(`WITH objects AS (
       SELECT object_id FROM rockdev.discovery_reviewed_objects WHERE place_id=$1

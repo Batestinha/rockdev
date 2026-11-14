@@ -27,13 +27,13 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
   return <Space direction="vertical" size="middle" className="results-filters" style={{width:'100%'}}>
     <section aria-label={t('Results')}>
       <Typography.Text strong>{t('Results')}</Typography.Text>
-      <Typography.Paragraph type="secondary">{t('Applies to search, the List and places on the map.')}</Typography.Paragraph>
+      <Typography.Paragraph type="secondary">{t('Applies to search and the List. Archived records remain hidden on the map.')}</Typography.Paragraph>
       <Space wrap>
         <Select allowClear aria-label={t('Filter record type')} placeholder={t('All types')} value={value.kind??null} style={{width:200}}
           onChange={kind=>actions.onKind(kind??undefined)} options={[...recordKinds,...(['CLIFF_TO_APRON'].includes(value.kind??'')?[value.kind!]:[])]
             .map(kind=>({value:kind,label:t(recordKindLabel(kind))}))}/>
         {value.kind!=='CLIMBING_FACILITY'?<Select allowClear aria-label={t('Filter stage')} placeholder={t('All stages')} value={value.stage??null} style={{width:200}}
-          onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation),'UNREVIEWED','ARCHIVED'].map(stage=>({value:stage as BrowseStage,label:t(stageLabel(stage))}))}/>:null}
+          onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation).filter(stage=>stage!=='BUSTED'),'UNREVIEWED'].map(stage=>({value:stage as BrowseStage,label:t(stageLabel(stage))}))}/>:null}
         <Segmented aria-label={t('Archived records')} value={value.archive} onChange={archive=>actions.onArchive(archive as BrowseArchive)}
           options={[{value:'ACTIVE',label:t('Active')},{value:'ARCHIVED',label:t('Archived')},{value:'ALL',label:t('Active and archived')}]}/>
       </Space>
@@ -42,11 +42,6 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
     <section aria-label={t('Shown on the map')}>
       <Typography.Text strong>{t('Shown on the map')}</Typography.Text>
       <Typography.Paragraph type="secondary">{t('Hides object types or stages on the map only. The List is unaffected.')}</Typography.Paragraph>
-      <div className="map-tool-toggle">
-        <Typography.Text>{t('Show busted search areas')}</Typography.Text>
-        <Switch aria-label={t('Show busted search areas')} checked={value.showBustedSearchAreas} onChange={actions.onShowBustedSearchAreas}/>
-      </div>
-      <Typography.Paragraph type="secondary">{t('Busted search areas stay off the map until you turn this on. Other busted places stay hidden.')}</Typography.Paragraph>
       <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>actions.onMapKinds([...mapVectorKinds])}>{t('All')}</Button>
         <Button type="link" size="small" onClick={()=>actions.onMapKinds([])}>{t('None')}</Button></div>
       <div className="legend-vector-filters">{mapVectorKindGroups.map(group=><label className="legend-filter-row" key={group.id}>

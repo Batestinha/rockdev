@@ -1,3 +1,5 @@
+import {DiscoveryProvenance} from '@topomare/rockexplorer';
+import {allowedPlaceStages} from '@topomare/rockexplorer/climbing/place-domain';
 import {discoverySummaryRetry,discoverySummaryTimer} from './discovery-summary-refresh.js';
 import {discoveryCandidateArtworks,discoverySummaryFilterKey} from './discovery-summary-filters.js';
 import {loadDiscoveryMapSummary} from './discovery-map-api.js';
@@ -590,20 +592,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [detectorMinimumScore, setDetectorMinimumScore] = useState(0);
   const [visibleVectorKinds,setVisibleVectorKinds]=useState<MapVectorKind[]>(()=>[...mapVectorKinds]);
   const [visibleVectorStages,setVisibleVectorStages]=useState<MapVectorStage[]>(()=>[...defaultMapVectorStages]);
-  useEffect(()=>setVisibleVectorStages(current=>browseArchive==='ACTIVE'
-    ?current.filter(stage=>stage!=='ARCHIVED')
-    :current.includes('ARCHIVED')?current:[...current,'ARCHIVED']),[browseArchive]);
   const [showBustedSearchAreas,setShowBustedSearchAreas]=useState(false);
-  const includeBusted=visibleVectorStages.includes("BUSTED");
+  const [showBustedOpportunities,setShowBustedOpportunities]=useState(false);
+  const includeBusted=showBustedSearchAreas;
   const mapIncludeBusted=includeBusted||showBustedSearchAreas;
   const changeVisibleVectorStages=useCallback((stages:MapVectorStage[])=>{
     setVisibleVectorStages(stages);
-    if(stages.includes('ARCHIVED')){setBrowseArchive(current=>current==='ACTIVE'?'ALL':current);setIncludeArchived(true);}
-    setInventoryLifecycle(current=>current==="BUSTED"&&!stages.includes("BUSTED")?undefined:current);
+
   },[]);
   const changeInventoryLifecycle=(stage:typeof inventoryLifecycle)=>{
     setInventoryLifecycle(stage);
-    if(stage==="BUSTED")setVisibleVectorStages(current=>current.includes("BUSTED")?current:[...current,"BUSTED"]);
+
   };
   const [detectorExcluded, setDetectorExcluded] = useState(false);
   const [discoveryLocate, setDiscoveryLocate] = useState<{coordinate:[number,number];revision:number}>();
@@ -1023,7 +1022,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const controller = new AbortController();
     const timer = window.setTimeout(() => {
       startTransition(()=>setLoading(true));
-      const request=Promise.all(placeViewports.map(placeViewport=>loadMapNodeViewport({...placeViewport,includeArchived,includeBusted:mapIncludeBusted,archive:browseArchive,
+      const request=Promise.all(placeViewports.map(placeViewport=>loadMapNodeViewport({...placeViewport,includeArchived:false,includeBusted:mapIncludeBusted,archive:'ACTIVE',
         ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),limit:5_000,
         characteristicFilters},controller.signal))).then(feeds=>{
           const places=[...new Map(feeds.flatMap((feed):RockdevPlaceV5[]=>feed.places).map(place=>[place.placeId,place])).values()];
@@ -1120,7 +1119,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   const discoverySummaryFilters=discoverySummaryFilterKey({kinds:visibleVectorKinds,stages:visibleVectorStages,sources:opportunitySources,
     recordKind:inventoryKind,lifecycle:inventoryLifecycle,characteristicCount:characteristicFilters.length,
-    lidarOnly,minimumScore:detectorMinimumScore,includeExcluded:detectorExcluded,scannerRevisions});
+    lidarOnly,minimumScore:detectorMinimumScore,includeExcluded:detectorExcluded,scannerRevisions,bustedOpportunities:showBustedOpportunities});
   const detectorQuery=useRef<CandidateQueryBounds>(undefined);
   // A refused viewport is never read, so it leaves no bounds for a later viewport to reuse.
   const detectorViewportRefused=Boolean(viewport&&candidateViewportRefused(viewport));
@@ -1132,7 +1131,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     // Candidate types are filtered client-side; the map read is not narrowed by kind.
     const candidateKinds=discoveryCandidateArtworks(visibleVectorKinds);
-    const candidateStages=visibleVectorStages.filter(stage=>stage!=='ARCHIVED');
+    const candidateStages=visibleVectorStages;
     if(candidateKinds.length===0||candidateStages.length===0) {
       setDetectorCandidates([]);setDiscoverySummaryState(undefined);setDetectorLoading(false);setDetectorTruncated(false);setDetectorError(undefined);
       return;
@@ -1149,7 +1148,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         if(running||controller.signal.aborted||document.hidden)return;running=true;
         try{
           const summary=await loadDiscoveryMapSummary(viewport,{artworks:candidateKinds,sources:opportunitySources,recordKind:inventoryKind,
-            minimumScore:lidarOnly?detectorMinimumScore:0,includeExcluded:lidarOnly&&detectorExcluded},controller.signal);
+            minimumScore:lidarOnly?detectorMinimumScore:0,includeExcluded:lidarOnly&&detectorExcluded,includeBusted:showBustedOpportunities},controller.signal);
           if(controller.signal.aborted)return;
           startTransition(()=>{setDiscoverySummaryState({filters:discoverySummaryFilters,summary});setDetectorCandidates(summary.candidates??[]);setDetectorTruncated(false);setDetectorError(undefined);});
           // Counts are complete identities from the start; the evidence refinement marks provisional counts explicitly.
@@ -1217,7 +1216,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(placeTab==='access'&&!['REGION','AREA','SECTOR'].includes(selectedPlace.kind)||placeTab==='media'&&!['SECTOR','BOULDER','CLIFF'].includes(selectedPlace.kind))
       setPlaceTab('overview');
   },[placeTab,selectedPlace?.kind,selectedPlace?.placeId]);
-  const selectedFootprint=selectedPlace&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
+  const selectedFootprint=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&(!('record' in selectedPlace)||selectedPlace.record.searchArea?.consumption?.outcome!=='SUCCEEDED')&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
   const hierarchyContextOpen=detailsOpen||detectorDetailsOpen||scanDetailsOpen||!!mapHits||!!mapHitDetail;
   const hierarchy=useMapHierarchy({selectedId:hierarchyContextOpen&&mainView==='map'?selectedPlaceId:undefined,selected:selectedPlace,
@@ -1405,7 +1404,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       (place.kind!=='SEARCH_AREA'||visible.has(place.placeId)||place.placeId===selectedPlaceId));
     return hierarchyContext(source,hierarchyContextOpen?selectedPlaceId:undefined,visible,viewport?.zoom??0,viewport);
   },[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces,viewport]);
-  const containerFootprints=placeTab==='access'&&selectedPlace?.kind==='SECTOR'&&!mapContainerContext.footprints.some(entry=>entry.place.placeId===selectedPlace.placeId)
+  const containerFootprints=placeTab==='access'&&selectedPlace?.kind==='SECTOR'&&selectedPlace.lifecycle!=='ARCHIVED'&&!mapContainerContext.footprints.some(entry=>entry.place.placeId===selectedPlace.placeId)
     ?[...mapContainerContext.footprints,{place:selectedPlace,active:true,interactive:false}]:mapContainerContext.footprints;
   const [accessPathChoices,setAccessPathChoices]=useState<WorkspaceAccessPathChoice[]>([]);
   const [accessFitRevision,setAccessFitRevision]=useState(0);
@@ -1530,10 +1529,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setExploreNode({...selection,revision:Date.now(),fitBounds:true});
   },[pendingPlaceExploreId,mapHierarchyPlaces,selectedPlace,selectedPlaceId,selectedSectorAccess]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
-    filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
+    filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedOpportunities:showBustedOpportunities}).filter(candidate=>
       matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
       (!inventoryLifecycle||candidate.status===inventoryLifecycle)),
-        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,showBustedSearchAreas,opportunitySources]);
+        [characteristicFilters.length,detectorCandidates,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,showBustedOpportunities,opportunitySources]);
   const discoveryOpportunities=useMemo(()=>orderedOpportunities(mapHierarchyPlaces,visibleDetectorCandidates,viewport?[(viewport.west+viewport.east)/2,(viewport.south+viewport.north)/2]:[-8,39]),[mapHierarchyPlaces,visibleDetectorCandidates,viewport]);
   const mapDetectorCandidates=useMemo(()=>withSelectedCandidateFootprint(visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate),
     [visibleDetectorCandidates,selectedDetectorCandidateId,selectedDetectorCandidate]);
@@ -2369,6 +2368,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     setMeasuring(false);setInspectingPoint(value=>!value);
                   }}/>} legend={<MapKey open={mapKeyOpen} onOpenChange={changeMapKeyOpen} content={{sources:discoverySources.value,places:true,candidates:offline.online,kinds:visibleVectorKinds,stages:visibleVectorStages,containerColors:containerAppearance.colors,
                   onKinds:setVisibleVectorKinds,onStages:changeVisibleVectorStages,
+                  bustedSearchAreas:{checked:showBustedSearchAreas,onChange:setShowBustedSearchAreas},bustedOpportunities:{checked:showBustedOpportunities,onChange:setShowBustedOpportunities},
                   parkingToggle:{checked:parkingVisible,onChange:changeParkingVisible},
                   approachesToggle:{checked:presentation.overlays.approaches===true,onChange:approaches=>setMapAppearance(current=>effectiveViewMode==='DGT_2D'
                     ?{...current,twoD:{...current.twoD,approaches}}:{...current,threeD:{approaches}})},
@@ -2385,7 +2385,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     candidatesAvailable:offline.online,
                     onCandidatesRefresh:()=>setDetectorReloadVersion(value=>value+1),...(candidateLayerMessage?{candidateMessage:candidateLayerMessage}:{}),
                     vectorKinds:visibleVectorKinds,vectorStages:visibleVectorStages,onVectorKindsChange:setVisibleVectorKinds,onVectorStagesChange:changeVisibleVectorStages,
-                    showBustedSearchAreas,onShowBustedSearchAreas:setShowBustedSearchAreas,
+                    showBustedSearchAreas,onShowBustedSearchAreas:setShowBustedSearchAreas,showBustedOpportunities,onShowBustedOpportunities:setShowBustedOpportunities,
                     onCoverageVisible:setScanCoverageVisible,coverageMode,onCoverageMode:setCoverageMode,coverageOpacity,onCoverageOpacity:setCoverageOpacity,
                     namesEnabled:osm.layers.names,onNamesEnabled:names=>osm.setLayers(current=>({...current,names})),
                     trailsEnabled:osm.layers.trails,trailsAvailable:osmTrails.length>0,onTrailsEnabled:trails=>osm.setLayers(current=>({...current,trails})),
@@ -2779,7 +2779,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
           <PlaceDetailContent>
             <PlaceBreadcrumb ancestors={selectedAncestry} current={selectedPlace.name} onSelect={selectMapPlace}/>
-            {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)}/>:null}
+            {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)} consumption={'record' in selectedPlace?selectedPlace.record.searchArea?.consumption:undefined}/>:null}
+            {'record' in selectedPlace?<DiscoveryProvenance origins={selectedPlace.record.discoveryOrigins}/>:null}
             {selectedPlace.kind!=='BOULDER'?<PlaceChildren placeId={selectedPlace.placeId} online={offline.online} offlinePlaces={offlinePlaces} revision={reloadVersion} onSelect={selectMapPlace}
               onHighlight={place=>setHighlightedHit(place?placeMapHit(place):undefined)}/>:null}
             <PlaceSections kind={selectedPlace.kind} active={placeTab} onChange={key=>{setPlaceTab(key as typeof placeTab);if(key==='access'&&selectedPlace.kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlace.placeId,key:crypto.randomUUID()});}}}
@@ -2856,7 +2857,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {selectedPlace.management.deletion.status === "BLOCKED" ? (
               <details className="workspace-management"><summary>{t("Deletion restrictions")}</summary><Alert type="warning" showIcon message={t("Deletion is blocked")}
                 description={selectedPlace.management.deletion.blockers
-                  .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained. Use Busted to record that this object is absent.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} /></details>
+                  .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained with the archived place.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} /></details>
             ) : null}
             </>:null}
             {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open approaches in Paths')}</Button>:null}
@@ -2937,11 +2938,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
               setDiscoveryLocate(current=>({coordinate:selectedDetectorCandidate.location.coordinates,revision:(current?.revision??0)+1}));
             }}
-            canReview={bootstrap?.capabilities.canCreate===true&&(['CLIFF_TO_APRON','SCOUTING_AREA'].includes(selectedDetectorCandidate.candidateKind)||bootstrap?.capabilities.canAddBoulder===true)}
+            canReview={bootstrap?.capabilities.canCreate===true&&(['CLIFF_TO_APRON','SCOUTING_AREA','POTENTIAL_CLIFF'].includes(selectedDetectorCandidate.candidateKind)||bootstrap?.capabilities.canAddBoulder===true)}
             canTransition={bootstrap?.capabilities.canTransition===true}
             canAddPhoto={bootstrap?.capabilities.canAddPhoto===true}
             {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}
             onOpenPlace={id=>{setPlaceTab('media');selectMapPlace(id);}}
+            onConsumed={()=>{setDetectorReloadVersion(n=>n+1);setDetectorCandidates(current=>current.filter(c=>c.objectId!==selectedDetectorCandidate.objectId));setSelectedDetectorCandidate(current=>current?{...current,status:'BUSTED'}:current);}}
             onPlaceSaved={place=>{
               const objectId=selectedDetectorCandidate.objectId;
               setSelectedDetectorCandidate(current=>current?.objectId===objectId?{...current,reviewedPlaceId:place.placeId}:current);
@@ -3003,7 +3005,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {transitionPlaceRecord?<StagePublicationNotice status={transitionPublication.status} from={transitionPlaceRecord.lifecycle} to={transitionTarget}/>:null}
         <Form<TransitionFields> form={transitionForm} layout="vertical">
           <Form.Item name="state" label={t("New stage")} rules={[{ required: true }]}>
-            <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle && (transitionPlaceRecord?.kind!=="SEARCH_AREA"||["POTENTIAL_UNVISITED","BUSTED"].includes(option.value)))} />
+            <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle && allowedPlaceStages(transitionPlaceRecord?.kind??'BOULDER').some(stage=>stage===option.value))} />
           </Form.Item>
 
         </Form>

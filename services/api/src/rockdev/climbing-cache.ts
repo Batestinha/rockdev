@@ -4,6 +4,7 @@ import {ClimbingReplicaSchema,type ClimbingReplica} from '@topomare/rockexplorer
 import {areaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest} from './discovery-support.js';
+import {consumeAreaOpportunities,deliverOpportunityProvenance} from './opportunity-consumption.js';
 import {writeCorePointEvidence} from './discovery-core-learning.js';
 
 /** The cursor and every derived learning input commit together. A retry cannot
@@ -13,6 +14,7 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
   if(page.consumer!=='rockdev-cache'||BigInt(page.through)<BigInt(after)||page.hasMore&&page.through===after)
     throw Error('Invalid climbing cache page');
   for(const entry of page.entries){
+    const prior=(await c.query('SELECT revision FROM rockdev.climbing_cache WHERE id=$1',[entry.id])).rows[0];
     const result=await c.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record,owner_provenance) VALUES($1,$2,$3,$4,$5,$6)
       ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,available=excluded.available,aliases=excluded.aliases,
         record=excluded.record,owner_provenance=excluded.owner_provenance,updated_at=clock_timestamp() WHERE rockdev.climbing_cache.revision<excluded.revision RETURNING id`,
@@ -25,6 +27,7 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
       if(entry.provenance)await c.query(`UPDATE rockdev.climbing_cache SET owner_provenance=$3
         WHERE id=$1 AND revision=$2 AND owner_provenance IS NULL`,[entry.id,entry.revision,JSON.stringify(entry.provenance)]);
     }
+    await consumeAreaOpportunities(c,entry.record,!prior,entry.available,entry.createdAt);
     await writeCorePointEvidence(c,entry.record,entry.available);
     if(!['BOULDER','AREA','SECTOR'].includes(entry.record.kind)){
       await c.query(`UPDATE rockdev.discovery_area_learning_evidence SET active=false,updated_at=clock_timestamp()
@@ -53,7 +56,8 @@ export class ClimbingCache{
     const state=(await c.query('SELECT through::text FROM rockdev.climbing_cache_state WHERE singleton FOR UPDATE')).rows[0];
     await c.query('UPDATE rockdev.climbing_cache_state SET configured=true WHERE singleton');
     const page=await this.client.replica('rockdev-cache',{after:state.through,limit:100});
-    await applyClimbingReplica(c,state.through,page);await c.query('COMMIT');return page.hasMore;
+    await applyClimbingReplica(c,state.through,page);await c.query('COMMIT');
+    await deliverOpportunityProvenance(c,this.client);return page.hasMore;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
 }
 export function startClimbingCache(service:ClimbingCache,onError:(error:unknown)=>void){

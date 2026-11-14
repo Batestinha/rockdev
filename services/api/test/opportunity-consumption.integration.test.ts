@@ -1,0 +1,72 @@
+import {randomUUID} from 'node:crypto';
+import {describe,it,expect,vi} from 'vitest';
+import {publishCandidateImport,candidatePipelineSettings,updateCandidatePipeline} from '../src/rockdev/candidate-import-service.js';
+import {DiscoveryService} from '../src/rockdev/discovery-service.js';
+import {DiscoveryMapIndex} from '../src/rockdev/discovery-map-index.js';
+import {consumeAreaOpportunities,deliverOpportunityProvenance} from '../src/rockdev/opportunity-consumption.js';
+import {reviewOpportunity} from '../src/rockdev/opportunity-review.js';
+import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingEditorPlacesIndex} from '@topomare/rockexplorer/climbing/editor-places';
+import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
+const location={type:'Point' as const,coordinates:[-8.5,40] as [number,number]};
+const footprint={type:'Polygon' as const,coordinates:[[[-8.501,39.999],[-8.499,39.999],[-8.499,40.001],[-8.501,40.001],[-8.501,39.999]]]};
+const place=(kind:'BOULDER'|'CLIFF'):ClimbingRecord=>({id:randomUUID(),revision:1,kind,name:'Created place',description:'',parentId:null,stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',generated:false,
+ spatial:{point:location,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+describe.skipIf(!file)('opportunity consumption and retained lineage',()=>{
+ it('consumes each terrain area for a newly created boulder, but not a cliff, old revision or later lead',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+  const settings=(await candidatePipelineSettings(c)).pipelines.find(p=>p.key==='OSM_FEATURES')!;
+  await updateCandidatePipeline(pool,randomUUID(),{key:'OSM_FEATURES',expectedRevision:settings.revision,enabled:true});
+  const records=['ROCKFALL_RECEIVING','EXPOSED_BEDROCK','COMPLEX_CLUSTER'].map((areaType,index)=>({scope:'AREA',recordKey:'area-'+index,areaType,location,footprint,label:areaType,recordUrl:null,scoreAdjustment:0,details:{}}));
+  await publishCandidateImport(pool,{contract:'topomare.rockdev.candidate-import.v1',pipeline:'OSM_FEATURES',sourceSha256:'b'.repeat(64),sourceUrl:null,fetchedAt:new Date().toISOString(),records},randomUUID());
+  const count=async()=>(await c.query('SELECT count(*)::int n FROM rockdev.opportunity_consumptions')).rows[0].n;
+  const boulder=place('BOULDER'),createdAt=new Date().toISOString();
+  await consumeAreaOpportunities(c,place('CLIFF'),true,true,createdAt);expect(await count()).toBe(0);
+  await consumeAreaOpportunities(c,boulder,false,true,createdAt);expect(await count()).toBe(0);
+  await consumeAreaOpportunities(c,boulder,true,true,'2020-01-01T00:00:00Z');expect(await count()).toBe(0);
+  await consumeAreaOpportunities(c,boulder,true,true,createdAt);expect(await count()).toBe(3);
+  expect((await c.query('SELECT DISTINCT outcome,scope,target_kind,place_id FROM rockdev.opportunity_consumptions')).rows).toEqual([{outcome:'SUCCEEDED',scope:'AREA',target_kind:'BOULDER',place_id:boulder.id}]);
+  await consumeAreaOpportunities(c,boulder,true,true,createdAt);expect(await count()).toBe(3);
+  await consumeAreaOpportunities(c,place('BOULDER'),true,true,createdAt);expect(await count()).toBe(3);
+  expect((await c.query('SELECT count(*)::int n FROM rockdev.opportunity_provenance_outbox')).rows[0].n).toBe(6);
+  const append=vi.fn(async()=>({placeId:boulder.id,revision:2,added:1}));
+  await deliverOpportunityProvenance(c,{attachDiscoveryOrigins:append} as unknown as ClimbingClient);expect(append).toHaveBeenCalledTimes(6);
+  for(const [request] of append.mock.calls as unknown as [{origins:{sourceSha256:string;scope:string}[]}][])expect(request.origins[0]).toMatchObject({sourceSha256:'b'.repeat(64),scope:'AREA'});
+  await deliverOpportunityProvenance(c,{attachDiscoveryOrigins:append} as unknown as ClimbingClient);expect(append).toHaveBeenCalledTimes(6);
+ }));
+ it.each(['BOULDER','POTENTIAL_CLIFF'] as const)('converts a direct %s into its corresponding owner place and retains replayable lineage',async kind=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+  const settings=(await candidatePipelineSettings(c)).pipelines.find(p=>p.key==='OSM_FEATURES')!;
+  await updateCandidatePipeline(pool,randomUUID(),{key:'OSM_FEATURES',expectedRevision:settings.revision,enabled:true});
+  const target=kind==='POTENTIAL_CLIFF'?'CLIFF':'BOULDER';
+  const input=target==='CLIFF'?{scope:'CLIFF',recordKey:'cliff',location,line:{type:'LineString',coordinates:[[-8.5001,40],[-8.4999,40]]},label:'Cliff',recordUrl:null,scoreAdjustment:0,details:{}}:
+    {scope:'DIRECT',recordKey:'boulder',location,footprint:null,uncertaintyMetres:10,label:'Boulder',recordUrl:null,scoreAdjustment:0,details:{}};
+  await publishCandidateImport(pool,{contract:'topomare.rockdev.candidate-import.v1',pipeline:'OSM_FEATURES',sourceSha256:'d'.repeat(64),sourceUrl:null,fetchedAt:new Date().toISOString(),records:[input]},randomUUID());
+  const service=new DiscoveryService(pool),id=(await c.query('SELECT id FROM rockdev.discovery_candidates LIMIT 1')).rows[0].id,candidate=(await service.candidate(id,true))!;
+  const sector={...place('BOULDER'),id:randomUUID(),kind:'SECTOR' as const};let created:ClimbingRecord;
+  const batch=vi.fn(async(_credential:string,request:{commands:{record:ClimbingRecord}[]})=>{created={...request.commands[0]!.record,parentId:sector.id};return {records:[created],sequence:'1',replayed:batch.mock.calls.length>1};});
+  const owner={batch,editorRecord:vi.fn(async()=>sector),editorPlace:vi.fn(async()=>({place:new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([{record:sector,updatedAt:new Date().toISOString()},{record:created,updatedAt:new Date().toISOString()}],new Map(),'1')).place(created.id)}))} as unknown as ClimbingClient;
+  const actor=randomUUID(),request={requestId:randomUUID(),expectedObservationRevision:candidate.observationRevision,lifecycle:'POTENTIAL_UNVISITED',name:'Converted place',...(target==='CLIFF'?{parentId:sector.id}:{})};
+  const result=await reviewOpportunity(pool,owner,'original-user-credential',actor,candidate,request);expect('place' in result&&result.place.kind).toBe(target);
+  expect((await c.query('SELECT outcome,scope,target_kind,place_id FROM rockdev.opportunity_consumptions')).rows).toEqual([{outcome:'SUCCEEDED',scope:'DIRECT',target_kind:target,place_id:created!.id}]);
+  expect((await c.query('SELECT origin FROM rockdev.opportunity_provenance_outbox')).rows[0].origin).toMatchObject({target,scope:'DIRECT',sourceCandidateId:id,sourceSha256:'d'.repeat(64)});
+  expect((await reviewOpportunity(pool,owner,'original-user-credential',actor,candidate,request)).replayed).toBe(true);
+ }));
+ it('busts a direct opportunity without creating a place and hides it unless its own toggle is requested',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+  const settings=(await candidatePipelineSettings(c)).pipelines.find(p=>p.key==='ESPELEO_PT')!;
+  await updateCandidatePipeline(pool,randomUUID(),{key:'ESPELEO_PT',expectedRevision:settings.revision,enabled:true});
+  await publishCandidateImport(pool,{contract:'topomare.rockdev.candidate-import.v1',pipeline:'ESPELEO_PT',sourceSha256:'c'.repeat(64),sourceUrl:null,fetchedAt:new Date().toISOString(),records:[{scope:'DIRECT',recordKey:'direct',location,footprint:null,uncertaintyMetres:10,label:'Direct boulder',recordUrl:null,scoreAdjustment:0,details:{}}]},randomUUID());
+  const service=new DiscoveryService(pool),id=(await c.query('SELECT id FROM rockdev.discovery_candidates LIMIT 1')).rows[0].id;
+  const candidate=(await service.candidate(id,true))!,batch=vi.fn();
+  const request={requestId:randomUUID(),outcome:'BUSTED' as const,expectedObservationRevision:candidate.observationRevision};
+  const actor=randomUUID();expect(await reviewOpportunity(pool,{batch} as unknown as ClimbingClient,'original-user-credential',actor,candidate,request)).toMatchObject({outcome:'BUSTED',placeId:null,replayed:false});
+  expect(batch).not.toHaveBeenCalled();
+  expect(await reviewOpportunity(pool,{batch} as unknown as ClimbingClient,'original-user-credential',actor,candidate,request)).toMatchObject({replayed:true});
+  const index=new DiscoveryMapIndex(pool,async points=>new Map([...points].map(([id])=>[id,{country:'country:PT',region:null}])),()=>100,async()=>{});
+  const view={west:-10,south:39,east:-7,north:41,zoom:12};
+  expect((await index.summary(view)).total).toBe(0);
+  expect((await index.summary({...view,includeBusted:'true'})).total).toBe(1);
+  expect((await service.map({west:view.west,south:view.south,east:view.east,north:view.north})).candidates[0]?.status).toBe('BUSTED');
+ }));
+});
