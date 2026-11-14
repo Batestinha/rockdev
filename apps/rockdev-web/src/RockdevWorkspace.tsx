@@ -1280,6 +1280,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     openSelectionCard();setMobileSearchOpen(false);if(compactLayout)setLegendOpen(false);setGeographicSelection(undefined);
     setMapHits(selection.kind==='HITS'?selection.collection:undefined);setMapHitDetail(selection.kind==='FEATURE'?selection.hit:undefined);setHighlightedHit(undefined);
     setSelectedPlaceId(selection.kind==='PLACE'?selection.placeId:selection.kind==='HITS'?selection.collection.contextPlaceId:selection.contextPlaceId);setDetailsOpen(selection.kind==='PLACE');
+    if(selection.kind==='PLACE')setSelectedPlaceError(undefined);
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(selection.kind==='CANDIDATE'?selection.candidateId:undefined);
     setDetectorDetailsOpen(selection.kind==='CANDIDATE');
   },[openSelectionCard,compactLayout,discoveryProgress.coverage,workspace,discoveryNavigation.view,discoveryNavigation.navigate]);
@@ -2771,7 +2772,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         summary={selectedPlace&&selectedPlace.kind!=='CLIMBING_FACILITY'?<AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>:undefined}
         backLabel={selectionBackLabel} onBack={backMapSelection} onClose={closeMapSelection}
       >
-        {selectedPlaceLoading&&!selectedPlace?<Skeleton active/>:null}
+        {!selectedPlace&&(selectedPlaceLoading||offline.online&&!selectedPlaceError)?<div role="status" aria-live="polite"><Typography.Paragraph>{t('Loading…')}</Typography.Paragraph><Skeleton active/></div>:null}
         {selectedPlaceError?<Alert type="warning" message={t("Could not refresh the selected place")} description={selectedPlaceError}/>:null}
         {selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?
           <Alert type="info" showIcon message={t("Saved on this device")}
