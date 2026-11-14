@@ -23,6 +23,18 @@ const entry:RockdevOfflineQueueEntry={batch:{schemaVersion:9,contract:"topomare.
   submissionState:"NEVER_ATTEMPTED",attempts:0,earlierAttemptsUnknown:false};
 
 describe("account field journal previews",()=>{
+  it("shows retired stages as early and recovers them without rewriting the saved retry",()=>{
+    const original={...operations[2],lifecycle:"POTENTIAL_UNVISITED"} as unknown as RockdevOfflineOperationV9;
+    const saved={...entry,batch:{...entry.batch,operations:[original]}} as RockdevOfflineQueueEntry;
+    const bytes=JSON.stringify(saved);
+    expect(offlinePlaceDrafts([saved],actor).apply({...place,lifecycle:"DEVELOPMENT_ADVANCED"}))
+      .toMatchObject({lifecycle:"DEVELOPMENT_STARTED"});
+    const workspace={schemaVersion:12,placeHierarchy:{places:[{...place,aggregateRevision:4}]},
+      fieldProblems:[],drawingBases:[]} as unknown as RockdevOfflineWorkspace;
+    expect(recoverOfflineStructuralDraft(original,{operationId:original.operationId,status:"STALE",aggregateRevision:4},workspace))
+      .toMatchObject({operation:{lifecycle:"DEVELOPMENT_STARTED",expectedAggregateRevision:4}});
+    expect(JSON.stringify(saved)).toBe(bytes);
+  });
   it.each([12,13,14,15,16])("recovers position or stage from workspace v%s and refuses a later concurrent change",(schemaVersion)=>{
     const latest={...place,aggregateRevision:4,geometryRevision:3};
     const workspace={schemaVersion,placeHierarchy:{places:[latest]},fieldProblems:[],drawingBases:[]} as unknown as RockdevOfflineWorkspace;
