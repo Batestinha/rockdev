@@ -1,3 +1,4 @@
+import {readRetiredDevelopmentStages} from '@topomare/rockexplorer/climbing/retired-stage';
 import {prepareOfflineApplication} from './application-update.js';
 import type {ApproachEditorDraft} from './approach-editor-draft.js';
 import type {PathTrack} from '@topomare/rockdev-contracts';
@@ -990,6 +991,7 @@ export function RockdevOfflineProvider({
     return current.workspace;
   },[session.user.id]);
 
+  const snapshotView=useMemo(()=>snapshot?readRetiredDevelopmentStages(snapshot) as RockdevOfflineSnapshot:undefined,[snapshot]);
   const value = useMemo<RockdevOfflineController>(() => ({
     canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,rememberApproachSnapRadius,
     actorId:session.user.id,
@@ -999,7 +1001,7 @@ export function RockdevOfflineProvider({
     online,canCapture,
     configured,
     unlocked,
-    ...(snapshot ? { snapshot } : {}),
+    ...(snapshotView ? { snapshot:snapshotView } : {}),
     pendingCount,
     queue,
     discardBatch,
@@ -1027,7 +1029,7 @@ export function RockdevOfflineProvider({
   }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueOperations,queueAccessOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
     saveRopedOffline,readRopedOffline,queueRopedBatch,
-    keyMode, requirePin, removePin, setup, snapshot, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,mobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
+    keyMode, requirePin, removePin, setup, snapshotView, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,mobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 
   return <OfflineContext.Provider value={value}><DrawpileWorkflowProvider key={session.user.id}>{children}</DrawpileWorkflowProvider></OfflineContext.Provider>;
 }

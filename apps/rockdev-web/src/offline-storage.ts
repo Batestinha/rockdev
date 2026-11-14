@@ -76,7 +76,7 @@ interface QueueIndex {
 }
 
 export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string; permit?:RockdevOfflinePermitEnrollmentResponseV1|undefined; deviceRevokedAt?:string|undefined; approachSnapRadiusMetres?:number|undefined};
-const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> = z.object({
+const SnapshotShapeSchema = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
   workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
     RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
@@ -92,11 +92,23 @@ const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> =
     snapshot.workspace.snapshot.accountId!==snapshot.identity.id)
     context.addIssue({code:"custom",path:["workspace","snapshot","accountId"],
       message:"This snapshot belongs to another account"});
-  if(snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14||(snapshot.workspace.schemaVersion===15||snapshot.workspace.schemaVersion===16)){
-    const {snapshot:binding,...state}=snapshot.workspace;
-    if(new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex()!==binding.stateSha256)
-      context.addIssue({code:'custom',path:['workspace','snapshot'],message:'Saved workspace integrity check failed'});
+
+});
+
+// Validate the current read view, then retain digest-bound workspace bytes.
+// Presentation decodes the retired stage separately; retries keep their original binding.
+const SnapshotSchema:z.ZodType<RockdevOfflineSnapshot,z.ZodTypeDef,unknown>=z.unknown().transform((raw,ctx)=>{
+ const checked=SnapshotShapeSchema.safeParse(readRetiredDevelopmentStages(raw));
+ if(!checked.success){for(const issue of checked.error.issues)ctx.addIssue(issue);return z.NEVER;}
+ const original=(raw as {workspace:Record<string,unknown>}).workspace;
+ if([12,13,14,15,16].includes(checked.data.workspace.schemaVersion)){
+  const {snapshot,...state}=original,binding=snapshot as {stateSha256:string};
+  if(new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex()!==binding.stateSha256){
+   ctx.addIssue({code:'custom',path:['workspace','snapshot'],message:'Saved workspace integrity check failed'});return z.NEVER;
   }
+  return {...checked.data,workspace:original as RockdevOfflineWorkspace};
+ }
+ return checked.data;
 });
 
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
@@ -201,13 +213,13 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
     .passthrough().parse(value);
   if ([6,7,8,9,11,12,13,14,15,16].includes(candidate.workspace.schemaVersion)) {
     const metadata = currentOfflineMapMetadata(candidate.workspace);
-    return { snapshot: SnapshotSchema.parse(readRetiredDevelopmentStages({ ...candidate, workspace: metadata.workspace })), migrated: metadata.changed,
+    return { snapshot: SnapshotSchema.parse({ ...candidate, workspace: metadata.workspace }), migrated: metadata.changed,
       ...(metadata.changed ? { archiveKey: "snapshot:before-discovery" as const } : {}) };
   }
   if (candidate.workspace.schemaVersion !== 5) {
     throw new Error("This saved workspace format is retired. Its encrypted data has been preserved.");
   }
-  const old = RockdevOfflineWorkspaceManifestV5Schema.parse(currentOfflineMapMetadata(candidate.workspace).workspace);
+  const old = RockdevOfflineWorkspaceManifestV5Schema.parse(readRetiredDevelopmentStages(currentOfflineMapMetadata(candidate.workspace).workspace));
   const { assignments: _retiredAssignments, ...places } = old;
   const { snapshot } = upgradeRockdevOfflineSnapshot({
     identity: candidate.identity,
