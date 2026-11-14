@@ -36,7 +36,7 @@ describe('Rockdev map legend',()=>{
     expect(html).not.toContain('Places in development');expect(html).not.toContain('legend-parking-symbol');
     // The machine stage is Opportunities and Scouted is gone (user, 2026-11-12).
     const lifecycle=html.slice(html.indexOf('data-legend-section="lifecycle"'),html.indexOf('data-legend-section="scan"'));
-    expect(lifecycle).not.toContain('Opportunities');expect(lifecycle).not.toContain('Busted');expect(lifecycle).not.toContain('Archived');expect(lifecycle).toContain('>In development · early<');
+    expect(lifecycle).not.toContain('Opportunities');expect(lifecycle).not.toContain('Busted');expect(lifecycle).not.toContain('Archived');expect(lifecycle).toContain('>Early<');
     for(const retired of ['Potential · Machine','Potential · Human','Scouted'])expect(html).not.toContain(retired);
   });
   it('leaves opportunities and machine stages out offline, and keeps the places section when candidates are off',()=>{

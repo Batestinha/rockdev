@@ -75,7 +75,7 @@ describe("discovery height review presentation",()=>{
     expect(html).toContain('The picture identifies the object');
     expect(html).toContain('Container marker behavior');
     expect(html).toContain('S, A and R identify sectors, areas and regions');
-    for(const label of ['>Potential<','Busted','In development · early','In development · advanced']) {
+    for(const label of ['>Potential<','Busted','Early','Advanced']) {
       expect(html.split(label)).toHaveLength(2);
     }
     expect(html).not.toContain('Scouted');
