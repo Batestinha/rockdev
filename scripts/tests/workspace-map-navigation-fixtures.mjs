@@ -1,4 +1,4 @@
-import {buildMapNodesV1,rockdevPlacePageScope,RockdevAccessPlaceResponseV3Schema} from '@topomare/rockdev-contracts';
+import {contractMapNodeV1,buildMapNodesV1,rockdevPlacePageScope,RockdevAccessPlaceResponseV3Schema} from '@topomare/rockdev-contracts';
 import {phoneSector} from './workspace-phone-fixtures.mjs';
 import {reviewedPlace,reviewCandidate,candidatePage,places} from './workspace-discovery-fixtures.mjs';
 export const navigationNames=['Navigation sector','Califórnia','Pedra do Sol'];
@@ -36,7 +36,7 @@ export async function navigationRequestFixture(requestId,request,fulfill){
   const sector={...navigationSector,name:new Intl.ListFormat(language==='pt'?'pt-PT':'en-GB',{type:'conjunction'}).format(navigationNames)};
   const localized=all.map(place=>place.placeId===sector.placeId?sector:place);
   let value;
-  if(path==='/api/v1/rockdev/map-nodes/viewport')value={schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:localized,nodes:buildMapNodesV1(localized,Number(url.searchParams.get('zoom'))),truncated:false};
+  if(path==='/api/v1/rockdev/map-nodes/viewport')value={schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:localized,nodes:buildMapNodesV1(localized,Number(url.searchParams.get('zoom'))).map(contractMapNodeV1),truncated:false};
   else if(path==='/api/v7/rockdev/places/viewport')value={...places,places:localized};
   else if(path==='/api/v5/rockdev/places')value={...places,places:localized};
   else if(path==='/api/v6/rockdev/places/children')value={schemaVersion:1,contract:'topomare.rockdev.map-children.v1',

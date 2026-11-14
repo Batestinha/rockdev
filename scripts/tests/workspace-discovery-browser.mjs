@@ -17,7 +17,7 @@ import {phoneRequestFixture,phoneSector} from './workspace-phone-fixtures.mjs';
 import {isolatedBrowserHeaders,workspaceDrawpileBoundary} from './workspace-drawpile-boundary.mjs';
 import {geographyFixture} from './geography-fixture.mjs';
 import {currentScannerDetectorStatus} from './workspace-current-scanning-fixture.mjs';
-import {RockdevMapCatalogV6Schema,RockdevBrowsePageV2Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,buildMapNodesV1,
+import {RockdevMapCatalogV6Schema,RockdevBrowsePageV2Schema,RockdevPlaceDetailV6Schema,RockdevAccessPlaceResponseV3Schema,ScanningPlanSchema,ScanningPlanStatusSchema,rockdevPlacePageScope,contractMapNodeV1,buildMapNodesV1,
   Map3DConfigurationSchema,ScanningSelectionListSchema,ScanningSourceListSchema,RockdevGroupingPolicyPreviewRequestV1Schema,
   DEFAULT_CONTAINER_BOUNDARY_COLORS,RockdevMapAppearanceUpdateV1Schema,
   RockdevGroupingPolicyPreviewV1Schema,RockdevGroupingPolicyApplyRequestV1Schema,RockdevGroupingPolicyApplyResponseV1Schema} from '@topomare/rockdev-contracts';
@@ -451,7 +451,7 @@ async function intercept({ requestId, request }) {
     if (path === "/api/v5/rockdev/workspace-bootstrap") return await fulfill(requestId,
       mismatch === "bootstrap" ? { ...bootstrap, schemaVersion: 3, contract: "topomare.rockdev.bootstrap.v3" } : bootstrap);
     if(path==='/api/v4/rockdev/places/parent-candidates')return await fulfill(requestId,{schemaVersion:2,contract:'topomare.rockdev.parent-candidates.v2',childKind:url.searchParams.get('kind')??'BOULDER',location:{type:'Point',coordinates:[Number(url.searchParams.get('longitude')),Number(url.searchParams.get('latitude'))]},candidates:[]});
-    if(path==='/api/v1/rockdev/map-nodes/viewport'){const eligible=[fixtureBoulder,linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(Boolean);return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:eligible,nodes:buildMapNodesV1(eligible,Number(url.searchParams.get('zoom'))),truncated:false});}
+    if(path==='/api/v1/rockdev/map-nodes/viewport'){const eligible=[fixtureBoulder,linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(Boolean);return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:eligible,nodes:buildMapNodesV1(eligible,Number(url.searchParams.get('zoom'))).map(contractMapNodeV1),truncated:false});}
     if(path==='/api/v6/rockdev/places/children')return await fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-children.v1',
       parentPlaceId:url.searchParams.get('parentPlaceId'),places:[fixtureBoulder,linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(place=>place&&place.parentPlaceId===url.searchParams.get('parentPlaceId')),nextCursor:null});
     if (path === "/api/v7/rockdev/places/viewport") return await fulfill(requestId, {...places,places:[fixtureBoulder,linkedPlace,manualPlace,...(mode==='phone'?[phoneSector]:[])].filter(Boolean)});
