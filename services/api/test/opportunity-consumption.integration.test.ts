@@ -22,11 +22,15 @@ describe.skipIf(!file)('opportunity consumption and retained lineage',()=>{
   const records=['ROCKFALL_RECEIVING','EXPOSED_BEDROCK','COMPLEX_CLUSTER'].map((areaType,index)=>({scope:'AREA',recordKey:'area-'+index,areaType,location,footprint,label:areaType,recordUrl:null,scoreAdjustment:0,details:{}}));
   await publishCandidateImport(pool,{contract:'topomare.rockdev.candidate-import.v1',pipeline:'OSM_FEATURES',sourceSha256:'b'.repeat(64),sourceUrl:null,fetchedAt:new Date().toISOString(),records},randomUUID());
   const count=async()=>(await c.query('SELECT count(*)::int n FROM rockdev.opportunity_consumptions')).rows[0].n;
+  const mapIndex=new DiscoveryMapIndex(pool,async points=>new Map([...points].map(([id])=>[id,{country:'country:PT',region:null}])),()=>100,async()=>{});
+  const view={west:-10,south:39,east:-7,north:41,zoom:12};
+  expect((await mapIndex.summary(view)).total).toBe(3);
   const boulder=place('BOULDER'),createdAt=new Date().toISOString();
   await consumeAreaOpportunities(c,place('CLIFF'),true,true,createdAt);expect(await count()).toBe(0);
   await consumeAreaOpportunities(c,boulder,false,true,createdAt);expect(await count()).toBe(0);
   await consumeAreaOpportunities(c,boulder,true,true,'2020-01-01T00:00:00Z');expect(await count()).toBe(0);
   await consumeAreaOpportunities(c,boulder,true,true,createdAt);expect(await count()).toBe(3);
+  expect((await mapIndex.summary(view)).total).toBe(0);
   expect((await c.query('SELECT DISTINCT outcome,scope,target_kind,place_id FROM rockdev.opportunity_consumptions')).rows).toEqual([{outcome:'SUCCEEDED',scope:'AREA',target_kind:'BOULDER',place_id:boulder.id}]);
   await consumeAreaOpportunities(c,boulder,true,true,createdAt);expect(await count()).toBe(3);
   await consumeAreaOpportunities(c,place('BOULDER'),true,true,createdAt);expect(await count()).toBe(3);

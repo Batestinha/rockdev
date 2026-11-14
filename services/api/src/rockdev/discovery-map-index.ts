@@ -143,13 +143,14 @@ export class DiscoveryMapIndex {
   private async ready(){
     const now=this.now();
     const consumption=(await this.pool.query('SELECT consumed_at::text version FROM rockdev.opportunity_consumptions ORDER BY consumed_at DESC LIMIT 1')).rows[0]?.version??'';
-    if(consumption!==this.consumptionVersion){this.consumptionVersion=consumption;this.invalidateIdentities();this.identitiesAt=0;}
+    const consumptionChanged=consumption!==this.consumptionVersion;
+    if(consumptionChanged){this.consumptionVersion=consumption;this.invalidateIdentities();this.identitiesAt=now-IDENTITY_TTL_MS-1;}
     if(this.refinedAt&&now-this.refinedAt>FULL_REFINE_MS){this.refinedAt=0;this.invalidateAll();}
     const due=!this.hasSnapshot||now-this.identitiesAt>IDENTITY_TTL_MS||this.identitiesDirty&&now-this.identitiesAt>=INVALIDATION_COALESCE_MS;
     if(due){
       if(now>=this.identityRetry.notBefore){
         this.identities??=this.loadIdentities().then(loaded=>{if(loaded)succeeded(this.identityRetry);}).catch(error=>{failed(this.identityRetry,this.now());throw error;}).finally(()=>{this.identities=undefined;});
-        if(!this.hasSnapshot)await this.identities;else void this.identities.catch(()=>undefined);
+        if(!this.hasSnapshot||consumptionChanged)await this.identities;else void this.identities.catch(()=>undefined);
       }else if(!this.hasSnapshot)throw Object.assign(new Error('Opportunity counts are temporarily unavailable. Please retry shortly.'),{statusCode:503});
     }
     if(this.queue.size&&now>=this.refineRetry.notBefore)void this.refine();

@@ -14,7 +14,7 @@ function fixture(count:number){
     if(sql.includes('discovery_current_scanner_revision'))return {rows:[{revision:null}]};
     return {rows:[]};
   })};
-  const pool={connect:async()=>client} as unknown as DatabasePool;
+  const pool={connect:async()=>client,query:(sql:string,parameters?:unknown[])=>client.query(sql,parameters)} as unknown as DatabasePool;
   const locate=async(points:ReadonlyMap<string,[number,number]>)=>new Map([...points.keys()].map(id=>[id,{country:'country:PT',region:'region:nuts:PT1A'}]));
   const index=new DiscoveryMapIndex(pool,locate,()=>now,async()=>{});
   return {index,fused,client,advance:(ms:number)=>{now+=ms;},failNext:()=>{fail=true;},setRows:(next:typeof rows)=>{rows=next;now+=IDENTITY_TTL_MS+1;}};
