@@ -7,9 +7,9 @@ remain historical compatibility APIs.
 
 # Rockdev
 
-RockDev is part of **Rocksuite**, the collective name for Rockingest,
-Rockexplorer, RockDev and RockDB. Rocksuite has no separate repository.
-The [Rocksuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+RockDev is part of **RockSuite**, the collective name for Rockingest,
+Rockexplorer, RockDev and RockDB. RockSuite has no separate repository.
+The [RockSuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
 defines producer-owned climb assembly, one-climb imports and visible genuine
 omissions. Its runtime migration is pending; RockDev remains the editor and
 provider of field, photo and drawing workflows for the shared records.

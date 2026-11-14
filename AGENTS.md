@@ -1,6 +1,6 @@
 # Rockdev repository rules
 
-Rocksuite is the official collective name for Rockingest, Rockexplorer, RockDev
+RockSuite is the official collective name for Rockingest, Rockexplorer, RockDev
 and RockDB; no separate repository is added. The accepted
 [climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
 assigns raw-fact interpretation and climb assembly to Rockingest and validation
