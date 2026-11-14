@@ -31,7 +31,7 @@ from rasterio.warp import transform_geom
 DEFAULTS = {
     "windowMetres": 128., "haloMetres": 200., "minimumBoulderHeightMetres": 2., "maximumBoulderHeightMetres": 10.,
     "maximumBoulderAreaSquareMetres": 625., "minimumFaceSlopeDegrees": 45.,
-    "minimumLowCliffHeightMetres": 2., "maximumLowCliffHeightMetres": 10.,
+    "minimumAttachedBoulderHeightMetres": 2., "maximumAttachedBoulderHeightMetres": 10.,
     "minimumRockfallSourceHeightExclusiveMetres": 20.,
     "baseAlongMetres": 3., "baseOutwardMetres": 3., "baseMaximumMeanSlopeDegrees": 10.,
     "baseMaximumP90SlopeDegrees": 15., "baseMaximumStepMetres": .5,
@@ -59,8 +59,8 @@ def configuration(value):
     if not (64 <= c["windowMetres"] <= 256 and 192 <= c["haloMetres"] <= 256 and
             1 <= c["minimumBoulderHeightMetres"] <= c["maximumBoulderHeightMetres"] <= 10 and c["maximumBoulderAreaSquareMetres"] <= 2500 and
             30 <= c["minimumFaceSlopeDegrees"] <= 75 and
-            1 <= c["minimumLowCliffHeightMetres"] < c["maximumLowCliffHeightMetres"] <= 10 and
-            c["maximumLowCliffHeightMetres"] <= c["minimumRockfallSourceHeightExclusiveMetres"] <= 100 and
+            1 <= c["minimumAttachedBoulderHeightMetres"] < c["maximumAttachedBoulderHeightMetres"] <= 10 and
+            c["maximumAttachedBoulderHeightMetres"] <= c["minimumRockfallSourceHeightExclusiveMetres"] <= 100 and
             3 <= c["baseAlongMetres"] <= 10 and 3 <= c["baseOutwardMetres"] <= 10 and
             c["baseMaximumMeanSlopeDegrees"] <= c["baseMaximumP90SlopeDegrees"] <= 30 and
             c["baseMaximumStepMetres"] <= 1 and int(c["maximumCandidates"]) == c["maximumCandidates"] <= 10_000):
@@ -382,7 +382,7 @@ def profile_crosses_object(crest, toe, object_mask):
     return bool(object_mask[rr, cc].any())
 
 
-def short_cliffs(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, keep_bounds):
+def attached_boulders(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, keep_bounds):
     resolution = abs(affine.a)
     interior = ndi.binary_erosion(valid, iterations=2)
     face = interior & (slope >= c["minimumFaceSlopeDegrees"]) & ~object_mask
@@ -398,7 +398,7 @@ def short_cliffs(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, k
         crest, toe, height, uphill = profile
         if profile_crosses_object(crest, toe, object_mask):
             continue
-        if not c["minimumLowCliffHeightMetres"] <= height <= c["maximumLowCliffHeightMetres"]:
+        if not c["minimumAttachedBoulderHeightMetres"] <= height <= c["maximumAttachedBoulderHeightMetres"]:
             continue
         metrics = base_metrics(elevation, valid, slope, toe, uphill, resolution, c)
         if metrics is None:
@@ -416,7 +416,7 @@ def short_cliffs(elevation, valid, slope, gx, gy, affine, crs, c, object_mask, k
         distance = float(np.linalg.norm(crest-toe)*resolution)
         footprint = rectangle(tx, ty, dx, dy, c["baseAlongMetres"], .25, -distance)
         base = rectangle(tx, ty, dx, dy, c["baseAlongMetres"], c["baseOutwardMetres"], 0.)
-        output.append(make_candidate("LOW_CLIFF", tx, ty, footprint, crs,
+        output.append(make_candidate("BOULDER", tx, ty, footprint, crs,
             {"heightMetres": height, "heightUncertaintyMetres": None, "faceSlopeDegrees": float(slope[row, col]),
              "baseMeanSlopeDegrees": mean, "baseP90SlopeDegrees": p90, "baseMaxStepMetres": step,
              "areaSquareMetres": c["baseAlongMetres"]*distance},
@@ -560,7 +560,7 @@ def scan_window(elevation, valid, affine, crs, c, keep_bounds, height_rejections
     for x, y, height in rejected or ():
         if keep_bounds[0] <= x < keep_bounds[2] and keep_bounds[1] <= y < keep_bounds[3]:
             height_rejections[f"{crs}:BOULDER:{round(x*4)}:{round(y*4)}"] = height
-    candidates = objects + short_cliffs(filled[sub], valid[sub], slope[sub], gx[sub], gy[sub], local_affine, crs, c, object_mask, keep_bounds) + aprons(filled, valid, slope, affine, crs, c, keep_bounds)
+    candidates = objects + attached_boulders(filled[sub], valid[sub], slope[sub], gx[sub], gy[sub], local_affine, crs, c, object_mask, keep_bounds) + aprons(filled, valid, slope, affine, crs, c, keep_bounds)
     result = []
     for candidate in candidates:
         metric = transform_geom("EPSG:4326", crs, candidate["location"])["coordinates"]
@@ -638,7 +638,7 @@ def run(request):
                 "resolutionMetres": resolution, "metricBounds": list(dataset.bounds), "coreBounds": list(core)},
             "candidates": candidates, "statistics": {**mask_statistics, "windows": windows, "candidates": len(candidates),
                 "minimumBoulderHeightMetres": c["minimumBoulderHeightMetres"], "maximumBoulderHeightMetres": c["maximumBoulderHeightMetres"],
-                "minimumLowCliffHeightMetres": c["minimumLowCliffHeightMetres"], "maximumLowCliffHeightMetres": c["maximumLowCliffHeightMetres"],
+                "minimumAttachedBoulderHeightMetres": c["minimumAttachedBoulderHeightMetres"], "maximumAttachedBoulderHeightMetres": c["maximumAttachedBoulderHeightMetres"],
                 "apronPolicy": "connected-gentle-base-v1", "apronMinimumSourceHeightExclusiveMetres": c["minimumRockfallSourceHeightExclusiveMetres"],
                 "apronMaximumBaseSlopeDegrees": 18., "apronMinimumBaseAreaSquareMetres": 9., "apronMinimumBaseCoreWidthMetres": 2.,
                 "apronBaseSearchRadiusMetres": 12., "apronRoughnessRanksOnly": True,

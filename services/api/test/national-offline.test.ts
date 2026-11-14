@@ -21,7 +21,7 @@ describe("national ordered offline publication", () => {
       baseProjectVersion: 0, createdAt: observedAt, submissionState: "NEVER_ATTEMPTED",
       operations: [
         { kind: "PLACE_CREATE", operationId: creation, featureId: feature, placeKind: "BOULDER", parent: null,
-          name: "First name", ...(version===4?{featureKind:"LOW_CLIFF"}:{}), location: { type: "Point", coordinates: [-25.5,37.8] }, observedAt },
+          name: "First name", ...(version===4?{featureKind:"BOULDER"}:{}), location: { type: "Point", coordinates: [-25.5,37.8] }, observedAt },
         { kind: "PLACE_RENAME", operationId: randomUUID(), target, expectedName: "First name", name: "Visited Boulder", observedAt },
         { kind: "PLACE_TRANSITION", operationId: randomUUID(), target, lifecycle: "DEVELOPMENT_STARTED", ...(version===3?{reason:"Field visit"}:{}), observedAt },
         { kind: "BOULDER_POSITION", operationId: randomUUID(), target,
@@ -58,7 +58,7 @@ describe("national ordered offline publication", () => {
         nativeChangeset: null, nativeChangesetSha256: null,
       });
       expect(result.changes.find(change => change.featureId === feature)).toMatchObject({
-        payload: { ...(version===4?{featureKind:"LOW_CLIFF"}:{}), parentFeatureId: null, lifecycle: "DEVELOPMENT_STARTED", aggregateRevision: 4, geometryRevision: 2,
+        payload: { ...(version===4?{featureKind:"BOULDER"}:{}), parentFeatureId: null, lifecycle: "DEVELOPMENT_STARTED", aggregateRevision: 4, geometryRevision: 2,
           location: { type: "Point", coordinates: [-25.5001,37.8001] } },
       });
       expect(result.changes.find(change => change.featureId === photo)).toMatchObject({ entityKind: "PHOTO_SUBMISSION", payload: { boulderFeatureId: feature } });

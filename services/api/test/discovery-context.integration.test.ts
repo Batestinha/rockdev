@@ -157,7 +157,7 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
       const service=new DiscoveryService(pool),normal=await candidate(c),unresolved={...await candidate(c,30810),reviewFlags:["OBJECT_EXTENT_UNRESOLVED"]};
       const rows=await publish(c,pool,service,[normal,unresolved]);
       await c.query("INSERT INTO rockdev.discovery_model_activations(id,modality,reason) VALUES($1,'VISUAL','Isolated bootstrap fixture')",[randomUUID()]);
-      const low=await candidate(c,30820),visual=await publish(c,pool,service,[{...low,kind:"LOW_CLIFF",metrics:{...low.metrics,heightMetres:null,prominenceMetres:null}}],true);
+      const low=await candidate(c,30820),visual=await publish(c,pool,service,[{...low,kind:"BOULDER",metrics:{...low.metrics,heightMetres:null,prominenceMetres:null}}],true);
       const objectIds=[...rows,...visual].map(r=>r.object_id),first=rows.find(r=>r.stable_key===normal.stableKey)!;
       await refreshDiscoveryContexts(c,{objectIds});
       const exclusion=randomUUID(),region=await polygon(c,[30790,-25010,30840,-24980]),actor=randomUUID();
@@ -173,7 +173,7 @@ describe.skipIf(!file)("discovery context reassessment (isolated PostGIS)",()=>{
       expect((await service.candidate(unresolvedRow.id))?.exclusionReasons).toContain("OBJECT_EXTENT_UNRESOLVED");
       expect(await mapContains(c,service,visual[0]!.object_id)).toBe(false);
       expect(await service.candidate(visual[0]!.id)).toBeUndefined();
-      expect((await c.query('SELECT kind,modality FROM rockdev.discovery_candidates WHERE id=$1',[visual[0]!.id])).rows[0]).toEqual({kind:"LOW_CLIFF",modality:"VISUAL"});
+      expect((await c.query('SELECT kind,modality FROM rockdev.discovery_candidates WHERE id=$1',[visual[0]!.id])).rows[0]).toEqual({kind:"BOULDER",modality:"VISUAL"});
       const history=(await c.query("SELECT * FROM rockdev.discovery_context_assessments WHERE object_id=$1 ORDER BY context_epoch",[first.object_id])).rows;
       // Completing the independent imagery scan also refreshes visual context
       // before the later explicit exclusion and its correction.

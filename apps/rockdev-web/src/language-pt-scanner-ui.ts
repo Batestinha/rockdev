@@ -173,7 +173,6 @@ export const portugueseScannerUi:Record<string,string>={
   "Validation set":"Conjunto de validação",
   "Test set":"Conjunto de teste",
   "Separation buffer":"Faixa de separação",
-  "Low-cliff":"parede baixa",
   "Boulder-candidate":"bloco",
   "confirmed places":"locais confirmados",
   "rejected candidates":"candidatos rejeitados",

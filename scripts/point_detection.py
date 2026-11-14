@@ -315,7 +315,7 @@ def detect_candidates(points, owner, configuration, excluded, to_geo, neighbourh
                     values = np.linalg.eigvalsh(np.cov(selected[:,:2],rowvar=False))
                     if math.sqrt(float(max(values[-1],1e-8)/max(values[0],1e-8))) < 2.8:
                         continue
-                    kind = 'LOW_CLIFF'
+                    kind = 'BOULDER'
                 else:
                     diagnostics['faceOutsideHeightRange'] += 1
                     continue
@@ -326,7 +326,7 @@ def detect_candidates(points, owner, configuration, excluded, to_geo, neighbourh
                 footprint = footprint.intersection(box(*patch))
                 if footprint.geom_type != 'Polygon' or footprint.area < 1:
                     continue
-                if kind == 'LOW_CLIFF' and any(footprint.intersection(b).area > .35*footprint.area for b in boulder_footprints):
+                if kind == 'BOULDER' and any(footprint.intersection(b).area > .35*footprint.area for b in boulder_footprints):
                     diagnostics['faceAlreadyExplainedByBoulder'] += 1
                     continue
                 anchor = np.array(footprint.representative_point().coords[0])

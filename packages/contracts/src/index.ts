@@ -167,3 +167,4 @@ export * from './rockdev-offline-roped.js';
 export * from "./discovery-sources.js";
 export * from "./discovery-geojson.js";
 export * from './boulder-numbering.js';
+export * from './discovery-history.js';

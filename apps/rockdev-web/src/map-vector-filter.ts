@@ -53,7 +53,7 @@ export function toggleMapVectorGroup(selected:readonly MapVectorKind[],members:r
 export function candidateMatchesRecordKind(candidate:DiscoveryMapMarker['candidateKind'],kind:string|undefined):boolean{
   if(!kind||kind==='CANDIDATE')return true;
   if(kind==='CLIFF')return candidate==='POTENTIAL_CLIFF';
-  if(kind==='BOULDER')return ['BOULDER','LOW_CLIFF','CLIMBING_FEATURE'].includes(candidate);
+  if(kind==='BOULDER')return ['BOULDER','CLIMBING_FEATURE'].includes(candidate);
   if(kind==='SEARCH_AREA')return ['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate);
   return candidate===kind;
 }

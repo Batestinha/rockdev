@@ -48,7 +48,7 @@ export async function refreshDiscoveryContexts(client:PoolClient,raw:{limit?:num
     SELECT missing.*,proposal.object_id FROM missing
     JOIN rockdev.discovery_candidates proposal ON proposal.id=missing.candidate_id
     ORDER BY proposal.object_id LIMIT $2
-  ) SELECT target.*,coalesce(o.observation->>'kind',proposal.kind) kind,proposal.payload,
+  ) SELECT target.*,rockdev.current_physical_kind(coalesce(o.observation->>'kind',proposal.kind)) kind,proposal.payload,
     o.actor_user_id,o.observation,ST_AsGeoJSON(proposal.location)::jsonb location,
     ST_AsGeoJSON(proposal.footprint)::jsonb footprint,j.payload#>>'{terrain,source,nativeCrs}' native_crs
     FROM pending target JOIN rockdev.discovery_candidates proposal ON proposal.id=target.candidate_id

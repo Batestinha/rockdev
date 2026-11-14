@@ -208,7 +208,7 @@ export type RockdevPlaceV3=z.infer<typeof RockdevPlaceV3Schema>;
 
 // v3 remains the historical, inherited-lifecycle codec. Active places use v4.
 export const ROCKDEV_PLACES_V4_CONTRACT = "topomare.rockdev.places.v4" as const;
-export const RockdevPhysicalKindSchema = z.enum(["BOULDER", "LOW_CLIFF"]);
+export const RockdevPhysicalKindSchema = z.enum(["BOULDER"]);
 export type RockdevPhysicalKind = z.infer<typeof RockdevPhysicalKindSchema>;
 export const RockdevGroupCountsSchema = z.object({
   eligible: z.number().int().nonnegative(), advanced: z.number().int().nonnegative(),

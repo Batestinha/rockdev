@@ -309,15 +309,13 @@ try{
       await activate(page.getByRole('button',{name:'Create',exact:true}));await page.getByText('Boulder saved',{exact:true}).waitFor();
       assert.equal(mutations[1].positionSource,'MANUAL');
       process.stdout.write(name+': draft coordinates preserved and edited\n');
-      // Untagged photo stays attached and can be proposed as a Short cliff.
+      // Untagged photo stays attached when creating a boulder.
       await fromPhoto(jpeg,'untagged.jpg');await page.getByText('This photo has no embedded GPS.',{exact:false}).waitFor();
-      await page.getByLabel('Location name (optional)',{exact:true}).fill('Synthetic short cliff');
-      const physical=page.getByLabel('Physical feature',{exact:true});await physical.focus();
-      await physical.press('ArrowDown');await physical.press('ArrowDown');await physical.press('Enter');
+      await page.getByLabel('Location name (optional)',{exact:true}).fill('Synthetic boulder');
       await page.getByLabel('Longitude',{exact:true}).fill('-9.102');await page.getByLabel('Latitude',{exact:true}).fill('38.441');
       await activate(page.getByRole('button',{name:'Create',exact:true}));await page.getByText('Boulder saved',{exact:true}).waitFor();
-      assert.equal(mutations[2].featureKind,'LOW_CLIFF');assert.equal(mutations[2].positionSource,'MANUAL');
-      process.stdout.write(name+': untagged Short cliff created\n');
+      assert.equal(mutations[2].featureKind,'BOULDER');assert.equal(mutations[2].positionSource,'MANUAL');
+      process.stdout.write(name+': untagged boulder created\n');
       }
       const z=15,n=2**z,x=Math.floor((-9.1+180)/360*n),y=Math.floor((1-Math.asinh(Math.tan(38.44*Math.PI/180))/Math.PI)/2*n);
       let livePixels,savedPixels;

@@ -680,7 +680,7 @@ export class DiscoveryService {
       ...candidateProvenance(row.payload),
       footprint:row.footprint,base:row.payload.base??null,sourceFace:row.payload.sourceFace??null,metrics:row.payload.metrics??null,
       reasonCodes:row.payload.reasonCodes,reviewFlags:row.payload.reviewFlags,geology:row.geology,geologicalGate:row.geological_gate,
-      excluded:row.excluded,exclusionReasons:row.kind==="LOW_CLIFF"&&!["GEOMETRY","POINT_CLOUD_V1"].includes(row.engine)?[...row.exclusion_reasons as string[],"SHORT_CLIFF_HEIGHT_AND_BASE_UNVERIFIED"]:row.exclusion_reasons,observationRevision:row.revision??0,createdAt:row.created_at.toISOString(),
+      excluded:row.excluded,exclusionReasons:row.exclusion_reasons,observationRevision:row.revision??0,createdAt:row.created_at.toISOString(),
       ...(sources.length?{sources}:{}),
       evidence:evidence.map(e=>({candidateId:e.id,jobId:e.job_id,modality:e.modality,pipeline:e.pipeline,engine:e.engine,sourceId:e.source_id,sourceSha256:e.source_sha256,score:e.score,createdAt:e.created_at.toISOString()}))});
     });
@@ -713,7 +713,7 @@ export class DiscoveryService {
       this.pool.query(`SELECT count(DISTINCT s.snapshot_id)::int sources,count(u.unit_id)::int units FROM rockdev.geology_snapshots s
         LEFT JOIN rockdev.geology_units u USING(snapshot_id) WHERE s.active`),this.learning.status(),
     ]);
-    return {schemaVersion:5,contract:"topomare.rockdev.discovery-status.v5",kinds:["BOULDER","CLIFF_TO_APRON","LOW_CLIFF"],
+    return {schemaVersion:5,contract:"topomare.rockdev.discovery-status.v5",kinds:["BOULDER","CLIFF_TO_APRON"],
       ...counts.rows[0],sources:sources.rows.map(r=>({...r,createdAt:r.createdAt.toISOString()})),geology:{...geology.rows[0],policy:"UNSUITABLE_ONLY_VETO"},learning};
   }
 }

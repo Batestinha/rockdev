@@ -26,11 +26,11 @@ type Partition=(x:number,y:number)=>{group:string;partition:'TRAIN'|'VALIDATION'
 /** Complete scan coverage is required before assigning a positive *bag* to its
  * candidates. Empty bags and incomplete coverage stay in evidence for evaluation
  * and source acquisition; neither creates negative or individual positive labels. */
-export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLIFF',partition:Partition,precisePlaceIds:string[]=[]):Promise<WeakAreaBag[]>{
+export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER',partition:Partition,precisePlaceIds:string[]=[]):Promise<WeakAreaBag[]>{
   const rows=(await db.query(`WITH evidence AS (
     SELECT DISTINCT ON(e.place_id) e.*,ST_Transform(e.region,3763) projected
     FROM rockdev.discovery_area_learning_current e
-    WHERE (e.kind=$1 OR $1='BOULDER' AND e.kind IN('SECTOR','AREA')) AND NOT e.place_id=ANY($2::text[])
+    WHERE (rockdev.current_physical_kind(e.kind)=$1 OR $1='BOULDER' AND e.kind IN('SECTOR','AREA')) AND NOT e.place_id=ANY($2::text[])
       AND NOT rockdev.discovery_in_canary_cell(ST_PointOnSurface(e.region))
       -- Bound the work to areas a valid scan has at least partly assessed; full coverage is checked below.
       AND EXISTS(SELECT 1 FROM rockdev.discovery_scan_resolutions resolution JOIN rockdev.discovery_jobs job ON job.id=resolution.job_id
@@ -51,7 +51,7 @@ export async function pointAreaBags(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLI
       'features',rockdev.discovery_point_features(candidate.payload)) ORDER BY candidate.id) items
       FROM (SELECT DISTINCT ON(candidate.object_id) candidate.* FROM rockdev.discovery_candidates candidate
         JOIN rockdev.discovery_jobs job ON job.id=candidate.job_id
-        WHERE candidate.engine='POINT_CLOUD_V1' AND candidate.kind=$1 AND NOT candidate.excluded
+        WHERE candidate.engine='POINT_CLOUD_V1' AND rockdev.current_physical_kind(candidate.kind)=$1 AND NOT candidate.excluded
           AND candidate.payload#>>'{measurementStatus,contract}'='topomare.rockdev.point-measurement-status.v2'
           AND job.state='COMPLETED' AND rockdev.discovery_scan_evidence_valid(job.payload)
           AND ST_Covers(e.region,candidate.location) AND rockdev.discovery_point_features(candidate.payload) IS NOT NULL

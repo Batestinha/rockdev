@@ -53,17 +53,17 @@ describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=
       await expect(places.reviewDiscoveryCandidate(actor,candidate,request(stage))).rejects.toMatchObject({code:'invalid_place_kind'});
     });
   });
-  it.each(['LOW_CLIFF','CLIFF_TO_APRON'])('maps historical %s to the current physical model, preserving candidate provenance',async kind=>{
+  it.each(['BOULDER','CLIFF_TO_APRON'])('maps %s to the current physical model, preserving candidate provenance',async kind=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),{candidate}=await seed(c,kind);
       await c.query('SET LOCAL ROLE rockdev_api');
       const result=await places.reviewDiscoveryCandidate(actor,candidate,request('POTENTIAL_UNVISITED'));
-      expect(result.place).toMatchObject(kind==='LOW_CLIFF'?{kind:'BOULDER',featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED'}:{kind:'SEARCH_AREA',footprintMode:'PROVISIONAL',lifecycle:'POTENTIAL_UNVISITED'});
-      expect(await new DiscoveryService(pool).candidate(candidate)).toMatchObject({candidateKind:kind==='LOW_CLIFF'?'BOULDER':kind,reviewedPlaceId:result.place.placeId});
+      expect(result.place).toMatchObject(kind==='BOULDER'?{kind:'BOULDER',featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED'}:{kind:'SEARCH_AREA',footprintMode:'PROVISIONAL',lifecycle:'POTENTIAL_UNVISITED'});
+      expect(await new DiscoveryService(pool).candidate(candidate)).toMatchObject({candidateKind:kind==='BOULDER'?'BOULDER':kind,reviewedPlaceId:result.place.placeId});
       expect((await c.query('SELECT kind FROM rockdev.discovery_candidates WHERE id=$1',[candidate])).rows).toEqual([{kind}]);
     });
   });
-  it.each(['BOULDER','LOW_CLIFF'])('keeps reviewed %s evidence after an empty rescan and reuses its identity for field work',async kind=>{
+  it.each(['BOULDER'])('keeps reviewed %s evidence after an empty rescan and reuses its identity for field work',async kind=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
       const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),discovery=new DiscoveryService(pool);
       const {candidate,object,job}=await seed(c,kind),before=await discovery.candidate(candidate);
@@ -94,7 +94,7 @@ describe.skipIf(!file)('shared discovery/place lifecycle (isolated PostGIS)',()=
   });
   it('rolls back the place, geometry and audit if the evidence binding fails',async()=>{
     await discoveryDatabaseFixture(file!,async(c,pool)=>{
-      const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),{candidate,object}=await seed(c,'LOW_CLIFF');
+      const actor=randomUUID(),places=new RockdevPlaceService(pool,access(actor)),{candidate,object}=await seed(c,'BOULDER');
       const before=(await c.query('SELECT count(*)::int n FROM rockdev.development_place_containers')).rows[0].n;
       await c.query(`CREATE FUNCTION rockdev.test_reject_place_review() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected binding failure'; END $$;
         CREATE TRIGGER test_reject_review BEFORE INSERT ON rockdev.discovery_place_reviews FOR EACH ROW EXECUTE FUNCTION rockdev.test_reject_place_review()`);

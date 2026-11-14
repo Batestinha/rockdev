@@ -31,7 +31,7 @@ export function DiscoveryLearningHistoryPanel({revision}:{revision:number}) {
     <Collapse items={(history?.evaluations??[]).map(e=>({key:e.id,label:<Space wrap><Tag>{e.modality==="LIDAR" ? t("LiDAR") : t("Visual")}</Tag>
       {new Date(e.createdAt).toLocaleString()}<Tag color={e.gatePassed?"green":"orange"}>{e.gatePassed ? t("Quality gate passed") : t("Not promoted")}</Tag></Space>,children:<Space direction="vertical" style={{width:"100%"}}>
         <Typography.Text>{e.sceneCount}{t(" test source windows. Model ")}<Typography.Text code copyable>{e.modelSha256}</Typography.Text></Typography.Text>
-        <Table pagination={false} size="small" rowKey="kind" dataSource={Object.entries(e.current.byKind).map(([kind,metrics])=>({kind,metrics,baseline:e.baseline.byKind[kind as "BOULDER"|"LOW_CLIFF"]}))}
+        <Table pagination={false} size="small" rowKey="kind" dataSource={Object.entries(e.current.byKind).map(([kind,metrics])=>({kind,metrics,baseline:e.baseline.byKind[kind as "BOULDER"]}))}
           columns={[{title:t("Candidate"),dataIndex:"kind",render:label},{title:t("Objects / areas"),render:(_,row)=>`${row.metrics.positiveObjects} / ${row.metrics.areas}`},
             {title:t("Recall · previous"),render:(_,row)=>`${percent(row.metrics.recall)} · ${percent(row.baseline?.recall??0)}`},
             {title:t("Reviewed-location precision · previous"),render:(_,row)=>`${percent(row.metrics.precision)} · ${percent(row.baseline?.precision??0)}`},

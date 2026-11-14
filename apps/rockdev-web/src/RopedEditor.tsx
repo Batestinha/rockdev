@@ -1,3 +1,4 @@
+import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
 import {RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
@@ -99,6 +100,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
  return <Modal open={!picking} width={760} title={t(r?.kind==='CLIFF'?'Edit cliff':r?.kind==='PITCH'?'Edit pitch':'Edit route')} onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okButtonProps={{disabled:!draft||!loaded}} destroyOnHidden>
   {error?<Alert type="error" message={error} action={<Button onClick={()=>setRevision(v=>v+1)}>{t('Reload')}</Button>}/>:null}
   {r?<Form component="div" layout="vertical">
+   <ImportedClimbDetails id={r.id} record={r} online={source.online}/>
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
    {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['POTENTIAL_UNVISITED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','BUSTED','ARCHIVED'].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))} onChange={stage=>update({stage})}/>)}

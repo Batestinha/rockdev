@@ -147,7 +147,7 @@ export function learningSceneCounts(scenes:DiscoveryLearningScene[]) {
   return {positives:positives.size,negatives:negatives.size,trainingAreas:areas.size};
 }
 
-export type DiscoveryLearningEvidenceCounts=Record<"BOULDER"|"LOW_CLIFF",Record<"TRAIN"|"VALIDATION"|"TEST",{
+export type DiscoveryLearningEvidenceCounts=Record<"BOULDER",Record<"TRAIN"|"VALIDATION"|"TEST",{
   positiveObjects:number;negativeObjects:number;geographicAreas:number;
 }>>;
 
@@ -157,7 +157,7 @@ export type DiscoveryLearningEvidenceCounts=Record<"BOULDER"|"LOW_CLIFF",Record<
  */
 export function learningEvidenceCounts(scenes:DiscoveryLearningScene[]):DiscoveryLearningEvidenceCounts {
   const result={} as DiscoveryLearningEvidenceCounts;
-  for(const kind of ["BOULDER","LOW_CLIFF"] as const) {
+  for(const kind of ["BOULDER"] as const) {
     result[kind]={} as DiscoveryLearningEvidenceCounts[typeof kind];
     for(const partition of ["TRAIN","VALIDATION","TEST"] as const) {
       const positives=new Set<string>(),negatives=new Set<string>(),areas=new Set<string>();

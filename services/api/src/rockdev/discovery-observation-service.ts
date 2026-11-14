@@ -36,7 +36,7 @@ export class DiscoveryObservationService {
           AND ST_DWithin(location::geography,ST_GeomFromGeoJSON($2)::geography,50)`,[request.boulderId,JSON.stringify(request.location)]);
         if(!boulder.rowCount)discoveryFail("boulder_binding","human boulder record is unavailable or does not match this location");
       }
-      const exists=(await c.query<{same:boolean}>(`SELECT initial_kind=$2 AND ST_Equals(location,ST_GeomFromGeoJSON($3)) AND boulder_id IS NOT DISTINCT FROM $4::uuid same
+      const exists=(await c.query<{same:boolean}>(`SELECT rockdev.current_physical_kind(initial_kind)=$2 AND ST_Equals(location,ST_GeomFromGeoJSON($3)) AND boulder_id IS NOT DISTINCT FROM $4::uuid same
         FROM rockdev.discovery_objects WHERE id=$1`,[id,request.kind,JSON.stringify(request.location),request.boulderId??null])).rows[0];
       if(exists){if(!exists.same)discoveryFail("object_conflict","request ID already created a different object");return {objectId:id,replayed:true};}
       await c.query(`INSERT INTO rockdev.discovery_objects(id,boulder_id,initial_kind,location,footprint)

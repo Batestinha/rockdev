@@ -4,7 +4,7 @@ import {learningEligibility} from '@topomare/rockexplorer/climbing/learning';
 import {discoveryDigest,discoveryUuid,type DiscoveryDatabase} from './discovery-support.js';
 
 export async function writeCorePointEvidence(c:PoolClient,record:ClimbingRecord,available:boolean){
-  if(!['BOULDER','LOW_CLIFF'].includes(record.kind)){
+  if(!['BOULDER'].includes(record.kind)){
     await c.query('UPDATE rockdev.discovery_core_learning_evidence SET active=false WHERE place_id=$1 AND active',[record.id]);return;
   }
   const support=learningEligibility(record),location=record.spatial.point;
@@ -24,7 +24,7 @@ type Partition=(x:number,y:number)=>{group:string;partition:'TRAIN'|'VALIDATION'
 /** An automatic association needs exactly one current containing candidate and
  * exactly one established place. Nearby points alone never assign identity.
  * Misses and ambiguous matches retain their source evidence without features. */
-export async function corePointInputs(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_CLIFF',partition:Partition){
+export async function corePointInputs(db:DiscoveryDatabase,kind:'BOULDER',partition:Partition){
   const rows=(await db.query(`SELECT evidence.place_id,evidence.record_revision,evidence.evidence_sha256,evidence.support,
     ST_X(ST_Transform(evidence.location,3763)) x,ST_Y(ST_Transform(evidence.location,3763)) y,
     ST_AsGeoJSON(evidence.location)::jsonb location,candidates.items,core.aliases,retained.spatial_group retained_group,
@@ -38,7 +38,7 @@ export async function corePointInputs(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_C
     CROSS JOIN LATERAL(SELECT coalesce(jsonb_agg(to_jsonb(candidate)),'[]') items FROM (
       SELECT DISTINCT ON(candidate.object_id) candidate.id,candidate.object_id,candidate.job_id,candidate.source_sha256,
         rockdev.discovery_point_features(candidate.payload) features,candidate.score,
-        (SELECT count(*)::int FROM rockdev.discovery_core_learning_current other WHERE other.kind=$1
+        (SELECT count(*)::int FROM rockdev.discovery_core_learning_current other WHERE rockdev.current_physical_kind(other.kind)=$1
           AND other.location && candidate.footprint AND ST_Covers(candidate.footprint,other.location)) containing_places,
         EXISTS(SELECT 1 FROM rockdev.discovery_point_examples old WHERE old.object_id=candidate.object_id
           AND old.spatial_group<>('EPSG:3763:2km:'||floor(ST_X(ST_Transform(evidence.location,3763))/2000)::int||':'||floor(ST_Y(ST_Transform(evidence.location,3763))/2000)::int)) relocated,
@@ -47,7 +47,7 @@ export async function corePointInputs(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_C
       LEFT JOIN rockdev.discovery_reviewed_objects review ON review.object_id=candidate.object_id AND review.place_kind='BOULDER'
       LEFT JOIN rockdev.discovery_boulder_links link ON link.object_id=candidate.object_id
       JOIN rockdev.discovery_jobs job ON job.id=candidate.job_id
-      WHERE candidate.kind=$1 AND candidate.engine='POINT_CLOUD_V1' AND NOT candidate.excluded
+      WHERE rockdev.current_physical_kind(candidate.kind)=$1 AND candidate.engine='POINT_CLOUD_V1' AND NOT candidate.excluded
         AND candidate.payload#>>'{measurementStatus,contract}'='topomare.rockdev.point-measurement-status.v2'
         AND job.state='COMPLETED' AND rockdev.discovery_scan_evidence_valid(job.payload)
         AND candidate.footprint && evidence.location AND ST_Covers(candidate.footprint,evidence.location)
@@ -55,7 +55,7 @@ export async function corePointInputs(db:DiscoveryDatabase,kind:'BOULDER'|'LOW_C
         AND NOT rockdev.discovery_candidate_is_superseded(candidate.id)
       ORDER BY candidate.object_id,candidate.created_at DESC,candidate.id DESC LIMIT 65) candidate) candidates
     -- Canary cells judge the scanner; a ranker that learnt them would make that check meaningless.
-    WHERE evidence.kind=$1 AND NOT rockdev.discovery_in_canary_cell(evidence.location) ORDER BY evidence.place_id LIMIT 4096`,[kind])).rows;
+    WHERE rockdev.current_physical_kind(evidence.kind)=$1 AND NOT rockdev.discovery_in_canary_cell(evidence.location) ORDER BY evidence.place_id LIMIT 4096`,[kind])).rows;
   const examples=[],unmatched=[];
   for(const row of rows){
     const group=partition(Number(row.x),Number(row.y)),items=row.items as {id:string;object_id:string;job_id:string;source_sha256:string;

@@ -35,7 +35,7 @@ export async function pointPresencePublicationChecks(db,pool,fixture){
   payload.configuration={...payload.configuration,pointPolicy:'point-prominence-faces-v2',scannerRevision:(await db.query('SELECT rockdev.discovery_current_scanner_revision() id')).rows[0].id};
   validateDiscoveryScanReceipt(payload,receipt);check('complete-real-cell-passes-production-receipt-validation',true);
   const unknown=receipt.runs[0].candidates.filter(c=>c.base===null);
-  check('real-cell-retains-rocks-with-unobserved-bases',unknown.some(c=>c.kind==='BOULDER')&&unknown.some(c=>c.kind==='LOW_CLIFF'));
+  check('real-cell-retains-rocks-with-unobserved-bases',unknown.some(c=>c.kind==='BOULDER'));
   const changed=structuredClone(receipt);delete changed.runs[0].candidates[0].measurementStatus;
   assert.throws(()=>validateDiscoveryScanReceipt(payload,changed));check('new-policy-requires-explicit-measurement-status',true);
   const id=randomUUID(),lease=randomUUID(),workSha=sha(JSON.stringify(payload));
@@ -72,7 +72,7 @@ export async function pointPresencePublicationChecks(db,pool,fixture){
   check('real-cell-publication-is-idempotent',(await service.publish(request)).replayed===true);
   const candidates=(await db.query('SELECT id,kind,payload,excluded FROM rockdev.discovery_candidates WHERE job_id=$1',[id])).rows;
   check('all-real-native-proposals-survive-publication',candidates.length===native.run.candidates.length);
-  for(const kind of ['BOULDER','LOW_CLIFF','CLIFF_TO_APRON']){
+  for(const kind of ['BOULDER','CLIFF_TO_APRON']){
    const example=candidates.find(c=>c.kind===kind&&(!c.payload.base||kind==='CLIFF_TO_APRON'));assert(example);
    const detail=await service.candidate(example.id,true);
    check('optional-base-visible-through-candidate-api-'+kind,detail&&!detail.excluded&&detail.measurementStatus&&detail.pointExcerpt);

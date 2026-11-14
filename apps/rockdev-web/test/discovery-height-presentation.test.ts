@@ -52,8 +52,8 @@ describe("discovery height review presentation",()=>{
     expect(html).toContain(`${height.toFixed(1)} m`);
     expect(html).not.toContain("Prediction requires review or is excluded");
   });
-  it("keeps the range notice specific to boulders and short cliffs",()=>{
-    expect(render(candidate(3,[],"LOW_CLIFF"))).toContain("This earlier result used a 2–10 m exposed-height filter");
+  it("keeps the historical range notice specific to boulders",()=>{
+    expect(render(candidate(3,[],"BOULDER"))).toContain("This earlier result used a 2–10 m exposed-height filter");
     expect(render(candidate(21,[],"CLIFF_TO_APRON"))).not.toContain("predictions require an exposed height of 2–10 m");
   });
   it("groups boulder opportunities separately from terrain opportunities in the rendered legend",()=>{
@@ -80,7 +80,7 @@ describe("discovery height review presentation",()=>{
     }
     expect(html).not.toContain('Scouted');
   });
-  it.each(["BOULDER","LOW_CLIFF"] as const)("keeps unreviewed %s detections clearly provisional",kind=>{
+  it.each(["BOULDER"] as const)("keeps unreviewed %s detections clearly provisional",kind=>{
     const html=render({...candidate(3,[],kind),status:"UNREVIEWED"});
     expect(html).toContain("Boulder opportunities");
     expect(html).toContain("A possible boulder or climbing feature");

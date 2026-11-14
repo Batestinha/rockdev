@@ -276,8 +276,8 @@ export class RockdevOfflineFieldService {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const owner=this.climbing?.current(),places=new Map(base.placeHierarchy.places.map(place=>[place.placeId,place]));
       const problems=owner?owner.undrawnProblems.map(({record,updatedAt})=>({problemId:record.id,
-        boulderId:record.parentId&&places.get(record.parentId)?.kind==='BOULDER'?record.parentId:null,
-        containerPlaceId:record.parentId&&places.get(record.parentId)?.kind!=='BOULDER'?record.parentId:null,
+        boulderId:record.climb?.rockId??(record.parentId&&places.get(record.parentId)?.kind==='BOULDER'?record.parentId:null),
+        containerPlaceId:record.climb?.rockId?null:record.parentId&&places.get(record.parentId)?.kind!=='BOULDER'?record.parentId:null,
         name:record.name,description:record.description,grade:record.grade?.value??null,revision:record.revision,updatedAt,
         archived:record.stage==='ARCHIVED'})):await undrawnProblems(client,base.placeHierarchy.places.map(p=>p.placeId));
       const revisions=(await client.query(`SELECT record_id,field_key,revision FROM rockdev.collaboration_field_revisions

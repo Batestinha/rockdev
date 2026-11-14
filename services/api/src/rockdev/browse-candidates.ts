@@ -3,11 +3,11 @@ import type {RockdevBrowseQueryV2} from '@topomare/rockdev-contracts';
 
 export type CandidateRow={object_id:string;id:string;kind:string;name:string;created_at:Date;edited:string};
 type Seed={object_id:string;name:string;edited:string};
-const names=`CASE WHEN coalesce(observation.observation->>'kind',raw.kind) IN ('SCOUTING_AREA','CLIFF_TO_APRON')
- THEN rockdev.discovery_candidate_display_name(coalesce(observation.observation->>'kind',raw.kind),
+const names=`CASE WHEN rockdev.current_physical_kind(coalesce(observation.observation->>'kind',raw.kind)) IN ('SCOUTING_AREA','CLIFF_TO_APRON')
+ THEN rockdev.discovery_candidate_display_name(rockdev.current_physical_kind(coalesce(observation.observation->>'kind',raw.kind)),
   jsonb_strip_nulls(jsonb_build_object('areaType',rockdev.discovery_area_type(raw.kind,raw.payload),
     'detectionEvidence',raw.payload->'detectionEvidence')))
- ELSE rockdev.discovery_candidate_display_name(coalesce(observation.observation->>'kind',raw.kind),'{}'::jsonb) END`;
+ ELSE rockdev.discovery_candidate_display_name(rockdev.current_physical_kind(coalesce(observation.observation->>'kind',raw.kind)),'{}'::jsonb) END`;
 
 const unreviewed=`NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
@@ -29,7 +29,7 @@ const compare=(a:Seed,b:Seed,latest:boolean)=>{
 export async function browseCandidates(client:Pick<PoolClient,'query'>,query:RockdevBrowseQueryV2,
  position:{offset:number;after:string|null}):Promise<CandidateRow[]>{
  if(query.archive==='ARCHIVED'||(query.stage&&query.stage!=='UNREVIEWED')||query.characteristicFilters.length||
-  (query.kind&&!['CANDIDATE','BOULDER','LOW_CLIFF','CLIFF_TO_APRON'].includes(query.kind))||
+  (query.kind&&!['CANDIDATE','BOULDER','CLIFF_TO_APRON'].includes(query.kind))||
   (query.parentNodeId&&query.parentNodeId!=='branch:candidates'))return [];
  const latest=query.sort==='LAST_EDIT_DESC';let anchor:CandidateRow|undefined;
  if(position.after){if(!position.after.startsWith('candidate:'))return [];
@@ -41,7 +41,7 @@ export async function browseCandidates(client:Pick<PoolClient,'query'>,query:Roc
   WITH identities AS MATERIALIZED (
    SELECT raw.object_id,${names} name,raw.created_at FROM rockdev.discovery_candidates raw
    LEFT JOIN rockdev.discovery_effective_observations observation ON observation.object_id=raw.object_id
-   WHERE ${unreviewed} AND ($1::text IS NULL OR $1='CANDIDATE' OR coalesce(observation.observation->>'kind',raw.kind)=$1)
+   WHERE ${unreviewed} AND ($1::text IS NULL OR $1='CANDIDATE' OR rockdev.current_physical_kind(coalesce(observation.observation->>'kind',raw.kind))=$1)
   ), seeds AS (
    SELECT object_id,min(name COLLATE "C") name,max(name COLLATE "C") last_name,
     (extract(epoch FROM max(created_at))*1000000)::bigint edited,

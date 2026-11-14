@@ -13,7 +13,7 @@ const Base=z.object({schemaVersion:z.literal(6),contract:z.literal("topomare.roc
   mutationId:Uuid,recordId:Uuid,placeId:Uuid,fieldKey:z.string().min(1).max(80),fieldRevision:Revision,
   actorUserId:Uuid.nullable(),ownerChange:ClimbingReplicaProvenanceSchema.optional(),characteristics:z.array(Characteristic).max(32)});
 const PlaceRecord=z.object({id:Uuid,parent_feature_id:Uuid.nullable(),name:z.string().min(1).max(240),
-  kind:z.enum(["REGION","AREA","SECTOR","SEARCH_AREA"]).optional(),feature_kind:z.enum(["BOULDER","LOW_CLIFF"]).nullable().optional(),
+  kind:z.enum(["REGION","AREA","SECTOR","SEARCH_AREA"]).optional(),feature_kind:z.enum(["BOULDER"]).nullable().optional(),
   notes:z.string().nullable().optional(),lifecycle:z.string(),aggregate_revision:Revision,geometry_revision:Revision,
   deleted:z.boolean().optional(),
   source_feature_id:Uuid.nullable(),location:z.object({type:z.literal("Point"),

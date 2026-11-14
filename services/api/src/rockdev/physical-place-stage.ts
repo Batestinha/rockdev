@@ -21,7 +21,7 @@ export async function recordPhysicalPosition(client:PoolClient,actor:string,plac
 /** Persist an explicit stage decision even for an unlocated physical record.
  * Located records also expose that decision through the discovery observation history. */
 export async function recordPhysicalStage(client:PoolClient,pool:DatabasePool,actor:string,placeId:string,mutationId:string,linkedObjectId?:string) {
-  const place=(await client.query<{feature_kind:'BOULDER'|'LOW_CLIFF';lifecycle:RockdevPlaceLifecycle|'ARCHIVED';location:{type:'Point';coordinates:[number,number]}|null;uncertainty:number|null}>(
+  const place=(await client.query<{feature_kind:'BOULDER';lifecycle:RockdevPlaceLifecycle|'ARCHIVED';location:{type:'Point';coordinates:[number,number]}|null;uncertainty:number|null}>(
     `SELECT place.feature_kind,place.standalone_lifecycle lifecycle,ST_AsGeoJSON(place.location)::jsonb location,
       position.horizontal_uncertainty_metres uncertainty FROM rockdev.boulders place
       LEFT JOIN rockdev.physical_place_position_evidence position ON position.place_id=place.id

@@ -22,6 +22,8 @@ export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  'Loading':'A carregar',
+  'Could not load related places':'Não foi possível carregar os locais relacionados',
   'Enter both latitude and longitude':'Preenche a latitude e a longitude',
   'Public':'Público',
   'Archiving hides this place from the viewer. Its history remains available in Rockdev.':'Arquivar oculta este local no visualizador. O histórico continua disponível no Rockdev.',
@@ -305,7 +307,6 @@ const portuguese: Record<string, string> = {
   "problem": "problema",
   "candidate": "candidato",
   "search area": "área de pesquisa",
-  "low cliff": "escarpa baixa",
   "cliff to apron": "escarpa até à base",
   "unreviewed": "não revisto",
   "archived": "arquivado",

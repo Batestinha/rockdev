@@ -161,7 +161,7 @@ try {
         imageIdentityPurpose:environment.ROCKDEV_DISCOVERY_PROOF_EXECUTOR==="LOCAL"?"Local API binding fixture; not a deployed container identity":"Actual base image ID plus separately attested current native source mount; not a deployed release",
         scope:"One actually issued 512 m beach scan cell; isolated SQL rolled back after verification",sourceManifestSha256,
         jobId:job.id,evidenceRoot,localRecovery,claims:claims.length,receiptCount:publications.length,imageBoundaryChecked,candidateCount:candidateRows.length,
-        byKind:Object.fromEntries(["BOULDER","CLIFF_TO_APRON","LOW_CLIFF"].map(kind=>[kind,candidateRows.filter(row=>row.kind===kind).length])),
+        byKind:Object.fromEntries(["BOULDER","CLIFF_TO_APRON"].map(kind=>[kind,candidateRows.filter(row=>row.kind===kind).length])),
         mainBeachBlock:detail,sceneCount:registrations.length,status,coverage,
         resources:publications.map(item=>item.receipt.resources),nativeStatistics:publications.flatMap(item=>"runs" in item.receipt?item.receipt.runs.map(run=>({engine:run.engine,statistics:run.statistics})):[])};
       await writeFile(join(evidenceRoot,"api-responses.json"),JSON.stringify({detail,map,scenes,scene,status,coverage},null,2),{mode:0o600});

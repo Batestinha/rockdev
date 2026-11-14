@@ -118,8 +118,7 @@ describe.skipIf(!file)("product place quarantine against isolated PostGIS",()=>{
       });
       expect(evidence.classes.find(item=>item.kind==="BOULDER")?.partitions.TRAIN)
         .toEqual({positiveObjects:1,negativeObjects:0,geographicAreas:1});
-      expect(evidence.classes.find(item=>item.kind==="LOW_CLIFF")?.partitions.TRAIN)
-        .toEqual({positiveObjects:0,negativeObjects:0,geographicAreas:0});
+      expect(evidence.classes.map(item=>item.kind)).toEqual(["BOULDER"]);
       expect(await owner.query("SELECT 1 WHERE rockdev.product_place_is_quarantined(NULL,$1)",[legitimate]))
         .toMatchObject({rowCount:0});
     });

@@ -307,7 +307,7 @@ const NationalDetectorAdminPanel=deferredWorkflow(async()=>({default:(await impo
 type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "INSPECT" | "SCAN_CELLS";
 
 interface CreateFields {
-  featureKind?:"BOULDER"|"LOW_CLIFF";
+  featureKind?:"BOULDER";
   /** A climbing place is a boulder or a cliff (one Add climbing place, user 2026-11-12). */
   kind: CreatablePlaceKind|'CLIFF';
   routeKinds?: CliffRouteKind[];
@@ -492,8 +492,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelStackRef=useRef(panelStack);
   const panelSnapshotRef=useRef<PanelSnapshot>(HOME_PANEL);
   const [offlineQueueOpen,setOfflineQueueOpen]=useState(false);
+  const [selectionRevision,setSelectionRevision]=useState(0);
   const [pendingPlaceExploreId,setPendingPlaceExploreId]=useState<string|undefined>(()=>initialLocation().place);
-  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'}>();
+  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'}>();
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
   const [highlightedHit,setHighlightedHit]=useState<MapHit>();
@@ -1292,6 +1293,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelBackText=panelBack?t(panelBack.key,panelBack.name?{name:panelBack.name}:undefined):undefined;
   const selectionBackLabel=panelBackText??t(explorationOrigin.current.view==='browse'?'Back to list':'Back to map');
   const selectMapPlace=useCallback((placeId:string)=>{
+    setSelectionRevision(n=>n+1);
     navigateMapSelection({kind:'PLACE',placeId});
     const known=mapHitPlaces.current.find(place=>place.placeId===placeId)??offlinePlaces.find(place=>place.placeId===placeId)
       ??placeFeed?.places.find(place=>place.placeId===placeId);
@@ -1301,8 +1303,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       else setActionStatus(t('Not positioned'));
     }else setPendingPlaceExploreId(placeId);
   },[navigateMapSelection,offlinePlaces,placeFeed?.places,t]);
-  const selectDetectorCandidate=useCallback((candidateId:string)=>navigateMapSelection({kind:'CANDIDATE',candidateId,
-    ...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}),[navigateMapSelection,selectedPlaceId]);
+  const selectDetectorCandidate=useCallback((candidateId:string)=>{setSelectionRevision(n=>n+1);navigateMapSelection({kind:'CANDIDATE',candidateId,
+    ...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});},[navigateMapSelection,selectedPlaceId]);
   const showTrails=useCallback(()=>{
     panelNavigation.current.openPanel('paths',{keepSelection:true,next:{trailsOpen:true}});
     setWorkspace('places');setMainView('map');setTaskPanel(undefined);setDetailsOpen(false);setDetectorDetailsOpen(false);setScanDetailsOpen(false);
@@ -1369,12 +1371,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const connectedDrafts=useMemo(()=>offlineBoulderDrafts.filter(place=>place.kind==="BOULDER"&&place.location&&
     (!viewport||place.location.coordinates[0]>=viewport.west&&place.location.coordinates[0]<=viewport.east&&
       place.location.coordinates[1]>=viewport.south&&place.location.coordinates[1]<=viewport.north)&&
-    (!inventoryKind||inventoryKind==="BOULDER"||inventoryKind===place.featureKind)&&
+    (!inventoryKind||inventoryKind==="BOULDER")&&
     (!inventoryLifecycle||inventoryLifecycle===place.lifecycle)&&!characteristicFilters.length),
     [offlineBoulderDrafts,viewport,inventoryKind,inventoryLifecycle,characteristicFilters]);
   const filteredPlaces=useMemo(()=>offline.online?[...(placeFeed?.places??[]),...connectedDrafts]:placeFeed?.places.filter(place=>
     (!inventoryLifecycle||place.lifecycle===inventoryLifecycle)&&
-    (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind)))??[],
+    (!inventoryKind||place.kind===inventoryKind))??[],
     [offline.online,placeFeed?.places,connectedDrafts,inventoryLifecycle,inventoryKind]);
   const contextPlaces=useMemo(()=>[...new Map([...filteredPlaces,...hierarchy.places,...(selectedPlace?[selectedPlace]:[])]
     .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);
@@ -2307,6 +2309,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     : {})}
                   {...(selectedMapItemId ? { selectedPlaceId: selectedMapItemId } : {})}
                   onNodeSelect={selectMapNode}
+                  cameraSelectionRevision={selectionRevision}
                   {...(exploreNode?{exploreNode}:{})}
                   {...(displayMapCatalog ? { mapCatalog:displayMapCatalog } : {})}
                   overlaySourceIds={osm.layers.trails||osm.layers.viaFerratas?osmTrails:[]}

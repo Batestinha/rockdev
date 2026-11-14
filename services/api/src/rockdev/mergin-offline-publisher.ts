@@ -158,7 +158,7 @@ export const FieldProjectionSnapshotV3Schema = z.object({
 });
 export const FieldProjectionSnapshotV4Schema = FieldProjectionSnapshotV3Schema.innerType().extend({
   schemaVersion:z.literal(4),fieldSchemaVersion:z.literal("rockdev-field-v4"),
-  kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA"]),featureKind:z.enum(["BOULDER","LOW_CLIFF"]).optional(),
+  kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA"]),featureKind:z.enum(["BOULDER"]).optional(),
 });
 export const FieldPlaceProjectionSnapshotV5Schema=FieldProjectionSnapshotV4Schema.extend({
   schemaVersion:z.literal(5),fieldSchemaVersion:z.literal("rockdev-field-v5"),subjectKind:z.literal("PLACE"),

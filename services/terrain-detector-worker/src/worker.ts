@@ -1,4 +1,5 @@
 import {PipelineIoGate} from '@topomare/rockdev-contracts/pipeline-io';
+import {attachedBoulderConfiguration,readRetainedDiscoveryRun} from '@topomare/rockdev-contracts';
 import { DiscoveryWorkerProgressSchema,DiscoveryPriorityBatchSchema,DiscoveryPointMeasurementSchema,DiscoveryScanMeasurementSchema,ImageryOverviewReceiptSchema } from "@topomare/rockdev-contracts";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
@@ -232,10 +233,10 @@ export class DiscoveryWorker {
     const terrain=state.prepared.terrain;
     if(terrain&&!terrain.noData&&!state.runs.geometry&&(performance.now()-started)/1000<900) {
       await stage('GEOMETRY');
-      const allowed=new Set(["windowMetres","haloMetres","minimumBoulderHeightMetres","maximumBoulderHeightMetres","maximumBoulderAreaSquareMetres","minimumFaceSlopeDegrees","minimumLowCliffHeightMetres","maximumLowCliffHeightMetres","minimumRockfallSourceHeightExclusiveMetres","baseAlongMetres","baseOutwardMetres","baseMaximumMeanSlopeDegrees","baseMaximumP90SlopeDegrees","baseMaximumStepMetres","maximumCandidates"]);
+      const allowed=new Set(["windowMetres","haloMetres","minimumBoulderHeightMetres","maximumBoulderHeightMetres","maximumBoulderAreaSquareMetres","minimumFaceSlopeDegrees","minimumAttachedBoulderHeightMetres","maximumAttachedBoulderHeightMetres","minimumRockfallSourceHeightExclusiveMetres","baseAlongMetres","baseOutwardMetres","baseMaximumMeanSlopeDegrees","baseMaximumP90SlopeDegrees","baseMaximumStepMetres","maximumCandidates"]);
       const input=join(directory,"geometric-request.json"),output=join(directory,"geometry.json");
       await atomicJson(input,{schemaVersion:1,contract:"topomare.rockdev.discovery-native-request.v1",analysisPath:await this.artifactPath(terrain.artifact),sourceId:terrain.metadata.sourceId,sourceSha256:terrain.metadata.sourceSha256,coreBounds:terrain.metadata.coreBounds,
-        configuration:Object.fromEntries(Object.entries(work.payload.configuration).filter(([key])=>allowed.has(key)))});
+        configuration:{...Object.fromEntries(Object.entries(work.payload.configuration).filter(([key])=>allowed.has(key))),...attachedBoulderConfiguration(work.payload.configuration)}});
       await this.native("discover-terrain.py",["--input",input,"--output",output],signal);
       DiscoveryNativeRunSchema.parse(await maybeJson(output));state.runs.geometry=await this.retain(output);await save();
     }
@@ -264,7 +265,7 @@ export class DiscoveryWorker {
         if(!prepared||prepared.noData)continue;
         const regularGrid=work.payload.configuration.preserveScenes===true,candidates:DiscoveryNativeRun["candidates"]=[];
         if(!regularGrid)for(const artifact of Object.values(state.runs)) {
-          if(!artifact)continue;const run=DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact)));
+          if(!artifact)continue;const run=readRetainedDiscoveryRun(await maybeJson(await this.artifactPath(artifact)));
           if(run.sourceEvidence.sourceSha256===prepared.metadata.sourceSha256&&run.sourceEvidence.sourceId===prepared.metadata.sourceId)
             candidates.push(...run.candidates.filter(candidate=>candidate.kind!=="CLIFF_TO_APRON"));
         }
@@ -278,7 +279,7 @@ export class DiscoveryWorker {
       state.scenesComplete=true;await save();
     }
     complete=complete&&Boolean(state.scenesComplete);
-    const runs=[];for(const artifact of Object.values(state.runs))if(artifact)runs.push(DiscoveryNativeRunSchema.parse(await maybeJson(await this.artifactPath(artifact))));
+    const runs=[];for(const artifact of Object.values(state.runs))if(artifact)runs.push(readRetainedDiscoveryRun(await maybeJson(await this.artifactPath(artifact))));
     if(complete&&!state.measurements&&terrain&&!terrain.noData){
       const input=join(directory,'measurement-request.json'),output=join(directory,'measurement.json');
       await atomicJson(input,{sourceId:terrain.metadata.sourceId,sourceSha256:terrain.metadata.sourceSha256,

@@ -49,7 +49,7 @@ export async function matchDiscoveryObject(c:PoolClient,input:{kind:DiscoveryKin
       UNION SELECT object_id FROM rockdev.discovery_boulder_links
       UNION SELECT object_id FROM rockdev.discovery_reviewed_objects WHERE place_kind='BOULDER'
       -- An object whose kind differs from its initial kind has an observation, so it is already above.
-      UNION SELECT o.id FROM rockdev.discovery_objects o,probe q WHERE $5::double precision IS NOT NULL AND o.initial_kind=$2
+      UNION SELECT o.id FROM rockdev.discovery_objects o,probe q WHERE $5::double precision IS NOT NULL AND rockdev.current_physical_kind(o.initial_kind)=$2
         AND ST_DWithin(o.location::geography,q.p::geography,$5))
     SELECT o.id,b.id physical_place_id FROM near JOIN rockdev.discovery_objects o ON o.id=near.id
     LEFT JOIN rockdev.discovery_effective_observations h ON h.object_id=o.id
@@ -58,7 +58,7 @@ export async function matchDiscoveryObject(c:PoolClient,input:{kind:DiscoveryKin
     LEFT JOIN rockdev.boulders b ON b.id=coalesce(o.boulder_id,link.boulder_id,review.place_id) AND b.tombstoned_at IS NULL
     CROSS JOIN (SELECT ST_GeomFromGeoJSON($1) g,ST_GeomFromGeoJSON($4) p) q
     CROSS JOIN LATERAL(SELECT coalesce(ST_GeomFromGeoJSON(h.observation->'footprint'),ST_Buffer(b.location::geography,2)::geometry,o.footprint) g) shape
-    WHERE coalesce(h.observation->>'kind',o.initial_kind)=$2
+    WHERE rockdev.current_physical_kind(coalesce(h.observation->>'kind',o.initial_kind))=$2
       AND ($3::text IS NULL OR EXISTS(SELECT 1 FROM rockdev.discovery_candidates area WHERE area.object_id=o.id
         AND rockdev.discovery_area_type(area.kind,area.payload)=$3))
       AND (ST_Intersects(shape.g,q.g) AND (ST_Area(ST_Intersection(shape.g,q.g)::geography)/greatest(ST_Area(ST_Union(shape.g,q.g)::geography),.01)>=.35

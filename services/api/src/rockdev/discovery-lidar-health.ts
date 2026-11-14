@@ -120,7 +120,7 @@ async function knownBoulders(db:DiscoveryDatabase){
   const rows=(await db.query<{id:string;record:unknown;name:string|null;x:number;y:number}>(`SELECT id,record,record->>'name' name,
       ST_X(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(record#>'{spatial,point}'),4326),3763)) x,
       ST_Y(ST_Transform(ST_SetSRID(ST_GeomFromGeoJSON(record#>'{spatial,point}'),4326),3763)) y
-    FROM rockdev.climbing_cache WHERE available AND record->>'kind' IN('BOULDER','LOW_CLIFF')
+    FROM rockdev.climbing_cache WHERE available AND record->>'kind' IN('BOULDER')
       AND record->>'stage'='DEVELOPMENT_ADVANCED' AND jsonb_typeof(record#>'{spatial,point}')='object'`)).rows;
   const reasons=new Map<string,number>();const known:KnownBoulder[]=[];
   for(const row of rows){

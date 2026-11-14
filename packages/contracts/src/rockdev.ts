@@ -88,7 +88,7 @@ export const MerginDevelopmentPlacePayloadV3Schema = MerginDevelopmentPlacePaylo
   if (place.kind !== "BOULDER" && (place.notes !== undefined || place.location === null)) context.addIssue({code:z.ZodIssueCode.custom,message:"Container points are required; notes belong to Boulders"});
 });
 export const MerginDevelopmentPlacePayloadV4Schema = MerginDevelopmentPlacePayloadV2Schema.innerType().extend({
-  kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA"]),featureKind:z.enum(["BOULDER","LOW_CLIFF"]).optional(),
+  kind:z.enum(["REGION","AREA","SECTOR","BOULDER","SEARCH_AREA"]),featureKind:z.enum(["BOULDER"]).optional(),
 }).superRefine((place,context)=>{
   if(["REGION","SEARCH_AREA"].includes(place.kind)&&place.parentFeatureId!==null)context.addIssue({code:"custom",message:"Regions and search areas cannot have parents"});
   if(place.kind!=="BOULDER"&&(place.notes!==undefined||place.featureKind!==undefined||place.location===null))context.addIssue({code:"custom",message:"Physical subtype and notes belong to physical objects; other places require a point"});

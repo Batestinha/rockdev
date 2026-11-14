@@ -62,5 +62,5 @@ rows=[]
 for x in n.np.arange(8,56,.3):
  for z in n.np.arange(0,5,.2):rows.append((x,30+z/8,z,2,1,1))
 low=detect(n.np.array(rows,dtype=n.POINT))
-check('attached-low-cliff-does-not-require-base',any(c['kind']=='LOW_CLIFF' and c['base'] is None for c in low))
+check('attached-boulder-does-not-require-base',any(c['kind']=='BOULDER' and c['base'] is None for c in low))
 print(json.dumps({'passed':all(c['passed'] for c in checks),'synthetic':True,'checks':checks,'diagnostics':diagnostics}))

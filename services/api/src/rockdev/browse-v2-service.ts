@@ -208,7 +208,7 @@ export class RockdevBrowseV2Service{
     // Saved rows never evaluate the national discovery read, even with a generic query plan.
     const includeCandidates=query.records!=="PLACES"&&!mapPlaceIds&&query.archive!=="ARCHIVED"&&
       (!query.stage||query.stage==="UNREVIEWED")&&!query.characteristicFilters.length&&
-      (!query.kind||["CANDIDATE","BOULDER","LOW_CLIFF","CLIFF_TO_APRON"].includes(query.kind));
+      (!query.kind||["CANDIDATE","BOULDER","CLIFF_TO_APRON"].includes(query.kind));
     const candidateNodes=includeCandidates?`        UNION ALL
         SELECT 'candidate:'||candidate.object_id,'branch:candidates','CANDIDATE',candidate.name,
           jsonb_build_array(jsonb_build_object('nodeId','branch:candidates','name','Candidate review','kind','BRANCH'),
@@ -219,7 +219,7 @@ export class RockdevBrowseV2Service{
           rockdev.discovery_candidate_display_name(effective.kind,effective.payload) name
           FROM rockdev.discovery_effective_candidate_read(ARRAY(
             SELECT DISTINCT raw.object_id FROM rockdev.discovery_candidates raw
-            WHERE $11<>'PLACES' AND ($2::text IS NULL OR $2 IN ('CANDIDATE','BOULDER','LOW_CLIFF','CLIFF_TO_APRON'))
+            WHERE $11<>'PLACES' AND ($2::text IS NULL OR $2 IN ('CANDIDATE','BOULDER','CLIFF_TO_APRON'))
               AND $7::jsonb='[]'::jsonb AND $8::uuid[] IS NULL AND $4<>'ARCHIVED' AND ($3::text IS NULL OR $3='UNREVIEWED')
               AND ($1::text='' OR EXISTS(SELECT 1 FROM unnest(ARRAY['Potential boulder','Potential rock cluster','Potential rockfall receiving area',
                 'Potential exposed bedrock','Potential scouting area']) name WHERE strpos(rockdev.normalize_search_text(name),rockdev.normalize_search_text($1))>0))

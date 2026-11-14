@@ -20,7 +20,7 @@ function spatial(place:PlaceSnapshot):SourceSpatialObservationV1|null{
   if(!place.location)return null;
   return SourceSpatialObservationV1Schema.parse({schemaVersion:1,contract:'source.spatial-observation.v1',
     subject:{sourceSubjectId:place.id,kind:place.kind,parentSourceSubjectId:place.parentId},
-    role:['boulder','low_cliff'].includes(place.kind)?'subject_position':place.kind==='parking'?'parking':'area_reference',
+    role:['boulder'].includes(place.kind)?'subject_position':place.kind==='parking'?'parking':'area_reference',
     raw:{basis:'source_geometry',coordinateText:null,geometryText:JSON.stringify(place.location),precisionText:null,
       uncertaintyText:place.horizontalUncertaintyMetres==null?null:`Recorded horizontal uncertainty: ${place.horizontalUncertaintyMetres} metres`,extentText:place.extent?JSON.stringify(place.extent):null,relativeLocation:null,
       crs:'EPSG:4326',datum:'WGS84',axisOrder:'longitude_latitude'},
@@ -41,7 +41,7 @@ const DISCIPLINE_ORDER=['bouldering','sport','trad','multipitch'];
 export function derivedDisciplines(descendants:readonly Descendant[]):string[]|undefined{
   const found=new Set<string>();let routes=false;
   for(const climb of descendants){
-    if(['BOULDER','LOW_CLIFF','PROBLEM'].includes(climb.kind))found.add('bouldering');
+    if(['BOULDER','PROBLEM'].includes(climb.kind))found.add('bouldering');
     if(climb.kind!=='ROUTE')continue;routes=true;
     if(climb.protection==='SPORT'||climb.protection==='MIXED')found.add('sport');
     if(climb.protection==='TRAD'||climb.protection==='MIXED')found.add('trad');
@@ -70,7 +70,7 @@ export class ReviewedFactsService {
       'AREA_REFERENCE'::text AS position_source,false AS scanner_derived,(tombstoned_at IS NOT NULL OR lifecycle::text IN ('BUSTED','ARCHIVED')) AS retired,
       lifecycle::text AS stage,NULL::double precision AS horizontal_uncertainty_metres
       FROM rockdev.development_place_containers WHERE id=$1 AND NOT rockdev.product_place_is_quarantined(id,NULL)
-      UNION ALL SELECT id,lower(feature_kind::text),parent_place_id,name,aggregate_revision,geometry_revision,ST_AsGeoJSON(location)::jsonb,NULL,
+      UNION ALL SELECT id,lower(rockdev.current_physical_kind(feature_kind::text)),parent_place_id,name,aggregate_revision,geometry_revision,ST_AsGeoJSON(location)::jsonb,NULL,
       position_source::text,(originating_candidate_id IS NOT NULL OR position_source='DETECTOR' OR creation_origin='DETECTOR' OR EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=b.id)),
       (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED') IN ('BUSTED','ARCHIVED')),
       coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED'),
@@ -83,7 +83,7 @@ export class ReviewedFactsService {
       WHERE (container_place_id=$1 OR boulder_id=$1) AND status='ACTIVE' ORDER BY key LIMIT 100`,[id])).rows
       .map(c=>({...c,observedAt:new Date(c.observedAt).toISOString()}));
     const related:RelatedFact[]=[];
-    if(['boulder','low_cliff'].includes(result.kind)){
+    if(['boulder'].includes(result.kind)){
       const lines=(await client.query(`SELECT line.id,line.drawing_document_id,line.problem_name,line.stable_code,line.grade_system,line.grade_value,line.description,
         line.metadata_revision,line.lifecycle_revision FROM rockdev.topo_lines line
         JOIN rockdev.drawing_documents doc ON doc.id=line.drawing_document_id JOIN rockdev.protected_photos photo ON photo.id=doc.photo_id
@@ -120,7 +120,7 @@ export class ReviewedFactsService {
       }
     }
     let disciplines:string[]|undefined;
-    if(!['boulder','low_cliff'].includes(result.kind)){
+    if(!['boulder'].includes(result.kind)){
       // The shared owner holds the climbs; its cache has every current place
       // under the same identity. Archived and busted climbs establish nothing.
       const rows=(await client.query<{kind:string;protection:string|null;pitches:number}>(`WITH RECURSIVE tree AS (
@@ -129,7 +129,7 @@ export class ReviewedFactsService {
           WHERE child.available)
         SELECT record->>'kind' AS kind,record->'roped'->>'protectionStyle' AS protection,
           greatest(jsonb_array_length(coalesce(record->'route'->'pitchIds','[]'::jsonb)),coalesce((record->'route'->>'statedPitchCount')::int,0)) AS pitches
-        FROM tree WHERE record->>'kind' IN ('BOULDER','LOW_CLIFF','PROBLEM','ROUTE') AND record->>'stage' NOT IN ('ARCHIVED','BUSTED') LIMIT 50001`,[id])).rows;
+        FROM tree WHERE record->>'kind' IN ('BOULDER','PROBLEM','ROUTE') AND record->>'stage' NOT IN ('ARCHIVED','BUSTED') LIMIT 50001`,[id])).rows;
       if(rows.length>50_000)fail('review_snapshot_too_large');
       disciplines=derivedDisciplines(rows.map(row=>({...row,pitches:Number(row.pitches)})));
     }

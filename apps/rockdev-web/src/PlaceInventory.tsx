@@ -15,7 +15,7 @@ import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js"
 import {useLanguage} from "./language.js";
 import {facilitySearchText} from '@topomare/rockexplorer/climbing/facility';
 
-type Kind="CLIMBING_FACILITY"|"REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"LOW_CLIFF"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CLIFF"|"ROUTE"|"PITCH"|"CANDIDATE";
+type Kind="CLIMBING_FACILITY"|"REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"BOULDER"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CLIFF"|"ROUTE"|"PITCH"|"CANDIDATE";
 type Props={online:boolean;active?:boolean;selectedPlaceId?:string|undefined;selectedCandidateId?:string|undefined;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;archive:BrowseArchive;
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;

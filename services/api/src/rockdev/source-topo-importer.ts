@@ -60,7 +60,7 @@ export class SourceTopoImporter{
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
           AND refreshed_at>clock_timestamp()-interval '60 seconds')
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE (c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases))
-          AND c.available AND c.record->>'kind' IN ('BOULDER','LOW_CLIFF','CLIFF','SECTOR','ROUTE') AND c.record->>'stage'<>'ARCHIVED')
+          AND c.available AND c.record->>'kind' IN ('BOULDER','CLIFF','SECTOR','ROUTE') AND c.record->>'stage'<>'ARCHIVED')
       ORDER BY i.completed_at,i.id LIMIT 5 FOR UPDATE OF i SKIP LOCKED
     ), audit AS (
       INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)

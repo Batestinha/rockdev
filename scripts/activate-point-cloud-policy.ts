@@ -19,7 +19,7 @@ const Sha=z.string().regex(/^[a-f0-9]{64}$/u);
 const Receipt=z.object({contract:z.literal('topomare.rockdev.point-cloud-quality.v1'),engine:z.literal('POINT_CLOUD_V1'),
   workerImageDigest:z.string().regex(/^sha256:[a-f0-9]{64}$/u),implementationSha256:Sha,manifestSha256:Sha,
   geographicallyDisjoint:z.literal(true),minimumPartitionSeparationMetres:z.number().min(1000),matchingIoU:z.literal(.25),
-  classes:z.object({BOULDER:Class,LOW_CLIFF:Class,CLIFF_TO_APRON:Class}).strict(),
+  classes:z.object({BOULDER:Class,CLIFF_TO_APRON:Class}).strict(),
   evidence:z.array(z.object({workSha256:Sha,annotationSha256:Sha,reviewReceiptSha256:Sha,partition:z.enum(['TRAIN','VALIDATION','TEST']),
     spatialGroup:z.string().min(1).max(200),runSha256:Sha,measurement:z.unknown()}).strict()).min(1).max(1000),accepted:z.literal(true),
 }).strict();

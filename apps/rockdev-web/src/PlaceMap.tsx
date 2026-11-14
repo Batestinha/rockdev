@@ -7,8 +7,7 @@ import {installDemandImages} from "@topomare/rockexplorer/map/demand-images";
 import {hierarchyFeatures} from '@topomare/rockexplorer/map/hierarchy-features';
 import {DISCOVERY_CLUSTER_LAYERS,DISCOVERY_CLUSTER_SOURCES,discoveryClusterIconSize,installDiscoveryGroupImages} from './discovery-group-images.js';
 import {activateGymGroup} from '@topomare/rockexplorer/map/gym-group-interaction';
-import {mapHierarchyViewport,mapContainerScreen,OBJECT_SELECTION_ZOOM} from '@topomare/rockexplorer/map/selection-camera';
-import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
+import {mapHierarchyViewport,exploreMapNode} from '@topomare/rockexplorer/map/selection-camera';
 import {NativeThematicLayers} from './native-thematic-layers.js';
 import {MapView,type MapClickDetail,type MapFocusRequest,type MapFrameRequest} from '@topomare/rockexplorer';
 import {buildCatalogStyle} from '@topomare/rockexplorer/map/catalog-style';
@@ -31,10 +30,9 @@ import maplibregl,{type ExpressionSpecification,type GeoJSONSource,type Map as M
 import "maplibre-gl/dist/maplibre-gl.css";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
-import {preserveCameraHandoffSelection} from "./map-view-policy.js";
 import {installPersistentPmtilesProtocol} from "./offline-pmtiles.js";
-import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,SEARCH_AREA_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,mapSelectionNeedsCenter,terrainConfigurationNeedsApply} from "./site-map-policy.js";
-import {AREA_SELECTION_MAX_ZOOM,candidatesFromMapHits,detectorAreaFootprintsGeoJson,detectorSelectionFrameKey,candidateFramingBounds} from "./detector-map-policy.js";
+import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,SEARCH_AREA_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,terrainConfigurationNeedsApply} from "./site-map-policy.js";
+import {candidatesFromMapHits,detectorAreaFootprintsGeoJson,candidateCameraSelection} from "./detector-map-policy.js";
 import {discoveryMarkerImage,discoveryMarkerImageId} from "./discovery-marker.js";
 import {placeArtworkKeys} from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
@@ -49,7 +47,6 @@ import {candidateStatusPresentation,lifecyclePresentation,mapMarkerImageId,place
 import {applyMapAnnotations,annotationLayerPrefix,buildingMapFacts,DEFAULT_MAP_ANNOTATIONS,MAP_FONT,type MapAnnotationPreferences} from "./map-annotations.js";
 export type {TerrainMeasurement,TrailSegmentFacts} from './workspace-map-types.js';
 import type {WorkspaceMapProps} from './workspace-map-types.js';
-import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 /** Rockexplorer composes the map (renderer, places, hits, camera, location, guidance,
  * access, footprints, highlight, search marker, context menu). This file adds what
  * only Rockdev shows: discovery candidates and coverage, scanning and priority
@@ -167,7 +164,7 @@ export function PlaceMap({
   navigation,navigationMode,onNavigationPan,locationSource,mapCatalog,baseSourceId,overlaySourceIds,
   terrainEnabled,terrainTool,coordinatePicking,imageryArchiveRevision,geologyArchiveRevision,portablePackRevision,
   onSelect,onCoordinatePick,
-  onNodeSelect,selectedNodeKey,selectedNodePlaceIds=EMPTY_SELECTED_NODE_IDS,exploreNode,fanNode,
+  onNodeSelect,cameraSelectionRevision,selectedNodeKey,selectedNodePlaceIds=EMPTY_SELECTED_NODE_IDS,exploreNode,fanNode,
   online=true,
   imageryRefresh=0,discoverySummary,detectorCandidates=EMPTY_MAP_ITEMS,showDetectorCandidates=false,selectedDetectorCandidateId,
   markerPlacementEnabled=false,draftMarker,
@@ -178,7 +175,7 @@ export function PlaceMap({
   trailsEnabled=overlaySourceIds.some(id=>mapCatalog?.sources.some(s=>s.sourceId===id&&(s.role==='TRAIL_OVERLAY'||'outdoorContract' in s))),
   viaFerratasEnabled=trailsEnabled,poisEnabled=true,poiCategories=DEFAULT_MAP_ANNOTATIONS.poiCategories,
   buildingsEnabled=false,hillshadeEnabled=false,geographicSelection,geographicLocateRevision=0,discoveryLocate,
-  onBuildingSelect,active=true,cameraRequest,onCameraChange,registerCameraReader,mapRevealRevision=0,
+  onBuildingSelect,active=true,cameraRequest,onCameraChange,registerCameraReader,
   nativeThematicLayers=EMPTY_MAP_ITEMS,nativeThematicRevision=0,onNativeThematicReport,
   rasterLayers=EMPTY_MAP_ITEMS,rasterStates=EMPTY_MAP_ITEMS,inspectCoordinate,onInspectCoordinate,onRasterError,mapBottomInset=0,
   coverageMode="LIDAR",coverageOpacity=1,scanCoverage,showScanCoverage=false,scanCoverageStale=false,onScanCoverageSelect,selectingScanCells=false,selectedScanCellIds=EMPTY_MAP_ITEMS,prioritySelection=EMPTY_MAP_ITEMS,priorityRulePreview=EMPTY_MAP_ITEMS,priorityRuleArea,scanningOrigin,scanningCells=EMPTY_MAP_ITEMS,geologyOutline,selectionMode="REPLACE",onSelectionGesture,
@@ -201,7 +198,6 @@ export function PlaceMap({
     roadsEnabled,poisEnabled,buildingsEnabled,showScanCoverage]);
   const selectionRef=useRef({selectionMode,onSelectionGesture});selectionRef.current={selectionMode,onSelectionGesture};
   const activeRef=useRef(active);activeRef.current=active;
-  const lastMapReveal=useRef(0);
   const surface=useRef<HTMLDivElement>(null);
   const pickInput=useMapPickInput(surface);
   const map=useRef<MapLibreMap|null>(null);
@@ -221,7 +217,6 @@ export function PlaceMap({
     inspectCoordinate,onInspectCoordinate,selectingScanCells,onScanCoverageSelect,onBuildingSelect,onMapContextMenu,accessOverlay,approachDraft,mapCatalog,mapBottomInset};
   const samplerRef=useRef(new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online));
   samplerRef.current=new PublishedTerrainSampler(rasterLayers.find(l=>l.kind==='ELEVATION'),online);
-  const lastCenteredDetectorCandidateRef=useRef<string|undefined>(undefined);
   const styleIdentity=`${siteMapStyleIdentity(mapCatalog?.catalogVersion)}:${portablePackRevision??"online"}:${portablePackRevision&&!online?"portable":"connected"}`;
   // The style is built once per renderer; layer selection, annotations and hillshade are applied to the live map.
   const style=useMemo(()=>catalogStyle(mapCatalog,baseSourceId,overlaySourceIds,terrainEnabled,online,annotations,hillshadeEnabled),[styleIdentity]);
@@ -235,8 +230,7 @@ export function PlaceMap({
     if(typeof key!=='string')return false;
     const p=latest.current,model=discoveryRef.current,node=model.nodes(instance.getZoom(),p.hierarchyExpansion,mapHierarchyViewport(instance,p.hierarchyPlaces,p.mapBottomInset)).find(n=>n.key===key);
     if(!node)return true;
-    if(node.nextExpansionZoom!==null){const target=node.area?containerCamera(node,mapContainerScreen(instance,p.mapBottomInset)):undefined;
-      instance.easeTo({...target??{center:node.point,zoom:node.nextExpansionZoom},offset:[0,-(p.mapBottomInset??0)/2],duration:350});}
+    if(node.nextExpansionZoom!==null)exploreMapNode(instance,node,{bottomInset:p.mapBottomInset});
     else p.onCandidateGroupSelect?.(model.choice(node));
     return true;
   };
@@ -274,7 +268,7 @@ export function PlaceMap({
     const choices=candidatesFromMapHits(p.detectorCandidates,detectorHits);
     if(choices.length>1){p.onCandidateGroupSelect?.({ids:choices.map(candidate=>candidate.candidateId),coordinate});return;}
     const detectorCandidateId=choices[0]?.candidateId;
-    if(detectorCandidateId){lastCenteredDetectorCandidateRef.current=detectorCandidateId;p.onDetectorCandidateSelect?.(detectorCandidateId);return;}
+    if(detectorCandidateId){p.onDetectorCandidateSelect?.(detectorCandidateId);return;}
     const trailLayers=(p.mapCatalog?.sources??[]).filter(source=>source.role==="TRAIL_OVERLAY").map(source=>`${overlayLayerPrefix(source.sourceId)}trails`).filter(layerId=>instance.getLayer(layerId)!==undefined);
     if(trailLayers.length>0){
       const trail=instance.queryRenderedFeatures(detail.point,{layers:trailLayers})[0];
@@ -509,24 +503,7 @@ export function PlaceMap({
     return()=>{instance.off('moveend',update);};
   },[discovery,hierarchyExpansion,selectedPlaceId,selectedDetectorCandidateId,detectorCandidates,showDetectorCandidates,mapBottomInset,mapRevision]);
 
-  useEffect(()=>{
-    if(!selectedDetectorCandidateId){lastCenteredDetectorCandidateRef.current=undefined;return;}
-    const instance=map.current;
-    const selected=detectorCandidates.find(candidate=>candidate.candidateId===selectedDetectorCandidateId);
-    const bounds=candidateFramingBounds(selected);
-    const frameKey=detectorSelectionFrameKey(selectedDetectorCandidateId,Boolean(bounds));
-    if(!instance||!loaded.current||!active||!mapSelectionNeedsCenter(lastCenteredDetectorCandidateRef.current,frameKey))return;
-    if(!selected)return;
-    lastCenteredDetectorCandidateRef.current=frameKey;
-    if(bounds){
-      const [[west,south],[east,north]]=bounds;
-      const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
-      const padding=mobile?{left:24,right:24,top:40,bottom:Math.min(mapBottomInset+24,instance.getCanvas().clientHeight*.45)}:{left:48,right:Math.min(440,instance.getCanvas().clientWidth*.4),top:56,bottom:56};
-      const camera=instance.cameraForBounds([[west,south],[east,north]],{padding,maxZoom:AREA_SELECTION_MAX_ZOOM});
-      if(camera){instance.easeTo({...camera,duration:300});return;}
-    }
-    instance.easeTo({center:selected.location.coordinates,zoom:OBJECT_SELECTION_ZOOM,offset:[0,-mapBottomInset/2],duration:300});
-  },[detectorCandidates,mapRevision,selectedDetectorCandidateId,active,mapBottomInset]);
+  const candidateSelection=useMemo(()=>candidateCameraSelection(detectorCandidates.find(candidate=>candidate.candidateId===selectedDetectorCandidateId)),[detectorCandidates,selectedDetectorCandidateId]);
 
   // What the shared map frames, focuses and marks, expressed as Rockdev's revisions.
   const frameRequests=useMemo<MapFrameRequest[]>(()=>{
@@ -554,12 +531,8 @@ export function PlaceMap({
 
   return <div ref={surface} className="site-map-surface">
     <MapView style={style} identity={styleIdentity} features={EMPTY_FEATURES} featuresAt={featuresAt} hierarchyPlaces={hierarchyPlaces} hierarchyExpansion={hierarchyExpansion} hierarchyOptions={discovery.hierarchyOptions}
-      selectedId={selectedPlaceId} active={active} bottomInset={mapBottomInset}
+      selectedId={selectedPlaceId} selectionRevision={cameraSelectionRevision} cameraSelectionKey={selectedDetectorCandidateId?`candidate:${selectedDetectorCandidateId}`:selectedPlaceId} selectionNode={candidateSelection} active={active} bottomInset={mapBottomInset}
       {...(cameraRequest?{cameraRequest}:{})}
-      onCameraRequest={()=>{
-        if(!preserveCameraHandoffSelection(lastMapReveal.current,mapRevealRevision))lastMapReveal.current=mapRevealRevision;
-        else lastCenteredDetectorCandidateRef.current=selectedDetectorCandidateId;
-      }}
       onCameraReader={registerCameraReader}
       onViewport={(viewport,camera)=>{onCameraChange?.(camera);onViewportChange?.(viewport);}}
       onSelect={onSelect} onNodeSelect={onNodeSelect} selectionPeers={(clicked,other)=>!isHumanMapPlace(clicked as RockdevPlaceV4)||isHumanMapPlace(other as RockdevPlaceV4)}

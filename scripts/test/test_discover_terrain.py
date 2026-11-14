@@ -111,11 +111,11 @@ class DiscoveryNativeTest(unittest.TestCase):
         # The lower4m terrace belongs to one7m boulder, not a separate short cliff.
         block = self.scan(z)
         self.assertTrue(any(c["kind"] == "BOULDER" for c in block))
-        self.assertFalse(any(c["kind"] == "LOW_CLIFF" for c in block))
+        self.assertFalse(any("ACTUAL_CREST_TO_TOE_2_TO_10M" in c["reasonCodes"] for c in block))
         z += 3*np.clip((x-52)/.5, 0, 1)
         candidates = self.scan(z)
         self.assertTrue(any(c["kind"] == "BOULDER" for c in candidates))
-        faces = [c for c in candidates if c["kind"] == "LOW_CLIFF"]
+        faces = [c for c in candidates if "ACTUAL_CREST_TO_TOE_2_TO_10M" in c["reasonCodes"]]
         self.assertGreater(len(faces), 0)
         self.assertTrue(all(transform_geom("EPSG:4326", "EPSG:3763", c["location"])["coordinates"][0] > 50 for c in faces))
 
@@ -137,7 +137,7 @@ class DiscoveryNativeTest(unittest.TestCase):
         z += 3*((x >= 30) & (x <= 42) & (y >= 28) & (y <= 40))
         candidates = self.scan(z)
         self.assertEqual(sum(c["kind"] == "BOULDER" for c in candidates), 1)
-        self.assertEqual(sum(c["kind"] == "LOW_CLIFF" for c in candidates), 0)
+        self.assertEqual(sum("ACTUAL_CREST_TO_TOE_2_TO_10M" in c["reasonCodes"] for c in candidates), 0)
         self.assertIn("RESOLVED_STEEP_OBJECT_FLANK", candidates[0]["reasonCodes"])
 
     def test_distinct_nearby_short_cliff_and_boulders_remain(self):
@@ -146,8 +146,8 @@ class DiscoveryNativeTest(unittest.TestCase):
         z += 3*np.exp(-((x-40)**2+(y-31)**2)/2)
         z += 3*np.clip((x-46)/.5, 0, 1)
         candidates = self.scan(z)
-        objects = [c for c in candidates if c["kind"] == "BOULDER"]
-        faces = [c for c in candidates if c["kind"] == "LOW_CLIFF"]
+        objects = [c for c in candidates if c["kind"] == "BOULDER" and "ACTUAL_CREST_TO_TOE_2_TO_10M" not in c["reasonCodes"]]
+        faces = [c for c in candidates if "ACTUAL_CREST_TO_TOE_2_TO_10M" in c["reasonCodes"]]
         self.assertEqual(len(objects), 2)
         self.assertGreater(len(faces), 0)
         self.assertTrue(all(transform_geom("EPSG:4326", "EPSG:3763", c["location"])["coordinates"][0] > 44 for c in faces))
@@ -163,9 +163,10 @@ class DiscoveryNativeTest(unittest.TestCase):
         for height in (1.5, 2., 3., 5., 5.5, 10., 10.5, 12.):
             x, y, z = self.scene()
             z += height*np.clip((x-40)/.5, 0, 1)
-            faces = [c for c in self.scan(z) if c["kind"] == "LOW_CLIFF"]
+            faces = [c for c in self.scan(z) if "ACTUAL_CREST_TO_TOE_2_TO_10M" in c["reasonCodes"]]
             self.assertEqual(bool(faces), 2 <= height <= 10, height)
             for candidate in faces:
+                self.assertEqual(candidate["kind"],"BOULDER")
                 self.assertLessEqual(candidate["metrics"]["baseMeanSlopeDegrees"], 10)
                 self.assertIsNotNone(candidate["base"])
                 self.assertIsNotNone(candidate["sourceFace"])
@@ -191,13 +192,13 @@ class DiscoveryNativeTest(unittest.TestCase):
                 z += np.where((x >= 37.5) & (x <= 39.5), 1.2, 0)
             else:
                 z += .5*x
-            faces = [c for c in self.scan(z) if c["kind"] == "LOW_CLIFF"]
+            faces = [c for c in self.scan(z) if "ACTUAL_CREST_TO_TOE_2_TO_10M" in c["reasonCodes"]]
             self.assertEqual(faces, [])
 
     def test_missing_crest_cannot_be_a_short_cliff(self):
         x, y, z = self.scene()
         z += np.maximum(x-40, 0)*2
-        self.assertFalse(any(c["kind"] == "LOW_CLIFF" for c in self.scan(z)))
+        self.assertFalse(any("ACTUAL_CREST_TO_TOE_2_TO_10M" in c["reasonCodes"] for c in self.scan(z)))
 
     def test_apron_branch_uses_physical_neighborhoods_at_native_resolution(self):
         x, y, z = self.scene(200)

@@ -20,7 +20,7 @@ export const zeroStatus = DiscoveryStatusSchema.parse({ schemaVersion: 5,
   failed: 0, candidateCount: 0, excludedCount: 0,
   learning: ["LIDAR", "VISUAL"].map(modality => ({ modality, paused: false, positives: 0, negatives: 0,
     trainingAreas: 0, changedExamples: 0, ready: false, activeModel: null, lastTrainingAt: null,
-    pendingJobs: 0, message: "Local fixture", classes: ["BOULDER", "LOW_CLIFF"].map(kind => ({
+    pendingJobs: 0, message: "Local fixture", classes: ["BOULDER"].map(kind => ({
       kind, positives: 0, negatives: 0, trainingAreas: 0, ready: false,
     })),
   })), geology: { sources: 0, units: 0, policy: "UNSUITABLE_ONLY_VETO" },
@@ -28,7 +28,7 @@ export const zeroStatus = DiscoveryStatusSchema.parse({ schemaVersion: 5,
 export const learningEvidence=DiscoveryLearningEvidenceV1Schema.parse({schemaVersion:1,
   contract:'topomare.rockdev.discovery-learning-evidence.v1',generatedAt:'2026-09-18T12:00:00.000Z',modality:'LIDAR',
   requirements:{positiveObjects:50,negativeObjects:50,trainingAreas:3},
-  classes:['BOULDER','LOW_CLIFF'].map((kind,index)=>({kind,ready:false,partitions:{
+  classes:['BOULDER'].map((kind,index)=>({kind,ready:false,partitions:{
     TRAIN:{positiveObjects:0,negativeObjects:0,geographicAreas:0},
     VALIDATION:{positiveObjects:index===0?2:0,negativeObjects:0,geographicAreas:index===0?1:0},
     TEST:{positiveObjects:0,negativeObjects:0,geographicAreas:0}}})),

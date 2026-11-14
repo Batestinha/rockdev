@@ -35,14 +35,14 @@ export async function updateDiscoveryFeedbackSettings(pool:DatabasePool,actor:st
  * policy. A radius alone cannot prove two adjacent blocks are the same object. */
 export async function nearbyDirectCandidates(db:DiscoveryDatabase,location:unknown,distance:number,kind:string,except?:string) {
   return (await db.query<{object_id:string;contains:boolean;linked:boolean}>(`WITH point AS (SELECT ST_GeomFromGeoJSON($1) g), ids AS (
-      SELECT DISTINCT c.object_id FROM rockdev.discovery_candidates c,point p WHERE c.kind=$3 AND c.object_id IS DISTINCT FROM $4::uuid
+      SELECT DISTINCT c.object_id FROM rockdev.discovery_candidates c,point p WHERE rockdev.current_physical_kind(c.kind)=$3 AND c.object_id IS DISTINCT FROM $4::uuid
         AND (ST_DWithin(c.location::geography,p.g::geography,$2) OR ST_Covers(c.footprint,p.g)))
     SELECT c.object_id,ST_Covers(c.footprint,p.g) contains,
       EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects WHERE object_id=c.object_id)
         OR EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links WHERE object_id=c.object_id)
         OR EXISTS(SELECT 1 FROM rockdev.discovery_objects WHERE id=c.object_id AND boulder_id IS NOT NULL) linked
     FROM rockdev.discovery_candidate_base_read(ARRAY(SELECT object_id FROM ids)) c,point p
-    WHERE c.kind=$3 AND c.object_id IS DISTINCT FROM $4::uuid AND NOT c.excluded
+    WHERE rockdev.current_physical_kind(c.kind)=$3 AND c.object_id IS DISTINCT FROM $4::uuid AND NOT c.excluded
       AND (ST_DWithin(c.location::geography,p.g::geography,$2) OR ST_Covers(c.footprint,p.g))
     ORDER BY c.object_id LIMIT 20`,[JSON.stringify(location),distance,kind,except??null])).rows;
 }
@@ -85,8 +85,10 @@ export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningSe
     if((await c.query('SELECT 1 WHERE rockdev.discovery_object_is_product_quarantined($1)',[row.object_id])).rowCount){
       await finish('UNUSABLE','Product-quarantined fixture evidence is retained but excluded from learning');continue;
     }
-    const truth=(await c.query<{id:string;revision:number;actor_user_id:string;presence:string;method:string;observation:{kind:'BOULDER'|'LOW_CLIFF';location:unknown;footprint?:unknown;lifecycle?:string;horizontalUncertaintyMetres?:number|null}}>(
-      'SELECT * FROM rockdev.discovery_effective_observations WHERE object_id=$1 AND id=$2',[row.object_id,row.observation_id])).rows[0];
+    const truth=(await c.query<{id:string;revision:number;actor_user_id:string;presence:string;method:string;observation:{kind:'BOULDER';location:unknown;footprint?:unknown;lifecycle?:string;horizontalUncertaintyMetres?:number|null}}>(
+      `SELECT id,revision,actor_user_id,presence,method,
+        observation||jsonb_build_object('kind',rockdev.current_physical_kind(observation->>'kind')) observation
+        FROM rockdev.discovery_effective_observations WHERE object_id=$1 AND id=$2`,[row.object_id,row.observation_id])).rows[0];
     if(!truth||!['PRESENT','ABSENT'].includes(truth.presence)||!truth.observation.location){await finish('UNUSABLE','No current located presence decision');continue;}
     if(truth.method==='PLACE_STAGE'&&!stageLearningEvidence(truth.observation.lifecycle??'',truth.presence,truth.observation.horizontalUncertaintyMetres??null)){
       await finish('UNUSABLE','Object labels need established development and documented position accuracy; bounded coarse positions remain area evidence');continue;

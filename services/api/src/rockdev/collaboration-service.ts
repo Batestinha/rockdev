@@ -48,7 +48,7 @@ type LeaseRow = { lease_id: string; actor_user_id: string; expires_at: Date; act
 type CommitResponse = {placeId:string;fieldRevision:number;sequence:number;value:unknown;
   replayed:boolean;projection:"PENDING"};
 
-const PROJECTED_KINDS=new Set(['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','LOW_CLIFF','PROBLEM']);
+const PROJECTED_KINDS=new Set(['REGION','AREA','SECTOR','SEARCH_AREA','BOULDER','PROBLEM']);
 
 export class CollaborationService {
   private readonly ownerFields:ClimbingEditorFields|undefined;
@@ -65,7 +65,7 @@ export class CollaborationService {
 
   private async locate(client: PoolClient, target: FieldTarget): Promise<Located> {
     if(this.ownerFields){
-      const record=await this.ownerFields.cached(client,target),physical=['BOULDER','LOW_CLIFF'].includes(record.kind);
+      const record=await this.ownerFields.cached(client,target),physical=['BOULDER'].includes(record.kind);
       const legacy=(await client.query(`SELECT EXISTS(SELECT 1 FROM rockdev.boulders WHERE id=$1)
         OR EXISTS(SELECT 1 FROM rockdev.development_place_containers WHERE id=$1)
         OR EXISTS(SELECT 1 FROM rockdev.topo_lines WHERE id=$1) AS present`,[target.recordId])).rows[0].present;
@@ -115,7 +115,7 @@ export class CollaborationService {
     if(this.ownerFields||await climbingCacheConfigured(client)){
       const record=await cachedClimbingFieldRecord(client,target,true);
       return {placeId:record.kind==='PROBLEM'?record.parentId!:record.id,
-        subject:record.kind==='PROBLEM'?'TOPO_LINE':['BOULDER','LOW_CLIFF'].includes(record.kind)?'BOULDER':'CONTAINER_PLACE',
+        subject:record.kind==='PROBLEM'?'TOPO_LINE':['BOULDER'].includes(record.kind)?'BOULDER':'CONTAINER_PLACE',
         placeKind:record.kind,ownerRecord:record};
     }
     if(target.recordKind==="PLACE"){
@@ -389,7 +389,7 @@ export class CollaborationService {
     const subject=located.subject;
     let record:Record<string,unknown>,ownerChange:unknown;
     if(located.ownerRecord){
-      const core=located.ownerRecord,physical=['BOULDER','LOW_CLIFF'].includes(core.kind);
+      const core=located.ownerRecord,physical=['BOULDER'].includes(core.kind);
       const retained=(await client.query('SELECT available,owner_provenance FROM rockdev.climbing_cache WHERE id=$1 AND revision=$2',[core.id,core.revision])).rows[0];
       ownerChange=retained?.owner_provenance??undefined;
       const featureRows=(await client.query<{id:string;feature_id:string}>(`SELECT core.id,coalesce(native.feature_id,core.id) feature_id
