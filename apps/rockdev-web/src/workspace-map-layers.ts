@@ -1,3 +1,4 @@
+import {imageryTileRefresh} from '@topomare/rockexplorer/map/tile-presentation';
 import type {MapLayerDescriptor, MapLayerState, RockdevCurrentMapCatalog, RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {mapLibreRasterSource} from './map-catalog-api.js';
 import {type MapBasemap} from './map-presentation.js';
@@ -68,10 +69,4 @@ export function adjacentGeologyStates(states:readonly MapLayerState[]):MapLayerS
   next.splice(next.findIndex(state=>state.id==='lneg-geological-sheets')+1,0,rock);
   return next;
 }
-// Browsers keep imagery tiles for a day. Raise this when delivered pixels change without a new source revision.
-const IMAGERY_DELIVERY_VERSION=20261113;
-/** The tile route reads one `recovery` value: an outage refresh replaces it rather than adding another. */
-export function imageryTileRefresh(tiles:string,refresh:number){
-  const value='recovery='+(IMAGERY_DELIVERY_VERSION+refresh);
-  return /[?&]recovery=\d+/u.test(tiles)?tiles.replace(/recovery=\d+/u,value):tiles+(tiles.includes('?')?'&':'?')+value;
-}
+export {imageryTileRefresh} from '@topomare/rockexplorer/map/tile-presentation';

@@ -13,6 +13,7 @@ try{
     const page=await browser.newPage({viewport:{width,height:1000}}),errors=[];
     page.on('pageerror',error=>errors.push(error.message));
     await page.goto(`${server.resolvedUrls.local[0]}?language=${language}&theme=${theme}`);
+    await page.evaluate(()=>{const button=document.createElement('button');button.textContent='Outside legend';button.id='fixture-outside';Object.assign(button.style,{position:'fixed',bottom:'0',left:'0',zIndex:'3000'});document.body.append(button);});
     const cliff=page.locator('[data-legend-kind="CLIFF"]');
     await cliff.waitFor();
     for(const artwork of ['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE'])assert(await cliff.locator(`[data-artwork="${artwork}"]`).isVisible(),`${language}/${width}: ${artwork} must be visible in the actual legend`);
@@ -40,7 +41,7 @@ try{
     assert.equal(await places.getAttribute('open'),'');
     assert.deepEqual(await places.getByRole('switch').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-checked'))),switches);
     const box=await page.getByRole('tooltip').boundingBox();assert(box&&box.x>=0&&box.x+box.width<=width+1,'Help must fit the viewport');
-    await page.mouse.click(5,5);await page.getByRole('tooltip').waitFor({state:'hidden'});
+    await page.locator('#fixture-outside').click();await page.getByRole('tooltip').waitFor({state:'hidden'});
     const search=page.locator('[data-legend-section="search-areas"] > summary .legend-help');
     await search.click();const explanation=await page.getByRole('tooltip').innerText();
     assert(explanation.includes(language==='pt'?'proveniência':'provenance'));assert(!explanation.includes('ranking'));
@@ -51,9 +52,9 @@ try{
   }
   // Real touch input must open and dismiss help without toggling the section.
   const touch=await browser.newPage({viewport:{width:390,height:844},hasTouch:true,isMobile:true});
-  await touch.goto(server.resolvedUrls.local[0]);const help=touch.locator('[data-legend-section="places"] > summary .legend-help');
+  await touch.goto(server.resolvedUrls.local[0]);await touch.evaluate(()=>{const button=document.createElement('button');button.textContent='Outside legend';button.id='fixture-outside';Object.assign(button.style,{position:'fixed',bottom:'0',left:'0',zIndex:'3000'});document.body.append(button);});const help=touch.locator('[data-legend-section="places"] > summary .legend-help');
   await help.tap();await touch.getByRole('tooltip').waitFor({state:'visible'});
-  await touch.touchscreen.tap(3,3);await touch.getByRole('tooltip').waitFor({state:'hidden'});
+  await touch.locator('#fixture-outside').tap();await touch.getByRole('tooltip').waitFor({state:'hidden'});
   await help.tap();await touch.getByRole('tooltip').waitFor({state:'visible'});await help.tap();await touch.getByRole('tooltip').waitFor({state:'hidden'});
   await touch.close();
   console.log('Complete Rockdev legend passed in English and Portuguese, light and dark themes, at desktop and phone widths: cliff, Sport, Traditional/Clássica, LiDAR label and working cliff toggle.');
