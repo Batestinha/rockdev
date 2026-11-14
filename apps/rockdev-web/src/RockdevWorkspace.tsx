@@ -389,6 +389,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(mainView==='browse')setBrowseVisited(true);},[mainView]);
   const explorationOrigin=useRef<{view:MainView;trigger:HTMLElement|null}>({view:workspaceReturnView(window.history.state,initialLocation().view),trigger:null});
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
+  const [accessCameraRequest,setAccessCameraRequest]=useState<{placeId:string;key:string}>();
   const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia(COMPACT_WORKSPACE_QUERY).matches).open);
   const [mapKeyOpen,setMapKeyOpen]=useState(false);
   // Layers and Legend are separate floating panels; only one is open at a time.
@@ -494,7 +495,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [offlineQueueOpen,setOfflineQueueOpen]=useState(false);
   const [selectionRevision,setSelectionRevision]=useState(0);
   const [pendingPlaceExploreId,setPendingPlaceExploreId]=useState<string|undefined>(()=>initialLocation().place);
-  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'}>();
+  const [exploreNode,setExploreNode]=useState<import('@topomare/rockexplorer').MapViewProps['exploreNode']>();
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
   const [highlightedHit,setHighlightedHit]=useState<MapHit>();
@@ -1293,6 +1294,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelBackText=panelBack?t(panelBack.key,panelBack.name?{name:panelBack.name}:undefined):undefined;
   const selectionBackLabel=panelBackText??t(explorationOrigin.current.view==='browse'?'Back to list':'Back to map');
   const selectMapPlace=useCallback((placeId:string)=>{
+    setAccessCameraRequest(undefined);
     setSelectionRevision(n=>n+1);
     navigateMapSelection({kind:'PLACE',placeId});
     const known=mapHitPlaces.current.find(place=>place.placeId===placeId)??offlinePlaces.find(place=>place.placeId===placeId)
@@ -1403,7 +1405,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       (place.kind!=='SEARCH_AREA'||visible.has(place.placeId)||place.placeId===selectedPlaceId));
     return hierarchyContext(source,hierarchyContextOpen?selectedPlaceId:undefined,visible,viewport?.zoom??0,viewport);
   },[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces,viewport]);
-  const containerFootprints=mapContainerContext.footprints;
+  const containerFootprints=placeTab==='access'&&selectedPlace?.kind==='SECTOR'&&!mapContainerContext.footprints.some(entry=>entry.place.placeId===selectedPlace.placeId)
+    ?[...mapContainerContext.footprints,{place:selectedPlace,active:true,interactive:false}]:mapContainerContext.footprints;
   const [accessPathChoices,setAccessPathChoices]=useState<WorkspaceAccessPathChoice[]>([]);
   const [accessFitRevision,setAccessFitRevision]=useState(0);
   const accessRevision=useMemo(()=>({online:offline.online,snapshot:offline.snapshot,queue:offline.queue,actor:offline.actorId,reloadVersion}),
@@ -1425,6 +1428,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:placeKind==='SECTOR'?access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1:null};
   },accessRevision);
   const selectedSectorAccess=mapAccess.values.find(access=>access.placeId===selectedPlace?.placeId);
+  const accessRequest=useMemo(()=>accessCameraRequest&&selectedPlace&&accessCameraRequest.placeId===selectedPlace.placeId?{...accessCameraRequest,place:selectedPlace,
+    points:selectedSectorAccess?.parkings.filter(parking=>!parking.tombstonedAt).map(parking=>parking.location.coordinates)}:undefined,
+    [accessCameraRequest,selectedPlace,selectedSectorAccess]);
   const setSelectedSectorAccess=useCallback((access:RockdevAccessPlaceResponseV3)=>mapAccess.update(access.placeId,access),[mapAccess.update]);
   useEffect(()=>setAccessPathChoices([]),[selectedPlace?.placeId]);
   const openAccessCard=useCallback((id:string,sectorId?:string)=>{
@@ -1442,7 +1448,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(!mapAccess.values.length)return;
     const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>(),parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
-      for(const parking of access.parkings)if(!parking.tombstonedAt&&parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id))){
+      for(const parking of access.parkings)if(!parking.tombstonedAt&&(placeTab==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
         parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,coordinate:parking.location.coordinates});
         parkingOwners.set(parking.parkingId,parking.placeIds.find(id=>mapContainerContext.accessSectorIds.includes(id))??
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
@@ -1464,7 +1470,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
-  },[parkingVisible,automaticPreference,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,sectorOutline,t]);
+  },[placeTab,selectedPlace?.placeId,parkingVisible,automaticPreference,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,sectorOutline,t]);
   const googleFeatureFallback=useMemo(()=>googleUnsupportedReason({
     ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{}),
     ...(accessOverlay?{accessOverlay}:{}),selectingScanCells}),[editorMap,accessOverlay,selectingScanCells]);
@@ -2334,6 +2340,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{})}
                   {...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{})}
                   {...(accessOverlay?{accessOverlay,accessFitRevision}:{})}
+                  accessRequest={accessRequest}
                   {...(editorMap?.geometryFrame?{geometryFrame:editorMap.geometryFrame}:{})}
                   onCoordinatePick={(longitude, latitude) => {
                     if(route.consumeMapPoint([longitude,latitude]))return;
@@ -2775,7 +2782,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)}/>:null}
             {selectedPlace.kind!=='BOULDER'?<PlaceChildren placeId={selectedPlace.placeId} online={offline.online} offlinePlaces={offlinePlaces} revision={reloadVersion} onSelect={selectMapPlace}
               onHighlight={place=>setHighlightedHit(place?placeMapHit(place):undefined)}/>:null}
-            <PlaceSections kind={selectedPlace.kind} active={placeTab} onChange={key=>setPlaceTab(key as typeof placeTab)}
+            <PlaceSections kind={selectedPlace.kind} active={placeTab} onChange={key=>{setPlaceTab(key as typeof placeTab);if(key==='access'&&selectedPlace.kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlace.placeId,key:crypto.randomUUID()});}}}
               extra={[{key:'sync',label:t('Sync')},{key:'rockdb',label:'RockDB'}]}/>
             {placeTab==='overview'?<>
             <Card size="small" title={t("Place summary")} extra={<Dropdown trigger={['click']} menu={{items:[

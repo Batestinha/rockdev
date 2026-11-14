@@ -168,7 +168,7 @@ export function PlaceMap({
   online=true,
   imageryRefresh=0,discoverySummary,detectorCandidates=EMPTY_MAP_ITEMS,showDetectorCandidates=false,selectedDetectorCandidateId,
   markerPlacementEnabled=false,draftMarker,
-  geometryDraft,geometryFrame,approachDraft,sketchDraft,accessOverlay,accessFitRevision=0,
+  geometryDraft,geometryFrame,approachDraft,sketchDraft,accessOverlay,accessFitRevision=0,accessRequest,
   onDetectorCandidateSelect,onCandidateGroupSelect,candidateGroupExplore,onDraftMarkerChange,onMapContextMenu,
   onTrailSegment,onTerrainMeasurement,onViewportChange,
   namesEnabled=true,roadsEnabled=false,
@@ -531,7 +531,7 @@ export function PlaceMap({
 
   return <div ref={surface} className="site-map-surface">
     <MapView style={style} identity={styleIdentity} features={EMPTY_FEATURES} featuresAt={featuresAt} hierarchyPlaces={hierarchyPlaces} hierarchyExpansion={hierarchyExpansion} hierarchyOptions={discovery.hierarchyOptions}
-      selectedId={selectedPlaceId} selectionRevision={cameraSelectionRevision} cameraSelectionKey={selectedDetectorCandidateId?`candidate:${selectedDetectorCandidateId}`:selectedPlaceId} selectionNode={candidateSelection} active={active} bottomInset={mapBottomInset}
+      accessRequest={selectedDetectorCandidateId?undefined:accessRequest} selectedId={selectedPlaceId} selectionRevision={cameraSelectionRevision} cameraSelectionKey={selectedDetectorCandidateId?`candidate:${selectedDetectorCandidateId}`:selectedPlaceId} selectionNode={candidateSelection} active={active} bottomInset={mapBottomInset}
       {...(cameraRequest?{cameraRequest}:{})}
       onCameraReader={registerCameraReader}
       onViewport={(viewport,camera)=>{onCameraChange?.(camera);onViewportChange?.(viewport);}}
