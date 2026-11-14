@@ -101,7 +101,8 @@ export type WorkspaceMapProps = {
   selectedNodeKey?:string;
   selectedNodePlaceIds?:readonly string[];
   onNodeSelect?:(node:MapNodeV1)=>void;
-  exploreNode?:{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'};
+  cameraSelectionRevision?:number;
+  exploreNode?:{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'};
   fanNode?:MapNodeV1;
   selectedFootprint?: ContainerPlace;
   footprintFocusRevision?: number;

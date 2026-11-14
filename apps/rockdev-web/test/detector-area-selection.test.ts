@@ -7,6 +7,7 @@ import {
   detectorCandidatesGeoJson,
   detectorSelectionFrameKey,
   candidateFramingBounds,
+  candidateCameraSelection,
   polygonBounds,
   withSelectedCandidateFootprint,
 } from "../src/detector-map-policy.js";
@@ -14,9 +15,15 @@ import {containerExploreMaximumZoom} from "../src/place-map-hierarchy.js";
 import type {DiscoveryMapMarker} from '@topomare/rockdev-contracts';
 
 const circle: Extract<NonNullable<DiscoveryMapMarker['footprint']>,{type:'Polygon'}> = {type: "Polygon", coordinates: [[[-8.9133, 38.5388], [-8.9127, 38.5388], [-8.9127, 38.5392], [-8.9133, 38.5392], [-8.9133, 38.5388]]]};
-const wide: GeoJSON.Polygon = {type: "Polygon", coordinates: [[[-9.2, 38.2], [-8.6, 38.2], [-8.6, 38.8], [-9.2, 38.8], [-9.2, 38.2]]]};
+const wide: NonNullable<DiscoveryMapMarker['footprint']> = {type: "Polygon", coordinates: [[[-9.2, 38.2], [-8.6, 38.2], [-8.6, 38.8], [-9.2, 38.8], [-9.2, 38.2]]]};
 
 describe("area candidate drilldown", () => {
+  it('waits for area geometry before proposing one camera move',()=>{
+    const candidate={candidateId:'area',candidateKind:'SCOUTING_AREA',location:{type:'Point',coordinates:[-9,38]}} as DiscoveryMapMarker;
+    expect(candidateCameraSelection(candidate)).toBeUndefined();
+    expect(candidateCameraSelection({...candidate,footprint:wide})?.node.containerBounds).toEqual(polygonBounds(wide));
+    expect(candidateCameraSelection({...candidate,candidateKind:'BOULDER'})?.intent).toBe('select');
+  });
   it('keeps individual opportunities out of the area-fit path, including after their outlines arrive',()=>{
     for(const candidateKind of ['BOULDER','CLIMBING_FEATURE','LOW_CLIFF'] as const){
       const marker={candidateId:'point',candidateKind,footprint:circle} as DiscoveryMapMarker;
@@ -49,7 +56,7 @@ describe("area candidate drilldown", () => {
     expect(detectorCandidatesGeoJson(candidates,'one').features.map(f=>f.id)).toEqual(['one','two']);
   });
 
-  it("attaches the opened footprint and refits when that polygon arrives", () => {
+  it("attaches the footprint without changing selection identity", () => {
     const marker = {candidateId: "area-1", footprint: undefined as GeoJSON.Polygon | undefined};
     const detail = {candidateId: "area-1", footprint: circle};
     expect(withSelectedCandidateFootprint([marker], "other", detail)).toEqual([marker]);
@@ -59,7 +66,7 @@ describe("area candidate drilldown", () => {
     const added = withSelectedCandidateFootprint([], "area-1", detail);
     expect(added).toEqual([detail]);
     expect(detectorSelectionFrameKey("area-1", false)).toBe("area-1");
-    expect(detectorSelectionFrameKey("area-1", true)).toBe("area-1:footprint");
+    expect(detectorSelectionFrameKey("area-1", true)).toBe("area-1");
     expect(detectorSelectionFrameKey(undefined, true)).toBeUndefined();
   });
 });

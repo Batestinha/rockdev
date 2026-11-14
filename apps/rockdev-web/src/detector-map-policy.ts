@@ -1,6 +1,7 @@
 import type { DiscoveryMapMarker } from "@topomare/rockdev-contracts";
 import { candidateDisplay, candidatePresentation, candidateStatusPresentation } from "./presentation-registry.js";
 import { candidateMarkerImageId } from "./discovery-marker.js";
+import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 
 export type CurrentDetectorCandidateMapItem = DiscoveryMapMarker;
 
@@ -68,10 +69,18 @@ export function withSelectedCandidateFootprint<T extends { candidateId: string; 
   return next;
 }
 
-/** Refit when the footprint arrives after the point was already centered. */
-export function detectorSelectionFrameKey(candidateId: string | undefined, hasFootprint: boolean): string | undefined {
-  if (!candidateId) return undefined;
-  return hasFootprint ? `${candidateId}:footprint` : candidateId;
+/** Data enrichment does not create another selection. */
+export function detectorSelectionFrameKey(candidateId: string | undefined, _hasFootprint: boolean): string | undefined {
+  return candidateId;
+}
+
+/** Area candidates wait for their opening geometry; point objects can be selected immediately. */
+export function candidateCameraSelection(candidate:DiscoveryMapMarker|undefined){
+  if(!candidate)return undefined;
+  const area=candidatePresentation[candidate.candidateKind]?.group!=='DIRECT';
+  if(area&&!candidate.footprint)return undefined;
+  return placeSelection({placeId:candidate.candidateId,name:candidate.candidateId,parentPlaceId:null,
+    kind:area?'SEARCH_AREA':'BOULDER',location:candidate.location,footprint:candidate.footprint});
 }
 
 /** Only area opportunities need footprint framing. A boulder stays at the shared object zoom when its outline arrives. */
