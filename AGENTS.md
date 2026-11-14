@@ -1,5 +1,15 @@
 # Rockdev repository rules
 
+RockSuite is the official collective name for Rockingest, Rockexplorer, RockDev
+and RockDB; no separate repository is added. The accepted
+[climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+distinguishes internal **Raw Facts** from assembled **RockSuite Records** in the
+**RockSuite Language**. Rockingest enforces the model before delivering one
+**RockSuite Climb**, with no Raw Fact delivery or downstream assembly repair.
+Rockexplorer retains boundary checks and authoritative records. One climb is an
+import. Genuine omissions must remain visible; pending or failed processing must not be called
+genuine absence. This is the required redesign, not a completed runtime migration.
+
 ## Ownership
 
 Rockdev is the editor of Rockexplorer climbing records. Rockexplorer owns shared
@@ -14,8 +24,9 @@ credentials, browser sessions and grants.
 - Never read another repository's database or introduce a shared database credential.
 - Treat Platform user UUIDs as opaque subjects; do not recreate local user/grant tables.
 - Submit climbing edits through the authenticated Rockexplorer owner boundary.
-  Rockingest owns source-fact review and delivery; RockDB reads canonical owner
-  records. Historical Catalog proposal contracts do not authorize a second writer.
+  Rockingest owns internal Raw Fact review and validated RockSuite Climb delivery;
+  RockDB reads canonical owner records. Historical Catalog proposal contracts do
+  not authorize a second writer.
 - Keep the evidence and source provider contracts strict, request-bound, and independently
   authenticated.
 
