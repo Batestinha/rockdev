@@ -1,4 +1,4 @@
-import type {GeographicEntry} from '@topomare/rockexplorer';
+import type {GeographicEntry,MapViewProps} from '@topomare/rockexplorer';
 import type {RockdevMapCatalog,DiscoveryMapMarker,DiscoveryCoverageMode,MapLayerDescriptor,MapLayerState,DiscoveryScanCoverage as DiscoveryCoverage,PrioritySelectedCell,PriorityRulesStatus,ScanningCellPreviewSchema} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV4,MapNodeV1} from './current-places.js';
 import type {z as ScanningZod} from 'zod';
@@ -102,7 +102,7 @@ export type WorkspaceMapProps = {
   selectedNodePlaceIds?:readonly string[];
   onNodeSelect?:(node:MapNodeV1)=>void;
   cameraSelectionRevision?:number;
-  exploreNode?:{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'};
+  exploreNode?:MapViewProps['exploreNode'];
   fanNode?:MapNodeV1;
   selectedFootprint?: ContainerPlace;
   footprintFocusRevision?: number;
@@ -129,6 +129,7 @@ export type WorkspaceMapProps = {
   approachDraft?:WorkspaceApproachDraft;
   sketchDraft?:import('./workspace-map-editing.js').SketchClusterDraft;
   accessOverlay?:WorkspaceAccessOverlay;accessFitRevision?:number;
+  accessRequest?:import('@topomare/rockexplorer/map/selection-camera').AccessCameraRequest|undefined;
   geometryFrame?: {key:number;coordinates:BoundaryCoordinate[]};
   onSelect: (placeId: string) => void;
   onDetectorCandidateSelect?: (candidateId: string) => void;

@@ -1,3 +1,4 @@
+import {accessSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useDiscoveryMapModel} from './discovery-map.js';
 import {Minus,Navigation2,Plus} from 'lucide-react';
 import {attachCesiumLocation} from './cesium-location-overlay.js';
@@ -83,13 +84,15 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
   // Handoff already contains the camera reached by the other renderer. Only
   // new explicit actions may recenter it; old focus revisions must not replay.
   const focused=useRef({explore:props.exploreNode?.revision,group:props.candidateGroupExplore?.revision,
-    geometry:props.geometryFrame?.key,footprint:props.footprintFocusRevision,access:props.accessFitRevision});
+    geometry:props.geometryFrame?.key,footprint:props.footprintFocusRevision,access:props.accessFitRevision,accessRequest:props.accessRequest?.key});
   const moveCamera=(next:MapCamera,pitch?:number,height?:number)=>{
+    focused.current.accessRequest=latest.current.accessRequest?.key;
     const v=viewer.current;if(!v||v.isDestroyed())return;
     const exactHeight=tiles.current?.getHeight(Cartographic.fromDegrees(...next.center),v.scene);
     camera.current=next;const placement=moveSceneCamera(v,next,pitch??(next.tilt===undefined?undefined:(next.tilt-90)*Math.PI/180),exactHeight??height);cameraAnchor.current?.set(placement);
   };
   const fitCamera=(coordinates:readonly (readonly number[])[],maximumZoom=18)=>{
+    focused.current.accessRequest=latest.current.accessRequest?.key;
     const v=viewer.current;if(!v||v.isDestroyed())return;
     cameraAnchor.current?.cancel();
     const rightInset=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches?0:Math.min(440,v.canvas.clientWidth*.4);
@@ -434,6 +437,18 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
     focused.current.footprint=props.footprintFocusRevision;
     fitCamera(geometryCoordinates(props.selectedFootprint.footprint));
   },[props.footprintFocusRevision,props.active,revision]);
+  useEffect(()=>{
+    const v=viewer.current,request=props.accessRequest;if(!v||!props.active||!request||request.placeId!==props.selectedPlaceId||!request.place||request.points===undefined||focused.current.accessRequest===request.key)return;
+    const selection=accessSelection(request.place,request.points);if(!selection)return;
+    const target=containerCamera(selection.node,{width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing},'open',selection.maximumZoom);
+    focused.current.accessRequest=request.key;if(target)moveCamera({...camera.current,...target});
+  },[props.accessRequest,props.selectedPlaceId,props.active,revision]);
+  useEffect(()=>{
+    const element=viewer.current?.canvas;if(!element)return;
+    const cancel=()=>{focused.current.accessRequest=latest.current.accessRequest?.key;};
+    for(const event of ['pointerdown','wheel','keydown'])element.addEventListener(event,cancel,{capture:true,passive:true});
+    return()=>{for(const event of ['pointerdown','wheel','keydown'])element.removeEventListener(event,cancel,true);};
+  },[revision]);
   useEffect(()=>{
     if(!viewer.current||!props.active||!props.accessOverlay||!(props.accessFitRevision??0)||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;

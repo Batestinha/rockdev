@@ -1,3 +1,4 @@
+import {accessSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useDiscoveryMapModel} from './discovery-map.js';
 import {Minus,Navigation2,Plus} from 'lucide-react';
 import {authoredTrailHit} from './trail-map.js';
@@ -122,7 +123,7 @@ export function GooglePlaceMap(input: Props) {
   const handedOff = useRef<number | undefined>(undefined);
   const lastMapReveal = useRef(0);
   const lastLocate = useRef<number | undefined>(undefined);
-  const focused=useRef({access:props.accessFitRevision,group:props.candidateGroupExplore?.revision,explore:props.exploreNode?.revision});
+  const focused=useRef({accessRequest:props.accessRequest?.key,access:props.accessFitRevision,group:props.candidateGroupExplore?.revision,explore:props.exploreNode?.revision});
   const sceneIsSteady=useRef(false);
   const pendingGroundTarget=useRef<MapCamera|undefined>(undefined);
   const resolvedGroundTarget=useRef<MapCamera|undefined>(undefined);
@@ -198,6 +199,7 @@ export function GooglePlaceMap(input: Props) {
     return attachGoogleLocation(instance,sdk,props.locationSource);
   },[revision,props.active,props.locationSource]);
   function moveCamera(next: MapCamera) {
+    focused.current.accessRequest=latest.current.accessRequest?.key;
     const instance = map.current;
     if (!instance) return;
     cancelGroundTarget();
@@ -559,6 +561,18 @@ export function GooglePlaceMap(input: Props) {
   },[props.active,props.highlightedHit,props.containerColors,revision]);
 
   useEffect(()=>{
+    const request=props.accessRequest;if(!props.active||!map.current||!request||request.placeId!==props.selectedPlaceId||!request.place||request.points===undefined||focused.current.accessRequest===request.key)return;
+    const selection=accessSelection(request.place,request.points);if(!selection)return;
+    const target=containerCamera(selection.node,{width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},'open',selection.maximumZoom);
+    focused.current.accessRequest=request.key;if(target)moveCamera({...camera.current,...target});
+  },[props.accessRequest,props.selectedPlaceId,props.active,revision]);
+  useEffect(()=>{
+    const element=container.current;if(!element)return;
+    const cancel=()=>{focused.current.accessRequest=latest.current.accessRequest?.key;};
+    for(const event of ['pointerdown','wheel','keydown'])element.addEventListener(event,cancel,{capture:true,passive:true});
+    return()=>{for(const event of ['pointerdown','wheel','keydown'])element.removeEventListener(event,cancel,true);};
+  },[revision]);
+  useEffect(()=>{
     const overlay=props.accessOverlay;if(!props.active||!map.current||!overlay||(props.accessFitRevision??0)<=0||focused.current.access===props.accessFitRevision)return;
     focused.current.access=props.accessFitRevision;
     const coordinates=[...overlay.parkings.map(value=>value.coordinate),...overlay.lines.flatMap(value=>value.coordinates)];
@@ -603,7 +617,7 @@ export function GooglePlaceMap(input: Props) {
     // has since been panned out of view. New selections still recenter below.
     if(!preserveCameraHandoffSelection(lastMapReveal.current,props.mapRevealRevision??0)){lastMapReveal.current=props.mapRevealRevision??0;}
     else {centered.current = selectionKey(props);lastLocate.current = props.discoveryLocate?.revision;
-      focused.current={access:props.accessFitRevision,group:props.candidateGroupExplore?.revision,explore:props.exploreNode?.revision};}
+      focused.current={accessRequest:props.accessRequest?.key,access:props.accessFitRevision,group:props.candidateGroupExplore?.revision,explore:props.exploreNode?.revision};}
   }, [props.active, props.cameraRequest, props.mapRevealRevision, revision]);
 
   useEffect(() => {
