@@ -6,6 +6,7 @@ import {
   detectorAreaFootprintsGeoJson,
   detectorCandidatesGeoJson,
   detectorSelectionFrameKey,
+  candidateFramingBounds,
   polygonBounds,
   withSelectedCandidateFootprint,
 } from "../src/detector-map-policy.js";
@@ -16,6 +17,14 @@ const circle: Extract<NonNullable<DiscoveryMapMarker['footprint']>,{type:'Polygo
 const wide: GeoJSON.Polygon = {type: "Polygon", coordinates: [[[-9.2, 38.2], [-8.6, 38.2], [-8.6, 38.8], [-9.2, 38.8], [-9.2, 38.2]]]};
 
 describe("area candidate drilldown", () => {
+  it('keeps individual opportunities out of the area-fit path, including after their outlines arrive',()=>{
+    for(const candidateKind of ['BOULDER','CLIMBING_FEATURE','LOW_CLIFF'] as const){
+      const marker={candidateId:'point',candidateKind,footprint:circle} as DiscoveryMapMarker;
+      expect(candidateFramingBounds(marker)).toBeUndefined();
+      expect(detectorSelectionFrameKey(marker.candidateId,Boolean(candidateFramingBounds(marker)))).toBe('point');
+    }
+    expect(candidateFramingBounds({candidateId:'area',candidateKind:'SCOUTING_AREA',footprint:wide} as DiscoveryMapMarker)).toEqual(polygonBounds(wide));
+  });
   it("frames a small search area tightly and a wide scouting area only as far as its bounds", () => {
     expect(containerExploreMaximumZoom("SEARCH_AREA")).toBe(18);
     expect(containerExploreMaximumZoom("REGION")).toBeLessThan(15);

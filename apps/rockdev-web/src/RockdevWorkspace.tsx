@@ -16,7 +16,7 @@ import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-no
 import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
 import type {RockdevPlaceKind as CreatablePlaceKind,RockdevPlaceLifecycle as NativeLifecycle} from '@topomare/rockdev-contracts';
-import {containerSelection} from '@topomare/rockexplorer/map/selection-camera';
+import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
 const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
@@ -492,9 +492,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelStackRef=useRef(panelStack);
   const panelSnapshotRef=useRef<PanelSnapshot>(HOME_PANEL);
   const [offlineQueueOpen,setOfflineQueueOpen]=useState(false);
-  const [pendingContainerExploreId,setPendingContainerExploreId]=useState<string|undefined>(()=>initialLocation().place);
+  const [pendingPlaceExploreId,setPendingPlaceExploreId]=useState<string|undefined>(()=>initialLocation().place);
   const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'}>();
-  const openedContainer=useRef<ReturnType<typeof containerSelection>>(undefined);
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
   const [highlightedHit,setHighlightedHit]=useState<MapHit>();
@@ -721,7 +720,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(workspace==='administration')setAdminVisited(true);},[workspace]);
   useEffect(()=>{const pop=()=>{const next=initialLocation();setTaskPanel(taskPanelFor(next.panel));setWorkspace(next.workspace);setMainView(next.view);setPlaceTab(next.tab);
     authoredTrails.setOpen(next.panel==='paths');setPathWorkspaceView(next.pathView??'trails');setAdminSections([next.adminView??'providers']);
-    setPendingContainerExploreId(undefined);setExploreNode(undefined);setDetailsCoordinate(undefined);setGeographicSelection(undefined);setOfflineQueueOpen(false);
+    setPendingPlaceExploreId(undefined);setExploreNode(undefined);setDetailsCoordinate(undefined);setGeographicSelection(undefined);setOfflineQueueOpen(false);
     const stack=panelHistory.get(String(window.history.state?.rockdevPanelStack??''))??[];panelStackRef.current=stack;setPanelStack(stack);
     setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setScanDetailsOpen(false);setCanvasTool('BROWSE');
     setQuery(next.query??'');setInventoryKind(next.kind);setInventoryLifecycle(next.stage);setCharacteristicFilters(current=>JSON.stringify(current)===JSON.stringify(next.characteristics??[])?current:next.characteristics??[]);
@@ -781,7 +780,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     authoredTrails.setOpen(false);authoredTrails.setEditing(false);
     setMapHits(undefined);setMapHitDetail(undefined);setHighlightedHit(undefined);
     setScanDetailsOpen(false);setCreateOpen(false);setGeometryOpen(false);setPositionOpen(false);setGeographicSelection(undefined);
-    setDetailsOpen(false);setDetectorDetailsOpen(false);setPendingContainerExploreId(undefined);setExploreNode(undefined);
+    setDetailsOpen(false);setDetectorDetailsOpen(false);setPendingPlaceExploreId(undefined);setExploreNode(undefined);
     // Editors and Paths act on the selected place, so they keep it selected.
     if(!keepSelection){setSelectedPlaceId(undefined);setSelectedDetectorCandidateId(undefined);setSelectedDetectorCandidate(undefined);}
   };
@@ -816,16 +815,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     panelSnapshotRef.current=snapshot;
   };
   const closePanel=()=>{
-    const container=openedContainer.current;openedContainer.current=undefined;
     setStack([]);clearPanelSurfaces();setWorkspace('places');setCanvasTool('BROWSE');
     setPanelOpen(false);setSheetDetent('closed');panelSnapshotRef.current={...HOME_PANEL};
-    if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});
   };
   const backPanel=()=>{
     const previous=panelStackRef.current.at(-1);
-    if(previous){const container=openedContainer.current;openedContainer.current=undefined;
-      setStack(panelStackRef.current.slice(0,-1));restorePanel(previous);
-      if(container)setExploreNode({...container,revision:Date.now(),fitBounds:true,direction:'close'});return;}
+    if(previous){setStack(panelStackRef.current.slice(0,-1));restorePanel(previous);return;}
     // Nothing beneath: Back returns to where exploration started and restores focus there.
     const origin=explorationOrigin.current,selection=panelSnapshotRef.current;
     const trigger=origin.trigger??(selection.detailsOpen&&selection.placeId?document.querySelector<HTMLElement>(`.place-inventory [data-node-id="place:${selection.placeId}"] button:not(:disabled)`):null);
@@ -1214,7 +1209,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ]);
 
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
-  useEffect(()=>{openedContainer.current=detailsOpen&&selectedPlace&&selectedPlace.kind!=='BOULDER'?containerSelection(selectedPlace):undefined;},[detailsOpen,selectedPlace]);
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
   useEffect(()=>{
     if(!selectedPlace)return;
@@ -1275,7 +1269,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedMapItemId = selectedPlaceId;
   const showMapSelection=useCallback((selection:MapPanelSelection)=>{
     authoredTrails.setOpen(false);authoredTrails.setEditing(false);
-    setTaskPanel(undefined);setPendingContainerExploreId(undefined);
+    setTaskPanel(undefined);setPendingPlaceExploreId(undefined);
     setExploreNode(undefined);setScanDetailsOpen(selection.kind==='SCAN_CELL');
     if(selection.kind==='SCAN_CELL'){
       // Scan-cell details live in Discovery → Activity.
@@ -1298,8 +1292,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelBackText=panelBack?t(panelBack.key,panelBack.name?{name:panelBack.name}:undefined):undefined;
   const selectionBackLabel=panelBackText??t(explorationOrigin.current.view==='browse'?'Back to list':'Back to map');
   const selectMapPlace=useCallback((placeId:string)=>{
-    navigateMapSelection({kind:'PLACE',placeId});setPendingContainerExploreId(placeId);
-  },[navigateMapSelection]);
+    navigateMapSelection({kind:'PLACE',placeId});
+    const known=mapHitPlaces.current.find(place=>place.placeId===placeId)??offlinePlaces.find(place=>place.placeId===placeId)
+      ??placeFeed?.places.find(place=>place.placeId===placeId);
+    // The painted marker already has its opening geometry. Do not wait for the details/access requests.
+    if(known){const selection=placeSelection(known);
+      if(selection)setExploreNode({...selection,revision:Date.now(),fitBounds:true});
+      else setActionStatus(t('Not positioned'));
+    }else setPendingPlaceExploreId(placeId);
+  },[navigateMapSelection,offlinePlaces,placeFeed?.places,t]);
   const selectDetectorCandidate=useCallback((candidateId:string)=>navigateMapSelection({kind:'CANDIDATE',candidateId,
     ...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}),[navigateMapSelection,selectedPlaceId]);
   const showTrails=useCallback(()=>{
@@ -1345,23 +1346,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       coordinate:node.point,...(node.nextExpansionZoom!==null?{zoom:node.nextExpansionZoom}:{})}));
   },[selectMapHits,selectMapPlace]);
   const showBrowsePlaceOnMap=useCallback((placeId:string)=>{
-    const request=++searchLocateRequest.current;
+    ++searchLocateRequest.current;
     if(mainView==='browse')explorationOrigin.current={view:'browse',trigger:document.activeElement instanceof HTMLElement?document.activeElement:null};
     selectMapPlace(placeId);setMainView('map');setView('MAP');
-    const known=offlinePlaces.find(place=>place.placeId===placeId)||placeFeed?.places.find(place=>place.placeId===placeId);
-    const locate=(place:RockdevPlaceV4)=>{
-      if(request!==searchLocateRequest.current)return;
-      // Containers are framed once by the selection's footprint fit; a second zoom-17 move here made the camera jump twice.
-      if(place.kind!=='BOULDER')return;
-      const point=place.location;
-      if(!point){setActionStatus('This place has no map position yet.');return;}
-      setDiscoveryLocate(current=>({coordinate:point.coordinates as [number,number],revision:(current?.revision??0)+1}));
-    };
-    if(known){locate(known);return;}
-    if(offline.online)void loadPlaceDetail(placeId).then(result=>locate(result.place)).catch(error=>{
-      if(request===searchLocateRequest.current)setActionStatus(error instanceof Error?error.message:'Could not locate this place');
-    });
-  },[offlinePlaces,placeFeed?.places,offline.online,selectMapPlace,mainView]);
+  },[selectMapPlace,mainView]);
   const nearbyDraftPlace = draftMarker ? placeFeed?.places.flatMap((place) => {
     const coordinate = place.kind === "BOULDER" ? place.location?.coordinates : place.labelPoint?.coordinates;
     return coordinate ? [{ place, distance: coordinateDistanceMetres(coordinate, draftMarker) }] : [];
@@ -1505,7 +1493,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(boulders.length<2&&!(offline.online&&isSketchBoulder(selectedPlace)))return undefined;
     return {parentPlaceId,parentName:contextPlaces.find(place=>place.placeId===parentPlaceId)?.name,boulders};
   },[selectedPlace,contextPlaces,offline.online]);
-  // Desktop Escape climbs one level (selecting and framing the parent container), then closes at the top.
+  // Desktop Escape climbs one level without moving the camera, then closes at the top.
   // Phones use Escape for the sheet; fields, menus and dialogs keep their own Escape.
   useEffect(()=>{
     // Measure and Inspect own Escape while active (they cancel the tool).
@@ -1516,22 +1504,23 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       const target=event.target as HTMLElement|null;
       if(target?.closest('textarea,select,[contenteditable="true"],input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"])'))return;
       event.preventDefault();const parent=selectedAncestry.at(-1);
-      if(parent)selectMapPlace(parent.placeId);else closeMapSelection();
+      if(parent)navigateMapSelection({kind:'PLACE',placeId:parent.placeId});else closeMapSelection();
     };
     // Capture phase: focus left inside a closed antd drawer would otherwise swallow the key in the drawer's own handler.
     window.addEventListener('keydown',escape,true);return()=>window.removeEventListener('keydown',escape,true);
-  },[compactLayout,detailsOpen,selectedPlace,selectedAncestry,selectMapPlace,closeMapSelection,measuring,inspectingPoint]);
+  },[compactLayout,detailsOpen,selectedPlace,selectedAncestry,navigateMapSelection,closeMapSelection,measuring,inspectingPoint]);
   useEffect(()=>{
-    if(!pendingContainerExploreId||selectedPlace?.placeId!==pendingContainerExploreId||selectedPlaceId!==pendingContainerExploreId)return;
-    if(selectedPlace.kind==='BOULDER'){openedContainer.current=undefined;setPendingContainerExploreId(undefined);return;}
-    setPendingContainerExploreId(undefined);
-    const access=selectedPlace.kind==='SECTOR'?selectedSectorAccess:undefined;
+    if(!pendingPlaceExploreId||selectedPlaceId!==pendingPlaceExploreId)return;
+    const place=mapHierarchyPlaces.find(place=>place.placeId===pendingPlaceExploreId)
+      ??(selectedPlace?.placeId===pendingPlaceExploreId?selectedPlace:undefined);
+    if(!place)return;
+    setPendingPlaceExploreId(undefined);
+    const access=place.kind==='SECTOR'?selectedSectorAccess:undefined;
     // The shared click policy uses the declared footprint. Optional access metadata must not delay opening it.
-    const selection=containerSelection(selectedPlace,access?access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates):[]);
+    const selection=placeSelection(place,access?access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates):[]);
     if(!selection){setActionStatus(t('Not positioned'));return;}
-    openedContainer.current=selection;
     setExploreNode({...selection,revision:Date.now(),fitBounds:true});
-  },[pendingContainerExploreId,selectedPlace,selectedPlaceId,selectedSectorAccess]);
+  },[pendingPlaceExploreId,mapHierarchyPlaces,selectedPlace,selectedPlaceId,selectedSectorAccess]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedSearchAreas:showBustedSearchAreas}).filter(candidate=>
       matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&
