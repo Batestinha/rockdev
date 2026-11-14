@@ -5,6 +5,7 @@ import type {DatabasePool} from '../database.js';
 import {OsmClient} from './osm-client.js';
 import {bindApproachSectors} from './approach-endpoint-service.js';
 import {assertNotOsmOwned} from './path-section-service.js';
+import {ApproachTrailRequestSchema,ApproachTrailProofSchema,APPROACH_TRAIL_READ_METRES} from '@topomare/rockexplorer/climbing/approach-network';
 type Db=Pick<PoolClient,'query'>;
 const sha=(v:unknown)=>createHash('sha256').update(C.canonicalJson(v)).digest('hex');
 const conflict=(message:string):never=>{throw new C.RockdevTrailError('revision_conflict',message);};
@@ -155,6 +156,18 @@ async function pathNetworkOwners(db:DatabasePool,ids:readonly string[]):Promise<
 
 export class PathNetworkService{
  constructor(private pool:DatabasePool,private osm:OsmClient){}
+ /** The climbing owner reads the same current network as the editor. Never publish a truncated
+  * selection as an empty network: that would turn a temporary read failure into an off-path shortcut. */
+ async approachTrails(raw:unknown){
+  const request=ApproachTrailRequestSchema.parse(raw),[x,y]=request.point,dy=APPROACH_TRAIL_READ_METRES/111_000,
+   dx=dy/Math.max(.08,Math.cos(y*Math.PI/180)),selection=await this.list({bbox:[Math.max(-180,x-dx),Math.max(-85,y-dy),Math.min(180,x+dx),Math.min(85,y+dy)],limit:128});
+  if(selection.nextCursor)throw Object.assign(Error('Authored trail selection exceeds its bound'),{statusCode:413});
+  const issuedAt=new Date().toISOString(),proof={schemaVersion:1 as const,request,issuedAt,
+   expiresAt:new Date(Date.parse(issuedAt)+60_000).toISOString(),sections:selection.sections.map(s=>({mode:'FREE' as const,
+    path:s.metadata,topology:s.topology,coordinates:s.coordinates,backing:'ROCKDEV' as const}))};
+  if(Buffer.byteLength(JSON.stringify(proof))>4*1024*1024-1024)throw Object.assign(Error('Authored trail selection exceeds its byte bound'),{statusCode:413});
+  return ApproachTrailProofSchema.parse({...proof,proofSha256:sha(proof)});
+ }
  async get(id:string){const record=await pathNetworkHead(this.pool,id);if(!record)throw Error('Shared path not found');
   return {...record.record,children:record.children,owners:(await pathNetworkOwners(this.pool,[id]))[id]??[]};}
  async list(raw:unknown={}){

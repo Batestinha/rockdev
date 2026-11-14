@@ -910,7 +910,7 @@ export function createServer(input: {
       });
     }));
 
-  registerExplorerProvider({server,pool:input.pool,...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),token:input.catalogEvidenceToken,...(navigation?{navigation}:{}),layers:mapLayers,...(publicMapCatalog?{catalog:publicMapCatalog}:{}),...(input.nationalMap?{archiveRoot:input.nationalMap.archiveRoot}:{}),...(nationalTiles?{tiles:nationalTiles}:{}),...(input.rockdevMediaGateway?{media:input.rockdevMediaGateway}:{})});
+  registerExplorerProvider({server,pool:input.pool,pathNetwork,...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),token:input.catalogEvidenceToken,...(navigation?{navigation}:{}),layers:mapLayers,...(publicMapCatalog?{catalog:publicMapCatalog}:{}),...(input.nationalMap?{archiveRoot:input.nationalMap.archiveRoot}:{}),...(nationalTiles?{tiles:nationalTiles}:{}),...(input.rockdevMediaGateway?{media:input.rockdevMediaGateway}:{})});
   registerMapLayerRoutes({server,pool:input.pool,...(input.sharedGeography?{sharedGeography:input.sharedGeography}:{}),service:mapLayers,authorize:(request,reply,work)=>authorized(request,reply,"rockdev.view",work),domainError});
 
   server.get('/v1/rockdev/geography/archives/:file',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{

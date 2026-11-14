@@ -19,10 +19,12 @@ import type {RockdevMediaGateway} from './photo-service.js';
 import {overlayDisplayCatalog,overlayDisplayTile,overlayDisplayTileCache} from './overlay-display-service.js';
 import {budgetOverlayRead} from './map-read-budget.js';
 import {registerClimbingMediaProvider} from './climbing-media-provider.js';
+import type {PathNetworkService} from './path-network-service.js';
 const Hash=z.string().regex(/^[a-f0-9]{64}$/u);
 const Key=z.string().regex(/^[A-Za-z0-9._-]{1,240}$/u);
 const tileParams=z.object({id:Key,revision:Key,z:z.coerce.number().int().min(0).max(22),x:z.coerce.number().int().nonnegative(),y:z.coerce.number().int().nonnegative()}).strict();
 export function registerExplorerProvider(input:{server:FastifyInstance;pool:DatabasePool;token:string;catalog?:RockdevNationalMapCatalog;
+  pathNetwork?:Pick<PathNetworkService,'approachTrails'>;
   sharedGeography?:GeographyClient;archiveRoot?:string;tiles?:Pick<NationalTileService,'browserTile'>;layers:MapLayerService;media?:RockdevMediaGateway;navigation?:Pick<NavigationService,'route'>}){
   const base='/v1/providers/rockdb-explorer',archives=new Map<string,PMTiles>();
   const authenticate=async(request:FastifyRequest)=>{
@@ -31,6 +33,11 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
   };
   const opts={onRequest:authenticate,preHandler:async(request:FastifyRequest,reply:FastifyReply)=>{if(input.sharedGeography&&!request.url.slice(base.length).startsWith('/media/'))return forwardGeography(input.sharedGeography,'/v1'+request.url.slice(base.length),request,reply);}};
   registerClimbingMediaProvider(input,authenticate);
+  input.server.post(base+'/approach-trails',{onRequest:authenticate,bodyLimit:1024},async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
+    if(!input.pathNetwork)return reply.code(503).send({error:'authored_trails_unavailable'});
+    return input.pathNetwork.approachTrails(request.body);
+  });
   const appearance=new RockdevMapAppearanceService(input.pool);
   input.server.get(base+'/map-appearance',opts,async(_request,reply)=>
     reply.header('cache-control','private, no-store').send(await appearance.read()));
