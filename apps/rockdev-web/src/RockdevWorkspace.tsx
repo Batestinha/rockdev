@@ -492,8 +492,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelStackRef=useRef(panelStack);
   const panelSnapshotRef=useRef<PanelSnapshot>(HOME_PANEL);
   const [offlineQueueOpen,setOfflineQueueOpen]=useState(false);
+  const [selectionRevision,setSelectionRevision]=useState(0);
   const [pendingPlaceExploreId,setPendingPlaceExploreId]=useState<string|undefined>(()=>initialLocation().place);
-  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close'}>();
+  const [exploreNode,setExploreNode]=useState<{node:MapNodeV1;revision:number;fitBounds?:boolean;maximumZoom?:number;direction?:'open'|'close';intent?:'select'|'open'|'overview'}>();
   const [mapHits,setMapHits]=useState<MapHitCollection>();
   const [mapHitDetail,setMapHitDetail]=useState<MapHit>();
   const [highlightedHit,setHighlightedHit]=useState<MapHit>();
@@ -1292,6 +1293,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const panelBackText=panelBack?t(panelBack.key,panelBack.name?{name:panelBack.name}:undefined):undefined;
   const selectionBackLabel=panelBackText??t(explorationOrigin.current.view==='browse'?'Back to list':'Back to map');
   const selectMapPlace=useCallback((placeId:string)=>{
+    setSelectionRevision(n=>n+1);
     navigateMapSelection({kind:'PLACE',placeId});
     const known=mapHitPlaces.current.find(place=>place.placeId===placeId)??offlinePlaces.find(place=>place.placeId===placeId)
       ??placeFeed?.places.find(place=>place.placeId===placeId);
@@ -1301,8 +1303,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       else setActionStatus(t('Not positioned'));
     }else setPendingPlaceExploreId(placeId);
   },[navigateMapSelection,offlinePlaces,placeFeed?.places,t]);
-  const selectDetectorCandidate=useCallback((candidateId:string)=>navigateMapSelection({kind:'CANDIDATE',candidateId,
-    ...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})}),[navigateMapSelection,selectedPlaceId]);
+  const selectDetectorCandidate=useCallback((candidateId:string)=>{setSelectionRevision(n=>n+1);navigateMapSelection({kind:'CANDIDATE',candidateId,
+    ...(selectedPlaceId?{contextPlaceId:selectedPlaceId}:{})});},[navigateMapSelection,selectedPlaceId]);
   const showTrails=useCallback(()=>{
     panelNavigation.current.openPanel('paths',{keepSelection:true,next:{trailsOpen:true}});
     setWorkspace('places');setMainView('map');setTaskPanel(undefined);setDetailsOpen(false);setDetectorDetailsOpen(false);setScanDetailsOpen(false);
@@ -2307,6 +2309,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     : {})}
                   {...(selectedMapItemId ? { selectedPlaceId: selectedMapItemId } : {})}
                   onNodeSelect={selectMapNode}
+                  cameraSelectionRevision={selectionRevision}
                   {...(exploreNode?{exploreNode}:{})}
                   {...(displayMapCatalog ? { mapCatalog:displayMapCatalog } : {})}
                   overlaySourceIds={osm.layers.trails||osm.layers.viaFerratas?osmTrails:[]}
