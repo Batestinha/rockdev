@@ -31,7 +31,7 @@ export const DiscoveryLearningEvidenceV1Schema = z.object({
     kind:DiscoveryLearnedKindSchema,
     partitions:z.object(partitions).strict(),
     ready:z.boolean(),
-  }).strict()).length(2),
+  }).strict()).length(DiscoveryLearnedKindSchema.options.length),
   delivery:z.object({
     APPLIED:z.number().int().nonnegative(),
     WAITING_SOURCE:z.number().int().nonnegative(),
