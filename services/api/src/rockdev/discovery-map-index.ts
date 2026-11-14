@@ -35,7 +35,7 @@ const succeeded=(state:RetryState)=>{state.failures=0;state.notBefore=0;};
 
 type Point=[number,number];
 export type MapIndexEntry={objectId:string;signature:string;kind:string;areaType:string|null;point:Point;sources:string[];
-  score:number;excluded:boolean;present:boolean;exact:boolean;country:string|null;region:string|null};
+  score:number;excluded:boolean;status?:string;present:boolean;exact:boolean;country:string|null;region:string|null};
 export type AreaLocator=(points:ReadonlyMap<string,Point>)=>Promise<ReadonlyMap<string,{country:string;region:string|null}>>;
 type IdentityRow={id:string;object_id:string;kind:string;x:number;y:number;score:number;excluded:boolean;pipeline?:string;payload:Record<string,unknown>};
 type FusedRow=IdentityRow;
@@ -47,11 +47,12 @@ async function withActiveRevision<T>(client:PoolClient,read:()=>Promise<T>):Prom
   return read();
 }
 const entryFields=(row:IdentityRow|FusedRow)=>({kind:row.kind,areaType:typeof row.payload.areaType==='string'?row.payload.areaType:null,
-  point:[Number(row.x),Number(row.y)] as Point,sources:markerSourceKeys({...row.payload,...(row.pipeline?{pipeline:row.pipeline}:{})}),score:Number(row.score),excluded:row.excluded,present:true});
+  point:[Number(row.x),Number(row.y)] as Point,sources:markerSourceKeys({...row.payload,...(row.pipeline?{pipeline:row.pipeline}:{})}),score:Number(row.score),excluded:row.excluded,status:row.payload.consumptionOutcome==='BUSTED'?'BUSTED':'UNREVIEWED',present:true});
 
 export class DiscoveryMapIndex {
   private entries=new Map<string,MapIndexEntry>();
   private rawSignatures=new Map<string,string>();
+  private consumptionVersion='';
   private identitiesAt=0;private hasSnapshot=false;private identitiesDirty=true;private refinedAt=0;private revision=0;private invalidation=0;
   private identityRetry=retryState();private refineRetry=retryState();
   private detailCache=new Map<string,{at:number;markers:DiscoveryMapMarker[]}>();
@@ -64,7 +65,7 @@ export class DiscoveryMapIndex {
     const invalidation=this.invalidation;
     const query=()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
       (await client.query<IdentityRow>(`SELECT id,object_id,kind,pipeline,ST_X(location) x,ST_Y(location) y,score,excluded,
-          jsonb_build_object('pipeline',payload->'pipeline','importPipelines',payload->'importPipelines','areaType',payload->'areaType') payload
+          jsonb_build_object('pipeline',payload->'pipeline','importPipelines',payload->'importPipelines','areaType',payload->'areaType','consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=discovery_candidates.object_id)) payload
         FROM rockdev.discovery_candidates WHERE ${VISIBLE_MAP_CANDIDATES} ORDER BY object_id,id`)).rows));
     const read=this.hasSnapshot?await tryBudgetBackgroundMapRead(this.pool,query):{admitted:true as const,value:await budgetMapRead(this.pool,query)};
     if(!read.admitted)return false;
@@ -110,7 +111,7 @@ export class DiscoveryMapIndex {
         const candidateIds=chunk.flatMap(id=>this.entries.get(id)!.signature.split(','));
         const read=await tryBudgetBackgroundMapRead(this.pool,()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
           (await client.query<FusedRow>(`SELECT c.id,c.object_id,c.kind,ST_X(c.location) x,ST_Y(c.location) y,c.score,c.excluded,
-              jsonb_build_object('pipeline',c.payload->'pipeline','importPipelines',c.payload->'importPipelines','areaType',c.payload->'areaType') payload
+              jsonb_build_object('pipeline',c.payload->'pipeline','importPipelines',c.payload->'importPipelines','areaType',c.payload->'areaType','consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=c.object_id)) payload
             FROM rockdev.discovery_effective_candidate_read($1::uuid[]) c WHERE c.id=ANY($2::uuid[]) AND EXISTS(SELECT 1 FROM rockdev.discovery_candidates WHERE id=c.id AND ${VISIBLE_MAP_CANDIDATES})`,[chunk,candidateIds])).rows)));
         if(!read.admitted)return;
         const fused=new Map(read.value.map(row=>[row.object_id,row]));let changed=false;
@@ -141,12 +142,15 @@ export class DiscoveryMapIndex {
   /** Only a cold read blocks. Failures back off independently; cached counts stay visibly provisional. */
   private async ready(){
     const now=this.now();
+    const consumption=(await this.pool.query('SELECT consumed_at::text version FROM rockdev.opportunity_consumptions ORDER BY consumed_at DESC LIMIT 1')).rows[0]?.version??'';
+    const consumptionChanged=consumption!==this.consumptionVersion;
+    if(consumptionChanged){this.consumptionVersion=consumption;this.invalidateIdentities();this.identitiesAt=now-IDENTITY_TTL_MS-1;}
     if(this.refinedAt&&now-this.refinedAt>FULL_REFINE_MS){this.refinedAt=0;this.invalidateAll();}
     const due=!this.hasSnapshot||now-this.identitiesAt>IDENTITY_TTL_MS||this.identitiesDirty&&now-this.identitiesAt>=INVALIDATION_COALESCE_MS;
     if(due){
       if(now>=this.identityRetry.notBefore){
         this.identities??=this.loadIdentities().then(loaded=>{if(loaded)succeeded(this.identityRetry);}).catch(error=>{failed(this.identityRetry,this.now());throw error;}).finally(()=>{this.identities=undefined;});
-        if(!this.hasSnapshot)await this.identities;else void this.identities.catch(()=>undefined);
+        if(!this.hasSnapshot||consumptionChanged)await this.identities;else void this.identities.catch(()=>undefined);
       }else if(!this.hasSnapshot)throw Object.assign(new Error('Opportunity counts are temporarily unavailable. Please retry shortly.'),{statusCode:503});
     }
     if(this.queue.size&&now>=this.refineRetry.notBefore)void this.refine();
@@ -177,7 +181,7 @@ export class DiscoveryMapIndex {
     const artworks=q.artworks?new Set(q.artworks):undefined,kinds=q.candidateKinds?new Set(q.candidateKinds):undefined,sources=q.sources;
     const matches:MapIndexEntry[]=[];
     for(const entry of this.entries.values()){
-      if(!entry.present)continue;
+      if(!entry.present||entry.status==='BUSTED'&&!q.includeBusted)continue;
       if(!entry.sources.some(source=>importCountryAllowed(source,entry.country)))continue;
       if(entry.excluded&&!q.includeExcluded||entry.score<q.minimumScore)continue;
       if(kinds&&!kinds.has(entry.kind))continue;
@@ -192,7 +196,7 @@ export class DiscoveryMapIndex {
     const oneByOne=inView.length<=INDIVIDUAL_LIMIT&&q.east-q.west<=INDIVIDUAL_MAX_SPAN_DEGREES&&q.north-q.south<=INDIVIDUAL_MAX_SPAN_DEGREES;
     signal?.throwIfAborted();
     const candidates=oneByOne&&details?(await this.details(inView.map(e=>e.objectId),q.includeExcluded,q.east-q.west<=.04,details,signal)).filter(c=>
-      c.score>=q.minimumScore&&(!kinds||kinds.has(c.candidateKind))&&(!artworks||artworks.has(candidateArtwork(c)))&&
+      (c.status!=='BUSTED'||q.includeBusted)&&c.score>=q.minimumScore&&(!kinds||kinds.has(c.candidateKind))&&(!artworks||artworks.has(candidateArtwork(c)))&&
       (!sources||c.sourceSummaries?.some(source=>sources.includes(source.key)))):null;
     const cells=candidates===null?summaryCells(inView,q.zoom):null;
     return DiscoveryMapSummarySchema.parse({schemaVersion:1,contract:'topomare.rockdev.discovery-map-summary.v1',

@@ -24,6 +24,7 @@ export interface MapLegendControls {
   vectorKinds:readonly MapVectorKind[];vectorStages:readonly MapVectorStage[];
   onVectorKindsChange:(kinds:MapVectorKind[])=>void;onVectorStagesChange:(stages:MapVectorStage[])=>void;
   showBustedSearchAreas?:boolean;onShowBustedSearchAreas?:(visible:boolean)=>void;
+  showBustedOpportunities?:boolean;onShowBustedOpportunities?:(visible:boolean)=>void;
   archiveFilter?:ReactNode;characteristicFilters?:ReactNode;characteristicFilterCount?:number;
   onCoverageVisible:(visible:boolean)=>void;coverageMode:DiscoveryCoverageMode;onCoverageMode:(mode:DiscoveryCoverageMode)=>void;
   coverageOpacity:number;onCoverageOpacity:(opacity:number)=>void;
@@ -47,6 +48,5 @@ export function MapLegend({controls,credits,scanCoverage=false,scanCellSize,...r
         <p>{scanCellSize&&scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</p></>:null}
       {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button type="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
     </details>
-    {controls.onShowBustedSearchAreas?<div className="map-tool-toggle"><Typography.Text>{t('Show busted search areas')}</Typography.Text><Switch size="small" aria-label={t('Show busted search areas')} checked={controls.showBustedSearchAreas===true} onChange={controls.onShowBustedSearchAreas}/></div>:null}
   </>}}/>;
 }

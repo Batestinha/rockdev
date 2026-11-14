@@ -41,9 +41,9 @@ export function DiscoveryStatusSummary({status,evidence:suppliedEvidence}:{statu
     <Typography.Text type="secondary">{t("Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.")}</Typography.Text>
   </Space>;
 }
-export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onPlaceSaved,onOpenPlace,canReview=false,canTransition=false,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,embedded=false}:{
+export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onPlaceSaved,onOpenPlace,onConsumed,canReview=false,canTransition=false,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,embedded=false}:{
   online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number],sourceSha256?:string)=>void;
-onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;embedded?:boolean;
+onConsumed?:()=>void;onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;embedded?:boolean;
 }) {
   const {t,tm}=useLanguage();
   const [loaded,setLoaded]=useState<DiscoveryStatus>(),[error,setError]=useState<string>();
@@ -113,6 +113,7 @@ onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canRev
         <Button size="small" onClick={()=>onInspect?.(candidate.location.coordinates,e.modality==='VISUAL'?e.sourceSha256:undefined)}>{e.modality==='LIDAR' ? t("Locate this LiDAR detection") : e.modality==='EXTERNAL' ? t("Locate this imported record") : t("Inspect source image")}</Button></Typography.Paragraph>)}]}/>
       <CatalogScoutingContextPanel candidate={candidate} online={online} onLocate={onInspect}/>
       <CandidatePlaceReview key={candidate.objectId} candidate={candidate} online={online} canReview={canReview} canTransition={canTransition}
+        {...(onConsumed?{onConsumed}:{})}
         canAddPhoto={canAddPhoto}
         {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}
         {...(onPlaceSaved?{onSaved:onPlaceSaved}:{})} {...(onOpenPlace?{onOpen:onOpenPlace}:{})}/>

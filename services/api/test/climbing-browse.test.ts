@@ -59,7 +59,7 @@ describe('existing editor inventory uses its climbing owner',()=>{
       for(const path of ['/v1/rockdev/map-nodes/viewport','/v7/rockdev/places/viewport','/v5/rockdev/places/viewport']){
         const page=await server.inject({method:'GET',url:path+'?west=-10&south=37&east=-8&north=39&zoom=14&includeArchived=true&archive=ARCHIVED',headers});
         expect(page.statusCode).toBe(200);expect(page.json().places).toEqual([]);
-        expect(new URL(String(owner.transport.mock.calls.at(-1)![0])).searchParams.get('archive')).toBe('ARCHIVED');
+        expect(new URL(String(owner.transport.mock.calls.at(-1)![0])).searchParams.get('archive')).toBe('ACTIVE');
       }
       owner.revoke();
       expect((await server.inject({method:'GET',url:'/v5/rockdev/places/canonical%3Afirst',headers})).statusCode).toBe(403);

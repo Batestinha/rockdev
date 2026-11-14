@@ -9,19 +9,25 @@ const candidate=(candidateId:string,candidateKind:DiscoveryMapMarker["candidateK
   ({candidateId,candidateKind,status}) as DiscoveryMapMarker;
 
 describe("map vector filters",()=>{
+  it('keeps successful leads and archives off the map with all visibility options enabled',()=>{
+    const consumed={...place('consumed','SEARCH_AREA','POTENTIAL_UNVISITED'),record:{searchArea:{consumption:{outcome:'SUCCEEDED'}}}} as RockdevPlaceV4;
+    expect(filterMapPlaces([consumed,place('archived','BOULDER','ARCHIVED')],mapVectorKinds,mapVectorStages,{bustedSearchAreas:true,bustedOpportunities:true})).toEqual([]);
+    expect(mapVectorStages).not.toContain('BUSTED');expect(mapVectorStages).not.toContain('ARCHIVED');
+  });
   it('shows gyms independently of natural development stages and still respects archive and type filters',()=>{
     const gyms=[place('open','CLIMBING_FACILITY','POTENTIAL_UNVISITED'),place('old','CLIMBING_FACILITY','ARCHIVED')];
     expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['DEVELOPMENT_ADVANCED']).map(p=>p.placeId)).toEqual(['open']);
-    expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['ARCHIVED']).map(p=>p.placeId)).toEqual(['open','old']);
+    expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['POTENTIAL_UNVISITED']).map(p=>p.placeId)).toEqual(['open']);
     expect(filterMapPlaces(gyms,['BOULDER'],mapVectorStages)).toEqual([]);
   });
-  it("hides busted places and candidates by default and reveals them when enabled",()=>{
+  it("never reveals busted climbing places and reveals busted opportunities only with their own toggle",()=>{
     const places=[place("present","BOULDER","POTENTIAL_UNVISITED","BOULDER"),place("absent","BOULDER","BUSTED","BOULDER")];
     const candidates=[candidate("unreviewed","BOULDER","UNREVIEWED"),candidate("absent","BOULDER","BUSTED")];
     expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages).map(item=>item.placeId)).toEqual(["present"]);
     expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages).map(item=>item.candidateId)).toEqual(["unreviewed"]);
-    expect(filterMapPlaces(places,mapVectorKinds,mapVectorStages)).toHaveLength(2);
-    expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages)).toHaveLength(2);
+    expect(filterMapPlaces(places,mapVectorKinds,mapVectorStages,{bustedSearchAreas:true,bustedOpportunities:true})).toHaveLength(1);
+    expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages)).toHaveLength(1);
+    expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages,{bustedOpportunities:true})).toHaveLength(2);
   });
   it("shows busted search areas without revealing other busted places",()=>{
     const places=[
@@ -35,7 +41,8 @@ describe("map vector filters",()=>{
     ];
     expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages).map(item=>item.placeId)).toEqual(["kept"]);
     expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual(["kept","area"]);
-    expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.candidateId)).toEqual(["bedrock"]);
+    expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages,{bustedSearchAreas:true})).toEqual([]);
+    expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages,{bustedOpportunities:true}).map(item=>item.candidateId)).toEqual(["bedrock","boulder"]);
     expect(filterMapPlaces(places,["BOULDER"],defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual([]);
   });
   const places=[

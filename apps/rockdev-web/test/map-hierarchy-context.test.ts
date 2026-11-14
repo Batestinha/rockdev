@@ -42,7 +42,7 @@ describe('shared map navigation context',()=>{
     }
   });
   it('applies stage and characteristic filters to selected children too',()=>{
-    expect(filterHierarchyPlaces(tree,{...options,stages:['BUSTED']})).toEqual([]);
+    expect(filterHierarchyPlaces(tree,{...options,stages:[]})).toEqual([]);
     expect(filterHierarchyPlaces(tree,{...options,characteristics:[{key:'TIDE_DEPENDENT'}]})).toEqual([]);
   });
   it('closing the selection clears footprints and restores automatic zoom browsing',()=>{

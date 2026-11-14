@@ -9,7 +9,7 @@ const names=`CASE WHEN rockdev.current_physical_kind(coalesce(observation.observ
     'detectionEvidence',raw.payload->'detectionEvidence')))
  ELSE rockdev.discovery_candidate_display_name(rockdev.current_physical_kind(coalesce(observation.observation->>'kind',raw.kind)),'{}'::jsonb) END`;
 
-const unreviewed=`NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
+const unreviewed=`NOT EXISTS(SELECT 1 FROM rockdev.opportunity_consumptions consumed WHERE consumed.object_id=raw.object_id) AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=raw.object_id)
  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=raw.object_id)
  AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_objects object WHERE object.id=raw.object_id AND object.boulder_id IS NOT NULL)`;
 const effective=`SELECT DISTINCT ON(effective.object_id) effective.object_id,effective.id,effective.kind,effective.created_at,

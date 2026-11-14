@@ -557,7 +557,7 @@ test('current scanning and container-name migrations retain offline compatibilit
     '266_catalog_v6_entry_free_access_boundary.sql','267_map_pack_v10_entry_free_workspace.sql',
     '26301_discovery_candidate_projection.sql','270_discovery_candidate_projection.sql','271_regrouping_association_retirement_origin.sql',
     '272_cesium_3d_runtime_accounts.sql','273_map_3d_provider_budgets.sql','274_map_pack_v11_imagery_provenance.sql',
-    '275_published_imagery_overviews.sql','276_container_boundary_colors.sql','344_candidate_source_class_index.sql']){
+    '275_published_imagery_overviews.sql','276_container_boundary_colors.sql','344_candidate_source_class_index.sql','415_opportunity_consumption.sql']){
     await readFile(new URL('../../db/migrations/'+target,import.meta.url));
     current.set('ROCKDEV_MIGRATION_TARGET',target);assert.doesNotThrow(()=>validateReleaseEnvironment(current,{allowExample:true}));
   }

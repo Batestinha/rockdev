@@ -5,14 +5,14 @@ export const discoveryCandidateArtworks=(kinds:readonly MapVectorKind[])=>kinds.
 
 type Filters={kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];sources:readonly string[];
   recordKind:string|undefined;lifecycle:string|undefined;characteristicCount:number;lidarOnly:boolean;
-  minimumScore:number;includeExcluded:boolean;scannerRevisions:readonly string[]|undefined};
+  minimumScore:number;includeExcluded:boolean;bustedOpportunities?:boolean;scannerRevisions:readonly string[]|undefined};
 
 /** A place/search-area toggle must not discard the opportunity summary or restart its reader.
  * Only filters consumed by the current opportunity query define its identity. */
 export function discoverySummaryFilterKey(filters:Filters){
   const historical=filters.lidarOnly&&Boolean(filters.scannerRevisions);
   return JSON.stringify([discoveryCandidateArtworks(filters.kinds),
-    historical?filters.stages.filter(stage=>stage!=='ARCHIVED').sort():filters.stages.includes('UNREVIEWED'),
+    historical?[...filters.stages].sort():filters.stages.includes('UNREVIEWED'),filters.bustedOpportunities===true,
     [...filters.sources].sort(),filters.recordKind,filters.lifecycle,filters.characteristicCount>0,
     filters.lidarOnly?filters.minimumScore:0,filters.lidarOnly&&filters.includeExcluded,
     historical?[...filters.scannerRevisions!].sort():null]);

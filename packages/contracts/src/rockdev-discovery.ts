@@ -253,6 +253,7 @@ export const DiscoveryMapSummaryQuerySchema = z.object({
   /** Allowed presentation artworks, candidate kinds and source keys; absent means all. */
   artworks: csv(z.string().regex(/^[A-Z_]{1,40}$/u),32), candidateKinds: csv(z.string().regex(/^[A-Z_]{1,40}$/u),16),
   sources: csv(z.string().regex(/^[A-Za-z0-9_:-]{1,80}$/u),64),
+  includeBusted:z.enum(['true','false']).default('false').transform(v=>v==='true'),
   minimumScore: z.coerce.number().min(0).max(1).default(0), includeExcluded: z.enum(["true", "false"]).default("false").transform(v => v === "true"),
 }).strict().refine(q => q.east > q.west && q.north > q.south, "choose a viewport");
 /** Areas are the ids of @topomare/administrative-areas (`country:PT`, `region:nuts:PT1A`). */

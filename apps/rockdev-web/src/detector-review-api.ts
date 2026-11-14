@@ -127,3 +127,7 @@ export async function loadDetectorCandidate(id:string,signal:AbortSignal) {
 export async function reviewCandidateAsPlace(id:string,input:DiscoveryPlaceReviewRequest) {
   return z.union([ClimbingEditorPlaceMutationSchema,RockdevPlaceMutationResponseSchema]).parse(await discoveryPost(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,DiscoveryPlaceReviewRequestSchema.parse(input)));
 }
+
+export async function bustOpportunity(id:string,input:{requestId:string;outcome:'BUSTED';expectedObservationRevision:number}){
+  return z.object({contract:z.literal('rockdev.opportunity-consumption.v1'),objectId:z.string().uuid(),outcome:z.literal('BUSTED'),placeId:z.null(),replayed:z.boolean()}).strict().parse(await discoveryPost(`/v7/rockdev/detector/candidates/${encodeURIComponent(id)}/review`,input));
+}

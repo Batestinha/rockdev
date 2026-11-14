@@ -61,13 +61,11 @@ export function candidateMatchesRecordKind(candidate:DiscoveryMapMarker['candida
 export const mapVectorStages = [
   "UNREVIEWED",
   "POTENTIAL_UNVISITED",
-  "BUSTED",
   "DEVELOPMENT_STARTED",
   "DEVELOPMENT_ADVANCED",
-  "ARCHIVED",
 ] as const satisfies readonly (RockdevPlaceLifecycle|'UNREVIEWED')[];
 export type MapVectorStage = (typeof mapVectorStages)[number];
-export const defaultMapVectorStages:readonly MapVectorStage[]=mapVectorStages.filter(stage=>stage!=="BUSTED"&&stage!=="ARCHIVED");
+export const defaultMapVectorStages:readonly MapVectorStage[]=mapVectorStages;
 
 export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
   if (place.kind === "REGION" || place.kind === "AREA" || place.kind === "SECTOR" || place.kind === "PLACE") return place.kind;
@@ -87,7 +85,7 @@ export function filterMapPlaces<T extends RockdevPlaceV4>(
   places: readonly T[],
   kinds: readonly MapVectorKind[],
   stages: readonly MapVectorStage[],
-  options?: { bustedSearchAreas?: boolean },
+  options?: { bustedSearchAreas?: boolean;bustedOpportunities?:boolean },
 ): T[] {
   const selectedKinds = new Set(kinds);
   const selectedStages = new Set<RockdevPlaceLifecycle>(
@@ -95,9 +93,11 @@ export function filterMapPlaces<T extends RockdevPlaceV4>(
   );
   const bustedSearchAreas = options?.bustedSearchAreas === true;
   return places.filter((place) => {
+    if('record' in place&&place.record.searchArea?.consumption?.outcome==='SUCCEEDED')return false;
+    if(place.lifecycle==='ARCHIVED'||place.lifecycle==='BUSTED'&&place.kind!=='SEARCH_AREA')return false;
     if (!selectedKinds.has(placeVectorKind(place))) return false;
-    if(place.kind==='CLIMBING_FACILITY'&&place.lifecycle!=='ARCHIVED')return true;
-    if(place.kind==='SEARCH_AREA'&&place.lifecycle!=='ARCHIVED')return place.lifecycle!=='BUSTED'||bustedSearchAreas||selectedStages.has('BUSTED');
+    if(place.kind==='CLIMBING_FACILITY')return true;
+    if(place.kind==='SEARCH_AREA')return place.lifecycle!=='BUSTED'||bustedSearchAreas;
     return selectedStages.has(place.lifecycle);
   });
 }
@@ -106,15 +106,15 @@ export function filterMapCandidates(
   candidates: readonly DiscoveryMapMarker[],
   kinds: readonly MapVectorKind[],
   stages: readonly MapVectorStage[],
-  options?: { bustedSearchAreas?: boolean },
+  options?: { bustedSearchAreas?: boolean;bustedOpportunities?:boolean },
 ): DiscoveryMapMarker[] {
   const selectedKinds = new Set<string>(kinds);
   const selectedStages = new Set<string>(stages);
-  const bustedSearchAreas = options?.bustedSearchAreas === true;
+  const bustedOpportunities = options?.bustedOpportunities === true;
   return candidates.filter((candidate) => {
     const artwork = candidateArtwork(candidate);
     if (!selectedKinds.has(artwork)) return false;
-    if (selectedStages.has(candidate.status)) return true;
-    return bustedSearchAreas && candidate.status === "BUSTED" && artwork !== "MACHINE_BOULDER";
+    if(candidate.status==='BUSTED')return bustedOpportunities;
+    return selectedStages.has(candidate.status);
   });
 }
