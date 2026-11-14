@@ -12,7 +12,7 @@ import type {GeographicSearchEntry,RockdevPlaceV5} from '@topomare/rockdev-contr
 import '../src/styles.css';
 
 const place={placeId:'11111111-1111-4111-8111-111111111111',name:'Test rock',kind:'BOULDER',featureKind:'BOULDER',
-  parentPlaceId:null,depth:0,source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',location:{type:'Point',coordinates:[-9.091,38.441]},
+  parentPlaceId:null,depth:0,source:'DIRECT',lifecycle:'DEVELOPMENT_STARTED',location:{type:'Point',coordinates:[-9.091,38.441]},
   positionSource:'MANUAL',originatingCandidateId:null,aggregateRevision:1,geometryRevision:1,characteristics:[],
   createdAt:'2026-09-20T00:00:00.000Z',updatedAt:'2026-09-20T00:00:00.000Z',
   management:{renameMode:'DIRECT',deletion:{status:'ALLOWED',blockers:[]}}} as RockdevPlaceV5;

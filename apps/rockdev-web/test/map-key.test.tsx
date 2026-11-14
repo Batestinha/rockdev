@@ -36,7 +36,7 @@ describe('Rockdev map legend',()=>{
     expect(html).not.toContain('Places in development');expect(html).not.toContain('legend-parking-symbol');
     // The machine stage is Opportunities and Scouted is gone (user, 2026-11-12).
     const lifecycle=html.slice(html.indexOf('data-legend-section="lifecycle"'),html.indexOf('data-legend-section="scan"'));
-    expect(lifecycle).not.toContain('Opportunities');expect(lifecycle).not.toContain('Busted');expect(lifecycle).not.toContain('Archived');expect(lifecycle).toContain('>Potential<');
+    expect(lifecycle).not.toContain('Opportunities');expect(lifecycle).not.toContain('Busted');expect(lifecycle).not.toContain('Archived');expect(lifecycle).toContain('>In development · early<');
     for(const retired of ['Potential · Machine','Potential · Human','Scouted'])expect(html).not.toContain(retired);
   });
   it('leaves opportunities and machine stages out offline, and keeps the places section when candidates are off',()=>{
@@ -56,7 +56,7 @@ describe('Rockdev map legend',()=>{
   it('translates the full cliff opportunity label and evidence explanation into Portuguese',()=>{
     const html=render({},'pt');
     expect(html).toContain('Falésia · LiDAR');expect(html).not.toContain('Cliff');
-    expect(html).toContain('Oportunidades de falésia');expect(html).not.toContain('Candidatos de falésia');
-    expect(html).toContain('A qualidade da rocha, a proteção e os acessos exigem verificação no terreno.');
+    expect(html).toContain('Ajuda: Falésia · LiDAR');expect(html).not.toContain('Candidatos de falésia');
+    expect(html).not.toContain('A qualidade da rocha, a proteção e os acessos exigem verificação no terreno.');expect(html).not.toContain('raise its ranking');
   });
 });

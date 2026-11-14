@@ -14,7 +14,7 @@ function row(revision = "1") {
     parent_id: null,
     depth: 0,
     name: "Look here",
-    lifecycle: "POTENTIAL_UNVISITED",
+    lifecycle: "DEVELOPMENT_STARTED",
     label_point: labelPoint,
     footprint,
     footprint_mode: "PROVISIONAL",

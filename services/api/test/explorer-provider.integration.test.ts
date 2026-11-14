@@ -38,7 +38,7 @@ describe.skipIf(!file)('RockDB Explorer media provider over HTTP and PostGIS',()
         await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
           position_source,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
           VALUES($1,NULL,'Provider fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),
-            'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER','AUTOMATIC')`,[place,actor]);
+            'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER','AUTOMATIC')`,[place,actor]);
         await owner.query('SET LOCAL ROLE rockdev_api');
         const photos=new RockdevPhotoService(pool,{check:async()=>({allowed:true})} as never,gateway);
         const upload=await photos.createUploadIntent(actor,place,{mutationId:randomUUID(),fileName:'fixture.jpg',byteSize:bytes.length,

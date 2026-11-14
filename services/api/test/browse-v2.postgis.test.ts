@@ -14,7 +14,7 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-browse-v2',$2::uuid) WHERE NOT EXISTS (SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",[photoSha,actor]);
       for(const [id,name] of [[boulder,"Solo boulder"],[other,"Another standalone"]])await owner.query(`INSERT INTO rockdev.boulders
         (id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
-        VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[id,name,actor]);
+        VALUES($1,NULL,$2,'DIRECT',$3,2,ST_SetSRID(ST_Point(-8.5,40),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[id,name,actor]);
       const job=randomUUID(),object=randomUUID(),candidate=randomUUID(),jobDigest=discoveryDigest(job);
       await owner.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
         VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','COMPLETED',clock_timestamp())`,

@@ -1,3 +1,4 @@
+import {readRetiredDevelopmentStages} from '@topomare/rockexplorer/climbing/retired-stage';
 import {RockdevOfflineWorkspaceManifestV16Schema} from '@topomare/rockdev-contracts';
 import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
@@ -75,7 +76,7 @@ interface QueueIndex {
 }
 
 export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string; permit?:RockdevOfflinePermitEnrollmentResponseV1|undefined; deviceRevokedAt?:string|undefined; approachSnapRadiusMetres?:number|undefined};
-const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> = z.object({
+const SnapshotShapeSchema = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
   workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
     RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
@@ -91,11 +92,23 @@ const SnapshotSchema: z.ZodType<RockdevOfflineSnapshot, z.ZodTypeDef, unknown> =
     snapshot.workspace.snapshot.accountId!==snapshot.identity.id)
     context.addIssue({code:"custom",path:["workspace","snapshot","accountId"],
       message:"This snapshot belongs to another account"});
-  if(snapshot.workspace.schemaVersion===12||snapshot.workspace.schemaVersion===13||snapshot.workspace.schemaVersion===14||(snapshot.workspace.schemaVersion===15||snapshot.workspace.schemaVersion===16)){
-    const {snapshot:binding,...state}=snapshot.workspace;
-    if(new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex()!==binding.stateSha256)
-      context.addIssue({code:'custom',path:['workspace','snapshot'],message:'Saved workspace integrity check failed'});
+
+});
+
+// Validate the current read view, then retain digest-bound workspace bytes.
+// Presentation decodes the retired stage separately; retries keep their original binding.
+const SnapshotSchema:z.ZodType<RockdevOfflineSnapshot,z.ZodTypeDef,unknown>=z.unknown().transform((raw,ctx)=>{
+ const checked=SnapshotShapeSchema.safeParse(readRetiredDevelopmentStages(raw));
+ if(!checked.success){for(const issue of checked.error.issues)ctx.addIssue(issue);return z.NEVER;}
+ const original=(raw as {workspace:Record<string,unknown>}).workspace;
+ if([12,13,14,15,16].includes(checked.data.workspace.schemaVersion)){
+  const {snapshot,...state}=original,binding=snapshot as {stateSha256:string};
+  if(new IncrementalSha256().update(new TextEncoder().encode(canonicalJson(state))).digestHex()!==binding.stateSha256){
+   ctx.addIssue({code:'custom',path:['workspace','snapshot'],message:'Saved workspace integrity check failed'});return z.NEVER;
   }
+  return {...checked.data,workspace:original as RockdevOfflineWorkspace};
+ }
+ return checked.data;
 });
 
 export type RockdevOfflineWorkspace = RockdevOfflineWorkspaceManifestV6 | RockdevOfflineWorkspaceManifestV7 |
@@ -206,7 +219,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
   if (candidate.workspace.schemaVersion !== 5) {
     throw new Error("This saved workspace format is retired. Its encrypted data has been preserved.");
   }
-  const old = RockdevOfflineWorkspaceManifestV5Schema.parse(currentOfflineMapMetadata(candidate.workspace).workspace);
+  const old = RockdevOfflineWorkspaceManifestV5Schema.parse(readRetiredDevelopmentStages(currentOfflineMapMetadata(candidate.workspace).workspace));
   const { assignments: _retiredAssignments, ...places } = old;
   const { snapshot } = upgradeRockdevOfflineSnapshot({
     identity: candidate.identity,
@@ -536,11 +549,11 @@ export class RockdevEncryptedOfflineStore {
     const record=await this.getRecord('roped-climbs:'+accountId);if(!record)return;
     const value=SavedRopedClimbsSchema.parse(await this.decryptRecord(record));
     if(value.accountId!==accountId)throw Error('Saved roped climbing belongs to another account.');
-    const {accountId:_account,savedAt,...climbs}=value;return {...RockdevOfflineRopedClimbsV1Schema.parse(climbs),savedAt};
+    const {accountId:_account,savedAt,...climbs}=value;return {...RockdevOfflineRopedClimbsV1Schema.parse(readRetiredDevelopmentStages(climbs)),savedAt};
   }
   async saveRopedClimbs(accountId:string,climbs:RockdevOfflineRopedClimbsV1){
     const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
-    await this.putEncrypted('roped-climbs:'+accountId,SavedRopedClimbsSchema.parse({...RockdevOfflineRopedClimbsV1Schema.parse(climbs),accountId,savedAt:new Date().toISOString()}));
+    await this.putEncrypted('roped-climbs:'+accountId,SavedRopedClimbsSchema.parse({...RockdevOfflineRopedClimbsV1Schema.parse(readRetiredDevelopmentStages(climbs)),accountId,savedAt:new Date().toISOString()}));
   }
 
   async saveSnapshot(snapshot: RockdevOfflineSnapshot): Promise<void> {
@@ -736,17 +749,18 @@ export class RockdevEncryptedOfflineStore {
     await done;
     if (!index || !batchRecord) throw new Error("The encrypted offline queue is incomplete; its data has been preserved");
     const raw = await this.decryptRecord(batchRecord);
-    if((raw as {schemaVersion?:unknown})?.schemaVersion===13)StoredBatchV13Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===12)StoredBatchV12Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===11)StoredBatchV11Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===10)StoredBatchV10Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===9)StoredBatchV9Schema.parse(raw);
-    else if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(raw);
-    else RockdevRetainedOfflineSyncBatchSchema.parse(raw);
+    const view=readRetiredDevelopmentStages(raw);
+    if((raw as {schemaVersion?:unknown})?.schemaVersion===13)StoredBatchV13Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===12)StoredBatchV12Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===11)StoredBatchV11Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===10)StoredBatchV10Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===9)StoredBatchV9Schema.parse(view);
+    else if((raw as {schemaVersion?:unknown})?.schemaVersion===8)StoredFieldBatchV8Schema.parse(view);
+    else RockdevRetainedOfflineSyncBatchSchema.parse(view);
     // Validation must never rewrite the saved request used for idempotent retries.
     const batch = raw as RockdevQueuedOfflineBatch;
     if (batch.batchId !== batchId) throw new Error("Offline queue identity mismatch");
-    const state = stateRecord ? QueueStateSchema.parse(await this.decryptRecord(stateRecord)) : {
+    const state = stateRecord ? QueueStateSchema.parse(readRetiredDevelopmentStages(await this.decryptRecord(stateRecord))) : {
       attempts: 0, earlierAttemptsUnknown: index.submissionState !== "NEVER_ATTEMPTED" ||
         batch.submissionState !== "NEVER_ATTEMPTED",
     };

@@ -1,4 +1,4 @@
-import {buildMapNodesV1,rockdevPlacePageScope,RockdevAccessPlaceResponseV3Schema} from '@topomare/rockdev-contracts';
+import {contractMapNodeV1,buildMapNodesV1,rockdevPlacePageScope,RockdevAccessPlaceResponseV3Schema} from '@topomare/rockdev-contracts';
 import {phoneSector} from './workspace-phone-fixtures.mjs';
 import {reviewedPlace,reviewCandidate,candidatePage,places} from './workspace-discovery-fixtures.mjs';
 export const navigationNames=['Navigation sector','Califórnia','Pedra do Sol'];
@@ -19,7 +19,7 @@ const other={...navigationBoulder,placeId:'30000000-0000-4000-8000-000000000008'
 export const navigationNeighborBoulder={...other,placeId:'30000000-0000-4000-8000-000000000009',name:'Neighbor boulder',parentPlaceId:navigationOtherSector.placeId,
   location:{type:'Point',coordinates:[-9.0866,38.4408]}};
 export const navigationSearchArea={...container(25,'SEARCH_AREA','Navigation search area',null,
-  box(-9.131,38.439,-9.129,38.441),[-9.13,38.44],13),lifecycle:'POTENTIAL_UNVISITED'};
+  box(-9.131,38.439,-9.129,38.441),[-9.13,38.44],13),lifecycle:'DEVELOPMENT_STARTED'};
 export const navigationBustedArea={...container(26,'SEARCH_AREA','Busted search area',null,
   box(-9.127,38.439,-9.125,38.441),[-9.126,38.44],13),lifecycle:'BUSTED'};
 const all=[navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,navigationSector,navigationOtherSector,navigationBoulder,other,navigationNeighborBoulder,
@@ -36,7 +36,7 @@ export async function navigationRequestFixture(requestId,request,fulfill){
   const sector={...navigationSector,name:new Intl.ListFormat(language==='pt'?'pt-PT':'en-GB',{type:'conjunction'}).format(navigationNames)};
   const localized=all.map(place=>place.placeId===sector.placeId?sector:place);
   let value;
-  if(path==='/api/v1/rockdev/map-nodes/viewport')value={schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:localized,nodes:buildMapNodesV1(localized,Number(url.searchParams.get('zoom'))),truncated:false};
+  if(path==='/api/v1/rockdev/map-nodes/viewport')value={schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:localized,nodes:buildMapNodesV1(localized,Number(url.searchParams.get('zoom'))).map(contractMapNodeV1),truncated:false};
   else if(path==='/api/v7/rockdev/places/viewport')value={...places,places:localized};
   else if(path==='/api/v5/rockdev/places')value={...places,places:localized};
   else if(path==='/api/v6/rockdev/places/children')value={schemaVersion:1,contract:'topomare.rockdev.map-children.v1',

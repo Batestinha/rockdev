@@ -346,7 +346,7 @@ const OfflinePlaceCreateV3Schema = z.object({
   placeKind: RockdevPlaceKindSchema,
   parent: OfflinePlaceReferenceV3Schema.nullable(),
   name: z.string().trim().min(1).max(240),
-  lifecycle: RockdevPlaceLifecycleSchema.default("POTENTIAL_UNVISITED"),
+  lifecycle: RockdevPlaceLifecycleSchema.default("DEVELOPMENT_STARTED"),
   notes: z.string().trim().max(10_000).optional(),
   location: GeoJsonPointSchema,
   observedAt: IsoDateTimeSchema,
@@ -467,11 +467,11 @@ export const RockdevOfflineSyncBatchV4Schema = RockdevOfflineSyncBatchV3Schema.i
 export type RockdevOfflineSyncBatchV4 = z.infer<typeof RockdevOfflineSyncBatchV4Schema>;
 export const RockdevOfflineOperationV5Schema = z.union([
   OfflinePlaceCreateV3Schema.innerType().extend({featureKind:RockdevPhysicalKindSchema.optional(),lifecycle:RockdevPlaceLifecycleSchema.optional()})
-  .transform(operation=>({...operation,lifecycle:operation.lifecycle??(["BOULDER","SEARCH_AREA"].includes(operation.placeKind)?"POTENTIAL_UNVISITED" as const:"DEVELOPMENT_STARTED" as const)})).superRefine((operation,context)=>{
+  .transform(operation=>({...operation,lifecycle:operation.lifecycle??("DEVELOPMENT_STARTED" as const)})).superRefine((operation,context)=>{
     if(["REGION","SEARCH_AREA"].includes(operation.placeKind)&&operation.parent!==null)context.addIssue({code:"custom",message:"Regions and search areas have no parent"});
     if(operation.placeKind!=="BOULDER"&&(operation.notes!==undefined||operation.featureKind!==undefined))context.addIssue({code:"custom",message:"Physical type and notes belong to physical objects"});
     if(['REGION','AREA','SECTOR'].includes(operation.placeKind)&&!['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED'].includes(operation.lifecycle))context.addIssue({code:'custom',message:'Groups use derived Early or Advanced stages'});
-    if(operation.placeKind==='SEARCH_AREA'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(operation.lifecycle))context.addIssue({code:"custom",message:"Search areas can only be Potential or Busted"});
+    if(operation.placeKind==='SEARCH_AREA'&&!['DEVELOPMENT_STARTED','BUSTED'].includes(operation.lifecycle))context.addIssue({code:"custom",message:"Search areas can only be active or busted"});
   }),
   OfflinePlaceRenameV3Schema, OfflinePlaceTransitionV3Schema.extend({reason:z.string().trim().max(2000).optional()}),
   OfflineBoulderPositionV3Schema, OfflineBoulderPhotoV3Schema, OfflineTopoContributionV3Schema,

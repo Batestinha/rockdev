@@ -1,5 +1,6 @@
 import {isRockdevOfflineApproachOperation,RockdevOfflineFieldProblemV13Schema,rockdevProblemComplete,type RockdevOfflineFieldProblemV13,type RockdevOfflineOperationV10,RockdevOfflineFieldProblemV12Schema,type RockdevOfflineFieldProblemV12,type RockdevOfflineOperationV9,type RockdevOfflineOperationReceiptV9} from '@topomare/rockdev-contracts';
 import {RockdevPlaceV5Schema,type RockdevPlaceV5} from './current-places.js';
+import {currentDevelopmentStage} from '@topomare/rockexplorer/climbing/retired-stage';
 import {validateOfflineApproachCapture} from './offline-approach-journal.js';
 import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "./offline-storage.js";
 
@@ -97,7 +98,8 @@ export function recoverOfflineStructuralDraft(operation:RockdevOfflineOperationV
   return operation.kind==="BOULDER_POSITION"?
     {operation:{...operation,expectedAggregateRevision:aggregate,expectedGeometryRevision:geometry!},
       revisionKey:`position:${aggregate}:${geometry}`}:
-    {operation:{...operation,expectedAggregateRevision:aggregate},revisionKey:`stage:${aggregate}`};
+    {operation:{...operation,expectedAggregateRevision:aggregate,
+      lifecycle:currentDevelopmentStage(operation.lifecycle) as typeof operation.lifecycle},revisionKey:`stage:${aggregate}`};
 }
 
 /** Apply unapplied device work to map/Browse without changing its saved server baseline. */
@@ -130,7 +132,8 @@ export function offlinePlaceDrafts(entries:readonly RockdevOfflineQueueEntry[],a
         else ids.add(operation.recordId);
       }else if(operation.kind==="BOULDER_POSITION")add(operation.placeId,{
         location:operation.location,positionSource:operation.positionSource});
-      else if(operation.kind==="PLACE_TRANSITION")add(operation.placeId,{lifecycle:operation.lifecycle});
+      else if(operation.kind==="PLACE_TRANSITION")add(operation.placeId,{
+        lifecycle:currentDevelopmentStage(operation.lifecycle) as typeof operation.lifecycle});
     }
   }
   return {ids,apply:(place:RockdevPlaceV5)=>{

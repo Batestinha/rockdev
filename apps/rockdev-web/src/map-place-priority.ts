@@ -1,14 +1,8 @@
 import type {RockdevPlaceV4} from './current-places.js';
 
-/** Human-created and human-promoted records remain places even when their
- * original source was the detector. Source alone must not demote them. */
-export function isHumanMapPlace(place:Pick<RockdevPlaceV4,'source'|'lifecycle'>):boolean {
-  return place.source!=='DETECTOR'||place.lifecycle!=='POTENTIAL_UNVISITED';
-}
-export function mapPlacePriority(place:Pick<RockdevPlaceV4,'source'|'lifecycle'>,selected=false):number {
-  // Every place is above the candidate layer (including selected clusters).
-  // Within places, human work wins over untouched detector-created records.
-  return (isHumanMapPlace(place)?300:200)+(selected?20:0);
+/** Source provenance does not demote a place below the opportunity layer. */
+export function mapPlacePriority(_place:Pick<RockdevPlaceV4,'source'|'lifecycle'>,selected=false):number {
+  return 300+(selected?20:0);
 }
 export function priorityMapPlaceId(places:readonly RockdevPlaceV4[],hits:readonly {properties?:{id?:unknown}|null}[]):string|undefined {
   const byId=new Map(places.map(place=>[place.placeId,place]));

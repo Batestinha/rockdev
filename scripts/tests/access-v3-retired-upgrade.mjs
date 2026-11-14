@@ -73,7 +73,7 @@ test('retired access upgrade preserves evidence, rejects other writes and rolls 
     sql(`SELECT rockdev.activate_hierarchy_epoch_v2(repeat('a',64),repeat('a',64),repeat('a',64),'access-upgrade-fixture','${actor}');
       INSERT INTO rockdev.development_place_containers
         (id,kind,depth,name,lifecycle,label_point,footprint,footprint_mode,grouping_mode,source_kind,created_by)
-      VALUES('${sector}','SECTOR',0,'Upgrade fixture','POTENTIAL_UNVISITED',ST_SetSRID(ST_Point(-8.5,40),4326),
+      VALUES('${sector}','SECTOR',0,'Upgrade fixture','DEVELOPMENT_STARTED',ST_SetSRID(ST_Point(-8.5,40),4326),
         ST_MakeEnvelope(-8.51,39.99,-8.49,40.01,4326),'AUTOMATIC','AUTOMATIC','DIRECT','${actor}');
       INSERT INTO rockdev.access_parkings(id,name,location,provenance,created_by)
       VALUES('${parking}','Upgrade parking',ST_SetSRID(ST_Point(-8.52,40),4326),'{"source":"MANUAL"}','${actor}');

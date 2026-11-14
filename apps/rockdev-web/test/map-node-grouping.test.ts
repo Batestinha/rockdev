@@ -4,14 +4,14 @@ import { mapPointsGeoJson } from "../src/PlaceMap.js";
 
 const parent = {
   placeId:"parent",kind:"SECTOR",name:"Sector",parentPlaceId:null,
-  lifecycle:'POTENTIAL_UNVISITED',
+  lifecycle:'DEVELOPMENT_STARTED',
   labelPoint:{type:"Point",coordinates:[-9.09,38.44]},
   footprint:{type:"Polygon",coordinates:[[[-9.094,38.436],[-9.086,38.436],[-9.086,38.444],[-9.094,38.444],[-9.094,38.436]]]},
   revealChildrenAtZoom:17,
 } as RockdevPlaceV4;
 const child=(id:string,lng:number)=>({
   placeId:id,kind:"BOULDER",name:id,parentPlaceId:"parent",
-  location:{type:"Point",coordinates:[lng,38.44]},featureKind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED",
+  location:{type:"Point",coordinates:[lng,38.44]},featureKind:"BOULDER",lifecycle:"DEVELOPMENT_STARTED",
 } as RockdevPlaceV4);
 
 describe("one named map hierarchy",()=>{

@@ -18,7 +18,7 @@ describe.skipIf(!file)('verified problem completion against PostgreSQL',()=>{
       await owner.query(`INSERT INTO rockdev.boulders(id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind)
         VALUES($1,'Completion fixture','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),
-          'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[boulder,actor]);
+          'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[boulder,actor]);
       const gateway:RockdevMediaGateway={authorizeUpload:async()=>({uploadUrl:'https://fixture.invalid/upload',uploadMethod:'PUT',requiredHeaders:{}}),
         finalizeUpload:async()=>({objectKey:`sha256/aa/${sha}`,sha256:sha,byteSize:2048,mimeType:'image/jpeg',width:100,height:100,
           canonicalPixelSha256:pixels,pixelDecoderSha256:'c'.repeat(64),verifiedAt:new Date().toISOString()}),

@@ -31,7 +31,7 @@ await discoveryDatabaseFixture(databaseFile,async(owner,pool)=>{
     SELECT md5('browse-map-performance:'||n::text)::uuid,NULL,
       'Fixture boulder '||lpad(n::text,6,'0'),'DIRECT',$1,2,
       ST_SetSRID(ST_Point(-9.25+(n%200)*.002,38.3+floor(n/200.0)*.002),4326),
-      'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER'
+      'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER'
     FROM generate_series(1,20000) n`,[actor]);
   await owner.query('ANALYZE rockdev.boulders');
   await owner.query('SET LOCAL ROLE rockdev_api');

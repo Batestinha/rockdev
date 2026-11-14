@@ -118,7 +118,7 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
   }));
   it('learns accepted and busted candidates through ordinary place review, and keeps a later correction on the same object',async()=>fixture(async f=>{
     const s=await f.source(),a=await f.candidate(s,30803),b=await f.candidate(s,30823);
-    for(const [candidate,lifecycle] of [[a,'POTENTIAL_UNVISITED'],[b,'BUSTED']] as const){
+    for(const [candidate,lifecycle] of [[a,'DEVELOPMENT_STARTED'],[b,'BUSTED']] as const){
       await f.places.reviewDiscoveryCandidate(f.actor,candidate.id,{requestId:randomUUID(),expectedObservationRevision:0,name:'Reviewed candidate',lifecycle});
       const place=(await f.c.query('SELECT place_id FROM rockdev.discovery_place_reviews WHERE object_id=$1',[candidate.object])).rows[0].place_id;
       await f.establish(place);
@@ -198,7 +198,7 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     expect(await read()).toEqual({radiusMetres:50,boulderCount:2,scoreContribution:.08});
     await f.bust(boulder.placeId);
     expect(await read()).toEqual({radiusMetres:50,boulderCount:1,scoreContribution:.04});
-    const search=await f.places.reviewDiscoveryCandidate(f.actor,a.id,{requestId:randomUUID(),expectedObservationRevision:0,name:'Search here',lifecycle:'POTENTIAL_UNVISITED'});
+    const search=await f.places.reviewDiscoveryCandidate(f.actor,a.id,{requestId:randomUUID(),expectedObservationRevision:0,name:'Search here',lifecycle:'DEVELOPMENT_STARTED'});
     expect(search.place.kind).toBe('SEARCH_AREA');
     expect((await f.c.query('SELECT 1 FROM rockdev.discovery_use_feedback WHERE object_id=$1',[a.object])).rowCount).toBe(0);
   }));

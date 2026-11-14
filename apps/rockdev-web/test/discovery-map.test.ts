@@ -8,7 +8,7 @@ import type {RockdevPlaceV4} from '../src/current-places.js';
 import {discoveryMapModel} from '../src/discovery-map.js';
 
 const position:[number,number]=[-9.39,38.79];
-const search={placeId:'search',kind:'SEARCH_AREA',parentPlaceId:null,name:'Search',labelPoint:{type:'Point',coordinates:position},lifecycle:'POTENTIAL_UNVISITED'} as RockdevPlaceV4;
+const search={placeId:'search',kind:'SEARCH_AREA',parentPlaceId:null,name:'Search',labelPoint:{type:'Point',coordinates:position},lifecycle:'DEVELOPMENT_STARTED'} as RockdevPlaceV4;
 const candidate={candidateId:'candidate',objectId:'object',candidateKind:'BOULDER',status:'UNREVIEWED',location:{type:'Point',coordinates:position},score:.9,modalities:['LIDAR'],geologicalDecision:'NO_VETO'} as DiscoveryMapMarker;
 const summary:DiscoveryMapSummary={schemaVersion:1,contract:'topomare.rockdev.discovery-map-summary.v1',revision:'1',exact:true,total:250,candidates:null,
   areas:[{id:'country:PT',country:'country:PT',count:40000},{id:'region:nuts:PT1A',country:'country:PT',count:9000}],

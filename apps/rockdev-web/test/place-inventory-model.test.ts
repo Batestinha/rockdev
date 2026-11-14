@@ -8,7 +8,7 @@ const candidate:RockdevPlaceInventoryItem={recordType:'CANDIDATE',candidateId:'0
   objectId:'00000000-0000-4000-8000-000000000003',name:'Potential boulder',kind:'BOULDER',lifecycle:'UNREVIEWED',
   parentPlaceId:root,location:point,score:.7,breadcrumbs:[{placeId:root,name:'Arrábida',kind:'REGION'}]};
 const standalone:RockdevPlaceInventoryItem={recordType:'PLACE',placeId:'00000000-0000-4000-8000-000000000004',name:'Loose block',
-  kind:'BOULDER',featureKind:'BOULDER',source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,location:point,breadcrumbs:[]};
+  kind:'BOULDER',featureKind:'BOULDER',source:'DIRECT',lifecycle:'DEVELOPMENT_STARTED',parentPlaceId:null,location:point,breadcrumbs:[]};
 const region:RockdevPlaceInventoryItem={recordType:'PLACE',placeId:root,name:'Arrábida',kind:'REGION',source:'DIRECT',
   lifecycle:'DEVELOPMENT_STARTED',parentPlaceId:null,location:point,breadcrumbs:[]};
 

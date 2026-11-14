@@ -1,3 +1,4 @@
+import {currentDevelopmentStage} from '@topomare/rockexplorer/climbing/retired-stage';
 import {CharacteristicFilterQueryParameterV2Schema,type CharacteristicFilterQueryV2} from '@topomare/rockdev-contracts';
 
 export type MainView='map'|'browse';
@@ -8,7 +9,7 @@ export type BrowseMode='flat'|'tree';
 export type BrowseSort='path'|'last-edit'|'grade';
 export type BrowseArchive='ACTIVE'|'ARCHIVED'|'ALL';
 const recordKinds=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','CLIFF_TO_APRON','PHOTO','PROBLEM','CLIMBING_FACILITY','CLIFF','ROUTE','PITCH','CANDIDATE'] as const;
-const recordStages=['POTENTIAL_UNVISITED','BUSTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','UNREVIEWED','ARCHIVED'] as const;
+const recordStages=['BUSTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','UNREVIEWED','ARCHIVED'] as const;
 export type BrowseKind=typeof recordKinds[number];
 export type BrowseStage=typeof recordStages[number];
 export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;tab:'overview'|'access'|'media'|'sync'|'rockdb';
@@ -37,7 +38,7 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const base:WorkspaceLocation={view,panel,place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
     ...(pathView?{pathView}:{}),...(adminView?{adminView}:{}),
     tab:requestedTab==='catalog'?'rockdb':tabs.find(value=>value===requestedTab)??'overview'};
-  const query=q.get('q')?.slice(0,240),kind=recordKinds.find(value=>value===q.get('kind')),stage=recordStages.find(value=>value===q.get('stage'));
+  const query=q.get('q')?.slice(0,240),kind=recordKinds.find(value=>value===q.get('kind')),stage=recordStages.find(value=>value===currentDevelopmentStage(q.get('stage')));
   const raw=q.get('characteristics');
   const filters=CharacteristicFilterQueryParameterV2Schema.safeParse(raw&&raw.length<=8192?raw:undefined);
   const search={...(query?{query}:{}),...(kind?{kind}:{}),...(stage?{stage}:{}),

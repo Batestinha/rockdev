@@ -86,7 +86,7 @@ async function fieldProject(owner:PoolClient,pool:DatabasePool){
       boulder_source_feature_id:parent!,updated_at:observedAt}}:
       {...base,recordKind:"PLACE",placeId:recordId,subjectKind:kind==="REGION"?"CONTAINER_PLACE":"BOULDER",
         record:{id:recordId,parent_feature_id:parent,name,...(kind==="REGION"?{kind:"REGION",lifecycle:"DEVELOPMENT_ADVANCED",
-          location:{type:"Point",coordinates:[-8.5,40]}}:{feature_kind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED",location:null}),
+          location:{type:"Point",coordinates:[-8.5,40]}}:{feature_kind:"BOULDER",lifecycle:"DEVELOPMENT_STARTED",location:null}),
         aggregate_revision:revision,geometry_revision:1,source_feature_id:recordId,updated_at:observedAt}};
   };
   // Retain a snapshot in the ledger as the API does; `target` null is addressed by the field route.

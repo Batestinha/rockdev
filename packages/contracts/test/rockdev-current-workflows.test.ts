@@ -64,7 +64,7 @@ describe("current actor and review policy boundaries", () => {
 describe("Mergin command and action evidence boundaries", () => {
   it("admits only current field changes and rejects the retired semantic payloads", () => {
     const place={operation:"UPSERT",entityKind:"DEVELOPMENT_PLACE",featureId:id,
-      payload:{kind:"BOULDER",parentFeatureId:secondId,name:"Current Boulder",lifecycle:"POTENTIAL_UNVISITED",
+      payload:{kind:"BOULDER",parentFeatureId:secondId,name:"Current Boulder",lifecycle:"DEVELOPMENT_STARTED",
         aggregateRevision:1,geometryRevision:1,location:point,observedAt:instant}};
     const photo={operation:"UPSERT",entityKind:"PHOTO_SUBMISSION",featureId:secondId,
       payload:{boulderFeatureId:id,relativePath:"photos/current.png",capturedAt:instant}};

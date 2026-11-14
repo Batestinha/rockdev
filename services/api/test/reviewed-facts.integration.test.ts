@@ -28,7 +28,7 @@ async function fixture(run:(client:PoolClient,db:DatabasePool)=>Promise<void>){
 }
 async function place(client:PoolClient,scanner=false){const id=randomUUID();
   await client.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
-    VALUES($1,NULL,'Synthetic reviewed Boulder','DIRECT',$2,2,ST_SetSRID(ST_Point(-9.1,38.4),4326),$3,$4,'POTENTIAL_UNVISITED','BOULDER')`,
+    VALUES($1,NULL,'Synthetic reviewed Boulder','DIRECT',$2,2,ST_SetSRID(ST_Point(-9.1,38.4),4326),$3,$4,'DEVELOPMENT_STARTED','BOULDER')`,
     [id,actor,scanner?'DETECTOR':'MANUAL','DIRECT']);return id;}
 describe.skipIf(!url)('reviewed place publishing on PostgreSQL',()=>{
   it('includes active problems and protected topo references, and rejects changes made after the preview',async()=>fixture(async(c,db)=>{

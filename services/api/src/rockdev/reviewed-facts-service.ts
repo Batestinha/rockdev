@@ -72,8 +72,8 @@ export class ReviewedFactsService {
       FROM rockdev.development_place_containers WHERE id=$1 AND NOT rockdev.product_place_is_quarantined(id,NULL)
       UNION ALL SELECT id,lower(rockdev.current_physical_kind(feature_kind::text)),parent_place_id,name,aggregate_revision,geometry_revision,ST_AsGeoJSON(location)::jsonb,NULL,
       position_source::text,(originating_candidate_id IS NOT NULL OR position_source='DETECTOR' OR creation_origin='DETECTOR' OR EXISTS(SELECT 1 FROM rockdev.discovery_place_reviews review WHERE review.place_id=b.id)),
-      (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED') IN ('BUSTED','ARCHIVED')),
-      coalesce(standalone_lifecycle::text,'POTENTIAL_UNVISITED'),
+      (tombstoned_at IS NOT NULL OR archived_at IS NOT NULL OR coalesce(standalone_lifecycle::text,'DEVELOPMENT_STARTED') IN ('BUSTED','ARCHIVED')),
+      coalesce(standalone_lifecycle::text,'DEVELOPMENT_STARTED'),
       (SELECT e.horizontal_uncertainty_metres FROM rockdev.physical_place_position_evidence e
         WHERE e.place_id=b.id AND e.geometry_revision=b.geometry_revision AND ST_Equals(e.location,b.location)) FROM rockdev.boulders b
       WHERE id=$1 AND place_epoch=2 AND NOT rockdev.product_place_is_quarantined(NULL,id)`,[id])).rows[0];

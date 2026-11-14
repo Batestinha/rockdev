@@ -10,7 +10,7 @@ import {reviewPotentialCliff} from '../src/rockdev/cliff-review.js';
 describe('reviewing scanner cliff evidence',()=>{
  it('uses one owner identity across a lost reply, retains evidence, and checks access on replay',async()=>{
   const candidate={objectId:randomUUID(),candidateId:randomUUID(),candidateKind:'POTENTIAL_CLIFF',superseded:false,location:{type:'Point',coordinates:[-8,40]}} as DiscoveryCandidate;
-  const request={requestId:randomUUID(),expectedObservationRevision:3,parentId:'sector',lifecycle:'POTENTIAL_UNVISITED',name:'Unverified wall'},actor=randomUUID();
+  const request={requestId:randomUUID(),expectedObservationRevision:3,parentId:'sector',lifecycle:'DEVELOPMENT_STARTED',name:'Unverified wall'},actor=randomUUID();
   let prior:unknown,intent:unknown,created:ClimbingRecord|undefined,lose=true,revoked=false;
   const query=vi.fn(async(sql:string,args?:unknown[])=>{
    if(sql.includes('SELECT request_sha256,record,evidence'))return {rows:intent?[intent]:[]};
@@ -28,7 +28,7 @@ describe('reviewing scanner cliff evidence',()=>{
    editorPlace:async()=>new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([ClimbingRecordSchema.parse({...created!,cliff:undefined,id:'sector',kind:'SECTOR',parentId:null}),created!].map(record=>({record,updatedAt:new Date().toISOString()})),new Map(),'one')).detail(created!.id),
   } as unknown as ClimbingClient;
   await expect(reviewPotentialCliff(pool,owner,'human',actor,candidate,request)).rejects.toThrow('lost acknowledgement');
-  expect(prior).toBeUndefined();expect(created).toMatchObject({kind:'CLIFF',stage:'POTENTIAL_UNVISITED',visibility:'PUBLIC',sources:[],establishment:[]});
+  expect(prior).toBeUndefined();expect(created).toMatchObject({kind:'CLIFF',stage:'DEVELOPMENT_STARTED',visibility:'PUBLIC',sources:[],establishment:[]});
   candidate.superseded=true;
   const receipt=await reviewPotentialCliff(pool,owner,'human',actor,candidate,request);expect(receipt.replayed).toBe(true);
   expect(await reviewPotentialCliff(pool,owner,'human',actor,candidate,request)).toMatchObject({replayed:true});

@@ -6,7 +6,7 @@ import type {RockdevPlaceV4} from '../src/rockdev-places.js';
 const positions=new Map<string,number>();
 const place=(placeId:string,kind:RockdevPlaceV4['kind'],parentPlaceId:string|null)=>{
   const lng=-9+(positions.get(placeId)??positions.set(placeId,positions.size).get(placeId)!);
-  return {placeId,kind,parentPlaceId,name:placeId,featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',
+  return {placeId,kind,parentPlaceId,name:placeId,featureKind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',
     labelPoint:{type:'Point',coordinates:[lng,38]},location:{type:'Point',coordinates:[lng,38]}} as RockdevPlaceV4;
 };
 const tree=[place('r1','REGION',null),place('r2','REGION',null),

@@ -3,7 +3,7 @@ import {buildMapNodesV1,type RockdevPlaceV4} from '@topomare/rockdev-contracts';
 import {hierarchyContext,filterHierarchyPlaces,containerFootprintGeoJson} from '../src/map-hierarchy-context.js';
 import {mapVectorKinds,defaultMapVectorStages} from '../src/map-vector-filter.js';
 const place=(placeId:string,kind:RockdevPlaceV4['kind'],parentPlaceId:string|null)=>({
-  placeId,name:placeId,kind,parentPlaceId,featureKind:'BOULDER',lifecycle:'POTENTIAL_UNVISITED',
+  placeId,name:placeId,kind,parentPlaceId,featureKind:'BOULDER',lifecycle:'DEVELOPMENT_STARTED',
   labelPoint:{type:'Point',coordinates:[-9,38]},location:{type:'Point',coordinates:[-9,38]},
   footprint:{type:'Polygon',coordinates:[[[-9,38],[-8,38],[-8,39],[-9,38]]]},characteristics:[],
 } as unknown as RockdevPlaceV4);

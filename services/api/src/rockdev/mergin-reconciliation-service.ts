@@ -124,7 +124,7 @@ interface V2ContainerSourceRow {
   parent_id: string | null;
   depth: number;
   name: string;
-  lifecycle: "POTENTIAL_UNVISITED" | "SCOUTED" | "BUSTED" |
+  lifecycle: "SCOUTED" | "BUSTED" |
     "DEVELOPMENT_STARTED" | "DEVELOPMENT_ADVANCED" | "ARCHIVED";
   label_point: string;
   footprint: string;
@@ -154,7 +154,7 @@ interface V2ProjectionContainerRow {
   parent_id: string | null;
   depth: number;
   name: string;
-  lifecycle: "POTENTIAL_UNVISITED" | "SCOUTED" | "BUSTED" |
+  lifecycle: "SCOUTED" | "BUSTED" |
     "DEVELOPMENT_STARTED" | "DEVELOPMENT_ADVANCED" | "ARCHIVED";
   label_point: string;
   footprint: string;
@@ -2203,14 +2203,14 @@ export class MerginReconciliationService {
     }
     const activePhotos=boulder?(await client.query<{count:number}>(
       "SELECT rockdev.active_boulder_photo_count($1) count",[boulder.id])).rows[0]!.count:0;
-    if ((activePhotos===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(change.payload.lifecycle))||
-      (activePhotos>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(change.payload.lifecycle))) {
+    if ((activePhotos===0&&change.payload.lifecycle==="DEVELOPMENT_ADVANCED")||
+      (activePhotos>0&&change.payload.lifecycle==="BUSTED")) {
       throw new ChangeQuarantineError(
         "photo_stage_conflict",
         "Field Boulder stage conflicts with its active photos",
       );
     }
-    if (change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "POTENTIAL_UNVISITED")) {
+    if (change.payload.lifecycle !== (boulder?.standalone_lifecycle ?? "DEVELOPMENT_STARTED")) {
       this.requirePermission(permissions, "rockdev.location.transition");
     }
     if (boulder?.tombstoned_at || (boulder?.archived_at && parent !== null)) {

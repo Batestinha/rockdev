@@ -13,7 +13,7 @@ export function offlineBoulderDraftPlaces(entries:readonly RockdevOfflineQueueEn
       if(result?.status==="APPLIED")continue;
       places.push(RockdevPlaceV5Schema.parse({placeId:operation.localPlaceId,
         name:operation.name,kind:"BOULDER",featureKind:operation.featureKind,
-        parentPlaceId:null,depth:0,lifecycle:"POTENTIAL_UNVISITED",source:"DIRECT",
+        parentPlaceId:null,depth:0,lifecycle:"DEVELOPMENT_STARTED",source:"DIRECT",
         aggregateRevision:1,geometryRevision:1,location:operation.location,
         positionSource:operation.positionSource,originatingCandidateId:null,
         ...(operation.notes?{notes:operation.notes}:{}),characteristics:[],

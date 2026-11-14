@@ -60,7 +60,6 @@ export function candidateMatchesRecordKind(candidate:DiscoveryMapMarker['candida
 
 export const mapVectorStages = [
   "UNREVIEWED",
-  "POTENTIAL_UNVISITED",
   "DEVELOPMENT_STARTED",
   "DEVELOPMENT_ADVANCED",
 ] as const satisfies readonly (RockdevPlaceLifecycle|'UNREVIEWED')[];

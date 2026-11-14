@@ -4,7 +4,7 @@ import {candidateOpportunityGeoJson,mapCandidateOpportunities,mapOpportunities,m
 import {discoveryMapModel} from '../src/discovery-map.js';
 
 const point={type:'Point' as const,coordinates:[-9,39] as [number,number]};
-const area={placeId:'shared-id',kind:'SEARCH_AREA',name:'Hand-drawn area',labelPoint:point,lifecycle:'POTENTIAL_UNVISITED',
+const area={placeId:'shared-id',kind:'SEARCH_AREA',name:'Hand-drawn area',labelPoint:point,lifecycle:'DEVELOPMENT_STARTED',
   footprint:{type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-9,39.01],[-9,39]]]},parentPlaceId:null} as RockdevPlaceV4;
 const boulder={...area,placeId:'saved-boulder',kind:'BOULDER',location:point,featureKind:'BOULDER'} as RockdevPlaceV4;
 const candidates:DiscoveryMapMarker[]=([{candidateId:'shared-id',candidateKind:'BOULDER'},{candidateId:'cluster',candidateKind:'SCOUTING_AREA',areaType:'COMPLEX_CLUSTER'},

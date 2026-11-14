@@ -127,6 +127,25 @@ beforeEach(() => vi.stubGlobal("indexedDB", new IDBFactory()));
 afterEach(() => { for (const store of stores.splice(0)) store.close(); vi.unstubAllGlobals(); });
 
 describe("encrypted current offline workspace", () => {
+  it('preserves a retired stage inside an intact snapshot and rejects tampering before decoding it',async()=>{
+    const store=await createStore(),workspace=workspaceV12();
+    const place={placeId:id,kind:'BOULDER',featureKind:'BOULDER',name:'Retained boulder',parentPlaceId:null,depth:0,
+      source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',aggregateRevision:3,geometryRevision:2,
+      location:{type:'Point',coordinates:[-9,38]},positionSource:'GPS',originatingCandidateId:null,characteristics:[],
+      createdAt:timestamp,updatedAt:timestamp,management:{renameMode:'DIRECT',deletion:{status:'ALLOWED',blockers:[]}}};
+    const {snapshot:binding,...state}=workspace;
+    const retained={...state,placeHierarchy:{...state.placeHierarchy,rootPlaceIds:[id],places:[place]}};
+    const original={identity:{id,displayName:'Field tester'},cachedAt:timestamp,mediaByPlace:{},
+      workspace:{...retained,snapshot:{...binding,stateSha256:createHash('sha256').update(canonicalJson(retained)).digest('hex')}}};
+    await seed(store,'snapshot',original);const ciphertext=await record('snapshot');
+    expect((await store.loadSnapshot())?.workspace).toEqual(original.workspace);
+    expect(await record('snapshot')).toEqual(ciphertext);
+    await store.updateSnapshot(current=>({...current,approachSnapRadiusMetres:30}));
+    expect((await store.loadSnapshot())?.workspace).toEqual(original.workspace);
+    const tampered=structuredClone(original);tampered.workspace.placeHierarchy.places[0]!.name='Changed';
+    expect(()=>upgradeRockdevOfflineSnapshot(tampered)).toThrow(/integrity/);
+  });
+
   it('retains v14 state and v11 receipts without reinterpreting v10 journals',async()=>{
     const store=await createStore(),workspace=workspaceV14();await store.saveSnapshot({identity:{id,displayName:'Field tester'},
       cachedAt:timestamp,mediaByPlace:{},workspace});

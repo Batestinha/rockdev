@@ -12,7 +12,7 @@ describe('opportunity query identity',()=>{
       expect(key({...filters,kinds:remaining})).toBe(original);
       expect(key({...filters,kinds:[...remaining,kind]})).toBe(original);
     }
-    expect(key({...filters,stages:filters.stages.filter(stage=>stage!=='POTENTIAL_UNVISITED')})).toBe(original);
+    expect(key({...filters,stages:filters.stages.filter(stage=>stage!=='DEVELOPMENT_STARTED')})).toBe(original);
   });
   it('invalidates for real opportunity artwork, source, visibility and query restrictions',()=>{
     const original=key(filters);
@@ -26,7 +26,7 @@ describe('opportunity query identity',()=>{
   it('preserves historical scanner stage/score/exclusion boundaries without letting dormant controls clear ordinary summaries',()=>{
     expect(key({...filters,minimumScore:.9,includeExcluded:true,scannerRevisions:['old']})).toBe(key(filters));
     const historical={...filters,lidarOnly:true,scannerRevisions:['old']};
-    expect(key({...historical,stages:historical.stages.filter(stage=>stage!=='POTENTIAL_UNVISITED')})).not.toBe(key(historical));
+    expect(key({...historical,stages:historical.stages.filter(stage=>stage!=='DEVELOPMENT_STARTED')})).not.toBe(key(historical));
     expect(key({...historical,minimumScore:.9})).not.toBe(key(historical));
     expect(key({...historical,includeExcluded:true})).not.toBe(key(historical));
     expect(key({...historical,scannerRevisions:['new']})).not.toBe(key(historical));

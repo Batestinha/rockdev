@@ -7,8 +7,8 @@ import type {RockdevPlaceV4} from '../src/current-places.js';
 
 const point={type:'Point' as const,coordinates:[-9,38]};
 const footprint={type:'Polygon' as const,coordinates:[[[-9.1,38],[-9,38],[-9,38.1],[-9.1,38]]]};
-const place={placeId:'sector',parentPlaceId:null,kind:'SECTOR',name:'Sector',lifecycle:'POTENTIAL_UNVISITED',footprint} as RockdevPlaceV4;
-const candidate=(id:string)=>({candidateId:id,candidateKind:'BOULDER',status:'POTENTIAL_UNVISITED',location:point} as DiscoveryMapMarker);
+const place={placeId:'sector',parentPlaceId:null,kind:'SECTOR',name:'Sector',lifecycle:'DEVELOPMENT_STARTED',footprint} as RockdevPlaceV4;
+const candidate=(id:string)=>({candidateId:id,candidateKind:'BOULDER',status:'DEVELOPMENT_STARTED',location:point} as DiscoveryMapMarker);
 const context:MapLibreHitContext={places:[place],footprints:[{place:place as never,active:false,interactive:true}],candidates:[],candidatesVisible:true,access:undefined};
 const feature=(source:string,layer:string,properties:Record<string,unknown>,geometry:GeoJSON.Geometry=point)=>({source,layer:{id:layer},properties,geometry});
 const map=(features:unknown[],leaves:unknown[]=[])=>({queryRenderedFeatures:vi.fn(()=>features),getSource:()=>({getClusterLeaves:vi.fn(async()=>leaves)}),

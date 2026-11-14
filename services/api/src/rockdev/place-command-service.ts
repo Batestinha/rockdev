@@ -119,8 +119,8 @@ export class RockdevPlaceCommandService {
       if(target.kind==="BOULDER"&&request.operation==="LIFECYCLE"){
         const count=(await client.query<{count:number}>(
           "SELECT rockdev.active_boulder_photo_count($1) count",[placeId])).rows[0]!.count;
-        if((count===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(request.lifecycle))||
-          (count>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle)))throw new RockdevPlaceCommandError(
+        if((count===0&&request.lifecycle==="DEVELOPMENT_ADVANCED")||
+          (count>0&&request.lifecycle==="BUSTED"))throw new RockdevPlaceCommandError(
           "command_preconditions_required","Boulder stage must follow its active photos");
       }
       if ((request.operation === "RENAME" && request.name === target.name) ||

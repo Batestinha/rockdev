@@ -33,10 +33,10 @@ describe("search area and opportunity symbols (user, 2026-11-13)", () => {
     expect(html).toContain('An amber outline marks an opportunity');expect(html).not.toContain('Magnifying glasses mark opportunities');
   });
   it("marks every search area with a magnifying glass over what it searches for, without a lifecycle badge", () => {
-    const manual=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"POTENTIAL_UNVISITED",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}}));
-    const candidate=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"POTENTIAL_UNVISITED",prospect:{origin:"CANDIDATE",areaType:"EXPOSED_BEDROCK",foundBoulders:0}}));
+    const manual=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"DEVELOPMENT_STARTED",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}}));
+    const candidate=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"DEVELOPMENT_STARTED",prospect:{origin:"CANDIDATE",areaType:"EXPOSED_BEDROCK",foundBoulders:0}}));
     const searched=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"BUSTED",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}}));
-    const boulder=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"BOULDER",lifecycle:"POTENTIAL_UNVISITED"}));
+    const boulder=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"BOULDER",lifecycle:"DEVELOPMENT_STARTED"}));
     for(const html of [manual,candidate]){expect(html).toContain('data-artwork="BOULDER_SEARCH_AREA"');expect(html).toContain('stroke="#334155"');expect(html).not.toContain('<text');}
     expect(searched).toContain('data-search-state="SEARCHED"');expect(searched).not.toContain('<text');
     expect(boulder).toContain('data-artwork="BOULDER"');expect(boulder).toContain('<text');

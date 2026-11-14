@@ -16,7 +16,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
   const draftKey=candidatePhotoKey(candidate.objectId),{queue,draft}=usePhotoUploads(draftKey);
   const saving=useRef(false);
   const [savedPlace,setSavedPlace]=useState<RockdevPlaceV4>();
-  const [stage,setStage]=useState<DiscoveryPlaceReviewRequest['lifecycle']>('POTENTIAL_UNVISITED'),[name,setName]=useState('');
+  const [stage,setStage]=useState<DiscoveryPlaceReviewRequest['lifecycle']>('DEVELOPMENT_STARTED'),[name,setName]=useState('');
   const [parentId,setParentId]=useState<string>(),[sectors,setSectors]=useState<{value:string;label:string}[]>([]);
   useEffect(()=>{if(candidate.candidateKind!=='POTENTIAL_CLIFF'||!online)return;const c=new AbortController();void loadRopedSectors(c.signal).then(p=>setSectors(p.items.map(i=>({value:i.id,label:i.path.map(p=>p.name).join(' / ')})))).catch(e=>{if(!c.signal.aborted)setError(e.message);});return()=>c.abort();},[candidate.objectId,online]);
   const [consumed,setConsumed]=useState(false);
@@ -25,7 +25,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
   const bust=async()=>{if(busy)return;setBusy(true);setError(undefined);try{bustId.current??=crypto.randomUUID();await bustOpportunity(candidate.candidateId,{requestId:bustId.current,outcome:'BUSTED',expectedObservationRevision:candidate.observationRevision});setConsumed(true);onConsumed?.();}catch(error){setError(error instanceof Error?error.message:String(error));}finally{setBusy(false);}};
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>();
   const retry=useRef<{signature:string;request:DiscoveryPlaceReviewRequest}|undefined>(undefined);
-  useEffect(()=>{setStage('POTENTIAL_UNVISITED');setError(undefined);setSavedPlace(undefined);setConsumed(false);bustId.current=undefined;retry.current=undefined;
+  useEffect(()=>{setStage('DEVELOPMENT_STARTED');setError(undefined);setSavedPlace(undefined);setConsumed(false);bustId.current=undefined;retry.current=undefined;
     setName(`${candidate.origin?.label??candidateDisplay(candidate).label} · ${candidate.location.coordinates[1].toFixed(5)}, ${candidate.location.coordinates[0].toFixed(5)}`);
   },[candidate.objectId]);
   const savedId=candidate.reviewedPlaceId??draft.placeId;
@@ -59,7 +59,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
       <label>{t("Place name")}<Input aria-label={t("Reviewed place name")} value={name} maxLength={240} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
       {candidate.candidateKind==='POTENTIAL_CLIFF'?<label>{t('Sector')}<Select aria-label={t('Cliff sector')} showSearch optionFilterProp="label" value={parentId} options={sectors} onChange={setParentId}/></label>:null}
       <label>{t("Place stage")}<Select aria-label={t("Reviewed place stage")} className="site-detail-stack" value={stage} disabled={busy} onChange={setStage}
-        options={Object.entries(lifecyclePresentation).filter(([value])=>value==='POTENTIAL_UNVISITED').map(([value,item])=>({value,label:t(item.label),disabled:value!=='POTENTIAL_UNVISITED'&&!canTransition}))}/></label>
+        options={Object.entries(lifecyclePresentation).filter(([value])=>value==='DEVELOPMENT_STARTED').map(([value,item])=>({value,label:t(item.label),disabled:value!=='DEVELOPMENT_STARTED'&&!canTransition}))}/></label>
       {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
       {blockedPhotos?<Alert type="warning" message={t("Remove the selected photos before saving this place as Busted.")}/>:null}
       {error?<Alert type="error" message={tm(error)}/>:null}

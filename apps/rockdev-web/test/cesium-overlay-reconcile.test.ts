@@ -96,7 +96,7 @@ describe('incremental OSM entities',()=>{
     vi.useFakeTimers();
     try{
       const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
-      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
+      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'DEVELOPMENT_STARTED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
       const line=overlays.boundaries.entities.getById('footprint:S:0:edge:0')!.polyline!,time=JulianDate.now();
       await vi.advanceTimersByTimeAsync(30000);
       const drawn=line.positions;expect((drawn!.getValue(time) as unknown[]).length).toBeGreaterThan(3);
@@ -110,7 +110,7 @@ describe('incremental OSM entities',()=>{
     vi.useFakeTimers();
     try{
       const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
-      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
+      overlays.sync({hierarchyPlaces:[],containerFootprints:[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'DEVELOPMENT_STARTED'},active:true,interactive:false}]} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
       const line=overlays.boundaries.entities.getById('footprint:S:0:edge:0')!.polyline!,time=JulianDate.now();
       const scheduled=(overlays as unknown as {scheduleBoundaryRefresh():void});
       for(let i=0;i<10;i++){scheduled.scheduleBoundaryRefresh();await vi.advanceTimersByTimeAsync(200);}
@@ -120,7 +120,7 @@ describe('incremental OSM entities',()=>{
   it('keeps an unchanged place boundary between syncs and removes it when it leaves',()=>{
     const {overlays}=setup(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
     const view={west:-10,east:-8,south:38,north:40,zoom:15};
-    const footprints=[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:true,interactive:false}];
+    const footprints=[{place:{placeId:'S',name:'S',kind:'SECTOR',footprint:geometry,lifecycle:'DEVELOPMENT_STARTED'},active:true,interactive:false}];
     overlays.sync({hierarchyPlaces:[],containerFootprints:footprints} as never,view);
     const first=overlays.boundaries.entities.getById('footprint:S:0:edge:0');expect(first).toBeDefined();
     overlays.sync({hierarchyPlaces:[],containerFootprints:footprints} as never,view);
@@ -130,7 +130,7 @@ describe('incremental OSM entities',()=>{
   });
   it('keeps level-specific ground fills, cased outlines, ordering and a single sibling hit',()=>{
     const {overlays}=setup(),onMapHits=vi.fn(),geometry={type:'Polygon',coordinates:[[[-9,39],[-8.99,39],[-8.99,39.01],[-9,39]]]};
-    const containerFootprints=['REGION','AREA','SECTOR'].map((kind,i)=>({place:{placeId:kind,name:kind,kind,footprint:geometry,lifecycle:'POTENTIAL_UNVISITED'},active:i===2,interactive:i===1}));
+    const containerFootprints=['REGION','AREA','SECTOR'].map((kind,i)=>({place:{placeId:kind,name:kind,kind,footprint:geometry,lifecycle:'DEVELOPMENT_STARTED'},active:i===2,interactive:i===1}));
     overlays.sync({hierarchyPlaces:[],containerFootprints,onMapHits} as never,{west:-10,east:-8,south:38,north:40,zoom:15});
     const time=JulianDate.now();
     for(const [kind,hex,order,active] of [['REGION','#A855F7',0,false],['AREA','#22D3EE',10,false],['SECTOR','#F4511E',22,true]] as const){

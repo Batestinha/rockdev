@@ -5,6 +5,20 @@ import {registerExplorerProvider} from '../src/rockdev/explorer-provider.js';
 import {NationalTileError} from '../src/rockdev/national-tile-service.js';
 
 describe('RockDB read-only asset provider',()=>{
+  it('reads authored approach trails through the existing provider credential without forwarding them to geography',async()=>{
+    const server=Fastify(),approachTrails=vi.fn(async()=>({sections:[]})),rpc=vi.fn();
+    registerExplorerProvider({server,token:'provider-fixture-token',pool:{} as never,layers:{} as never,
+      pathNetwork:{approachTrails} as never,sharedGeography:{rpc} as never});
+    const url='/v1/providers/rockdb-explorer/approach-trails',payload={requestId:'22222222-2222-4222-8222-222222222222',point:[-9.090968,38.440282]};
+    try{
+      expect((await server.inject({method:'POST',url,payload})).statusCode).toBe(401);
+      expect((await server.inject({method:'POST',url,payload,headers:{authorization:'Bearer provider-fixture-token',cookie:'browser=fixture'}})).statusCode).toBe(401);
+      expect(approachTrails).not.toHaveBeenCalled();
+      const response=await server.inject({method:'POST',url,payload,headers:{authorization:'Bearer provider-fixture-token'}});
+      expect(response.statusCode).toBe(200);expect(response.headers['cache-control']).toBe('private, no-store');
+      expect(approachTrails).toHaveBeenCalledWith(payload);expect(rpc).not.toHaveBeenCalled();
+    }finally{await server.close();}
+  });
   it('shares the current container palette only through the authenticated provider',async()=>{
     const query=vi.fn().mockResolvedValue({rows:[{revision:3,region_color:'#7C3AED',area_color:'#06B6D4',sector_color:'#E11D48',updated_at:new Date('2026-10-24T12:00:00Z'),actor_user_id:null}]});
     const server=Fastify();

@@ -8,7 +8,7 @@ const icons=new WeakMap<Window,{revision:string;url:string}>();
 function parkingIconUrl(frame:Window&typeof globalThis):string {
   const revision=artworkRevision(),cached=icons.get(frame);
   if(cached&&cached.revision===revision)return cached.url;
-  const pixels=markerImage('PARKING','POTENTIAL_UNVISITED'),canvas=frame.document.createElement('canvas');
+  const pixels=markerImage('PARKING','DEVELOPMENT_STARTED'),canvas=frame.document.createElement('canvas');
   canvas.width=pixels.width;canvas.height=pixels.height;
   // Keep every DOM value owned by the isolated Google frame. Firefox enforces Web IDL realms even when cross-frame values serialize alike.
   canvas.getContext('2d')!.putImageData(new frame.ImageData(new Uint8ClampedArray(pixels.data),pixels.width,pixels.height),0,0);

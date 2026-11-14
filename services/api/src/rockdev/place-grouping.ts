@@ -118,12 +118,12 @@ async function reconcileLevel(client:PoolClient,kind:Kind,actor:string|null,muta
       groupId=randomUUID();const first=members[0]!;
       if(childKind==="BOULDER")await client.query(`INSERT INTO rockdev.development_place_containers
         (id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
-        SELECT $1::uuid,'SECTOR',NULL,0,'Sector '||left($1::uuid::text,8),'POTENTIAL_UNVISITED',location,
+        SELECT $1::uuid,'SECTOR',NULL,0,'Sector '||left($1::uuid::text,8),'DEVELOPMENT_STARTED',location,
           ST_Buffer(location::geography,25)::geometry,'AUTOMATIC','DIRECT',$3,'AUTOMATIC'
         FROM rockdev.boulders WHERE id=$2`,[groupId,first,actor]);
       else await client.query(`INSERT INTO rockdev.development_place_containers
         (id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
-        SELECT $1::uuid,$3::rockdev.place_kind,NULL,0,$3||' '||left($1::uuid::text,8),'POTENTIAL_UNVISITED',
+        SELECT $1::uuid,$3::rockdev.place_kind,NULL,0,$3||' '||left($1::uuid::text,8),'DEVELOPMENT_STARTED',
           ST_PointOnSurface(footprint),footprint,'AUTOMATIC','DIRECT',$4,'AUTOMATIC'
         FROM rockdev.development_place_containers WHERE id=$2`,[groupId,first,kind,actor]);
       await recordGroupGeometry(client,groupId,actor,{kind:`AUTOMATIC_${kind}`,mutationId});

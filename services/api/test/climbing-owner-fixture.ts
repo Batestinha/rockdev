@@ -5,7 +5,7 @@ import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 
 export function ownerFixture(id:string,name:string,overrides:Partial<ClimbingRecord>={}){
   let record=ClimbingRecordSchema.parse({id,revision:10,kind:'BOULDER',parentId:'fixture-sector',name,description:'',visibility:'PUBLIC',
-    stage:'POTENTIAL_UNVISITED',generated:false,spatial:{point:{type:'Point',coordinates:[-8.5,40]},footprint:null,precision:'PRECISE',horizontalUncertaintyMetres:5,evidenceIds:[]},
+    stage:'DEVELOPMENT_STARTED',generated:false,spatial:{point:{type:'Point',coordinates:[-8.5,40]},footprint:null,precision:'PRECISE',horizontalUncertaintyMetres:5,evidenceIds:[]},
     sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,...overrides});
   const versions=new Map<number,ClimbingRecord>([[record.revision,structuredClone(record)]]);
   const receipts=new Map<string,{digest:string;record:ClimbingRecord}>();

@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
-import {RockdevPlaceV5Schema,RockdevPlaceDetailV6Schema,RockdevBrowsePageV2Schema,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,buildMapNodesV1} from '@topomare/rockdev-contracts';
+import {RockdevPlaceV5Schema,RockdevPlaceDetailV6Schema,RockdevBrowsePageV2Schema,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,contractMapNodeV1,buildMapNodesV1} from '@topomare/rockdev-contracts';
 import {reviewedPlace} from './workspace-discovery-fixtures.mjs';
 
 export function createExplorationFixture(role){
-  const records=Array.from({length:36},(_,index)=>RockdevPlaceV5Schema.parse({...reviewedPlace({name:`Fixture boulder ${String(index+1).padStart(2,'0')}`,lifecycle:'POTENTIAL_UNVISITED'}),
+  const records=Array.from({length:36},(_,index)=>RockdevPlaceV5Schema.parse({...reviewedPlace({name:`Fixture boulder ${String(index+1).padStart(2,'0')}`,lifecycle:'DEVELOPMENT_STARTED'}),
     placeId:`60000000-0000-4000-8000-${String(index+1).padStart(12,'0')}`,location:{type:'Point',coordinates:[-9.09066+index*.00001,38.44043]}}));
   let fieldRevision=1;const mutations=new Map();const requests=[];
   const target=records.at(-1),leaseId='70000000-0000-4000-8000-000000000001';
@@ -39,7 +39,7 @@ export function createExplorationFixture(role){
         nodes,nextCursor:offset+18<matches.length?'exploration-page-2':null})).then(()=>true);
     }
     if(path==='/api/v1/rockdev/map-nodes/viewport')return fulfill(requestId,{schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:records,
-      nodes:buildMapNodesV1(records,Number(url.searchParams.get('zoom'))),truncated:false}).then(()=>true);
+      nodes:buildMapNodesV1(records,Number(url.searchParams.get('zoom'))).map(contractMapNodeV1),truncated:false}).then(()=>true);
     const record=records.find(r=>path===`/api/v5/rockdev/places/${r.placeId}`);
     if(record)return fulfill(requestId,detail(record)).then(()=>true);
     if(/^\/api\/v6\/rockdev\/detector\/places\/60000000-[0-9a-f-]+\/source$/u.test(path))return fulfill(requestId,null).then(()=>true);

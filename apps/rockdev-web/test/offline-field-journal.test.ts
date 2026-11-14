@@ -6,7 +6,7 @@ import type {RockdevOfflineQueueEntry,RockdevOfflineWorkspace} from "../src/offl
 const actor="00000000-0000-4000-8000-000000000001",placeId="00000000-0000-4000-8000-000000000002";
 const time="2026-09-28T00:00:00.000Z";
 const place=RockdevPlaceV5Schema.parse({placeId,kind:"BOULDER",featureKind:"BOULDER",name:"Saved Boulder",
-  parentPlaceId:null,depth:0,source:"DIRECT",lifecycle:"POTENTIAL_UNVISITED",aggregateRevision:3,geometryRevision:2,
+  parentPlaceId:null,depth:0,source:"DIRECT",lifecycle:"DEVELOPMENT_STARTED",aggregateRevision:3,geometryRevision:2,
   location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS",originatingCandidateId:null,characteristics:[],
   createdAt:time,updatedAt:time,management:{renameMode:"DIRECT",deletion:{status:"ALLOWED",blockers:[]}}});
 const operations:RockdevOfflineOperationV9[]=[
@@ -23,6 +23,18 @@ const entry:RockdevOfflineQueueEntry={batch:{schemaVersion:9,contract:"topomare.
   submissionState:"NEVER_ATTEMPTED",attempts:0,earlierAttemptsUnknown:false};
 
 describe("account field journal previews",()=>{
+  it("shows retired stages as early and recovers them without rewriting the saved retry",()=>{
+    const original={...operations[2],lifecycle:"POTENTIAL_UNVISITED"} as unknown as RockdevOfflineOperationV9;
+    const saved={...entry,batch:{...entry.batch,operations:[original]}} as RockdevOfflineQueueEntry;
+    const bytes=JSON.stringify(saved);
+    expect(offlinePlaceDrafts([saved],actor).apply({...place,lifecycle:"DEVELOPMENT_ADVANCED"}))
+      .toMatchObject({lifecycle:"DEVELOPMENT_STARTED"});
+    const workspace={schemaVersion:12,placeHierarchy:{places:[{...place,aggregateRevision:4}]},
+      fieldProblems:[],drawingBases:[]} as unknown as RockdevOfflineWorkspace;
+    expect(recoverOfflineStructuralDraft(original,{operationId:original.operationId,status:"STALE",aggregateRevision:4},workspace))
+      .toMatchObject({operation:{lifecycle:"DEVELOPMENT_STARTED",expectedAggregateRevision:4}});
+    expect(JSON.stringify(saved)).toBe(bytes);
+  });
   it.each([12,13,14,15,16])("recovers position or stage from workspace v%s and refuses a later concurrent change",(schemaVersion)=>{
     const latest={...place,aggregateRevision:4,geometryRevision:3};
     const workspace={schemaVersion,placeHierarchy:{places:[latest]},fieldProblems:[],drawingBases:[]} as unknown as RockdevOfflineWorkspace;

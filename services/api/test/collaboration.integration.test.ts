@@ -166,7 +166,7 @@ describe.skipIf(!file)("field collaboration against PostGIS",()=>{
         source_feature_id,current_source_version,created_by,place_epoch,parent_place_id,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind)
         VALUES($1,NULL,'Native collaboration Boulder','MERGIN',$2,$3,0,$4,2,NULL,
-          ST_SetSRID(ST_Point(-8.52,40),4326),'MERGIN','MERGIN','POTENTIAL_UNVISITED','BOULDER')`,
+          ST_SetSRID(ST_Point(-8.52,40),4326),'MERGIN','MERGIN','DEVELOPMENT_STARTED','BOULDER')`,
       [nativePlaceId,project,randomUUID(),actor]);
       await client.query("RESET ROLE");
       const placeService=new RockdevPlaceService(pool,access);

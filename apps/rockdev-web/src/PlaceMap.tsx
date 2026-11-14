@@ -37,7 +37,7 @@ import {discoveryMarkerImage,discoveryMarkerImageId} from "./discovery-marker.js
 import {placeArtworkKeys} from "./place-artwork.js";
 import {updateDiscoveryCoverageLayer} from './discovery-coverage-layer.js';
 import {setMapSourceData} from './map-source-data.js';
-import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
+import {mapPlacePriority} from './map-place-priority.js';
 import {geometryDraftGeoJson} from "./place-geometry-map.js";
 import {mapLibreRasterSource} from "./map-catalog-api.js";
 import {portableMapSourceAvailable} from "./portable-map-registry.js";
@@ -535,7 +535,7 @@ export function PlaceMap({
       {...(cameraRequest?{cameraRequest}:{})}
       onCameraReader={registerCameraReader}
       onViewport={(viewport,camera)=>{onCameraChange?.(camera);onViewportChange?.(viewport);}}
-      onSelect={onSelect} onNodeSelect={onNodeSelect} selectionPeers={(clicked,other)=>!isHumanMapPlace(clicked as RockdevPlaceV4)||isHumanMapPlace(other as RockdevPlaceV4)}
+      onSelect={onSelect} onNodeSelect={onNodeSelect}
       fanNode={fanNode} exploreNode={exploreNode} frameRequests={frameRequests} focusRequests={focusRequests}
       access={access} onAccessParking={parking=>{
         const instance=map.current;if(!instance)return true;

@@ -16,19 +16,19 @@ describe.skipIf(!file)("characteristics and saved approaches against PostGIS",()
         ["a".repeat(64),actor]);
       await owner.query(`INSERT INTO rockdev.development_place_containers
         (id,kind,depth,name,lifecycle,label_point,footprint,footprint_mode,grouping_mode,source_kind,created_by)
-        VALUES($1,'REGION',0,'Access region','POTENTIAL_UNVISITED',ST_SetSRID(ST_Point(-8.5,40),4326),
+        VALUES($1,'REGION',0,'Access region','DEVELOPMENT_STARTED',ST_SetSRID(ST_Point(-8.5,40),4326),
           ST_MakeEnvelope(-8.52,39.98,-8.48,40.02,4326),'AUTOMATIC','AUTOMATIC','DIRECT',$2)`,[region,actor]);
       for(const [id,parent,kind,depth] of [[area,region,"AREA",1],[sector,area,"SECTOR",2]] as const){
         await owner.query(`INSERT INTO rockdev.development_place_containers
           (id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,grouping_mode,source_kind,created_by)
-          VALUES($1,$2::rockdev.place_kind,$3,$4,$2::text,'POTENTIAL_UNVISITED',
+          VALUES($1,$2::rockdev.place_kind,$3,$4,$2::text,'DEVELOPMENT_STARTED',
             ST_SetSRID(ST_Point(-8.5,40),4326),ST_MakeEnvelope(-8.51,39.99,-8.49,40.01,4326),
           'AUTOMATIC','AUTOMATIC','DIRECT',$5)`,[id,kind,parent,depth,actor]);
       }
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind,parent_place_id,membership_mode)
         VALUES($1,NULL,'Tidal boulder','DIRECT',$2,2,ST_SetSRID(ST_Point(-8.5,40),4326),
-          'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER',$3,'AUTOMATIC')`,[boulder,actor,sector]);
+          'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER',$3,'AUTOMATIC')`,[boulder,actor,sector]);
 
       await owner.query("SET LOCAL ROLE rockdev_api");
       const access=new RockdevAccessRouteService(pool);

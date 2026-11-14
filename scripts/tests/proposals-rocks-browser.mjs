@@ -137,7 +137,7 @@ try{
             if(p==='/api/v5/rockdev/geology/context')return fulfill(route,{schemaVersion:5,contract:'topomare.rockdev.geology-context.v5',
               observedAt:region.observedAt,source:'LNEG OGC API',samples:body.coordinates.map(coordinate=>({coordinate,status:'MAPPED',selectedScale:50000,maps:[],units:[features[1].unit]}))});
             if(p==='/api/v4/rockdev/places/point-proposals'){
-              mutations.push(body);const place={...reviewedPlace({...body,lifecycle:'POTENTIAL_UNVISITED'}),placeId:randomUUID(),
+              mutations.push(body);const place={...reviewedPlace({...body,lifecycle:'DEVELOPMENT_STARTED'}),placeId:randomUUID(),
                 featureKind:body.featureKind,location:body.location,positionSource:body.positionSource};
               created.set(place.placeId,place);photos.places.set(place.placeId,place);return fulfill(route,{place,replayed:false});
             }

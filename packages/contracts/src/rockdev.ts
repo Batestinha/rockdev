@@ -14,7 +14,6 @@ import {
 } from "./catalog.js";
 
 export const RockdevSiteStateSchema = z.enum([
-  "POTENTIAL_UNVISITED",
   "SCOUTED",
   "BUSTED",
   "DEVELOPMENT_STARTED",
@@ -48,7 +47,6 @@ export const MerginDevelopmentPlacePayloadV2Schema = z.object({
   parentFeatureId: UuidSchema.nullable(),
   name: z.string().trim().min(1).max(240),
   lifecycle: z.enum([
-    "POTENTIAL_UNVISITED",
     "BUSTED",
     "DEVELOPMENT_STARTED",
     "DEVELOPMENT_ADVANCED",
@@ -92,7 +90,7 @@ export const MerginDevelopmentPlacePayloadV4Schema = MerginDevelopmentPlacePaylo
 }).superRefine((place,context)=>{
   if(["REGION","SEARCH_AREA"].includes(place.kind)&&place.parentFeatureId!==null)context.addIssue({code:"custom",message:"Regions and search areas cannot have parents"});
   if(place.kind!=="BOULDER"&&(place.notes!==undefined||place.featureKind!==undefined||place.location===null))context.addIssue({code:"custom",message:"Physical subtype and notes belong to physical objects; other places require a point"});
-  if(place.kind==='SEARCH_AREA'&&!['POTENTIAL_UNVISITED','BUSTED'].includes(place.lifecycle))context.addIssue({code:"custom",message:"Search areas can only be Potential or Busted"});
+  if(place.kind==='SEARCH_AREA'&&!['DEVELOPMENT_STARTED','BUSTED'].includes(place.lifecycle))context.addIssue({code:"custom",message:"Search areas can only be active or busted"});
 });
 export const MerginDevelopmentPlacePayloadSchema = MerginDevelopmentPlacePayloadV4Schema;
 export type MerginDevelopmentPlacePayload = z.infer<

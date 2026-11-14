@@ -33,7 +33,7 @@ import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
 import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, candidateFramingBounds } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
-import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
+import {mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
 import {orderedContainerFootprints} from './container-footprint-style.js';
 import {opportunityHit} from './map-opportunities.js';
@@ -184,8 +184,8 @@ export function GooglePlaceMap(input: Props) {
     ?(props.detectorCandidates??[]).filter(isCurrentDetectorCandidate):[],[props.detectorCandidates,props.showDetectorCandidates]);
   const openingViewport=osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing});
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,openingViewport,props.hierarchyExpansion,discovery.hierarchyOptions),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset,discovery]);
-  const containerTarget=(node:Parameters<typeof containerCamera>[0],direction:'open'|'close'='open',maximumZoom=22)=>containerCamera(node,
-    {width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},direction,maximumZoom,camera.current.zoom);
+  const containerTarget=(node:Parameters<typeof containerCamera>[0],direction:'open'|'close'='open',maximumZoom=22,exact=false)=>containerCamera(node,
+    {width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},direction,maximumZoom,exact?undefined:camera.current.zoom);
   // A reloaded feed brings sectors the last camera report could not fit.
   useEffect(()=>{if(!props.active||!osmViewport)return;
     props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing}));
@@ -592,7 +592,7 @@ export function GooglePlaceMap(input: Props) {
     const node=props.exploreNode?.node;
     if(!props.active||!map.current||!node||node.nextExpansionZoom===null||focused.current.explore===props.exploreNode?.revision)return;
     focused.current.explore=props.exploreNode?.revision;
-    if(node.kind==='PLACE'||node.area||props.exploreNode?.fitBounds){const target=containerTarget(node,props.exploreNode?.direction,props.exploreNode?.maximumZoom);
+    if(node.kind==='PLACE'||node.area||props.exploreNode?.fitBounds){const target=containerTarget(node,props.exploreNode?.direction,props.exploreNode?.maximumZoom,props.exploreNode?.intent==='access');
       if(target){moveCamera({...camera.current,...target});return;}}
     const height=container.current?.clientHeight||700;
     const mobile=window.matchMedia(COMPACT_WORKSPACE_QUERY).matches;
@@ -687,7 +687,7 @@ export function GooglePlaceMap(input: Props) {
         image:placeIcon(place,mixes).image,size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:mapPlacePriority(place,selected),
         activate:()=>{
-          const peers=isHumanMapPlace(place)?mapNodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(placesById.get(n.placeId)!)):mapNodes;
+          const peers=mapNodes.filter(n=>n.kind==='PLACE');
           const overlap=mapPlaceOverlapV1(peers,node.key,zoom,props.hierarchyPlaces);
           if(latest.current.onNodeSelect)latest.current.onNodeSelect(overlap??node);
           else latest.current.onSelect(place.placeId);
@@ -742,7 +742,7 @@ export function GooglePlaceMap(input: Props) {
           props.fanNode!.point[1]-Math.sin(angle)*radius*latitudePerPixel];
         const place=placesById.get(child.placeId);
         const markerKind=placeMarkerKey(place??{kind:child.kind});
-        const lifecycle=place?.lifecycle??'POTENTIAL_UNVISITED';
+        const lifecycle=place?.lifecycle??'DEVELOPMENT_STARTED';
         items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:child.name,
           ...(place?{hits:()=>[markerHit(placeMapHit(place)!)]}:{}),
           icon:`fan:${markerKind}:${lifecycle}:${artworkRevision()}`,image:()=>markerImage(markerKind,lifecycle),size:markerDisplaySize(zoom),sizePreserved:true,

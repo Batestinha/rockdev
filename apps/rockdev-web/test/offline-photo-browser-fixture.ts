@@ -16,7 +16,7 @@ export function photoBrowserFixture(){
     projectId:null,projectVersion:null,generatedAt:timestamp,mapCatalog:null,projectedPlaces:[],problems:[],
     placeHierarchy:{rootPlaceIds:[boulderId],generatedAt:timestamp,truncated:false,places:[{
       placeId:boulderId,parentPlaceId:null,kind:"BOULDER",featureKind:"BOULDER",name:"Saved Boulder",depth:0,
-      source:"DIRECT",lifecycle:"POTENTIAL_UNVISITED",aggregateRevision:1,geometryRevision:1,
+      source:"DIRECT",lifecycle:"DEVELOPMENT_STARTED",aggregateRevision:1,geometryRevision:1,
       location:{type:"Point",coordinates:[-9,38]},positionSource:"GPS",originatingCandidateId:null,
       characteristics:[],createdAt:timestamp,updatedAt:timestamp,
       management:{renameMode:"DIRECT",deletion:{status:"ALLOWED",blockers:[]}}}]},

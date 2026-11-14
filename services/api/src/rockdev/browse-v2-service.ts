@@ -347,7 +347,7 @@ export class RockdevBrowseV2Service{
             jsonb_build_array(jsonb_build_object('nodeId','problem:'||problem.id,'name',problem.name,'kind','PROBLEM')),
           coalesce(boulder.sort_path,container.sort_path,ARRAY['~ Ungrouped']::text[])||problem.name,
           coalesce(boulder.id,container.id),NULL::uuid,NULL::uuid,problem.id,coalesce(boulder.id,container.id),
-          coalesce(boulder.stage,container.stage,'POTENTIAL_UNVISITED'),
+          coalesce(boulder.stage,container.stage,'DEVELOPMENT_STARTED'),
           CASE WHEN problem.archived_at IS NOT NULL OR coalesce(boulder.archived_path,container.archived_path,false) THEN 'ARCHIVED' ELSE 'ACTIVE' END,
           problem.updated_at,problem.grade,problem.description,problem.id::text,NULL::text,
           coalesce(boulder.container_ids,container.container_ids,ARRAY[]::uuid[]),boulder.id,coalesce(boulder.sector_id,container.sector_id),'[]'::jsonb,false
@@ -362,7 +362,7 @@ export class RockdevBrowseV2Service{
             jsonb_build_array(jsonb_build_object('nodeId','landmark:'||landmark.id,'name',landmark.name,'kind','LANDMARK')),
           coalesce(boulder.sort_path,container.sort_path,ARRAY['~ Ungrouped']::text[])||landmark.name,
           coalesce(boulder.id,container.id),NULL::uuid,NULL::uuid,NULL::uuid,coalesce(boulder.id,container.id),
-          coalesce(boulder.stage,container.stage,'POTENTIAL_UNVISITED'),
+          coalesce(boulder.stage,container.stage,'DEVELOPMENT_STARTED'),
           CASE WHEN coalesce(boulder.archived_path,container.archived_path,false) THEN 'ARCHIVED' ELSE 'ACTIVE' END,
           landmark.updated_at,NULL::text,nullif(landmark.description,''),NULL::text,NULL::text,
           coalesce(boulder.container_ids,container.container_ids,ARRAY[]::uuid[]),boulder.id,coalesce(boulder.sector_id,container.sector_id),'[]'::jsonb,false

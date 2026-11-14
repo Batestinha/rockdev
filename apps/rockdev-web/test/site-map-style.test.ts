@@ -141,8 +141,8 @@ describe("development location map points", () => {
   });
   it("registers boulders through the browser-generated marker path", () => {
     expect(mapMarkerKinds).toContain("BOULDER");
-    expect(mapMarkerImageId("BOULDER", "POTENTIAL_UNVISITED"))
-      .toBe("rockdev-marker-BOULDER-POTENTIAL_UNVISITED");
+    expect(mapMarkerImageId("BOULDER", "DEVELOPMENT_STARTED"))
+      .toBe("rockdev-marker-BOULDER-DEVELOPMENT_STARTED");
   });
 
   it("keeps standalone place proposals visible at high zoom", () => {
@@ -151,7 +151,7 @@ describe("development location map points", () => {
       parentPlaceId: null,
       name: "Arrabida",
       kind: "REGION",
-      lifecycle: "POTENTIAL_UNVISITED",
+      lifecycle: "DEVELOPMENT_STARTED",
       source: "DIRECT",
       footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 10,
@@ -171,7 +171,7 @@ describe("development location map points", () => {
       parentPlaceId: null,
       name: "Region",
       kind: "REGION",
-      lifecycle: "POTENTIAL_UNVISITED",
+      lifecycle: "DEVELOPMENT_STARTED",
       source: "DIRECT",
       footprintMode: "CURATED",
       revealChildrenAtZoom: 10,
@@ -183,7 +183,7 @@ describe("development location map points", () => {
       parentPlaceId: "region",
       name: "Area",
       kind: "AREA",
-      lifecycle: "POTENTIAL_UNVISITED",
+      lifecycle: "DEVELOPMENT_STARTED",
       source: "DIRECT",
       footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 16,
@@ -205,7 +205,7 @@ describe("development location map points", () => {
       parentPlaceId: "region",
       name: "Parque Natural da Arrábida",
       kind: "AREA",
-      lifecycle: "POTENTIAL_UNVISITED",
+      lifecycle: "DEVELOPMENT_STARTED",
       source: "DIRECT",
       footprintMode: "PROVISIONAL",
       revealChildrenAtZoom: 10,

@@ -785,7 +785,6 @@ export const portugueseInterface: Record<string,string> = {
   "Position reason": "Motivo da posição",
   "Position source": "Fonte da posição",
   "Position {value1}": "Posição {value1}",
-  "Potential, Early and Advanced record that this object exists. Busted records that it is absent.": "Potencial, Inicial e Avançado registam que este objeto existe. Descartado regista que está ausente.",
   "Prediction requires review or is excluded": "A previsão precisa de revisão ou está excluída",
   "Preference tier for {value1}": "Nível de preferência para {value1}",
   "Preferred": "Preferido",

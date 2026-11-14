@@ -4,7 +4,7 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   await evaluate(`viewFixture.setMode('DGT_2D');viewFixture.setSelected(undefined);viewFixture.setSelectedCandidate(undefined);
     viewFixture.setSelectedNode(undefined);viewFixture.setSelectedFootprint(undefined);viewFixture.setCoverageVisible(false);
     viewFixture.setAreaContext(true);viewFixture.setCollectHits(true);viewFixture.setCandidates(true);
-    window.opportunityArea={...viewFixture.sector,placeId:'manual-opportunity',name:'Hand-drawn opportunity',kind:'SEARCH_AREA',lifecycle:'POTENTIAL_UNVISITED'};
+    window.opportunityArea={...viewFixture.sector,placeId:'manual-opportunity',name:'Hand-drawn opportunity',kind:'SEARCH_AREA',lifecycle:'DEVELOPMENT_STARTED'};
     window.opportunityCandidates=[{candidateKind:'BOULDER'},{candidateKind:'SCOUTING_AREA',areaType:'COMPLEX_CLUSTER'},
       {candidateKind:'SCOUTING_AREA',areaType:'EXPOSED_BEDROCK'},{candidateKind:'CLIFF_TO_APRON'}].map((type,i)=>({...viewFixture.candidate,...type,
         candidateId:'opportunity-'+i,location:{type:'Point',coordinates:[-9.09+(i+1)*.00004,38.44]}}));

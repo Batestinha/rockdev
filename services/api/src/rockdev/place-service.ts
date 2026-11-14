@@ -914,7 +914,7 @@ export class RockdevPlaceService {
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
           footprint_mode, source_kind, created_by, search_target
         ) VALUES (
-          $1, $2::rockdev.place_kind, $3, $4, $5, 'POTENTIAL_UNVISITED',
+          $1, $2::rockdev.place_kind, $3, $4, $5, 'DEVELOPMENT_STARTED',
           ST_SetSRID(ST_GeomFromGeoJSON($6),4326)::geometry(Point,4326),
           ST_Buffer(
             ST_SetSRID(ST_GeomFromGeoJSON($6),4326)::geography,
@@ -1091,7 +1091,7 @@ export class RockdevPlaceService {
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
           footprint_mode, source_kind, created_by, search_target
         ) VALUES (
-          $1, 'REGION', NULL, 0, $2, 'POTENTIAL_UNVISITED',
+          $1, 'REGION', NULL, 0, $2, 'DEVELOPMENT_STARTED',
           ST_SetSRID(ST_GeomFromGeoJSON($3),4326)::geometry(Point,4326),
           ST_SetSRID(ST_GeomFromGeoJSON($4),4326)::geometry(Polygon,4326),
           'CURATED', 'DIRECT', $5
@@ -1144,7 +1144,7 @@ export class RockdevPlaceService {
       /** What a search area searches for (user, 2026-11-12); boulders unless the person marked cliffs. */
       searchTarget?: "BOULDERS" | "CLIFFS";
     },
-    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED", nativeFootprint?:unknown,
+    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="DEVELOPMENT_STARTED", nativeFootprint?:unknown,
   ): Promise<RockdevPlaceMutationResponse> {
     // Keep the existing immutable action binding so accepted point requests still replay: a boulder search, the
     // default, binds exactly as before; only a cliff search adds its target.
@@ -1161,7 +1161,7 @@ export class RockdevPlaceService {
       request,
       // A saved candidate polygon is the footprint. The radius applies only to a point circle.
       ...(nativeFootprint?{scannerProspectFootprint:nativeFootprint}:{footprintRadiusMetres:radiusMetres}),
-      ...(initialLifecycle!=="POTENTIAL_UNVISITED"?{initialLifecycle}:{}),
+      ...(initialLifecycle!=="DEVELOPMENT_STARTED"?{initialLifecycle}:{}),
     };
     const requestSha256 = this.digest(basis);
     const basisSha256 = this.digest(basis);
@@ -1520,7 +1520,7 @@ export class RockdevPlaceService {
           id, kind, parent_id, depth, name, lifecycle, label_point, footprint,
           footprint_mode, source_kind, created_by, search_target
         ) VALUES (
-          $1, $2::rockdev.place_kind, $3, $4, $5, 'POTENTIAL_UNVISITED',
+          $1, $2::rockdev.place_kind, $3, $4, $5, 'DEVELOPMENT_STARTED',
           ST_SetSRID(ST_GeomFromGeoJSON($6),4326)::geometry(Point,4326),
           ST_SetSRID(ST_GeomFromGeoJSON($7),4326)::geometry(Polygon,4326),
           $8::rockdev.place_footprint_mode, 'DIRECT', $9
@@ -1592,12 +1592,12 @@ export class RockdevPlaceService {
   async createBoulder(
     actorUserId: string,
     input: RockdevBoulderCreateV3Request,
-    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="POTENTIAL_UNVISITED",
+    transaction?:PoolClient, initialLifecycle:RockdevPlaceLifecycle="DEVELOPMENT_STARTED",
   ): Promise<RockdevPlaceMutationResponse> {
     const request = RockdevBoulderCreateV3RequestSchema.parse(input);
     await this.requirePermission(actorUserId, "rockdev.boulder.add");
     const canCurate = await this.mayCurate(actorUserId);
-    const requestSha256 = this.digest(initialLifecycle==="POTENTIAL_UNVISITED"?request:{...request,initialLifecycle});
+    const requestSha256 = this.digest(initialLifecycle==="DEVELOPMENT_STARTED"?request:{...request,initialLifecycle});
     const client = transaction ?? await this.pool.connect();
     try {
       if(!transaction)await client.query("BEGIN");
@@ -1689,7 +1689,7 @@ export class RockdevPlaceService {
   async reviewDiscoveryCandidate(actorUserId:string,candidateId:string,raw:unknown):Promise<RockdevPlaceMutationResponse> {
     const request=DiscoveryPlaceReviewRequestSchema.parse(raw);
     await this.requirePermission(actorUserId,"rockdev.location.create");
-    if(request.lifecycle!=="POTENTIAL_UNVISITED")await this.requirePermission(actorUserId,"rockdev.location.transition");
+    if(request.lifecycle!=="DEVELOPMENT_STARTED")await this.requirePermission(actorUserId,"rockdev.location.transition");
     const sha=this.digest({actorUserId,candidateId,request}),client=await this.pool.connect();
     try {
       await client.query("BEGIN");
@@ -1716,7 +1716,7 @@ export class RockdevPlaceService {
         UNION ALL SELECT 1 FROM rockdev.discovery_reviewed_objects WHERE object_id=$1`,[identity.object_id]);
       if(oldLink.rowCount)throw new RockdevPlaceError("revision_conflict","This object already has a development place.");
       const name=request.name,mutationId=request.requestId,location=candidate.location;
-      if(['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.kind)&&!['POTENTIAL_UNVISITED','BUSTED'].includes(request.lifecycle))throw new RockdevPlaceError('invalid_place_kind','Search areas can only be Potential or Busted');
+      if(['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.kind)&&!['DEVELOPMENT_STARTED','BUSTED'].includes(request.lifecycle))throw new RockdevPlaceError('invalid_place_kind','Search areas can only be active or busted');
       const result=!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.kind)
         ?await this.createBoulder(actorUserId,{mutationId,name,location,positionSource:'MANUAL',featureKind:'BOULDER',parentPlaceId:null,expectedParentAggregateRevision:null},client,request.lifecycle)
         :await this.createPointRegion(actorUserId,{kind:'SEARCH_AREA',mutationId,name,location},client,request.lifecycle,candidate.kind==='SCOUTING_AREA'?candidate.footprint:undefined);
@@ -1915,7 +1915,7 @@ export class RockdevPlaceService {
         const activePhotos=(await client.query<{count:number}>(
           "SELECT rockdev.active_boulder_photo_count($1) count",[placeId])).rows[0]!.count;
         if((activePhotos===0&&["DEVELOPMENT_STARTED","DEVELOPMENT_ADVANCED"].includes(request.lifecycle))||
-          (activePhotos>0&&["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle)))throw new RockdevPlaceError(
+          (activePhotos>0&&["DEVELOPMENT_STARTED","BUSTED"].includes(request.lifecycle)))throw new RockdevPlaceError(
           "invalid_place_kind","Boulder stage must follow its active photos");
         await client.query(`UPDATE rockdev.boulders SET standalone_lifecycle=$2::rockdev.place_lifecycle,
           archived_at=NULL,
@@ -1935,7 +1935,7 @@ export class RockdevPlaceService {
       }
       const current = await this.lockContainer(client, placeId);
       if(current.kind!=="SEARCH_AREA")throw new RockdevPlaceError("invalid_place_kind","Group stages are derived from their physical descendants");
-      if(!["POTENTIAL_UNVISITED","BUSTED"].includes(request.lifecycle))throw new RockdevPlaceError("invalid_place_kind","Search areas can only be Potential or Busted");
+      if(!["DEVELOPMENT_STARTED","BUSTED"].includes(request.lifecycle))throw new RockdevPlaceError("invalid_place_kind","Search areas can only be active or busted");
       if (Number(current.aggregate_revision) !== request.expectedAggregateRevision) {
         throw new RockdevPlaceError("revision_conflict", "place changed before lifecycle transition");
       }

@@ -24,7 +24,7 @@ describe.skipIf(!file)("source topo import",()=>{
       const migrated=failureCode==='boulder_unavailable';
       if(migrated)await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Migrated source place','DIRECT',$2,2,
-        ST_SetSRID(ST_Point(-8,41),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[boulder,person]);
+        ST_SetSRID(ST_Point(-8,41),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[boulder,person]);
       if(migrated)await owner.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by)
         VALUES($1,$2,'Retained source problem','',NULL,$3)`,[problem,boulder,person]);
       await owner.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
@@ -281,7 +281,7 @@ describe.skipIf(!file)("source topo import",()=>{
       await owner.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-source-topo-fixture',$2::uuid) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",[sha,person]);
       await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,
         position_source,creation_origin,standalone_lifecycle,feature_kind) VALUES($1,NULL,'Bloco fixture','DIRECT',$2,2,
-        ST_SetSRID(ST_Point(-8,41),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[boulder,person]);
+        ST_SetSRID(ST_Point(-8,41),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[boulder,person]);
       const problems=[randomUUID(),randomUUID()];
       for(const [index,id] of problems.entries())await owner.query(`INSERT INTO rockdev.undrawn_problems(id,boulder_id,name,description,grade,created_by)
         VALUES($1,$2,$3,'',NULL,$4)`,[id,boulder,`Bloco ${"XY"[index]}`,person]);

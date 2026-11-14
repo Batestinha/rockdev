@@ -46,7 +46,7 @@ export async function nativeFixture(owner,f,options={}) {
   const rows=(await owner.query(`SELECT id,source_feature_id,parent_id,name,kind::text,lifecycle::text,aggregate_revision,geometry_revision,
     ST_X(label_point) AS longitude,ST_Y(label_point) AS latitude,NULL::text AS notes
     FROM rockdev.development_place_containers WHERE id=ANY($1::uuid[])
-    UNION ALL SELECT id,source_feature_id,parent_place_id,name,'BOULDER','POTENTIAL_UNVISITED',aggregate_revision,geometry_revision,
+    UNION ALL SELECT id,source_feature_id,parent_place_id,name,'BOULDER','DEVELOPMENT_STARTED',aggregate_revision,geometry_revision,
       ST_X(location),ST_Y(location),notes FROM rockdev.boulders WHERE id=$2`,[[f.region,f.area,f.sector],f.boulder])).rows;
   const directory=await mkdtemp(join(tmpdir(),"rockdev-intake-fixture-")),path=join(directory,"source.gpkg");
   let bytes;

@@ -10,18 +10,18 @@ const candidate=(candidateId:string,candidateKind:DiscoveryMapMarker["candidateK
 
 describe("map vector filters",()=>{
   it('keeps successful leads and archives off the map with all visibility options enabled',()=>{
-    const consumed={...place('consumed','SEARCH_AREA','POTENTIAL_UNVISITED'),record:{searchArea:{consumption:{outcome:'SUCCEEDED'}}}} as RockdevPlaceV4;
+    const consumed={...place('consumed','SEARCH_AREA','DEVELOPMENT_STARTED'),record:{searchArea:{consumption:{outcome:'SUCCEEDED'}}}} as RockdevPlaceV4;
     expect(filterMapPlaces([consumed,place('archived','BOULDER','ARCHIVED')],mapVectorKinds,mapVectorStages,{bustedSearchAreas:true,bustedOpportunities:true})).toEqual([]);
     expect(mapVectorStages).not.toContain('BUSTED');expect(mapVectorStages).not.toContain('ARCHIVED');
   });
   it('shows gyms independently of natural development stages and still respects archive and type filters',()=>{
-    const gyms=[place('open','CLIMBING_FACILITY','POTENTIAL_UNVISITED'),place('old','CLIMBING_FACILITY','ARCHIVED')];
+    const gyms=[place('open','CLIMBING_FACILITY','DEVELOPMENT_STARTED'),place('old','CLIMBING_FACILITY','ARCHIVED')];
     expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['DEVELOPMENT_ADVANCED']).map(p=>p.placeId)).toEqual(['open']);
-    expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['POTENTIAL_UNVISITED']).map(p=>p.placeId)).toEqual(['open']);
+    expect(filterMapPlaces(gyms,['CLIMBING_FACILITY'],['DEVELOPMENT_STARTED']).map(p=>p.placeId)).toEqual(['open']);
     expect(filterMapPlaces(gyms,['BOULDER'],mapVectorStages)).toEqual([]);
   });
   it("never reveals busted climbing places and reveals busted opportunities only with their own toggle",()=>{
-    const places=[place("present","BOULDER","POTENTIAL_UNVISITED","BOULDER"),place("absent","BOULDER","BUSTED","BOULDER")];
+    const places=[place("present","BOULDER","DEVELOPMENT_STARTED","BOULDER"),place("absent","BOULDER","BUSTED","BOULDER")];
     const candidates=[candidate("unreviewed","BOULDER","UNREVIEWED"),candidate("absent","BOULDER","BUSTED")];
     expect(filterMapPlaces(places,mapVectorKinds,defaultMapVectorStages).map(item=>item.placeId)).toEqual(["present"]);
     expect(filterMapCandidates(candidates,mapVectorKinds,defaultMapVectorStages).map(item=>item.candidateId)).toEqual(["unreviewed"]);
@@ -31,7 +31,7 @@ describe("map vector filters",()=>{
   });
   it("shows busted search areas without revealing other busted places",()=>{
     const places=[
-      place("kept","SEARCH_AREA","POTENTIAL_UNVISITED"),
+      place("kept","SEARCH_AREA","DEVELOPMENT_STARTED"),
       place("area","SEARCH_AREA","BUSTED"),
       place("boulder","BOULDER","BUSTED","BOULDER"),
     ];
@@ -49,9 +49,9 @@ describe("map vector filters",()=>{
     place("short-advanced","BOULDER","DEVELOPMENT_ADVANCED","BOULDER"),
     place("sector-early","SECTOR","DEVELOPMENT_STARTED"),
     place("sector-advanced","SECTOR","DEVELOPMENT_ADVANCED"),
-    {...place("drawn","SEARCH_AREA","POTENTIAL_UNVISITED"),prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}} as unknown as RockdevPlaceV4,
-    {...place("bedrock","SEARCH_AREA","POTENTIAL_UNVISITED"),prospect:{origin:"CANDIDATE",areaType:"EXPOSED_BEDROCK",foundBoulders:2}} as unknown as RockdevPlaceV4,
-    place("untyped","SEARCH_AREA","POTENTIAL_UNVISITED"),
+    {...place("drawn","SEARCH_AREA","DEVELOPMENT_STARTED"),prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}} as unknown as RockdevPlaceV4,
+    {...place("bedrock","SEARCH_AREA","DEVELOPMENT_STARTED"),prospect:{origin:"CANDIDATE",areaType:"EXPOSED_BEDROCK",foundBoulders:2}} as unknown as RockdevPlaceV4,
+    place("untyped","SEARCH_AREA","DEVELOPMENT_STARTED"),
   ];
 
   it("combines saved object type and lifecycle independently",()=>{
@@ -61,13 +61,13 @@ describe("map vector filters",()=>{
 
   it("files every saved search area under search areas, never under an opportunity type (user, 2026-11-12)",()=>{
     expect(places.slice(3).map(placeVectorKind)).toEqual(["BOULDER_SEARCH_AREA","BOULDER_SEARCH_AREA","BOULDER_SEARCH_AREA"]);
-    expect(filterMapPlaces(places,["EXPOSED_BEDROCK"],["POTENTIAL_UNVISITED"])).toEqual([]);
-    expect(filterMapPlaces(places,["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"]).map(item=>item.placeId)).toEqual(["drawn","bedrock","untyped"]);
+    expect(filterMapPlaces(places,["EXPOSED_BEDROCK"],["DEVELOPMENT_STARTED"])).toEqual([]);
+    expect(filterMapPlaces(places,["BOULDER_SEARCH_AREA"],["DEVELOPMENT_STARTED"]).map(item=>item.placeId)).toEqual(["drawn","bedrock","untyped"]);
     // Search areas have no lifecycle stage of their own: the stage filter never hides an open one.
     expect(filterMapPlaces(places,["BOULDER_SEARCH_AREA"],[]).map(item=>item.placeId)).toEqual(["drawn","bedrock","untyped"]);
     const searched={...places[3]!,placeId:"searched",lifecycle:"BUSTED"} as RockdevPlaceV4;
-    expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"])).toEqual([]);
-    expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["POTENTIAL_UNVISITED"],{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual(["searched"]);
+    expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["DEVELOPMENT_STARTED"])).toEqual([]);
+    expect(filterMapPlaces([searched],["BOULDER_SEARCH_AREA"],["DEVELOPMENT_STARTED"],{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual(["searched"]);
     // A search for cliffs is its own kind on the map and in the filters.
     const cliffs={...places[3]!,placeId:"cliffs",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0,target:"CLIFFS"}} as unknown as RockdevPlaceV4;
     expect(placeVectorKind(cliffs)).toBe("CLIFF_SEARCH_AREA");
