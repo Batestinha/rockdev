@@ -10,7 +10,7 @@ import {MapObjectKey} from './MapObjectKey.js';
 import {candidateArtwork} from './place-artwork.js';
 import {candidateStatusPresentation,lifecyclePresentation,trailPresentation} from './presentation-registry.js';
 import {MapBehaviorKey} from './MapBehaviorKey.js';
-import {LEGEND_LIFECYCLE_DESCRIPTION} from '@topomare/rockexplorer';
+import {LEGEND_LIFECYCLE_DESCRIPTION,LegendHelp} from '@topomare/rockexplorer';
 import {mapControlSessionStorage,readMapControlPreferences,writeMapControlPreferences,type MapControlSection} from './map-control-preferences.js';
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
@@ -39,7 +39,7 @@ export interface MapLegendControls {
 }
 export function MapLegend({controls,credits,scanCoverage=false,scanCellSize,...rest}:{controls?:MapLegendControls;credits?:ReactNode;scanCoverage?:boolean;scanCellSize?:number;[key:string]:unknown}){
   const {t,dateLocale}=useLanguage();
-  if(!controls)return <><Typography.Text strong>{t('Rock features')}</Typography.Text><p>{t(LEGEND_LIFECYCLE_DESCRIPTION)}</p><MapObjectKey kinds={mapVectorKinds} places={rest.places===true} candidates={rest.candidates===true}/>{Object.values(rest.candidates?candidateStatusPresentation:lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}<MapBehaviorKey/></>;
+  if(!controls)return <><Typography.Text strong>{t('Rock features')}</Typography.Text><LegendHelp label={t('Lifecycle stages')}>{t(LEGEND_LIFECYCLE_DESCRIPTION)}</LegendHelp><MapObjectKey kinds={mapVectorKinds} places={rest.places===true} candidates={rest.candidates===true}/>{Object.values(rest.candidates?candidateStatusPresentation:lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}<MapBehaviorKey/></>;
   return <MapLayers controls={{...controls,credits,extensions:<>
     <details className="legend-control-group" data-map-control-section="analysis"><summary>{t('Analysis')}</summary>
       <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch size="small" aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>

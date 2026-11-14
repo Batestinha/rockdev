@@ -14,5 +14,5 @@ export function opportunityClassLabel(kind:MapVectorKind,label:string,catalog:Di
     for(const name of names){const next=shown?shown+', '+name:name;if(next.length>maximum-6)break;shown=next;used++;}
     short=label+' · '+(shown||names[0]!.slice(0,maximum-7)+'…')+(names.length>Math.max(1,used)?' +'+(names.length-Math.max(1,used)):'');
   }
-  return {short,full};
+  return {short,full,sources:[...new Set(sources.map(s=>s.label))]};
 }

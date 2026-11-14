@@ -56,3 +56,16 @@ export function scanFailure(code:string|null):string {
   if(/provider|download|dgt_|range/u.test(code))return 'Source data could not be retrieved or verified.';
   return 'The scan could not finish. Completed results are retained.';
 }
+
+/** Short map-key copy; worker reports are not promoted to live activity. */
+export const scanLegendStages={
+  NOT_SCANNED:{label:'Unscanned · current scanner',help:'Not scanned by the current scanner revision. Older results may remain in Scanner history.'},
+  READY:{label:'Ready · layers available',help:'Available inputs are scanned and map layers are published. Data gaps may remain.'},
+  PUBLISHING:{label:'Publishing layers',help:'Scan results are being turned into map layers.'},
+  WAITING_PUBLICATION:{label:'Scanned · awaiting publication',help:'Scan results are retained; their map layers are not published yet.'},
+  SCANNING:{label:'Scanning now',help:'The current worker reports an active scan.'},
+  DOWNLOADING:{label:'Last reported: downloading',help:'The last worker report was downloading source data. This does not confirm that the worker is still running.'},
+  QUEUED:{label:'Queued for scanning',help:'The scan is waiting for a worker.'},
+  PARTIAL:{label:'Partly processed',help:'Some inputs are processed; others are pending or unavailable.'},
+  AWAITING_DATA:{label:'Waiting for source data',help:'Usable source files have not arrived for this area.'},
+} as const;

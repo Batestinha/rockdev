@@ -56,7 +56,7 @@ describe('Rockdev map legend',()=>{
   it('translates the full cliff opportunity label and evidence explanation into Portuguese',()=>{
     const html=render({},'pt');
     expect(html).toContain('Falésia · LiDAR');expect(html).not.toContain('Cliff');
-    expect(html).toContain('Oportunidades de falésia');expect(html).not.toContain('Candidatos de falésia');
-    expect(html).toContain('A qualidade da rocha, a proteção e os acessos exigem verificação no terreno.');
+    expect(html).toContain('Ajuda: Falésia · LiDAR');expect(html).not.toContain('Candidatos de falésia');
+    expect(html).not.toContain('A qualidade da rocha, a proteção e os acessos exigem verificação no terreno.');expect(html).not.toContain('raise its ranking');
   });
 });
