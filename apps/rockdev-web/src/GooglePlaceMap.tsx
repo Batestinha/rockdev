@@ -33,7 +33,7 @@ import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
 import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, candidateFramingBounds } from "./detector-map-policy.js";
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
-import {isHumanMapPlace,mapPlacePriority} from './map-place-priority.js';
+import {mapPlacePriority} from './map-place-priority.js';
 import { createGoogleCoveragePolygon, googleCoverageFillColor,createGoogleContainerPolygons } from "./google-coverage-polygons.js";
 import {orderedContainerFootprints} from './container-footprint-style.js';
 import {opportunityHit} from './map-opportunities.js';
@@ -687,7 +687,7 @@ export function GooglePlaceMap(input: Props) {
         image:placeIcon(place,mixes).image,size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:mapPlacePriority(place,selected),
         activate:()=>{
-          const peers=isHumanMapPlace(place)?mapNodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(placesById.get(n.placeId)!)):mapNodes;
+          const peers=mapNodes.filter(n=>n.kind==='PLACE');
           const overlap=mapPlaceOverlapV1(peers,node.key,zoom,props.hierarchyPlaces);
           if(latest.current.onNodeSelect)latest.current.onNodeSelect(overlap??node);
           else latest.current.onSelect(place.placeId);

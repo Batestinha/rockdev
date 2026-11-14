@@ -24,7 +24,7 @@ import {candidateMarkerImageId,discoveryMarkerImage} from './discovery-marker.js
 import {artworkRevision,markerDisplaySize} from './place-artwork.js';
 import {detectorAreaVisible,isCurrentDetectorCandidate} from './detector-map-policy.js';
 import {opportunityHit} from './map-opportunities.js';
-import {mapPlacePriority,isHumanMapPlace} from './map-place-priority.js';
+import {mapPlacePriority} from './map-place-priority.js';
 import {geometryDraftGeoJson} from './place-geometry-map.js';
 import {discoveryCoverageGeoJson} from './discovery-coverage-layer.js';
 import {buildingMapFacts} from './map-annotations.js';
@@ -248,7 +248,7 @@ export class CesiumSceneOverlays {
         this.marker(source,key,node.point,place.name+' · '+lifecyclePresentation[place.lifecycle].label,
           this.image(icon.id+artworkRevision(),icon.image),markerDisplaySize(view.zoom,active),placeNameOnMap(place.kind,view.zoom,props.namesEnabled),place.name);
         this.actions.set(key,{priority:mapPlacePriority(place,active),hits:()=>[markerHit(placeMapHit(place)!)],run:()=>{
-          const peers=isHumanMapPlace(place)?nodes.filter(n=>n.kind==='PLACE'&&isHumanMapPlace(places.get(n.placeId)!)):nodes;
+          const peers=nodes.filter(n=>n.kind==='PLACE');
           const overlap=mapPlaceOverlapV1(peers,node.key,view.zoom,props.hierarchyPlaces);
           if(props.onNodeSelect)props.onNodeSelect(overlap??node);else props.onSelect(place.placeId);
         }});

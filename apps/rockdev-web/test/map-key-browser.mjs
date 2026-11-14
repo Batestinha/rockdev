@@ -16,6 +16,8 @@ try{
     await page.evaluate(()=>{const button=document.createElement('button');button.textContent='Outside legend';button.id='fixture-outside';Object.assign(button.style,{position:'fixed',bottom:'0',left:'0',zIndex:'3000'});document.body.append(button);});
     const cliff=page.locator('[data-legend-kind="CLIFF"]');
     await cliff.waitFor();
+    assert.equal(await page.getByText('Potential',{exact:true}).count(),0);
+    assert.equal(await page.locator('[data-lifecycle="POTENTIAL_UNVISITED"]').count(),0);
     for(const artwork of ['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE'])assert(await cliff.locator(`[data-artwork="${artwork}"]`).isVisible(),`${language}/${width}: ${artwork} must be visible in the actual legend`);
     for(const label of language==='pt'?['Falésia','Escalada desportiva','Clássica','Misto']:['Cliff','Sport climbing','Traditional','Mixed'])assert(await cliff.getByText(label,{exact:true}).isVisible(),`${language}/${width}: ${label}`);
     await page.getByText(language==='pt'?'Falésia · LiDAR':'Cliff · LiDAR',{exact:true}).waitFor();
