@@ -23,6 +23,7 @@ describe('Rockdev map legend',()=>{
   it('offers independent negative-lead toggles and no successful or archived visibility control',()=>{
     const html=render({bustedSearchAreas:{checked:false,onChange(){}},bustedOpportunities:{checked:true,onChange(){}}});
     expect(html).toContain('aria-label="Show busted search areas"');expect(html).toContain('aria-label="Show busted opportunities"');
+    for(const artwork of ['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA','MACHINE_BOULDER','MACHINE_CLIFF'])expect(html).toContain(`data-artwork="${artwork}" data-role="${artwork.endsWith('SEARCH_AREA')?'SEARCH':'OPPORTUNITY'}" data-busted="true"`);
     expect(html).not.toContain('Show successfully consumed');expect(html).not.toContain('Show Archived');
   });
   it('builds the shared places and lifecycle sections, with opportunities between them and scan coverage last',()=>{
