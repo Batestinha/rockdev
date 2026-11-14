@@ -7,6 +7,13 @@ remain historical compatibility APIs.
 
 # Rockdev
 
+RockDev is part of **Rocksuite**, the collective name for Rockingest,
+Rockexplorer, RockDev and RockDB. Rocksuite has no separate repository.
+The [Rocksuite climbing model and delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+defines producer-owned climb assembly, one-climb imports and visible genuine
+omissions. Its runtime migration is pending; RockDev remains the editor and
+provider of field, photo and drawing workflows for the shared records.
+
 Rockdev is Topomare's development workspace: map and hierarchy UI, sites and boulders, Mergin
 field reconciliation/projects, protected working photos, Drawpile authoring, and immutable
 proposal generation for RockDB.

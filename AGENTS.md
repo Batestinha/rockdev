@@ -1,5 +1,13 @@
 # Rockdev repository rules
 
+Rocksuite is the official collective name for Rockingest, Rockexplorer, RockDev
+and RockDB; no separate repository is added. The accepted
+[climb delivery contract](https://github.com/Batestinha/rockingest/blob/main/docs/rocksuite-climb-delivery.md)
+assigns raw-fact interpretation and climb assembly to Rockingest and validation
+and authoritative records to Rockexplorer. One climb is an import. Genuine
+omissions must remain visible; pending or failed processing must not be called
+genuine absence. This is the required redesign, not a completed runtime migration.
+
 ## Ownership
 
 Rockdev is the editor of Rockexplorer climbing records. Rockexplorer owns shared
