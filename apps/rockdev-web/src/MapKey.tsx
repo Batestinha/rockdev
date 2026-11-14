@@ -10,7 +10,7 @@ import {defaultMapVectorStages,mapVectorKindGroups,mapVectorSections,mapVectorSt
 import {candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
 import type {ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 
-import {LegendToggleRow,DiscoveryGroupSymbol,explorerLegendContent,MapLegend as ExplorerLegend,type LegendPlaceKind,type LegendToggle} from '@topomare/rockexplorer';
+import {LegendToggleRow,DiscoveryGroupSymbol,PlaceArtworkSymbol,explorerLegendContent,MapLegend as ExplorerLegend,type LegendPlaceKind,type LegendToggle} from '@topomare/rockexplorer';
 export interface MapKeyContent {
   sources?:DiscoverySources|undefined;places:boolean;candidates:boolean;kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
   approaches:boolean;osmTrails:boolean;rockdevTrails:boolean;roads:boolean;viaFerratas:boolean;officialRoutes:boolean;
@@ -39,11 +39,11 @@ export function MapKey({content,open,onOpenChange}:{content:MapKeyContent;open:b
     // chose to search, an amber outline for what a machine or map source suggests. They also group apart (2026-11-13).
     groups:content.candidates?[{key:'search-areas',title:SEARCH_AREAS_SECTION,toggle:sectionToggle(SEARCH_AREAS_SECTION),body:<><MapObjectRows title={SEARCH_AREAS_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
       <span className="legend-row"><DiscoveryGroupSymbol family="SEARCH_AREA"/><span>{t('Nearby search areas')}</span></span>
-      <SearchAreasKey/>{content.bustedSearchAreas?<div className="map-tool-toggle"><span>{t('Busted search areas')}</span><Switch size="small" aria-label={t('Show busted search areas')} {...content.bustedSearchAreas}/></div>:null}</>},
+      <SearchAreasKey/>{content.bustedSearchAreas?<div className="map-tool-toggle"><span className="legend-row"><span style={{display:'flex'}}><PlaceArtworkSymbol artwork="BOULDER_SEARCH_AREA" busted size={32}/><PlaceArtworkSymbol artwork="CLIFF_SEARCH_AREA" busted size={32}/></span><span>{t('Busted search areas')}</span></span><Switch size="small" aria-label={t('Show busted search areas')} {...content.bustedSearchAreas}/></div>:null}</>},
       {key:'opportunities',title:OPPORTUNITIES_SECTION,toggle:sectionToggle(OPPORTUNITIES_SECTION),body:<><MapObjectRows title={OPPORTUNITIES_SECTION} sources={content.sources} kinds={content.kinds} onKinds={content.onKinds}/>
       <span className="legend-row"><DiscoveryGroupSymbol family="OPPORTUNITY"/><span>{t('Nearby opportunities')}</span></span>
       <Typography.Paragraph type="secondary">{t(OPPORTUNITY_MARK_TEXT)}</Typography.Paragraph>
-      <CandidateEvidenceKey/>{content.bustedOpportunities?<div className="map-tool-toggle"><span>{t('Busted opportunities')}</span><Switch size="small" aria-label={t('Show busted opportunities')} {...content.bustedOpportunities}/></div>:null}</>}]:[],
+      <CandidateEvidenceKey/>{content.bustedOpportunities?<div className="map-tool-toggle"><span className="legend-row"><span style={{display:'flex'}}><PlaceArtworkSymbol artwork="MACHINE_BOULDER" busted size={32}/><PlaceArtworkSymbol artwork="MACHINE_CLIFF" busted size={32}/></span><span>{t('Busted opportunities')}</span></span><Switch size="small" aria-label={t('Show busted opportunities')} {...content.bustedOpportunities}/></div>:null}</>}]:[],
     lifecycle:content.places||content.candidates?{stages,stageToggle,toggle:content.onStages?{checked:content.stages.length>0,onChange:(on:boolean)=>content.onStages!(on?[...defaultMapVectorStages]:[])}:undefined}:false,
     lateGroups:content.scanCoverage?[{key:'scan',title:'Scan coverage',body:<>
       {(['NOT_SCANNED','READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}

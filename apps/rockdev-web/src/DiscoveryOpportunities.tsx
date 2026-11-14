@@ -32,7 +32,7 @@ export function DiscoveryOpportunities({items,selectedSources,onSources,sources,
       const keys=candidate?candidateSourceKeys(candidate):placeSourceKeys(place!,placeSources);
       const name=candidate?candidate.origin?.label??t(candidateDisplay(candidate).label):place!.name;
       return <Button key={item.key} block className="discovery-opportunity-row" onClick={()=>candidate?onCandidate(candidate.candidateId):onPlace(place!.placeId)}>
-        <PlaceArtworkSymbol artwork={artwork}/><span><strong>{name}</strong><Space wrap size={2}>
+        <PlaceArtworkSymbol artwork={artwork} busted={(candidate?.status??place?.lifecycle)==='BUSTED'}/><span><strong>{name}</strong><Space wrap size={2}>
           {keys.map(key=><Tag key={key}>{label(key)}</Tag>)}
           <span>{t(candidate?candidateStageLabel(candidate.status):searchAreaStateLabel(place!.lifecycle))}</span>
         </Space></span></Button>;
