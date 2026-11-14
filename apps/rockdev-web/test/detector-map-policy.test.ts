@@ -9,7 +9,7 @@ const marker = (candidateKind: DiscoveryMapMarker["candidateKind"], status: Disc
 });
 describe("discovery candidate map presentation", () => {
   it("keeps artwork and ring colour separate from review state and selection", () => {
-    const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("CLIFF_TO_APRON", "BUSTED", 2), marker("LOW_CLIFF", "POTENTIAL_UNVISITED", 3)];
+    const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("CLIFF_TO_APRON", "BUSTED", 2), marker("BOULDER", "POTENTIAL_UNVISITED", 3)];
     const collection = detectorCandidatesGeoJson(candidates, candidates[1]!.candidateId);
     expect(collection.features).toHaveLength(3);
     expect(collection.features.map(feature => feature.properties?.iconId)).toEqual([
@@ -28,8 +28,8 @@ describe("discovery candidate map presentation", () => {
       .toEqual(["MACHINE_BOULDER","MACHINE_BOULDER","COMPLEX_CLUSTER","ROCKFALL_RECEIVING","EXPOSED_BEDROCK"]);
     expect(detectorCandidatesGeoJson(candidates).features[1]!.properties?.pipeline).toBe("ESPELEO_PT");
   });
-  it("retains overlapping predictions of different kinds and selects each ID once", () => {
-    const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("LOW_CLIFF", "UNREVIEWED", 2)];
+  it("retains overlapping predictions with different identities and selects each ID once", () => {
+    const candidates = [marker("BOULDER", "UNREVIEWED", 1), marker("BOULDER", "UNREVIEWED", 2)];
     const hits = [{ properties: { id: candidates[1]!.candidateId } }, { properties: { id: candidates[0]!.candidateId } },
       { properties: { id: candidates[0]!.candidateId } }, { properties: { id: "not-loaded" } }];
     expect(candidatesFromMapHits(candidates, hits)).toEqual(candidates);

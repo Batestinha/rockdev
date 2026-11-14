@@ -24,16 +24,16 @@ export async function associatePhysicalPlace(db:DiscoveryDatabase,placeId:string
   if(!place)return await finish('UNAVAILABLE','The physical place is archived, unlocated or unavailable');
   const rows=(await db.query<{id:string;object_id:string;linked_place:string|null;places:number}>(`WITH point AS(SELECT ST_GeomFromGeoJSON($1) g),ids AS (
     SELECT DISTINCT c.object_id FROM rockdev.discovery_candidates c,point p
-    WHERE c.kind=$2 AND c.footprint && p.g AND ST_Covers(c.footprint,p.g) LIMIT 65)
+    WHERE rockdev.current_physical_kind(c.kind)=$2 AND c.footprint && p.g AND ST_Covers(c.footprint,p.g) LIMIT 65)
     SELECT DISTINCT ON(c.object_id) c.id,c.object_id,coalesce(review.place_id,link.boulder_id,o.boulder_id) linked_place,
       (SELECT count(*)::int FROM rockdev.boulders b WHERE b.place_epoch=2 AND b.tombstoned_at IS NULL
-        AND b.standalone_lifecycle<>'ARCHIVED' AND b.feature_kind=$2 AND b.location && c.footprint AND ST_Covers(c.footprint,b.location)
+        AND b.standalone_lifecycle<>'ARCHIVED' AND rockdev.current_physical_kind(b.feature_kind)=$2 AND b.location && c.footprint AND ST_Covers(c.footprint,b.location)
         AND NOT rockdev.product_place_is_quarantined(NULL,b.id)) places
     FROM rockdev.discovery_candidate_base_read(ARRAY(SELECT object_id FROM ids)) c,point p,
       rockdev.discovery_objects o
     LEFT JOIN rockdev.discovery_reviewed_objects review ON review.object_id=o.id AND review.place_kind='BOULDER'
     LEFT JOIN rockdev.discovery_boulder_links link ON link.object_id=o.id
-    WHERE o.id=c.object_id AND c.kind=$2 AND NOT c.excluded AND NOT rockdev.discovery_candidate_is_superseded(c.id) AND ST_Covers(c.footprint,p.g)
+    WHERE o.id=c.object_id AND rockdev.current_physical_kind(c.kind)=$2 AND NOT c.excluded AND NOT rockdev.discovery_candidate_is_superseded(c.id) AND ST_Covers(c.footprint,p.g)
     ORDER BY c.object_id,c.created_at DESC,c.id DESC LIMIT 65`,[JSON.stringify(place.location),place.feature_kind])).rows;
   if(rows.length===0)return await finish('WAITING_CANDIDATE','No eligible scan footprint contains this place');
   // An existing explicit association is retained; competing automatic identities

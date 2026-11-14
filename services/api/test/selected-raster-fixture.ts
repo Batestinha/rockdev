@@ -45,8 +45,8 @@ export async function issueRasterRun(c:PoolClient,pool:DatabasePool,service:Disc
   if(work?.kind!=='SCAN'||work.payload.terrain?.sourceManifestSha256!==registered.sourceManifestSha256)throw Error('Expected the explicitly selected raster fixture');
   const actual={...run,sourceEvidence:{...run.sourceEvidence,sourceSha256:registered.sourceManifestSha256},statistics:{...run.statistics,
     policyMaskSha256:work.payload.terrain.scanPolicyMask!.sha256,minimumBoulderHeightMetres:discoveryScanConfiguration.minimumBoulderHeightMetres,
-    maximumBoulderHeightMetres:discoveryScanConfiguration.maximumBoulderHeightMetres,minimumLowCliffHeightMetres:discoveryScanConfiguration.minimumLowCliffHeightMetres,
-    maximumLowCliffHeightMetres:discoveryScanConfiguration.maximumLowCliffHeightMetres,apronMinimumSourceHeightExclusiveMetres:20,apronPolicy:discoveryApronPolicy}};
+    maximumBoulderHeightMetres:discoveryScanConfiguration.maximumBoulderHeightMetres,minimumAttachedBoulderHeightMetres:discoveryScanConfiguration.minimumAttachedBoulderHeightMetres,
+    maximumAttachedBoulderHeightMetres:discoveryScanConfiguration.maximumAttachedBoulderHeightMetres,apronMinimumSourceHeightExclusiveMetres:20,apronPolicy:discoveryApronPolicy}};
   return {jobId:work.jobId,leaseId:work.leaseId,workSha256:work.workSha256,receipt:{schemaVersion:1,
     contract:'topomare.rockdev.discovery-scan-receipt.v1',status:'COMPLETED',runs:[actual],artifacts:[],imageDigest:`sha256:${'a'.repeat(64)}`,
     resources:{wallSeconds:1,peakRssMiB:100,cpuThreads:1}}};

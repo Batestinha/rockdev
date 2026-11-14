@@ -4,7 +4,8 @@ import {
   DiscoverySceneRegistrationSchema, DiscoveryTrainingSnapshotSchema, DiscoveryTrainingPayloadSchema,
   DiscoveryTrainingReceiptSchema, DiscoveryEvaluationPayloadSchema, DiscoveryEvaluationReceiptSchema, DiscoveryLearningHistorySchema,
   DiscoveryLearningEvidenceV1Schema, ROCKDEV_DISCOVERY_LEARNING_EVIDENCE_V1_CONTRACT,
-  isDiscoveryTrainingScene,
+  isDiscoveryTrainingScene,currentDiscoveryTrainingSnapshot,currentDiscoveryAnnotations,
+  RetainedDiscoveryTrainingSnapshotSchema,RetainedDiscoveryTrainingPayloadSchema,RetainedDiscoveryEvaluationPayloadSchema,
   type DiscoveryLearningScene, type DiscoveryModelArtifact, type DiscoveryTrainingSnapshot,
 } from "@topomare/rockdev-contracts";
 import type { PoolClient } from "pg";
@@ -21,7 +22,7 @@ type Modality="LIDAR"|"VISUAL";
 type SceneRegistration=ReturnType<typeof DiscoverySceneRegistrationSchema.parse>;
 type SceneRow={id:string;registration:SceneRegistration;annotations:unknown;revision:number|null};
 function classReadiness(scenes:DiscoveryLearningScene[]) {
-  return (["BOULDER","LOW_CLIFF"] as const).map(kind=>{
+  return (["BOULDER"] as const).map(kind=>{
     const counts=learningSceneCounts(scenes.map(scene=>({...scene,annotations:scene.annotations.filter(a=>a.kind===kind)})));
     return {kind,...counts,ready:counts.positives>=50&&counts.negatives>=50&&counts.trainingAreas>=3};
   });
@@ -115,7 +116,7 @@ export class DiscoveryLearningService {
     return {...row.registration,scene:this.effectiveScene(row),revision:row.revision??0};
   }
   private effectiveScene(row:SceneRow):DiscoveryLearningScene {
-    const a=row.annotations??emptyAnnotations;
+    const a=currentDiscoveryAnnotations(row.annotations??emptyAnnotations);
     return DiscoveryLearningSceneSchema.parse({...row.registration.scene,...a as object,annotationSha256:discoveryDigest(a)});
   }
   async annotate(actor:string,id:string,raw:unknown,client?:PoolClient) {
@@ -133,7 +134,7 @@ export class DiscoveryLearningService {
       DiscoveryLearningSceneSchema.parse({...row.registration.scene,...annotation,annotationSha256:discoveryDigest(annotation)});
       for(const a of request.annotations) {
         const truth=(await c.query<{valid:boolean}>(`SELECT o.id=$1 AND o.revision=$3 AND
-          o.presence=CASE WHEN $4 THEN 'PRESENT' ELSE 'ABSENT' END AND o.observation->>'kind'=$5 valid
+          o.presence=CASE WHEN $4 THEN 'PRESENT' ELSE 'ABSENT' END AND rockdev.current_physical_kind(o.observation->>'kind')=$5 valid
           FROM rockdev.discovery_effective_observations o WHERE o.object_id=$2`,[a.observationId,a.objectId,a.revision,a.presence,a.kind])).rows[0];
         if(!truth?.valid)discoveryFail("annotation_truth_binding","each annotation must match the object's current human observation");
         // The object must belong to this source window and cannot migrate across held-out partitions.
@@ -191,7 +192,7 @@ export class DiscoveryLearningService {
     return rows.rows.map(row=>this.effectiveScene(row));
   }
   async isStale(raw:unknown,db:DiscoveryDatabase=this.pool) {
-    const snapshot=DiscoveryTrainingSnapshotSchema.parse(raw);
+    const snapshot=RetainedDiscoveryTrainingSnapshotSchema.parse(raw);
     const sceneRows=await db.query<{id:string;annotations:unknown}>(`SELECT s.id,a.annotations FROM rockdev.discovery_scenes s
       JOIN LATERAL(SELECT annotations FROM rockdev.discovery_scene_annotations WHERE scene_id=s.id ORDER BY revision DESC LIMIT 1) a ON true
       WHERE s.id=ANY($1::text[])`,[snapshot.scenes.map(scene=>scene.sceneId)]);
@@ -204,7 +205,7 @@ export class DiscoveryLearningService {
     const truth=new Map(observations.rows.map(row=>[row.object_id,row]));
     for(const scene of snapshot.scenes) {
       const current=annotations.get(scene.sceneId);
-      if(!current||discoveryDigest(current)!==scene.annotationSha256)return true;
+      if(!current||discoveryDigest(currentDiscoveryAnnotations(current))!==discoveryDigest(currentDiscoveryAnnotations({fullyReviewed:scene.fullyReviewed,reviewedRegions:scene.reviewedRegions,annotations:scene.annotations})))return true;
       for(const a of scene.annotations)if(truth.get(a.objectId)?.id!==a.observationId||truth.get(a.objectId)?.revision!==a.revision)return true;
     }
     return false;
@@ -232,7 +233,7 @@ export class DiscoveryLearningService {
       ORDER BY e.created_at DESC,e.id DESC LIMIT 50`);
     const activations=await this.pool.query(`SELECT id,modality,model_sha256 "modelSha256",created_at "createdAt",reason
       FROM rockdev.discovery_model_activations ORDER BY created_at DESC,id DESC LIMIT 50`);
-    const point=await this.pool.query(`SELECT m.sha256,m.kind,m.created_at "createdAt",
+    const point=await this.pool.query(`SELECT m.sha256,rockdev.current_physical_kind(m.kind) kind,m.created_at "createdAt",
       (m.model->>'accepted')::boolean accepted,coalesce(a.model_sha256=m.sha256 AND NOT a.invalidated,false) active,
       coalesce(a.model_sha256=m.sha256 AND a.invalidated,false) invalidated,m.model->'metrics' metrics,m.model->'reasonCodes' "reasonCodes"
       FROM rockdev.discovery_point_rank_models m LEFT JOIN rockdev.discovery_point_rank_active a ON a.kind=m.kind
@@ -261,7 +262,7 @@ export class DiscoveryLearningService {
         FROM rockdev.discovery_learning_control l WHERE modality=$1`,[modality])).rows[0]!;
       const classes=classReadiness(scenes),ready=classes.some(item=>item.ready);
       const previous=(await this.pool.query<{snapshot:unknown}>("SELECT snapshot FROM rockdev.discovery_training_snapshots WHERE modality=$1 ORDER BY created_at DESC,id DESC LIMIT 1",[modality])).rows[0];
-      const changes=changedExamples(scenes,previous?DiscoveryTrainingSnapshotSchema.parse(previous.snapshot).scenes:[]);
+      const changes=changedExamples(scenes,previous?currentDiscoveryTrainingSnapshot(previous.snapshot).scenes:[]);
       result.push({modality,paused:row.paused,...counts,changedExamples:changes,ready:ready,classes,activeModel:row.active_model,
         lastTrainingAt:row.last_training_at?.toISOString()??null,pendingJobs:row.pending_jobs,
         message:row.paused?"Automatic learning is paused.":!ready?"Collecting accepted and busted objects across at least 3 training areas (50 positives and 50 negatives per kind).":
@@ -283,7 +284,7 @@ export class DiscoveryLearningService {
       schemaVersion:1,contract:ROCKDEV_DISCOVERY_LEARNING_EVIDENCE_V1_CONTRACT,
       generatedAt:new Date().toISOString(),modality:"LIDAR",
       requirements:{positiveObjects:50,negativeObjects:50,trainingAreas:3},
-      classes:pointCloud?await pointLearningEvidence(this.pool):(["BOULDER","LOW_CLIFF"] as const).map(kind=>({kind,partitions:counts[kind],
+      classes:pointCloud?await pointLearningEvidence(this.pool):(["BOULDER"] as const).map(kind=>({kind,partitions:counts[kind],
         ready:counts[kind].TRAIN.positiveObjects>=50&&counts[kind].TRAIN.negativeObjects>=50&&counts[kind].TRAIN.geographicAreas>=3})),
       delivery:delivered,
     });
@@ -303,7 +304,7 @@ export class DiscoveryLearningService {
         sum((SELECT count(*) FROM jsonb_array_elements(annotations->'annotations') item WHERE item->>'kind'=target.kind AND (item->>'presence')::boolean)) positives,
         sum((SELECT count(*) FROM jsonb_array_elements(annotations->'annotations') item WHERE item->>'kind'=target.kind AND NOT (item->>'presence')::boolean)
           +CASE WHEN (annotations->>'fullyReviewed')::boolean AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(annotations->'annotations') item WHERE item->>'kind'=target.kind AND (item->>'presence')::boolean) THEN 1 ELSE 0 END) negatives
-      FROM latest CROSS JOIN (VALUES('BOULDER'),('LOW_CLIFF')) target(kind) GROUP BY modality,target.kind
+      FROM latest CROSS JOIN (VALUES('BOULDER')) target(kind) GROUP BY modality,target.kind
     ) SELECT EXISTS(SELECT 1 FROM readiness r JOIN rockdev.discovery_learning_control control USING(modality)
       WHERE NOT control.paused AND control.scheduler_retry_after<=clock_timestamp() AND r.areas>=3 AND r.positives>=50 AND r.negatives>=50
       AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.kind IN ('TRAIN','EVALUATE') AND j.state IN ('QUEUED','RUNNING') AND j.payload->'snapshot'->>'modality'=r.modality)
@@ -341,7 +342,8 @@ export class DiscoveryLearningService {
       const snapshot:DiscoveryTrainingSnapshot=DiscoveryTrainingSnapshotSchema.parse({schemaVersion:1,contract:"topomare.rockdev.discovery-training-snapshot.v1",
         snapshotId:randomUUID(),cutoffAt:new Date().toISOString(),modality,candidateKinds,scenes,contextsByObject});
       const snapshotSha=discoveryDigest(snapshot),base=await this.activeArtifacts(c),model=base.lidar;
-      const payload=DiscoveryTrainingPayloadSchema.parse({snapshot,snapshotSha256:snapshotSha,...(model?{baseModel:model}:{}),
+      const compatibleBase=model&&model.candidateKinds.length===candidateKinds.length&&model.candidateKinds.every(kind=>candidateKinds.includes(kind as 'BOULDER'));
+      const payload=DiscoveryTrainingPayloadSchema.parse({snapshot,snapshotSha256:snapshotSha,...(compatibleBase?{baseModel:model}:{}),
         configuration:{epochs:20,learningRate:.001,seed:parseInt(snapshotSha.slice(0,8),16),maxSeconds:840,maxStepsPerRun:500}});
       await c.query("INSERT INTO rockdev.discovery_training_snapshots(id,modality,snapshot_sha256,snapshot) VALUES($1,$2,$3,$4)",[snapshot.snapshotId,modality,snapshotSha,JSON.stringify(snapshot)]);
       await this.queue(c,"TRAIN",payload,80);
@@ -356,8 +358,9 @@ export class DiscoveryLearningService {
   async publish(c:PoolClient,kind:"TRAIN"|"EVALUATE",payloadInput:unknown,receiptInput:unknown,receiptId:string) {
     if((payloadInput as {snapshot:{modality:string}}).snapshot.modality!=="LIDAR")discoveryFail("scanner_retired","Image learning has been retired");
     if(kind==="TRAIN") {
-      const payload=DiscoveryTrainingPayloadSchema.parse(payloadInput),receipt=DiscoveryTrainingReceiptSchema.parse(receiptInput);
-      const expected=payload.snapshot.scenes.filter(scene=>isDiscoveryTrainingScene(scene,payload.snapshot.candidateKinds)).map(scene=>scene.sceneId).sort();
+      const payload=RetainedDiscoveryTrainingPayloadSchema.parse(payloadInput),receipt=DiscoveryTrainingReceiptSchema.parse(receiptInput);
+      const current=currentDiscoveryTrainingSnapshot(payload.snapshot);
+      const expected=current.scenes.filter(scene=>isDiscoveryTrainingScene(scene,current.candidateKinds)).map(scene=>scene.sceneId).sort();
       if(receipt.snapshotId!==payload.snapshot.snapshotId||receipt.snapshotSha256!==payload.snapshotSha256||receipt.modality!==payload.snapshot.modality||
         discoveryDigest([...receipt.trainingSceneIds].sort())!==discoveryDigest(expected)||receipt.completedEpochs>payload.configuration.epochs)
         discoveryFail("training_binding","training receipt differs from its frozen eligible scenes or configuration");
@@ -367,26 +370,26 @@ export class DiscoveryLearningService {
       if(receipt.initialParameterSha256===receipt.parameterSha256||receipt.optimizerSteps<1||receipt.completedEpochs!==payload.configuration.epochs||receipt.trainingLoss===null)
         discoveryFail("training_not_performed","completed training must demonstrate parameter updates and completed epochs");
       const model=receipt.model!;
-      if(model.snapshotSha256!==payload.snapshotSha256||discoveryDigest(model.candidateKinds)!==discoveryDigest(payload.snapshot.candidateKinds)||
+      if(model.snapshotSha256!==payload.snapshotSha256||discoveryDigest(model.candidateKinds)!==discoveryDigest(current.candidateKinds)||
         model.architecture!==("TERRAIN_FCN_V1"))discoveryFail("model_binding","model metadata differs from its training snapshot");
       await this.artifacts.verify(model);
       await c.query(`INSERT INTO rockdev.discovery_models(model_sha256,snapshot_id,modality,artifact,receipt_id) VALUES($1,$2,$3,$4,$5)`,
         [model.sha256,payload.snapshot.snapshotId,payload.snapshot.modality,JSON.stringify(model),receiptId]);
       if(payload.snapshot.scenes.some(s=>s.partition==="TEST"&&s.annotations.length>0)) {
         const active=await this.activeArtifacts(c),baseline=active.lidar;
-        const evaluation=DiscoveryEvaluationPayloadSchema.parse({snapshot:payload.snapshot,snapshotSha256:payload.snapshotSha256,model,
+        const evaluation=RetainedDiscoveryEvaluationPayloadSchema.parse({snapshot:payload.snapshot,snapshotSha256:payload.snapshotSha256,model,
           ...(baseline?{baselineModel:baseline}:{baselineEngine:"GEOMETRY"}),
           partition:"TEST",scoreThreshold:.35,baselineScoreThreshold:.35,iouThreshold:.5,maxSeconds:840});
         await this.queue(c,"EVALUATE",evaluation,85);
       }
       return;
     }
-    const payload=DiscoveryEvaluationPayloadSchema.parse(payloadInput),receipt=DiscoveryEvaluationReceiptSchema.parse(receiptInput);
+    const payload=RetainedDiscoveryEvaluationPayloadSchema.parse(payloadInput),receipt=DiscoveryEvaluationReceiptSchema.parse(receiptInput);
     if(receipt.snapshotSha256!==payload.snapshotSha256||receipt.modelSha256!==payload.model.sha256)discoveryFail("evaluation_binding","evaluation checkpoint has different inputs");
     if(await this.isStale(payload.snapshot,c))discoveryFail("stale_evaluation_evidence","human corrections invalidate this evaluation snapshot");
     await this.artifacts.verify(receipt.checkpoint);
     if(receipt.status==="CHECKPOINT")return;
-    const evaluated=evaluateDiscoveryReceipt(payload,receipt),evaluationId=discoveryUuid(`evaluation:${receiptId}`);
+    const evaluated=evaluateDiscoveryReceipt({...payload,snapshot:currentDiscoveryTrainingSnapshot(payload.snapshot)},receipt),evaluationId=discoveryUuid(`evaluation:${receiptId}`);
     await c.query(`INSERT INTO rockdev.discovery_evaluations(id,model_sha256,snapshot_id,receipt_id,metrics,gate_passed,reason_codes)
       VALUES($1,$2,$3,$4,$5,$6,$7)`,[evaluationId,payload.model.sha256,payload.snapshot.snapshotId,receiptId,JSON.stringify(evaluated.metrics),evaluated.gatePassed,evaluated.reasonCodes]);
     if(evaluated.gatePassed) {

@@ -10,7 +10,7 @@ export const PublicationReadinessStateSchema=z.enum(['NOT_ENABLED','APPROVED','W
 export const PublicationDeliveryStateSchema=z.enum(['NOT_ENABLED','PENDING_PUBLICATION','PUBLISHED','UPDATES_PENDING','DELIVERY_FAILED','WITHDRAWN']);
 export const PublicationPolicySchema=z.enum(['STAGE_ADVANCED','PAUSED','EXPLICIT_APPROVAL','STAGE_AUTOMATIC']);
 export const PublicationPlaceRefSchema=z.object({placeId:UuidSchema,name:z.string().max(500),
-  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','LOW_CLIFF','CLIFF_TO_APRON'])}).strict();
+  kind:z.enum(['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','CLIFF_TO_APRON'])}).strict();
 export const PublicationReadinessV1Schema=z.object({
   state:PublicationReadinessStateSchema,revision:z.number().int().nonnegative().safe(),
   approvalId:UuidSchema.nullable(),approvedRevision:z.number().int().positive().safe().nullable(),

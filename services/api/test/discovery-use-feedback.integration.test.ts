@@ -11,6 +11,7 @@ import {RockdevPlaceService} from '../src/rockdev/place-service.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {applyUseFeedback,discoveryFeedbackPolicy,discoveryFeedbackSettings,updateDiscoveryFeedbackSettings,admitRockfallArea} from '../src/rockdev/discovery-use-feedback.js';
 import {retainDiscoverySource} from './retained-discovery-fixture.js';
+import {recordPhysicalPosition,recordPhysicalStage} from '../src/rockdev/physical-place-stage.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 async function point(c:PoolClient,x:number,y:number){return (await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point($1,$2),3763),4326))::jsonb g',[x,y])).rows[0].g;}
@@ -24,8 +25,43 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
   await c.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-use-feedback-test',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
   const places=new RockdevPlaceService(pool,{currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})} as never);
   await c.query('SET LOCAL ROLE rockdev_api');
-  const create=async(x:number,y=-24787,featureKind='BOULDER')=>(await places.createBoulder(actor,{mutationId:randomUUID(),name:'Use feedback fixture',parentPlaceId:null,
-    expectedParentAggregateRevision:null,featureKind,location:await point(c,x,y),positionSource:'MANUAL'})).place;
+  // Learning fixtures have a retained photograph and an assessed position.
+  // Unmeasured potential leads remain ineligible (area-learning tests).
+  const establish=async(id:string)=>{
+    const mutation=randomUUID();
+    if((await c.query('SELECT standalone_lifecycle FROM rockdev.boulders WHERE id=$1',[id])).rows[0].standalone_lifecycle!=='BUSTED'){
+      const upload=randomUUID(),submission=randomUUID(),blob=randomUUID(),sha=discoveryDigest(blob);
+      await c.query('RESET ROLE');
+      await c.query('INSERT INTO rockdev.climbing_media_bindings(id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
+      await c.query(`INSERT INTO rockdev.media_blobs(id,object_key,sha256,byte_size,mime_type,width,height,verified_at)
+        VALUES($1,$2,$3,100,'image/jpeg',10,10,clock_timestamp())`,[blob,`sha256/${sha.slice(0,2)}/${sha}`,sha]);
+      await c.query(`INSERT INTO rockdev.photo_upload_intents(id,boulder_id,uploader_user_id,original_file_name,staged_object_key,
+        expected_sha256,expected_byte_size,expected_mime_type,expected_width,expected_height,captured_at,expires_at,mutation_id,request_sha256)
+        VALUES($1,$2,$3,'fixture.jpg',$4,$5,100,'image/jpeg',10,10,clock_timestamp(),clock_timestamp()+interval '1 hour',$6,$5)`,
+        [upload,id,actor,`staged/rockdev/${upload}`,sha,randomUUID()]);
+      await c.query(`INSERT INTO rockdev.photo_submissions(id,boulder_id,uploader_user_id,captured_at,source_kind,submitted_sha256,upload_intent_id)
+        VALUES($1,$2,$3,clock_timestamp(),'DIRECT',$4,$5)`,[submission,id,actor,sha,upload]);
+      await c.query(`INSERT INTO rockdev.protected_photos(submission_id,blob_id,uploader_user_id,canonical_pixel_sha256,pixel_decoder_sha256)
+        VALUES($1,$2,$3,$4,$4)`,[submission,blob,actor,sha]);
+      await c.query('SET LOCAL ROLE rockdev_api');
+    }
+    await c.query("UPDATE rockdev.boulders SET standalone_lifecycle=(CASE WHEN standalone_lifecycle='BUSTED' THEN 'BUSTED' ELSE 'DEVELOPMENT_ADVANCED' END)::rockdev.place_lifecycle,geometry_revision=geometry_revision+1,aggregate_revision=aggregate_revision+1 WHERE id=$1",[id]);
+    await recordPhysicalPosition(c,actor,id,mutation,2);
+    await recordPhysicalStage(c,pool,actor,id,mutation);
+  };
+  const bust=async(id:string)=>{
+    await c.query('RESET ROLE');
+    await c.query("UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,archive_reason='Fixture correction' WHERE boulder_id=$1 AND archived_at IS NULL",[id,actor]);
+    await c.query('SET LOCAL ROLE rockdev_api');
+    const current=(await places.detail(actor,id))!.place;
+    return places.transition(actor,id,{mutationId:randomUUID(),expectedAggregateRevision:current.aggregateRevision,lifecycle:'BUSTED'});
+  };
+  const create=async(x:number,y=-24787,featureKind='BOULDER')=>{
+    const place=(await places.createBoulder(actor,{mutationId:randomUUID(),name:'Use feedback fixture',parentPlaceId:null,
+      expectedParentAggregateRevision:null,featureKind,location:await point(c,x,y),positionSource:'MANUAL'})).place;
+    await establish(place.placeId);
+    return (await places.detail(actor,place.placeId))!.place;
+  };
   const source=async(modality:'LIDAR'|'VISUAL'='LIDAR',bounds=[30784,-24896,30912,-24768])=>{
     const sourceId=randomUUID(),sourceBounds=[Math.floor(bounds[0]!/512)*512,Math.floor(bounds[1]!/512)*512,Math.ceil(bounds[2]!/512)*512,Math.ceil(bounds[3]!/512)*512],sha=discoveryDigest(sourceId);
     const result=await retainDiscoverySource(c,{sourceId,sourceVersion:'fixture',nativeCrs:'EPSG:3763',resolutionMetres:.5,
@@ -52,7 +88,7 @@ async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoverySer
   };
   const apply=()=>applyUseFeedback(c,discovery.learning);
   const state=async()=> (await c.query('SELECT state FROM rockdev.discovery_use_feedback ORDER BY updated_at')).rows.map(r=>r.state);
-  return {c,pool,actor,places,discovery,source,candidate,create,apply,state};
+  return {c,pool,actor,places,discovery,source,candidate,create,establish,bust,apply,state};
 }
 describe.skipIf(!file)('learning from ordinary use',()=>{
   it('waits for source evidence, then records partial positives and later corrections once for LiDAR while rejecting retired imagery writes',async()=>fixture(async f=>{
@@ -60,10 +96,10 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     await expect(f.source('VISUAL')).rejects.toMatchObject({code:'scanner_retired'});
     const lidar=await f.source();await f.apply();expect(await f.state()).toEqual(['APPLIED']);
     for(const s of [lidar])expect((await f.discovery.learning.scene(s.sceneId))!.scene).toMatchObject({fullyReviewed:false,
-      annotations:[{presence:true,kind:'BOULDER',geometry:'POINT',origin:'PLACE_FEEDBACK',revision:1}]});
+      annotations:[{presence:true,kind:'BOULDER',geometry:'POINT',origin:'PLACE_FEEDBACK',revision:2}]});
     await f.apply();expect((await f.discovery.learning.scene(lidar.sceneId))!.revision).toBe(1);
-    await f.places.transition(f.actor,p.placeId,{mutationId:randomUUID(),expectedAggregateRevision:p.aggregateRevision,lifecycle:'BUSTED'});
-    await f.apply();for(const s of [lidar])expect((await f.discovery.learning.scene(s.sceneId))!.scene.annotations).toMatchObject([{presence:false,revision:2}]);
+    await f.bust(p.placeId);
+    await f.apply();for(const s of [lidar])expect((await f.discovery.learning.scene(s.sceneId))!.scene.annotations).toMatchObject([{presence:false,revision:3}]);
     expect((await f.c.query('SELECT count(*)::int n FROM rockdev.discovery_scene_annotations')).rows[0].n).toBe(2);
   }));
   it('associates one containing candidate once, keeps distinct blocks, and makes the manual distance configurable',async()=>fixture(async f=>{
@@ -82,13 +118,15 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
   }));
   it('learns accepted and busted candidates through ordinary place review, and keeps a later correction on the same object',async()=>fixture(async f=>{
     const s=await f.source(),a=await f.candidate(s,30803),b=await f.candidate(s,30823);
-    for(const [candidate,lifecycle] of [[a,'POTENTIAL_UNVISITED'],[b,'BUSTED']] as const)
+    for(const [candidate,lifecycle] of [[a,'POTENTIAL_UNVISITED'],[b,'BUSTED']] as const){
       await f.places.reviewDiscoveryCandidate(f.actor,candidate.id,{requestId:randomUUID(),expectedObservationRevision:0,name:'Reviewed candidate',lifecycle});
+      const place=(await f.c.query('SELECT place_id FROM rockdev.discovery_place_reviews WHERE object_id=$1',[candidate.object])).rows[0].place_id;
+      await f.establish(place);
+    }
     await f.apply();const scene=(await f.discovery.learning.scene(s.sceneId))!;
     expect(scene.scene.annotations.map(a=>a.presence).sort()).toEqual([false,true]);
     const accepted=(await f.c.query('SELECT place_id FROM rockdev.discovery_place_reviews WHERE object_id=$1',[a.object])).rows[0].place_id;
-    const place=(await f.places.detail(f.actor,accepted))!.place;
-    await f.places.transition(f.actor,accepted,{mutationId:randomUUID(),expectedAggregateRevision:place.aggregateRevision,lifecycle:'BUSTED'});
+    await f.bust(accepted);
     await f.apply();
     const corrected=(await f.discovery.learning.scene(s.sceneId))!;
     expect(corrected.revision).toBe(scene.revision+1);
@@ -97,9 +135,9 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
   }));
   it('handles simultaneous corrections without leaving each other stale',async()=>fixture(async f=>{
     const a=await f.create(30803),b=await f.create(30823),s=await f.source();await f.apply();
-    for(const p of [a,b])await f.places.transition(f.actor,p.placeId,{mutationId:randomUUID(),expectedAggregateRevision:p.aggregateRevision,lifecycle:'BUSTED'});
+    for(const p of [a,b])await f.bust(p.placeId);
     await f.apply();const annotations=(await f.discovery.learning.scene(s.sceneId))!.scene.annotations;
-    expect(annotations).toHaveLength(2);expect(annotations.every(a=>!a.presence&&a.revision===2)).toBe(true);
+    expect(annotations).toHaveLength(2);expect(annotations.every(a=>!a.presence&&a.revision===3)).toBe(true);
   }));
   it('reserves ordinary feedback in a held-out geographic area for evaluation',async()=>fixture(async f=>{
     let group=0;while(parseInt(discoveryDigest(`EPSG:3763:${group}:-5`).slice(0,8),16)%100<85)group++;
@@ -155,11 +193,11 @@ describe.skipIf(!file)('learning from ordinary use',()=>{
     const rows=(await f.c.query('SELECT object_id,excluded,exclusion_reasons FROM rockdev.discovery_effective_candidate_read($1)',[[a.object,near.object,far.object,tooShort.object]])).rows;
     expect(rows).toHaveLength(1);expect(rows[0]).toMatchObject({object_id:a.object,excluded:false,exclusion_reasons:[]});
     expect((await f.c.query('SELECT id FROM rockdev.discovery_candidates WHERE id=ANY($1::uuid[])',[[near.id,far.id,tooShort.id]])).rowCount).toBe(0);
-    const boulder=await f.create(30810);await f.create(30815,-24787,'LOW_CLIFF');await f.create(31100);
+    const boulder=await f.create(30810);await f.create(30815,-24787,'BOULDER');await f.create(31100);
     const read=async()=>(await f.c.query('SELECT rockdev.discovery_rockfall_feedback($1) feedback',[a.object])).rows[0].feedback;
+    expect(await read()).toEqual({radiusMetres:50,boulderCount:2,scoreContribution:.08});
+    await f.bust(boulder.placeId);
     expect(await read()).toEqual({radiusMetres:50,boulderCount:1,scoreContribution:.04});
-    await f.places.transition(f.actor,boulder.placeId,{mutationId:randomUUID(),expectedAggregateRevision:boulder.aggregateRevision,lifecycle:'BUSTED'});
-    expect(await read()).toEqual({radiusMetres:50,boulderCount:0,scoreContribution:0});
     const search=await f.places.reviewDiscoveryCandidate(f.actor,a.id,{requestId:randomUUID(),expectedObservationRevision:0,name:'Search here',lifecycle:'POTENTIAL_UNVISITED'});
     expect(search.place.kind).toBe('SEARCH_AREA');
     expect((await f.c.query('SELECT 1 FROM rockdev.discovery_use_feedback WHERE object_id=$1',[a.object])).rowCount).toBe(0);

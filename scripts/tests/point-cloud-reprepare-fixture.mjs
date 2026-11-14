@@ -49,7 +49,7 @@ try{
   check('bootstrap-needs-no-invented-ground-truth',(await db.query('SELECT activation_receipt FROM rockdev.discovery_processing_policy')).rows[0].activation_receipt.qualification==='PROVISIONAL_COMMUNITY_LEARNING'
     &&(await db.query('SELECT count(*)::int n FROM rockdev.discovery_point_quality_receipts')).rows[0].n===0);
   const receipt={contract:'topomare.rockdev.point-cloud-quality.v1',engine:'POINT_CLOUD_V1',workerImageDigest:'sha256:'+sha,
-    accepted:true,geographicallyDisjoint:true,syntheticFixture:true,classes:Object.fromEntries(['BOULDER','LOW_CLIFF','CLIFF_TO_APRON'].map(kind=>[kind,
+    accepted:true,geographicallyDisjoint:true,syntheticFixture:true,classes:Object.fromEntries(['BOULDER','CLIFF_TO_APRON'].map(kind=>[kind,
       {positives:100,negatives:50,positiveGroups:5,partitions:Object.fromEntries(['VALIDATION','TEST'].map(part=>[part,{positives:20,negatives:10,precision:.95,recall:.9}]))}]))};
   await db.query('INSERT INTO rockdev.discovery_point_quality_receipts(sha256,receipt) VALUES($1,$2)',[sha,JSON.stringify(receipt)]);
   await db.query("SELECT rockdev.activate_point_cloud_policy($1,$2,'browser-reprepare-water')",[sha,'sha256:'+sha]);

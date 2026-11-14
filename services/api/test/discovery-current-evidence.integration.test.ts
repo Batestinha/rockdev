@@ -78,12 +78,12 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
     await discoveryDatabaseFixture(file!,async c=>{
       const job=await scan(c,randomUUID()),samples=[];
       for(const height of [1.99,2,5,10,10.01,null,'3'])samples.push(await proposal(c,job,{height}));
-      samples.push(await proposal(c,job,{kind:'LOW_CLIFF',height:7,qualifiedLowCliff:true}));
-      samples.push(await proposal(c,job,{kind:'LOW_CLIFF',height:7}));
+      samples.push(await proposal(c,job,{kind:'BOULDER',height:7,qualifiedLowCliff:true}));
+      samples.push(await proposal(c,job,{kind:'BOULDER',height:7}));
       samples.push(await proposal(c,job,{kind:'CLIFF_TO_APRON',height:20}));
       samples.push(await proposal(c,job,{kind:'CLIFF_TO_APRON',height:20.01}));
       await observe(c,samples[2]!.objectId,'ABSENT');
-      await observe(c,samples[3]!.objectId,'PRESENT','LOW_CLIFF');
+      await observe(c,samples[3]!.objectId,'PRESENT','BOULDER');
       const obsolete=await proposal(c,await scan(c,job.source,{older:true}));
       await observe(c,obsolete.objectId,'PRESENT');
       const original=await readFile(new URL('../../../db/migrations/152_generate_rockfall_candidates_once.sql',import.meta.url),'utf8');
@@ -272,8 +272,8 @@ describe.skipIf(!file)("completed discovery scan supersession (isolated PostGIS)
       const job=await scan(c,randomUUID());
       const boulder10=await proposal(c,job,{height:10,x:30800});
       const boulderOver=await proposal(c,job,{height:10.01,x:30900});
-      const low10=await proposal(c,job,{kind:"LOW_CLIFF",height:10,x:31000,qualifiedLowCliff:true});
-      const lowOver=await proposal(c,job,{kind:"LOW_CLIFF",height:10.01,x:31100,qualifiedLowCliff:true});
+      const low10=await proposal(c,job,{kind:"BOULDER",height:10,x:31000,qualifiedLowCliff:true});
+      const lowOver=await proposal(c,job,{kind:"BOULDER",height:10.01,x:31100,qualifiedLowCliff:true});
       const apron20=await proposal(c,job,{kind:"CLIFF_TO_APRON",height:20,x:31200});
       const apronOver=await proposal(c,job,{kind:"CLIFF_TO_APRON",height:20.01,x:31300});
       const read=async(objectId:string)=>(await c.query("SELECT excluded,exclusion_reasons FROM rockdev.discovery_effective_candidates WHERE object_id=$1",[objectId])).rows[0];

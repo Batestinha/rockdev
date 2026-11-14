@@ -102,7 +102,6 @@ describe.skipIf(!file)('independent approximate locations in point-cloud learnin
     await applyClimbingReplica(c,'0',page);
     expect((await pointAreaBags(c,'BOULDER',pointFeedbackPartition)).map(b=>({id:b.placeId,kind:b.kind,n:b.candidates.length})))
       .toEqual([{id:record.id,kind:'AREA',n:1}]);
-    expect(await pointAreaBags(c,'LOW_CLIFF',pointFeedbackPartition)).toEqual([]);
     await applyClimbingReplica(c,'1',{...page,through:'2',entries:[{...page.entries[0]!,revision:2,available:false,record:{...record,revision:2}}]});
     expect(await pointAreaBags(c,'BOULDER',pointFeedbackPartition)).toEqual([]);
     await applyClimbingReplica(c,'2',{...page,through:'3'});

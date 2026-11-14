@@ -17,7 +17,7 @@ from shapely.geometry import shape, box
 from shapely.ops import transform
 from discovery_crs import PointTransformer as Transformer
 
-KINDS = ('BOULDER', 'LOW_CLIFF', 'CLIFF_TO_APRON')
+KINDS = ('BOULDER', 'CLIFF_TO_APRON')
 PARTITIONS = ('TRAIN', 'VALIDATION', 'TEST')
 MAX_JSON = 16 * 1024**2
 

@@ -63,7 +63,7 @@ class DiscoveryLearningTests(unittest.TestCase):
         target,known,_extents,_mask=ml.terrain_targets(scene,np.ones((64,64),dtype=bool),64,64)
         self.assertEqual(int(known.sum()),12*12)
         self.assertEqual(float(known[0,0,0]),0)
-        self.assertEqual(float(known[1].sum()),0)
+        self.assertEqual(known.shape[0],1)
         self.assertEqual(float(target[0,40,40]),1)
         invalid=np.ones((64,64),dtype=bool);invalid[40,40]=False
         _target,known,_extents,mask=ml.terrain_targets(scene,invalid,64,64)
@@ -127,7 +127,7 @@ class DiscoveryLearningTests(unittest.TestCase):
         self.assertEqual(resumed["parameterSha256"],uninterrupted["parameterSha256"])
         self.assertEqual(resumed["model"]["candidateKinds"],["BOULDER"])
 
-    def test_partial_inactive_classes_do_not_abort_terrain_training(self):
+    def test_retained_low_cliff_training_evidence_becomes_boulder_without_rewriting_snapshot(self):
         active=self.scene("confirmed-boulder",fully_reviewed=False)
         inactive=self.scene("untrained-low-cliff",fully_reviewed=False)
         reviewed=self.scene("reviewed-background",fully_reviewed=False)
@@ -141,8 +141,8 @@ class DiscoveryLearningTests(unittest.TestCase):
         payload={"snapshot":snapshot,"snapshotSha256":ml.digest(snapshot),"configuration":{"seed":23,"epochs":1,"learningRate":.001,"maxSeconds":60,"maxStepsPerRun":10}}
         result=ml.train(payload,self.root,self.root,self.root/"active-class-training","sha256:"+"f"*64)
         self.assertEqual(result["status"],"COMPLETED")
-        self.assertEqual(result["trainingSceneIds"],["confirmed-boulder","reviewed-background"])
-        self.assertEqual(result["optimizerSteps"],2)
+        self.assertEqual(result["trainingSceneIds"],["confirmed-boulder","reviewed-background","untrained-low-cliff"])
+        self.assertEqual(result["optimizerSteps"],3)
         self.assertNotEqual(result["initialParameterSha256"],result["parameterSha256"])
         self.assertEqual(snapshot,original)
         self.assertEqual(result["model"]["candidateKinds"],["BOULDER"])
@@ -176,7 +176,7 @@ class DiscoveryLearningTests(unittest.TestCase):
         with torch.no_grad():
             for parameter in model.parameters():parameter.zero_()
             for layer in (model.first[0],model.first[2],model.up_first[0],model.up_first[2]):layer.weight[0,0,1,1]=1
-            model.centers.weight[0,0,0,0]=10;model.centers.bias[0]=-5;model.centers.bias[1]=-100
+            model.centers.weight[0,0,0,0]=10;model.centers.bias[0]=-5
             model.extents.bias.fill_(math.log(6))
         values=torch.from_numpy(ml.terrain_features(self.elevation,np.ones_like(self.elevation,dtype=bool),.5))
         predictions=ml.predict_terrain(model.eval(),values,.35)
@@ -201,10 +201,22 @@ class DiscoveryLearningTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"worker image"):
             ml.scan(request,self.root,self.root,self.root/"scan","sha256:"+"e"*64)
 
+    def test_retained_two_head_model_only_emits_boulders_from_its_trained_heads(self):
+        model=ml.TerrainFCN(2)
+        path=self.root/"retained-model.pt"
+        metadata={"architecture":"TERRAIN_FCN_V1","snapshotSha256":"c"*64,"candidateKinds":["LOW_CLIFF"]}
+        ml.atomic_torch(path,{**metadata,"state_dict":model.state_dict()})
+        reference={**ml.retain_artifact(self.root,path),**metadata,"modelVersion":"retained"}
+        loaded=ml.load_model(self.root,reference,self.root)
+        self.assertEqual(loaded.output_kinds,(None,"BOULDER"))
+        self.assertEqual(loaded.candidate_kinds,("BOULDER",))
+        self.assertEqual(ml.parameters_hash(loaded),ml.parameters_hash(model))
+        self.assertEqual(ml.retain_artifact(self.root,path)["sha256"],reference["sha256"])
+
     def test_suppression_preserves_adjacent_physical_objects(self):
         predictions=[{"kind":"BOULDER","box":[0,0,4,4],"score":.8},{"kind":"BOULDER","box":[.2,.2,4.2,4.2],"score":.7},
-                     {"kind":"BOULDER","box":[5,0,9,4],"score":.9},{"kind":"LOW_CLIFF","box":[0,0,4,4],"score":.6}]
-        self.assertEqual(len(ml.suppress(predictions)),3)
+                     {"kind":"BOULDER","box":[5,0,9,4],"score":.9},{"kind":"BOULDER","box":[0,0,4,4],"score":.6}]
+        self.assertEqual(len(ml.suppress(predictions)),2)
 
     def test_no_inference_when_only_halo_pixels_remain_valid(self):
         for modality in ['LIDAR']:

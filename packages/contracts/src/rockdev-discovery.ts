@@ -11,13 +11,14 @@ import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from 
 import { RockdevGeoJsonPolygonSchema } from "./rockdev-map.js";
 import { GeologicalAssessmentSchema, GeologicalGateDecisionSchema } from "./rockdev-geology.js";
 import {
-  DiscoveryArtifactSchema, DiscoveryEvaluationPayloadSchema, DiscoveryEvaluationReceiptSchema,
+  DiscoveryArtifactSchema, DiscoveryEvaluationReceiptSchema,
   DiscoveryLearningSceneSchema, DiscoveryModalitySchema, DiscoveryRasterSourceSchema,
-  DiscoveryResourceUsageSchema, DiscoveryScanPayloadSchema, DiscoveryTrainingPayloadSchema,
+  DiscoveryResourceUsageSchema, DiscoveryScanPayloadSchema,
   DiscoveryTrainingReceiptSchema,
+  RetainedDiscoveryTrainingPayloadSchema,RetainedDiscoveryEvaluationPayloadSchema,
 } from "./rockdev-discovery-learning.js";
 
-export const DiscoveryKindSchema = z.enum(["BOULDER", "CLIFF_TO_APRON", "LOW_CLIFF", "CLIMBING_FEATURE", "SCOUTING_AREA", "POTENTIAL_CLIFF"]);
+export const DiscoveryKindSchema = z.enum(["BOULDER","CLIFF_TO_APRON","CLIMBING_FEATURE","SCOUTING_AREA","POTENTIAL_CLIFF"]);
 export type DiscoveryKind = z.infer<typeof DiscoveryKindSchema>;
 export const CandidatePipelineSchema = DiscoverySourceKeySchema;
 export type CandidatePipeline = z.infer<typeof CandidatePipelineSchema>;
@@ -176,8 +177,8 @@ export const DiscoveryWorkSchema = z.discriminatedUnion("kind", [
   z.object({...workBase,kind:z.literal("REFRESH_PRIORITIES"),payload:z.object({revision:z.number().int().positive()}).strict()}).strict(),
   z.object({ ...workBase, kind: z.literal("PUBLISH_MAP_LAYERS"), payload: MapPublicationPayloadSchema }).strict(),
   z.object({ ...workBase, kind: z.literal("SCAN"), payload: DiscoveryScanPayloadSchema }).strict(),
-  z.object({ ...workBase, kind: z.literal("TRAIN"), payload: DiscoveryTrainingPayloadSchema }).strict(),
-  z.object({ ...workBase, kind: z.literal("EVALUATE"), payload: z.union([DiscoveryEvaluationPayloadSchema,ScannerShadowEvaluationPayloadV1Schema]) }).strict(),
+  z.object({ ...workBase, kind: z.literal("TRAIN"), payload: RetainedDiscoveryTrainingPayloadSchema }).strict(),
+  z.object({ ...workBase, kind: z.literal("EVALUATE"), payload: z.union([RetainedDiscoveryEvaluationPayloadSchema,ScannerShadowEvaluationPayloadV1Schema]) }).strict(),
   z.object({ ...workBase, kind: z.literal("REGISTER_SOURCE"), payload: DiscoverySourceWorkPayloadSchema }).strict(),
 ]);
 export type DiscoveryWork = z.infer<typeof DiscoveryWorkSchema>;
@@ -301,13 +302,13 @@ export type DiscoveryObservationRequest = z.infer<typeof DiscoveryObservationReq
 export const DiscoveryStoredObservationSchema = z.union([
   DiscoveryObservationRequestSchema,
   DiscoveryObservationRequestSchema.innerType().extend({
-    method:z.literal('CATALOG_SOURCE'),presence:z.literal('PRESENT'),kind:z.enum(['BOULDER','LOW_CLIFF']),
+    method:z.literal('CATALOG_SOURCE'),presence:z.literal('PRESENT'),kind:z.enum(['BOULDER']),
     placeId:UuidSchema,sourceId:UuidSchema,sourceSubjectId:z.string().max(240),sourceRevisionId:UuidSchema,
     citation:z.record(z.unknown()),approval:z.record(z.unknown()),
   }).strict(),
   DiscoveryObservationRequestSchema.innerType().extend({
     method: z.literal("PLACE_STAGE"), presence: z.enum(["PRESENT", "ABSENT"]),
-    kind: z.enum(["BOULDER", "LOW_CLIFF"]), placeId: UuidSchema,
+    kind: z.enum(["BOULDER"]), placeId: UuidSchema,
     lifecycle: RockdevPlaceLifecycleSchema,sourceStageDecisionId:UuidSchema.optional(),
     horizontalUncertaintyMetres:z.number().finite().nonnegative().nullable().optional(),
   }).strict(),
@@ -330,8 +331,8 @@ export const DiscoveryLearningStatusSchema = z.object({
     trainingPlaces:z.number().int().nonnegative(),emptyPlaces:z.number().int().nonnegative()}).strict().optional(),
   positives: z.number().int().nonnegative(), negatives: z.number().int().nonnegative(), trainingAreas: z.number().int().nonnegative(),
   changedExamples: z.number().int().nonnegative(), ready: z.boolean(),
-  classes:z.array(z.object({kind:z.enum(["BOULDER","LOW_CLIFF"]),positives:z.number().int().nonnegative(),
-    negatives:z.number().int().nonnegative(),trainingAreas:z.number().int().nonnegative(),ready:z.boolean()}).strict()).length(2),
+  classes:z.array(z.object({kind:z.enum(["BOULDER"]),positives:z.number().int().nonnegative(),
+    negatives:z.number().int().nonnegative(),trainingAreas:z.number().int().nonnegative(),ready:z.boolean()}).strict()).length(1),
   activeModel: z.string().nullable(), lastTrainingAt: IsoDateTimeSchema.nullable(),
   pendingJobs: z.number().int().nonnegative(), message: z.string(),
 }).strict();
@@ -354,12 +355,12 @@ export const DiscoveryQualityMetricsSchema=z.object({
 }).strict();
 export const DiscoveryEvaluationMetricsSchema=z.object({
   overall:DiscoveryQualityMetricsSchema,
-  byKind:z.record(z.enum(["BOULDER","LOW_CLIFF"]),DiscoveryQualityMetricsSchema.extend({positiveObjects:z.number().int().nonnegative(),negativeObjects:z.number().int().nonnegative().optional(),negativeSpecificity:z.number().min(0).max(1).optional(),areas:z.number().int().nonnegative()}).strict()),
+  byKind:z.record(z.enum(["BOULDER"]),DiscoveryQualityMetricsSchema.extend({positiveObjects:z.number().int().nonnegative(),negativeObjects:z.number().int().nonnegative().optional(),negativeSpecificity:z.number().min(0).max(1).optional(),areas:z.number().int().nonnegative()}).strict()),
   byContext:z.record(z.string().min(1).max(100),z.object({positiveObjects:z.number().int().nonnegative(),truePositives:z.number().int().nonnegative(),
     falseNegatives:z.number().int().nonnegative(),recall:z.number().min(0).max(1)}).strict()),
 }).strict();
 export const DiscoveryLearningHistorySchema=z.object({
-  pointEvaluations:z.array(z.object({sha256:Sha256Schema,kind:z.enum(["BOULDER","LOW_CLIFF"]),createdAt:IsoDateTimeSchema,
+  pointEvaluations:z.array(z.object({sha256:Sha256Schema,kind:z.enum(["BOULDER"]),createdAt:IsoDateTimeSchema,
     accepted:z.boolean(),active:z.boolean(),invalidated:z.boolean(),reasonCodes:z.array(z.string()),
     metrics:z.record(z.object({positives:z.number().int().nonnegative(),negatives:z.number().int().nonnegative(),areas:z.number().int().nonnegative(),
       auc:z.number().min(0).max(1).nullable(),baselineAuc:z.number().min(0).max(1).nullable()}).strict())}).strict()).max(50).default([]),

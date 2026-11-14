@@ -5,7 +5,7 @@ import {inventorySections,inventoryTrail,offlineInventory} from '../src/place-in
 const point={type:'Point' as const,coordinates:[-9.1,38.4] as [number,number]};
 const root='00000000-0000-4000-8000-000000000001';
 const candidate:RockdevPlaceInventoryItem={recordType:'CANDIDATE',candidateId:'00000000-0000-4000-8000-000000000002',
-  objectId:'00000000-0000-4000-8000-000000000003',name:'Potential short cliff',kind:'LOW_CLIFF',lifecycle:'UNREVIEWED',
+  objectId:'00000000-0000-4000-8000-000000000003',name:'Potential boulder',kind:'BOULDER',lifecycle:'UNREVIEWED',
   parentPlaceId:root,location:point,score:.7,breadcrumbs:[{placeId:root,name:'Arrábida',kind:'REGION'}]};
 const standalone:RockdevPlaceInventoryItem={recordType:'PLACE',placeId:'00000000-0000-4000-8000-000000000004',name:'Loose block',
   kind:'BOULDER',featureKind:'BOULDER',source:'DIRECT',lifecycle:'POTENTIAL_UNVISITED',parentPlaceId:null,location:point,breadcrumbs:[]};
@@ -16,7 +16,7 @@ describe('place inventory presentation',()=>{
   it('groups nested candidates under their root and keeps ungrouped records visible',()=>{
     const sections=inventorySections([standalone,candidate]);
     expect(sections.map(section=>section.label)).toEqual(['Arrábida','Standalone and ungrouped']);
-    expect(inventoryTrail(candidate)).toBe('Arrábida › Potential short cliff');
+    expect(inventoryTrail(candidate)).toBe('Arrábida › Potential boulder');
   });
   it('groups each region with its descendants when the region itself is present',()=>{
     expect(inventorySections([region,candidate,standalone]).map(section=>[section.label,section.entries.length]))
@@ -27,7 +27,7 @@ describe('place inventory presentation',()=>{
     const entries=offlineInventory(cached,'',undefined,undefined);
     expect(entries).toMatchObject([{recordType:'PLACE',placeId:root},{recordType:'PLACE',placeId:standalone.placeId,
       breadcrumbs:[{placeId:root,name:'Arrábida'}]}]);
-    expect(offlineInventory(cached,'block','LOW_CLIFF',undefined)).toEqual([]);
+    expect(offlineInventory(cached,'block','CLIFF',undefined)).toEqual([]);
     expect(offlineInventory(cached,'',undefined,'DEVELOPMENT_STARTED')).toHaveLength(1);
   });
 });

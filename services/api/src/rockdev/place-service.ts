@@ -103,7 +103,7 @@ function prospectColumn(place:string) {
 }
 
 interface BoulderRow {
-  feature_kind: "BOULDER" | "LOW_CLIFF";
+  feature_kind: "BOULDER";
   id: string;
   parent_place_id: string | null;
   parent_depth: number;
@@ -422,12 +422,12 @@ export class RockdevPlaceService {
                     (characteristic.payload->>'maximumUsableHeightMetres')::double precision >= $8)))
             UNION ALL
             SELECT boulder.id,boulder.name,'BOULDER',CASE WHEN boulder.creation_origin IN('DETECTOR','CATALOG') THEN boulder.creation_origin ELSE boulder.source_kind::text END,
-              boulder.feature_kind,CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END,
+              rockdev.current_physical_kind(boulder.feature_kind) feature_kind,CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END,
               boulder.parent_place_id,boulder.location,boulder.created_by,boulder.created_at,boulder.last_human_editor_id,boulder.last_human_edit_at
             FROM rockdev.boulders boulder
             WHERE boulder.place_epoch=2 AND boulder.tombstoned_at IS NULL AND ($3::boolean OR boulder.archived_at IS NULL)
               AND NOT rockdev.product_place_is_quarantined(NULL,boulder.id)
-              AND ($1::uuid IS NULL OR boulder.id>$1) AND ($2::text IS NULL OR $2='BOULDER' OR boulder.feature_kind=$2)
+              AND ($1::uuid IS NULL OR boulder.id>$1) AND ($2::text IS NULL OR $2='BOULDER' OR rockdev.current_physical_kind(boulder.feature_kind)=$2)
               AND ($4::text IS NULL OR CASE WHEN boulder.archived_at IS NULL THEN boulder.standalone_lifecycle::text ELSE 'ARCHIVED' END=$4)
               ${boulderNamePredicate}
               AND (NOT $7::boolean OR EXISTS(SELECT 1 FROM rockdev.subject_characteristics characteristic
@@ -456,7 +456,7 @@ export class RockdevPlaceService {
         if(saved.rows.length>input.limit)nextCursor=`S:${saved.rows[input.limit-1]!.id}`;
       }
       const areaNames=['Potential rock cluster','Potential rockfall receiving area','Potential exposed bedrock','Potential scouting area'];
-      const candidateNames={CLIMBING_FEATURE:['Potential boulder'],SCOUTING_AREA:areaNames,BOULDER:['Potential boulder'],LOW_CLIFF:['Potential boulder'],CLIFF_TO_APRON:areaNames} as const;
+      const candidateNames={CLIMBING_FEATURE:['Potential boulder'],SCOUTING_AREA:areaNames,BOULDER:['Potential boulder'],CLIFF_TO_APRON:areaNames} as const;
       const candidateNameMatches=Object.entries(candidateNames).some(([kind,names])=>(!input.kind||input.kind===kind)
         &&names.some(name=>normalizeSearchText(name).includes(input.q)))&&tideFilter===undefined;
       if(!nextCursor&&input.includeCandidates&&candidateNameMatches&&(!input.lifecycle||input.lifecycle==='UNREVIEWED')) {

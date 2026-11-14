@@ -18,10 +18,10 @@ describe.skipIf(!file)('written place inventory against PostGIS',()=>{
       await client.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
         VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,sha,JSON.stringify({terrain:{source:{sourceId:job,nativeCrs:'EPSG:3763'},cell:{bounds:[0,0,512,512]}}})]);
       await client.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
-        VALUES($1,'LOW_CLIFF',ST_SetSRID(ST_Point(-8.5,40),4326),ST_MakeEnvelope(-8.5001,39.9999,-8.4999,40.0001,4326))`,[object]);
+        VALUES($1,'BOULDER',ST_SetSRID(ST_Point(-8.5,40),4326),ST_MakeEnvelope(-8.5001,39.9999,-8.4999,40.0001,4326))`,[object]);
       await client.query(`INSERT INTO rockdev.discovery_candidates
         (id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
-        SELECT $1::uuid,id,$3::uuid,$1::uuid::text,'LOW_CLIFF','LIDAR','GEOMETRY',$3::uuid::text,$4,location,footprint,.7,$5,false
+        SELECT $1::uuid,id,$3::uuid,$1::uuid::text,'BOULDER','LIDAR','GEOMETRY',$3::uuid::text,$4,location,footprint,.7,$5,false
         FROM rockdev.discovery_objects WHERE id=$2`,[candidate,object,job,sha,JSON.stringify({score:.7,base:{},metrics:{heightMetres:3,faceSlopeDegrees:60,baseMeanSlopeDegrees:5,baseP90SlopeDegrees:7,baseMaxStepMetres:.2},
           geology:{lithologies:[],contexts:[],behavior:[],composition:'UNSPECIFIED',coverage:'MISSING',conflictingObjectEvidence:false},
           geologicalGate:{decision:'NO_VETO',scoreContribution:0,reasonCodes:[],evidenceIds:[]},exclusionReasons:[]})]);
@@ -33,10 +33,10 @@ describe.skipIf(!file)('written place inventory against PostGIS',()=>{
       ]);
       expect((await service.inventory(actor,{})).entries).toMatchObject([
         {recordType:'PLACE',placeId:region},
-        {recordType:'CANDIDATE',candidateId:candidate,kind:'LOW_CLIFF',name:'Potential boulder',parentPlaceId:region,jobId:job,
+        {recordType:'CANDIDATE',candidateId:candidate,kind:'BOULDER',name:'Potential boulder',parentPlaceId:region,jobId:job,
           breadcrumbs:[{placeId:region,name:'Inventory region'}]},
       ]);
-      expect((await service.inventory(actor,{kind:'LOW_CLIFF',lifecycle:'UNREVIEWED'})).entries).toMatchObject([
+      expect((await service.inventory(actor,{kind:'BOULDER',lifecycle:'UNREVIEWED'})).entries).toMatchObject([
         {recordType:'CANDIDATE',candidateId:candidate},
       ]);
       expect((await service.inventory(actor,{q:'potential boulder',lifecycle:'UNREVIEWED'})).entries)
@@ -51,13 +51,13 @@ describe.skipIf(!file)('written place inventory against PostGIS',()=>{
       // eligible candidate still has to be reachable through the inventory cursor.
       await client.query('RESET ROLE');
       await client.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
-        SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'LOW_CLIFF',
+        SELECT ('00000000-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,'BOULDER',
           ST_SetSRID(ST_Point(-8.5,40),4326),ST_MakeEnvelope(-8.5001,39.9999,-8.4999,40.0001,4326)
         FROM generate_series(1,1001) n`);
       await client.query(`INSERT INTO rockdev.discovery_candidates
         (id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
         SELECT ('00000001-0000-4000-8000-'||lpad(n::text,12,'0'))::uuid,object.id,$1,
-          object.id::text,'LOW_CLIFF','LIDAR','GEOMETRY',$1::uuid::text,$2,
+          object.id::text,'BOULDER','LIDAR','GEOMETRY',$1::uuid::text,$2,
           object.location,object.footprint,.7,jsonb_build_object('score',.7,'base',jsonb_build_object(),
             'metrics',jsonb_build_object('heightMetres',CASE WHEN n<=1000 THEN 14 ELSE 3 END,
               'faceSlopeDegrees',60,'baseMeanSlopeDegrees',5,'baseP90SlopeDegrees',7,'baseMaxStepMetres',.2),

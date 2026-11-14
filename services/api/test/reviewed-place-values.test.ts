@@ -12,9 +12,9 @@ describe('reviewed place measurements',()=>{
     expect(facts.get('development_stage')).toBe('DEVELOPMENT_ADVANCED');
     expect(SourceSpatialObservationV1Schema.parse(placeFactValues({...place,horizontalUncertaintyMetres:null}).get('spatial_observation')).positionalUncertainty).toBeNull();
   });
-  it('keeps low cliffs and parking as their actual subject kinds and omits unlocated spatial facts',()=>{
-    expect(SourceSpatialObservationV1Schema.parse(placeFactValues({...place,kind:'low_cliff'}).get('spatial_observation')))
-      .toMatchObject({subject:{kind:'low_cliff'},role:'subject_position'});
+  it('keeps boulders and parking as their actual subject kinds and omits unlocated spatial facts',()=>{
+    expect(SourceSpatialObservationV1Schema.parse(placeFactValues({...place,kind:'boulder'}).get('spatial_observation')))
+      .toMatchObject({subject:{kind:'boulder'},role:'subject_position'});
     expect(SourceSpatialObservationV1Schema.parse(placeFactValues({...place,kind:'parking'}).get('spatial_observation')))
       .toMatchObject({subject:{kind:'parking'},role:'parking'});
     expect(placeFactValues({...place,location:null}).has('spatial_observation')).toBe(false);

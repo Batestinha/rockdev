@@ -15,7 +15,10 @@ export const DiscoveryArtifactSchema = z.object({
   mediaType: z.string().min(1).max(100),
 }).strict();
 export type DiscoveryArtifact = z.infer<typeof DiscoveryArtifactSchema>;
-export const DiscoveryLearnedKindSchema = z.enum(["BOULDER", "LOW_CLIFF"]);
+export const DiscoveryLearnedKindSchema = z.enum(["BOULDER"]);
+// Immutable model headers retain their original class labels. They are not
+// current candidate kinds; the worker projects both historical heads to boulders.
+const RetainedModelKindSchema=z.enum(['BOULDER','LOW_CLIFF']);
 export const DiscoveryModalitySchema = z.enum(["LIDAR", "VISUAL"]);
 export const DiscoveryPixelBoxSchema = z.tuple([
   z.number().finite().nonnegative(), z.number().finite().nonnegative(),
@@ -59,7 +62,7 @@ export const DiscoveryRasterPreparationSchema = z.object({
 export const DiscoveryModelArtifactSchema = DiscoveryArtifactSchema.extend({
   architecture: z.enum(["TERRAIN_FCN_V1", "MOBILENET_FRCNN_V1"]),
   modelVersion: z.string().min(1).max(200), snapshotSha256: Sha256Schema,
-  candidateKinds: z.array(DiscoveryLearnedKindSchema).min(1).max(2),
+  candidateKinds: z.array(RetainedModelKindSchema).min(1).max(2),
 }).strict();
 export type DiscoveryModelArtifact = z.infer<typeof DiscoveryModelArtifactSchema>;
 export const DiscoveryScanPayloadSchema = z.object({
@@ -136,6 +139,32 @@ export const DiscoveryTrainingSnapshotSchema = z.object({
   }
 });
 export type DiscoveryTrainingSnapshot = z.infer<typeof DiscoveryTrainingSnapshotSchema>;
+/** Retained job bytes keep their original labels and hashes. New snapshots use
+ * DiscoveryTrainingSnapshotSchema; consumers decode history explicitly. */
+const RetainedLearningSceneSchema=DiscoveryLearningSceneSchema.innerType().extend({
+  annotations:z.array(DiscoveryLearningAnnotationSchema.extend({kind:RetainedModelKindSchema})).max(2000),
+}).superRefine((scene,ctx)=>{
+  const checked=DiscoveryLearningSceneSchema.safeParse({...scene,annotations:scene.annotations.map(a=>({...a,kind:'BOULDER'}))});
+  if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);
+});
+export const RetainedDiscoveryTrainingSnapshotSchema=DiscoveryTrainingSnapshotSchema.innerType().extend({
+  candidateKinds:z.array(RetainedModelKindSchema).min(1).max(2),scenes:z.array(RetainedLearningSceneSchema).min(1).max(2000),
+}).superRefine((snapshot,ctx)=>{
+  const checked=DiscoveryTrainingSnapshotSchema.safeParse({...snapshot,candidateKinds:['BOULDER'],scenes:snapshot.scenes.map(scene=>
+    ({...scene,annotations:scene.annotations.map(a=>({...a,kind:'BOULDER'}))}))});
+  if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);
+});
+export function currentDiscoveryTrainingSnapshot(raw:unknown):DiscoveryTrainingSnapshot{
+  const snapshot=RetainedDiscoveryTrainingSnapshotSchema.parse(raw);
+  return DiscoveryTrainingSnapshotSchema.parse({...snapshot,candidateKinds:['BOULDER'],scenes:snapshot.scenes.map(scene=>
+    ({...scene,annotations:scene.annotations.map(a=>({...a,kind:'BOULDER'}))}))});
+}
+const RetainedAnnotationsSchema=z.object({fullyReviewed:z.boolean(),reviewedRegions:z.array(DiscoveryPixelBoxSchema).default([]),
+  annotations:z.array(DiscoveryLearningAnnotationSchema.extend({kind:RetainedModelKindSchema})).max(2000)}).strict();
+export function currentDiscoveryAnnotations(raw:unknown){
+  const value=RetainedAnnotationsSchema.parse(raw);
+  return {...value,annotations:value.annotations.map(a=>({...a,kind:'BOULDER' as const}))};
+}
 export const DiscoveryTrainingPayloadSchema = z.object({
   snapshot:DiscoveryTrainingSnapshotSchema,snapshotSha256:Sha256Schema,
   baseModel:DiscoveryModelArtifactSchema.optional(),
@@ -155,6 +184,12 @@ export const DiscoveryEvaluationPayloadSchema = z.object({
   if(value.baselineEngine&&(value.snapshot.modality==="LIDAR"?value.baselineEngine!=="GEOMETRY":value.baselineEngine!=="OWL_VIT"))context.addIssue({code:"custom",path:["baselineEngine"],message:"baseline differs from the evaluated modality"});
 });
 export type DiscoveryEvaluationPayload = z.infer<typeof DiscoveryEvaluationPayloadSchema>;
+export const RetainedDiscoveryTrainingPayloadSchema=DiscoveryTrainingPayloadSchema.extend({snapshot:RetainedDiscoveryTrainingSnapshotSchema});
+export const RetainedDiscoveryEvaluationPayloadSchema=DiscoveryEvaluationPayloadSchema.innerType().extend({snapshot:RetainedDiscoveryTrainingSnapshotSchema})
+  .superRefine((value,ctx)=>{
+    const checked=DiscoveryEvaluationPayloadSchema.safeParse({...value,snapshot:currentDiscoveryTrainingSnapshot(value.snapshot)});
+    if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);
+  });
 export const DiscoveryObjectPredictionSchema=z.object({kind:DiscoveryLearnedKindSchema,box:DiscoveryPixelBoxSchema,score:z.number().min(0).max(1)}).strict();
 export const DiscoveryScenePredictionsSchema=z.object({sceneId:z.string().min(1).max(200),sourceSha256:Sha256Schema,annotationSha256:Sha256Schema,predictions:z.array(DiscoveryObjectPredictionSchema).max(2000),baselinePredictions:z.array(DiscoveryObjectPredictionSchema).max(2000).optional()}).strict();
 export const DiscoveryResourceUsageSchema=z.object({wallSeconds:z.number().nonnegative(),peakRssMiB:z.number().nonnegative(),cpuThreads:z.literal(1)}).strict();

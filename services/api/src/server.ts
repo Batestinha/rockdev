@@ -1623,15 +1623,15 @@ export function createServer(input: {
 
   server.get('/v1/rockdev/places/:placeId/source-maps/:assetId/:sha256', async (request, reply) =>
     authorized(request, reply, "rockdev.view", async () => {
-      if(!climbingPlaces||!input.sourceMapBytes)return reply.code(404).send({ error: "source_map_unavailable" });
+      if(!input.sharedClimbing||!input.sourceMapBytes)return reply.code(404).send({ error: "source_map_unavailable" });
       const params=z.object({placeId:ClimbingRecordIdSchema,assetId:z.string().regex(/^[-_.:A-Za-z0-9]{1,200}$/u),
         sha256:z.string().regex(/^[0-9a-f]{64}$/u)}).strict().safeParse(request.params);
       if(!params.success)return reply.code(400).send({ error: "invalid_request" });
       try {
         // Only a map this place's own record references is served: an area does not serve its sectors' maps.
-        const detail=await climbingPlaces.detail(climbingCredential(request),params.data.placeId);
-        const media=(detail.place.record.media??[]) as {kind:string;assetId:string;sha256?:string|null}[];
-        if(!media.some(m=>m.kind==='SOURCE_MAP'&&m.assetId===params.data.assetId&&m.sha256===params.data.sha256))
+        const record=await input.sharedClimbing.record(climbingCredential(request),params.data.placeId);
+        const media=record.media;
+        if(!media.some(m=>['SOURCE_MAP','PHOTO','TOPO'].includes(m.kind)&&m.provider==='CATALOG'&&m.assetId===params.data.assetId&&m.sha256===params.data.sha256))
           return reply.code(404).send({ error: "source_map_unavailable" });
         const bytes=await input.sourceMapBytes(params.data.assetId,params.data.sha256);
         if(!bytes)return reply.code(404).send({ error: "source_map_unavailable" });

@@ -307,7 +307,7 @@ const NationalDetectorAdminPanel=deferredWorkflow(async()=>({default:(await impo
 type CanvasMapTool = "BROWSE" | "PLACE_MARKER" | "ELEVATION" | "PROFILE" | "INSPECT" | "SCAN_CELLS";
 
 interface CreateFields {
-  featureKind?:"BOULDER"|"LOW_CLIFF";
+  featureKind?:"BOULDER";
   /** A climbing place is a boulder or a cliff (one Add climbing place, user 2026-11-12). */
   kind: CreatablePlaceKind|'CLIFF';
   routeKinds?: CliffRouteKind[];
@@ -1371,12 +1371,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const connectedDrafts=useMemo(()=>offlineBoulderDrafts.filter(place=>place.kind==="BOULDER"&&place.location&&
     (!viewport||place.location.coordinates[0]>=viewport.west&&place.location.coordinates[0]<=viewport.east&&
       place.location.coordinates[1]>=viewport.south&&place.location.coordinates[1]<=viewport.north)&&
-    (!inventoryKind||inventoryKind==="BOULDER"||inventoryKind===place.featureKind)&&
+    (!inventoryKind||inventoryKind==="BOULDER")&&
     (!inventoryLifecycle||inventoryLifecycle===place.lifecycle)&&!characteristicFilters.length),
     [offlineBoulderDrafts,viewport,inventoryKind,inventoryLifecycle,characteristicFilters]);
   const filteredPlaces=useMemo(()=>offline.online?[...(placeFeed?.places??[]),...connectedDrafts]:placeFeed?.places.filter(place=>
     (!inventoryLifecycle||place.lifecycle===inventoryLifecycle)&&
-    (!inventoryKind||place.kind===inventoryKind||(place.kind==='BOULDER'&&place.featureKind===inventoryKind)))??[],
+    (!inventoryKind||place.kind===inventoryKind))??[],
     [offline.online,placeFeed?.places,connectedDrafts,inventoryLifecycle,inventoryKind]);
   const contextPlaces=useMemo(()=>[...new Map([...filteredPlaces,...hierarchy.places,...(selectedPlace?[selectedPlace]:[])]
     .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);

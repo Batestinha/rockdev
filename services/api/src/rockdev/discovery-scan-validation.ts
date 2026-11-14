@@ -1,4 +1,4 @@
-import {SCANNER_MODULAR_POLICY} from '@topomare/rockdev-contracts';
+import {SCANNER_MODULAR_POLICY,attachedBoulderConfiguration,currentDiscoveryKind} from '@topomare/rockdev-contracts';
 import type { DiscoveryScanPayload, DiscoveryScanReceiptSchema } from "@topomare/rockdev-contracts";
 import type { z } from "zod";
 import { discoveryFail } from "./discovery-support.js";
@@ -78,9 +78,10 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
         if(run.statistics.apronPolicy!==discoveryApronPolicy||
           run.statistics.apronMinimumSourceHeightExclusiveMetres!==discoveryScanConfiguration.minimumRockfallSourceHeightExclusiveMetres)
           discoveryFail("scan_apron_policy_binding","geometric run does not attest the issued rockfall source and connected-base policy");
-        if(run.statistics.minimumLowCliffHeightMetres!==discoveryScanConfiguration.minimumLowCliffHeightMetres||
-          run.statistics.maximumLowCliffHeightMetres!==discoveryScanConfiguration.maximumLowCliffHeightMetres)
-          discoveryFail("scan_short_cliff_policy_binding","geometric run differs from its issued short-cliff height range");
+        const attached=attachedBoulderConfiguration(run.statistics);
+        if(attached.minimumAttachedBoulderHeightMetres!==discoveryScanConfiguration.minimumAttachedBoulderHeightMetres||
+          attached.maximumAttachedBoulderHeightMetres!==discoveryScanConfiguration.maximumAttachedBoulderHeightMetres)
+          discoveryFail("scan_attached_boulder_policy_binding","geometric run differs from its issued boulder height range");
       }
       continue;
     }
@@ -93,7 +94,7 @@ export function validateDiscoveryScanReceipt(payload:DiscoveryScanPayload,receip
       discoveryFail("scan_configuration_binding","learned terrain run differs from its issued windows, threshold or completion policy");
     if(model) {
       if(stats.modelSha256!==model.sha256||stats.snapshotSha256!==model.snapshotSha256||stats.modelVersion!==model.modelVersion||
-        run.candidates.some(candidate=>!model.candidateKinds.includes(candidate.kind as "BOULDER"|"LOW_CLIFF")))
+        run.candidates.some(candidate=>!model.candidateKinds.some(kind=>currentDiscoveryKind(kind)===candidate.kind)))
         discoveryFail("scan_model_binding","learned scan differs from the activated immutable model and its training snapshot");
     } else discoveryFail("scan_model_binding","learned terrain scan requires an activated model");
   }
@@ -154,8 +155,9 @@ function validatePointReceipt(payload:DiscoveryScanPayload,receipt:Receipt){
     discoveryFail('point_coverage_support','Assessed coverage requires observed eligible points');
   const [w,s,e,n]=p.cell.bounds,h=p.cell.haloMetres;
   const expectedWindows=(Math.ceil(e/64)-Math.floor(w/64))*(Math.ceil(n/64)-Math.floor(s/64));
+  const attached=attachedBoulderConfiguration(run.statistics);
   const legacyPolicyMismatch=!modular&&(run.statistics.minimumBoulderHeightMetres!==2||run.statistics.maximumBoulderHeightMetres!==10||
-    run.statistics.minimumLowCliffHeightMetres!==2||run.statistics.maximumLowCliffHeightMetres!==10||
+    attached.minimumAttachedBoulderHeightMetres!==2||attached.maximumAttachedBoulderHeightMetres!==10||
     run.statistics.apronMinimumSourceHeightExclusiveMetres!==20||run.statistics.apronPolicy!==(independent?'point-source-face-v2':'point-connected-gentle-base-v1'));
   if(m.windowsTotal!==expectedWindows||legacyPolicyMismatch)
     discoveryFail('point_configuration_binding','Point run differs from its issued windows or eligibility policy');

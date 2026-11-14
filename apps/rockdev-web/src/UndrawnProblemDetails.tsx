@@ -1,3 +1,4 @@
+import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import {loadPlaceMediaV5} from './media-api.js';
 import type {ProblemReference} from '@topomare/rockexplorer';
@@ -42,7 +43,7 @@ export function UndrawnProblemDetails({id,onClose}:{id:string;onClose:()=>void})
  };
  return <Modal open title={problem?.name??t('Problem')} footer={null} onCancel={onClose} destroyOnClose>
   <Space direction="vertical" style={{width:'100%'}}>
-   <Typography.Paragraph>{t('This problem has no drawing yet. Its name, grade and description can be edited now.')}</Typography.Paragraph>
+   <ImportedClimbDetails id={id} online={offline.online}/>
    {error?<Alert type="error" message={tm(error)}/>:null}{notice?<Alert type="success" message={notice}/>:null}
    {problem?.archived?<Alert type="info" message={t('Archived')}/>:problem&&offline.online?
     <CollaborativeProblemEditor key={id} metadataOnly references={references} problem={{id,problemName:problem.name,...(problem.grade?{gradeValue:problem.grade}:{}),description:problem.description,characteristics:[]}} onActivity={()=>setRefresh(v=>v+1)}/>:

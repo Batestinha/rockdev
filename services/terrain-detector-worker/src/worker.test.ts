@@ -163,7 +163,7 @@ describe("current discovery worker",()=>{
     };
     await expect(new DiscoveryWorker(config,{fetch:api([claim],published,failures),runNative:runner}).runOnce()).resolves.toBe(true);
     expect(requests).toHaveLength(1);
-    expect(requests[0]!.configuration).toEqual({minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5,maximumLowCliffHeightMetres:5});
+    expect(requests[0]!.configuration).toEqual({minimumBoulderHeightMetres:2,maximumBoulderHeightMetres:5,maximumAttachedBoulderHeightMetres:5});
     expect(DiscoveryPublishSchema.parse(published[0]).workSha256).toBe(claim.workSha256);
     expect(failures).toEqual([]);
   });

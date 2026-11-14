@@ -20,10 +20,10 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
         VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','COMPLETED',clock_timestamp())`,
         [job,jobDigest,JSON.stringify({terrain:{source:{sourceId:job,nativeCrs:'EPSG:3763'},cell:{bounds:[0,0,512,512]}}})]);
       await owner.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint)
-        VALUES($1,'LOW_CLIFF',ST_SetSRID(ST_Point(-8.5,40),4326),ST_MakeEnvelope(-8.5001,39.9999,-8.4999,40.0001,4326))`,[object]);
+        VALUES($1,'BOULDER',ST_SetSRID(ST_Point(-8.5,40),4326),ST_MakeEnvelope(-8.5001,39.9999,-8.4999,40.0001,4326))`,[object]);
       await owner.query(`INSERT INTO rockdev.discovery_candidates
         (id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
-        SELECT $1::uuid,id,$3::uuid,$1::uuid::text,'LOW_CLIFF','LIDAR','GEOMETRY',$3::uuid::text,$4,location,footprint,.7,
+        SELECT $1::uuid,id,$3::uuid,$1::uuid::text,'BOULDER','LIDAR','GEOMETRY',$3::uuid::text,$4,location,footprint,.7,
           '{"score":0.7,"metrics":{"heightMetres":4,"faceSlopeDegrees":60,"baseMeanSlopeDegrees":4,"baseP90SlopeDegrees":8,"baseMaxStepMetres":0.2},"base":{},"exclusionReasons":[],"geologicalGate":{"decision":"NO_VETO"}}'::jsonb,false
         FROM rockdev.discovery_objects WHERE id=$2`,[candidate,object,job,jobDigest]);
       const gateway:RockdevMediaGateway={authorizeUpload:async()=>({uploadUrl:"https://media.invalid/upload",uploadMethod:"PUT",requiredHeaders:{}}),
@@ -60,7 +60,7 @@ describe.skipIf(!file)("unified Browse against isolated PostGIS",()=>{
         .toEqual(["Candidate review","Potential boulder"]);
       expect((await browse.page({q:"potential boulder",mode:"FLAT",characteristicFilters:[]})).nodes)
         .toMatchObject([{candidateId:candidate,name:"Potential boulder"}]);
-      expect((await browse.page({kind:"LOW_CLIFF",stage:"UNREVIEWED",mode:"FLAT",characteristicFilters:[]})).nodes)
+      expect((await browse.page({kind:"BOULDER",stage:"UNREVIEWED",mode:"FLAT",characteristicFilters:[]})).nodes)
         .toMatchObject([{candidateId:candidate}]);
       expect(all.nodes.find(node=>node.problemId===landing.lineId)?.path.map(part=>part.kind)).toEqual(["REGION","AREA","SECTOR","BOULDER","PHOTO","PROBLEM"]);
       const first=await browse.page({mode:"TREE",archive:"ALL",limit:1,characteristicFilters:[]});

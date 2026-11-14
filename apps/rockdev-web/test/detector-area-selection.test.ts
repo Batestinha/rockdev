@@ -25,7 +25,7 @@ describe("area candidate drilldown", () => {
     expect(candidateCameraSelection({...candidate,candidateKind:'BOULDER'})?.intent).toBe('select');
   });
   it('keeps individual opportunities out of the area-fit path, including after their outlines arrive',()=>{
-    for(const candidateKind of ['BOULDER','CLIMBING_FEATURE','LOW_CLIFF'] as const){
+    for(const candidateKind of ['BOULDER','CLIMBING_FEATURE'] as const){
       const marker={candidateId:'point',candidateKind,footprint:circle} as DiscoveryMapMarker;
       expect(candidateFramingBounds(marker)).toBeUndefined();
       expect(detectorSelectionFrameKey(marker.candidateId,Boolean(candidateFramingBounds(marker)))).toBe('point');

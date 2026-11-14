@@ -3,7 +3,7 @@ import type {RockdevPlaceV4} from '../src/current-places.js';
 import {describe,expect,it} from "vitest";
 import {filterMapCandidates,filterMapPlaces,placeVectorKind,defaultMapVectorStages,mapVectorStages,mapVectorKinds} from "../src/map-vector-filter.js";
 
-const place=(placeId:string,kind:RockdevPlaceV4["kind"],lifecycle:RockdevPlaceV4["lifecycle"],featureKind?:"BOULDER"|"LOW_CLIFF")=>
+const place=(placeId:string,kind:RockdevPlaceV4["kind"],lifecycle:RockdevPlaceV4["lifecycle"],featureKind?:"BOULDER")=>
   ({placeId,kind,lifecycle,...(featureKind?{featureKind}:{})}) as RockdevPlaceV4;
 const candidate=(candidateId:string,candidateKind:DiscoveryMapMarker["candidateKind"],status:DiscoveryMapMarker["status"])=>
   ({candidateId,candidateKind,status}) as DiscoveryMapMarker;
@@ -39,7 +39,7 @@ describe("map vector filters",()=>{
     expect(filterMapPlaces(places,["BOULDER"],defaultMapVectorStages,{bustedSearchAreas:true}).map(item=>item.placeId)).toEqual([]);
   });
   const places=[
-    place("short-advanced","BOULDER","DEVELOPMENT_ADVANCED","LOW_CLIFF"),
+    place("short-advanced","BOULDER","DEVELOPMENT_ADVANCED","BOULDER"),
     place("sector-early","SECTOR","DEVELOPMENT_STARTED"),
     place("sector-advanced","SECTOR","DEVELOPMENT_ADVANCED"),
     {...place("drawn","SEARCH_AREA","POTENTIAL_UNVISITED"),prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}} as unknown as RockdevPlaceV4,
@@ -70,7 +70,7 @@ describe("map vector filters",()=>{
   it("presents every direct candidate as a boulder and areas by type",()=>{
     const candidates=[
       candidate("boulder","BOULDER","UNREVIEWED"),
-      candidate("short","LOW_CLIFF","DEVELOPMENT_ADVANCED"),
+      candidate("short","BOULDER","DEVELOPMENT_ADVANCED"),
       candidate("feature","CLIMBING_FEATURE","UNREVIEWED"),
       candidate("rockfall","CLIFF_TO_APRON","UNREVIEWED"),
       {...candidate("cluster","SCOUTING_AREA","UNREVIEWED"),areaType:"COMPLEX_CLUSTER"} as DiscoveryMapMarker,
@@ -96,7 +96,7 @@ describe('current scanner object controls',()=>{
     expect(mapVectorStages).not.toContain('SCOUTED');
   });
   it('finds current and earlier prospects through the same record workflow',()=>{
-    for(const kind of ['BOULDER','LOW_CLIFF','CLIMBING_FEATURE'] as const)expect(candidateMatchesRecordKind(kind,'BOULDER')).toBe(true);
+    for(const kind of ['BOULDER','CLIMBING_FEATURE'] as const)expect(candidateMatchesRecordKind(kind,'BOULDER')).toBe(true);
     for(const kind of ['CLIFF_TO_APRON','SCOUTING_AREA'] as const)expect(candidateMatchesRecordKind(kind,'SEARCH_AREA')).toBe(true);
     expect(candidateMatchesRecordKind('SCOUTING_AREA','BOULDER')).toBe(false);
     expect(candidateMatchesRecordKind('CLIMBING_FEATURE','SEARCH_AREA')).toBe(false);

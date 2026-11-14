@@ -85,7 +85,7 @@ async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean)
   const core=(await c.query(`SELECT record FROM rockdev.climbing_cache WHERE id=$1${lock?' FOR SHARE':''}`,[id])).rows[0];
   if(!core)return null;
   const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
-    WHERE (record->>'parentId'=$1 OR id=ANY($2::text[])) AND record->>'kind' IN('PROBLEM','ROUTE','PITCH') ORDER BY id LIMIT 4097`,[id,place.route?.pitchIds??[]])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
+    WHERE (coalesce(record#>>'{climb,routeId}',record#>>'{climb,rockId}',record->>'parentId')=$1 OR id=ANY($2::text[])) AND record->>'kind' IN('PROBLEM','ROUTE','PITCH') ORDER BY id LIMIT 4097`,[id,place.route?.pitchIds??[]])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
   if(problems.length>4096)throw Error('Native render exceeds its problem bound');
   const photos=(await c.query<{photo_id:string;drawing_id:string|null}>(`SELECT p.id photo_id,d.id drawing_id FROM rockdev.climbing_media_bindings binding
     JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
@@ -118,8 +118,8 @@ export const RENDER_FINGERPRINTS_SQL=`WITH places AS (SELECT DISTINCT binding.ca
   photos AS (SELECT place,string_agg(photo||':'||coalesce(drawing::text,'')||':'||coalesce(verified::text,''),',' ORDER BY photo) f FROM photo GROUP BY place),
   lines AS (SELECT photo.place,string_agg(l.id||':'||l.stable_code||':'||l.metadata_revision||':'||coalesce(l.canonical_problem_id,''),',' ORDER BY l.id) f
     FROM photo JOIN rockdev.topo_lines l ON l.drawing_document_id=photo.drawing AND l.state='ACTIVE' AND l.archived_at IS NULL GROUP BY photo.place),
-  problems AS (SELECT c.record->>'parentId' place,string_agg(c.id||':'||c.revision,',' ORDER BY c.id) f FROM rockdev.climbing_cache c
-    WHERE c.record->>'kind' IN('PROBLEM','ROUTE','PITCH') AND c.record->>'parentId' IN (SELECT place FROM places) GROUP BY 1)
+  problems AS (SELECT coalesce(c.record#>>'{climb,routeId}',c.record#>>'{climb,rockId}',c.record->>'parentId') place,string_agg(c.id||':'||c.revision,',' ORDER BY c.id) f FROM rockdev.climbing_cache c
+    WHERE c.record->>'kind' IN('PROBLEM','ROUTE','PITCH') AND coalesce(c.record#>>'{climb,routeId}',c.record#>>'{climb,rockId}',c.record->>'parentId') IN (SELECT place FROM places) GROUP BY 1)
 SELECT places.place id,md5(coalesce(photos.f,'')||'|'||coalesce(lines.f,'')||'|'||coalesce(problems.f,'')||'|'||coalesce(core.revision::text,'')) fingerprint
 FROM places LEFT JOIN photos USING(place) LEFT JOIN lines USING(place) LEFT JOIN problems USING(place)
 LEFT JOIN rockdev.climbing_cache core ON core.id=places.place ORDER BY places.place`;
@@ -130,7 +130,7 @@ export const FOLLOW_CANDIDATES_SQL=`SELECT DISTINCT binding.canonical_id id FROM
   JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
   JOIN rockdev.topo_lines l ON l.drawing_document_id=d.id AND l.state='ACTIVE' AND l.archived_at IS NULL
   JOIN rockdev.climbing_cache problem ON problem.id=l.canonical_problem_id AND problem.record->>'kind'='PROBLEM'
-  WHERE problem.record->>'parentId' IS NOT NULL AND problem.record->>'parentId' IS DISTINCT FROM binding.canonical_id LIMIT 200`;
+  WHERE coalesce(problem.record#>>'{climb,routeId}',problem.record#>>'{climb,rockId}',problem.record->>'parentId') IS NOT NULL AND coalesce(problem.record#>>'{climb,routeId}',problem.record#>>'{climb,rockId}',problem.record->>'parentId') IS DISTINCT FROM binding.canonical_id LIMIT 200`;
 /** A photo is where the owner puts its problems. When every problem drawn on a photo now belongs to one other
  * boulder (two readings of a guide had made two copies of the boulder, and the owner kept one), the photo, its
  * drawing and its guide import move there. A photo with any problem the owner has not placed, or problems on
@@ -138,7 +138,7 @@ export const FOLLOW_CANDIDATES_SQL=`SELECT DISTINCT binding.canonical_id id FROM
 export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])=>Promise<{rows:any[];rowCount?:number|null}>},placeId:string){
   // Runs on every render pass, so it must cost an index probe when nothing moved: problems are looked up by primary
   // key (the topo-line trigger stores the owner's canonical id), and only photos with a problem filed elsewhere count.
-  const moves=(await c.query(`WITH line AS (SELECT s.id submission,problem.record->>'parentId' parent
+  const moves=(await c.query(`WITH line AS (SELECT s.id submission,coalesce(problem.record#>>'{climb,routeId}',problem.record#>>'{climb,rockId}',problem.record->>'parentId') parent
         FROM rockdev.climbing_media_bindings binding JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id AND s.archived_at IS NULL
         JOIN rockdev.protected_photos p ON p.submission_id=s.id AND p.deleted_at IS NULL AND p.publication_state='ACTIVE'
         JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
@@ -148,7 +148,7 @@ export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])
       photo AS (SELECT submission id,min(parent) parent FROM line GROUP BY submission
         HAVING bool_and(parent IS NOT NULL) AND count(DISTINCT parent)=1 AND min(parent)<>$1)
     SELECT photo.id submission,target.id target,owner.id owner FROM photo
-    JOIN rockdev.climbing_cache owner ON owner.id=photo.parent AND owner.record->>'kind' IN ('BOULDER','LOW_CLIFF')
+    JOIN rockdev.climbing_cache owner ON owner.id=photo.parent AND owner.record->>'kind' IN ('BOULDER')
     JOIN rockdev.climbing_media_bindings target ON target.id::text=owner.id AND target.canonical_id=owner.id
     ORDER BY photo.id LIMIT 100`,[placeId])).rows as {submission:string;target:string;owner:string}[];
   let moved=0;

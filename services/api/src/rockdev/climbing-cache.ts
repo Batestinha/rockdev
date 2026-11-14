@@ -26,7 +26,7 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
         WHERE id=$1 AND revision=$2 AND owner_provenance IS NULL`,[entry.id,entry.revision,JSON.stringify(entry.provenance)]);
     }
     await writeCorePointEvidence(c,entry.record,entry.available);
-    if(!['BOULDER','LOW_CLIFF','AREA','SECTOR'].includes(entry.record.kind)){
+    if(!['BOULDER','AREA','SECTOR'].includes(entry.record.kind)){
       await c.query(`UPDATE rockdev.discovery_area_learning_evidence SET active=false,updated_at=clock_timestamp()
         WHERE owner='ROCKEXPLORER' AND place_id=$1 AND active`,[entry.id]);continue;
     }

@@ -8,7 +8,7 @@ import {weakAreaGradient,areaTrainingBags,type WeakAreaBag} from '@topomare/rock
 import {pointAreaBags} from './discovery-area-learning.js';
 import {corePointInputs} from './discovery-core-learning.js';
 
-const kinds=['BOULDER','LOW_CLIFF'] as const;
+const kinds=['BOULDER'] as const;
 const Example=z.object({id:z.string().uuid(),object_id:z.string().uuid(),observation_id:z.string().uuid().optional(),
   physical_place_id:z.string().min(1).optional(),
   coreEvidence:z.object({placeId:z.string().min(1),recordRevision:z.number().int().nonnegative(),evidenceSha256:z.string().regex(/^[a-f0-9]{64}$/u),
@@ -51,21 +51,21 @@ export function areaFitsPointLearningGroup(bounds:{west:number;south:number;east
 /** Uses the existing ordinary-place observation queue for every contributor.
  * Predictions, passive views and incomplete windows cannot create labels. */
 export async function capturePointFeedback(c:PoolClient,objectId:string,observationId:string,options:{missedDetections?:boolean}={}) {
-  const found=(await c.query<{candidate_id:string;source_sha256:string;kind:'BOULDER'|'LOW_CLIFF';presence:boolean;
+  const found=(await c.query<{candidate_id:string;source_sha256:string;kind:'BOULDER';presence:boolean;
     features:number[];feature_schema:'point-measurements-v1'|'point-measurements-v2';baseline_score:number;x:number;y:number}>(`SELECT candidate.id candidate_id,candidate.source_sha256,
       CASE WHEN candidate.payload#>>'{measurementStatus,contract}'='topomare.rockdev.point-measurement-status.v2' THEN 'point-measurements-v2' ELSE 'point-measurements-v1' END feature_schema,
-      candidate.kind,o.presence='PRESENT' presence,rockdev.discovery_point_features(candidate.payload) features,
+      rockdev.current_physical_kind(candidate.kind) kind,o.presence='PRESENT' presence,rockdev.discovery_point_features(candidate.payload) features,
       candidate.score baseline_score,ST_X(p.location) x,ST_Y(p.location) y
     FROM rockdev.discovery_effective_observations o
     JOIN LATERAL (SELECT * FROM rockdev.discovery_candidates a WHERE a.object_id=o.object_id
-      AND a.engine='POINT_CLOUD_V1' AND a.kind=o.observation->>'kind'
+      AND a.engine='POINT_CLOUD_V1' AND rockdev.current_physical_kind(a.kind)=rockdev.current_physical_kind(o.observation->>'kind')
       AND EXISTS(SELECT 1 FROM rockdev.discovery_jobs j WHERE j.id=a.job_id AND j.state='COMPLETED' AND rockdev.discovery_scan_evidence_valid(j.payload))
       AND (ST_Covers(a.footprint,ST_GeomFromGeoJSON(o.observation->'location'))
         OR ST_DWithin(a.location::geography,ST_GeomFromGeoJSON(o.observation->'location')::geography,5))
       ORDER BY a.created_at DESC,a.id LIMIT 1) candidate ON true
     CROSS JOIN LATERAL(SELECT ST_Transform(candidate.location,3763) location) p
     WHERE o.id=$2 AND o.object_id=$1 AND o.presence IN ('PRESENT','ABSENT') AND ${stageLearningSql('o')}
-      AND candidate.kind IN ('BOULDER','LOW_CLIFF')
+      AND rockdev.current_physical_kind(candidate.kind) IN ('BOULDER')
       AND NOT rockdev.discovery_object_is_product_quarantined(o.object_id)`,[objectId,observationId])).rows[0];
   if(!found||!found.features)return options.missedDetections===false
     ?{state:'UNUSABLE',detail:'Imported lead has no co-located point-cloud scanner evidence'}
@@ -91,9 +91,9 @@ async function capturePointProposalFeedback(c:PoolClient,objectId:string,observa
     x:number;y:number;source_support:string;provenance:unknown}>(`WITH positive AS (
     SELECT o.*,ST_SetSRID(ST_GeomFromGeoJSON(o.observation->'location'),4326) location
     FROM rockdev.discovery_effective_observations o WHERE o.id=$2 AND o.object_id=$1 AND o.presence='PRESENT' AND ${stageLearningSql('o')}
-      AND o.observation->>'kind' IN('BOULDER','LOW_CLIFF') AND NOT rockdev.discovery_object_is_product_quarantined(o.object_id))
+      AND rockdev.current_physical_kind(o.observation->>'kind')='BOULDER' AND NOT rockdev.discovery_object_is_product_quarantined(o.object_id))
     SELECT j.id job_id,j.payload#>>'{terrain,sourceManifestSha256}' source_sha256,b.revision_id scanner_revision,
-      o.observation->>'kind' kind,ST_AsGeoJSON(o.location)::jsonb location,ST_X(p.point) x,ST_Y(p.point) y,
+      rockdev.current_physical_kind(o.observation->>'kind') kind,ST_AsGeoJSON(o.location)::jsonb location,ST_X(p.point) x,ST_Y(p.point) y,
       CASE WHEN EXISTS(SELECT 1 FROM rockdev.discovery_scan_resolutions r WHERE r.job_id=j.id AND r.kind='SCAN' AND ST_Covers(r.assessed,o.location))
         THEN 'ASSESSED' ELSE 'SOURCE_AVAILABLE_SUPPORT_UNVERIFIED' END source_support,
       jsonb_build_object('source',j.payload#>'{terrain,source}','maskSha256',j.payload#>>'{terrain,scanPolicyMask,sha256}',
@@ -117,7 +117,7 @@ async function capturePointProposalFeedback(c:PoolClient,objectId:string,observa
 async function examples(db:DiscoveryDatabase,kind:typeof kinds[number]) {
   // Stable object sampling bounds CPU and snapshot size. Corrections replace a
   // sample's observation; repeated visits never increase that object's weight.
-  const rows=await db.query(`SELECT id,object_id,observation_id,candidate_id,feature_schema,source_sha256,kind,presence,
+  const rows=await db.query(`SELECT id,object_id,observation_id,candidate_id,feature_schema,source_sha256,rockdev.current_physical_kind(kind) kind,presence,
     spatial_group,partition,features,baseline_score,physical_place_id FROM (
       SELECT DISTINCT ON(coalesce(core.id,coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text)) e.*,
         coalesce(core.id,coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text) physical_place_id FROM rockdev.discovery_point_examples e
@@ -127,7 +127,7 @@ async function examples(db:DiscoveryDatabase,kind:typeof kinds[number]) {
       JOIN rockdev.discovery_effective_observations o ON o.id=e.observation_id
       CROSS JOIN rockdev.climbing_cache_state state
       LEFT JOIN rockdev.climbing_cache core ON coalesce(link.place_id,boulder_link.boulder_id,physical.boulder_id,e.object_id)::text=ANY(core.aliases)
-      WHERE e.kind=$1 AND e.feature_schema='point-measurements-v2' AND ${stageLearningSql('o')} AND NOT rockdev.discovery_object_is_product_quarantined(e.object_id)
+      WHERE rockdev.current_physical_kind(e.kind)=$1 AND e.feature_schema='point-measurements-v2' AND ${stageLearningSql('o')} AND NOT rockdev.discovery_object_is_product_quarantined(e.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidates canary WHERE canary.id=e.candidate_id AND rockdev.discovery_in_canary_cell(canary.location))
         AND (NOT state.configured OR rockdev.core_learning_ready() AND
           (o.method NOT IN('PLACE_STAGE','CATALOG_SOURCE') OR o.presence='ABSENT' AND core.record->>'stage'='BUSTED')
@@ -180,7 +180,7 @@ export async function pointLearningStatus(db:DiscoveryDatabase) {
     areaEvidence.coveredPlaces+=areaBags.length;areaEvidence.trainingPlaces+=areaTrainingBags(areaBags).length;
     areaEvidence.emptyPlaces+=areaBags.filter(bag=>bag.candidates.length===0).length;
     classes.push({kind,positives:n.positives,negatives:n.negatives,trainingAreas:n.areas,ready:enough(subset)});
-    const model=(await db.query<{snapshot_sha256:string;created_at:Date}>('SELECT snapshot_sha256,created_at FROM rockdev.discovery_point_rank_models WHERE kind=$1 ORDER BY created_at DESC,sha256 LIMIT 1',[kind])).rows[0];
+    const model=(await db.query<{snapshot_sha256:string;created_at:Date}>('SELECT snapshot_sha256,created_at FROM rockdev.discovery_point_rank_models WHERE rockdev.current_physical_kind(kind)=$1 ORDER BY created_at DESC,sha256 LIMIT 1',[kind])).rows[0];
     if(enough(subset)&&(!model||model.snapshot_sha256!==discoveryDigest(learningSnapshot(rows,areaBags,unmatched))))changed+=rows.length+areaBags.length+unmatched.length;
     if(model&&(!last||model.created_at.toISOString()>last))last=model.created_at.toISOString();
   }
@@ -219,10 +219,10 @@ export async function trainPointCommunity(c:PoolClient) {
   for(const kind of kinds) {
     const {rows,unmatched}=await examples(c,kind),areaBags=await pointAreaBags(c,kind,pointFeedbackPartition,rows.map(e=>e.physical_place_id??e.object_id)),training=rows.filter(e=>e.partition==='TRAIN');if(!enough(training))continue;
     const snapshot=learningSnapshot(rows,areaBags,unmatched),snapshotSha=discoveryDigest(snapshot);
-    if((await c.query('SELECT 1 FROM rockdev.discovery_point_rank_models WHERE kind=$1 AND snapshot_sha256=$2',[kind,snapshotSha])).rowCount)continue;
+    if((await c.query('SELECT 1 FROM rockdev.discovery_point_rank_models WHERE rockdev.current_physical_kind(kind)=$1 AND snapshot_sha256=$2',[kind,snapshotSha])).rowCount)continue;
     const weights=train(training,areaBags),metrics:Record<string,{positives:number;negatives:number;areas:number;auc:number|null;baselineAuc:number|null}>={},reasons=[];
     const prior=(await c.query<{model:unknown}>(`SELECT m.model FROM rockdev.discovery_point_rank_active a
-      JOIN rockdev.discovery_point_rank_models m ON m.sha256=a.model_sha256 WHERE a.kind=$1 AND NOT a.invalidated`,[kind])).rows[0];
+      JOIN rockdev.discovery_point_rank_models m ON m.sha256=a.model_sha256 WHERE rockdev.current_physical_kind(a.kind)=$1 AND NOT a.invalidated`,[kind])).rows[0];
     const priorModel=Model.safeParse(prior?.model);const old=priorModel.success?priorModel.data:null;
     for(const partition of ['VALIDATION','TEST']) {
       const held=rows.filter(e=>e.partition===partition),n=counts(held);

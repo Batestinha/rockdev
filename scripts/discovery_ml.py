@@ -7,6 +7,7 @@ from __future__ import annotations
 from discovery_policy_mask import terrain_features as policy_terrain_features, supported_box, statistics as policy_statistics
 
 import gc
+import copy
 import hashlib
 import json
 import math
@@ -33,7 +34,7 @@ from torch.nn import functional as F
 torch.set_num_threads(1)
 torch.set_num_interop_threads(1)
 
-KINDS = ("BOULDER", "LOW_CLIFF")
+KINDS = ("BOULDER",)
 MAX_JSON = 32 * 1024**2
 MAX_ARTIFACT = 2 * 1024**3
 STOP_REQUESTED = False
@@ -192,6 +193,8 @@ def validate_snapshot(snapshot: dict, expected_sha: str):
         raise ValueError("unsupported training snapshot")
     if snapshot["modality"] != "LIDAR":
         raise ValueError("Image scanner is retired")
+    if not snapshot.get('candidateKinds') or set(snapshot['candidateKinds'])-{'BOULDER','LOW_CLIFF'}:
+        raise ValueError('Unsupported retained training kinds')
     scenes = snapshot["scenes"]
     if not 1 <= len(scenes) <= 2000:
         raise ValueError("snapshot scene count exceeds its bound")
@@ -215,11 +218,28 @@ def validate_snapshot(snapshot: dict, expected_sha: str):
                 raise ValueError("overlapping raster observations leak across partitions")
         source_windows[scene["raster"]["sha256"]].append((bounds, partition))
         for annotation in scene["annotations"]:
+            if annotation['kind'] not in ('BOULDER','LOW_CLIFF'):
+                raise ValueError('Unsupported retained annotation kind')
             if objects.setdefault(annotation["objectId"], partition) != partition:
                 raise ValueError("physical object leaks across partitions")
             left, top, right, bottom = annotation["box"]
             if not 0 <= left < right <= window["width"] or not 0 <= top < bottom <= window["height"]:
                 raise ValueError("annotation exceeds its reviewed window")
+
+
+def current_training_snapshot(snapshot: dict, expected_sha: str):
+    """Verify original evidence first; decode retired labels in a working copy.
+
+    New snapshots contain boulders only. A retained job can still contain the
+    retired label, without changing its signed bytes, identity or partition.
+    """
+    validate_snapshot(snapshot, expected_sha)
+    current = copy.deepcopy(snapshot)
+    current['candidateKinds'] = ['BOULDER']
+    for scene in current['scenes']:
+        for annotation in scene['annotations']:
+            annotation['kind'] = 'BOULDER'
+    return current
 
 
 def terrain_features(elevation: np.ndarray, valid: np.ndarray, resolution: float) -> np.ndarray:
@@ -263,7 +283,7 @@ def read_scene(root: Path, scene: dict):
 
 class TerrainFCN(nn.Module):
     """Small three-level network with center and object-extent heads, no proposal input."""
-    def __init__(self):
+    def __init__(self, classes=len(KINDS)):
         super().__init__()
         def block(a, b):
             return nn.Sequential(nn.Conv2d(a, b, 3, padding=1), nn.ReLU(), nn.Conv2d(b, b, 3, padding=1), nn.ReLU())
@@ -272,8 +292,9 @@ class TerrainFCN(nn.Module):
         self.third = block(16, 32)
         self.up_second = block(48, 16)
         self.up_first = block(24, 8)
-        self.centers = nn.Conv2d(8, len(KINDS), 1)
-        self.extents = nn.Conv2d(8, len(KINDS) * 4, 1)
+        self.centers = nn.Conv2d(8, classes, 1)
+        self.extents = nn.Conv2d(8, classes * 4, 1)
+        self.output_kinds = ('BOULDER',) * classes
         nn.init.constant_(self.centers.bias, -2)
         nn.init.constant_(self.extents.bias, math.log(4))
 
@@ -294,8 +315,14 @@ def load_model(root: Path, reference: dict, models_root: Path):
         raise ValueError('model metadata differs from registered artifact')
     if reference['architecture'] != 'TERRAIN_FCN_V1':
         raise ValueError('Image scanner is retired')
-    model = TerrainFCN()
-    model.candidate_kinds = tuple(reference['candidateKinds'])
+    classes=document['state_dict']['centers.weight'].shape[0]
+    if classes not in (1,2):raise ValueError('Unsupported retained terrain model heads')
+    if not reference['candidateKinds'] or set(reference['candidateKinds'])-{'BOULDER','LOW_CLIFF'}:
+        raise ValueError('Unsupported retained model kinds')
+    model = TerrainFCN(classes)
+    historical_kinds=('BOULDER',) if classes==1 else ('BOULDER','LOW_CLIFF')
+    model.output_kinds=tuple('BOULDER' if kind in reference['candidateKinds'] else None for kind in historical_kinds)
+    model.candidate_kinds = ('BOULDER',)
     model.load_state_dict(document['state_dict'])
     return model
 
@@ -377,7 +404,7 @@ def is_training_scene(scene: dict, candidate_kinds):
 def train(payload: dict, root: Path, models_root: Path, output_dir: Path, image_digest: str):
     started = time.monotonic()
     snapshot, snapshot_sha = (payload['snapshot'], payload['snapshotSha256'])
-    validate_snapshot(snapshot, snapshot_sha)
+    snapshot=current_training_snapshot(snapshot, snapshot_sha)
     configuration = payload['configuration']
     max_seconds, max_steps = (min(900, configuration.get('maxSeconds', 840)), configuration.get('maxStepsPerRun', 500))
     scenes = sorted((scene for scene in snapshot['scenes'] if is_training_scene(scene, snapshot['candidateKinds'])), key=lambda scene: scene['sceneId'])
@@ -388,6 +415,9 @@ def train(payload: dict, root: Path, models_root: Path, output_dir: Path, image_
         raise ValueError('base model architecture differs from training modality')
     torch.manual_seed(configuration['seed'])
     model = load_model(root, payload['baseModel'], models_root) if payload.get('baseModel') else TerrainFCN()
+    # A retained two-class checkpoint stays usable for inference. New training
+    # uses the combined labels and a fresh, single-output model.
+    if model.centers.out_channels!=len(KINDS):model=TerrainFCN()
     model.candidate_kinds = tuple(snapshot['candidateKinds'])
     optimizer = torch.optim.AdamW([parameter for parameter in model.parameters() if parameter.requires_grad], lr=configuration.get('learningRate', 0.001), weight_decay=0.0001)
     checkpoint_path = output_dir / 'checkpoint.pt'
@@ -494,11 +524,12 @@ def predict_terrain(model: TerrainFCN, values: torch.Tensor, threshold=.35):
     result=[]
     sx,sy=width/shape[1],height/shape[0]
     for k,row,col in positions.tolist():
-        if KINDS[k] not in getattr(model,"candidate_kinds",KINDS):continue
+        kind=model.output_kinds[k]
+        if kind not in getattr(model,"candidate_kinds",KINDS):continue
         l,t,r,b=extents[k*4:(k+1)*4,row,col].tolist()
         box=[max(0,(col-l)*sx),max(0,(row-t)*sy),min(width,(col+r)*sx),min(height,(row+b)*sy)]
         if box[2]>box[0] and box[3]>box[1]:
-            result.append({"kind":KINDS[k],"box":box,"score":float(probabilities[k,row,col])})
+            result.append({"kind":kind,"box":box,"score":float(probabilities[k,row,col])})
     return suppress(result)
 
 
@@ -570,7 +601,7 @@ def geometry_predictions(root:Path,scene:dict,threshold:float):
 def evaluate(payload: dict, root: Path, models_root: Path, output_dir: Path, image_digest: str):
     started = time.monotonic()
     snapshot, snapshot_sha = (payload['snapshot'], payload['snapshotSha256'])
-    validate_snapshot(snapshot, snapshot_sha)
+    snapshot=current_training_snapshot(snapshot, snapshot_sha)
     architecture = 'TERRAIN_FCN_V1'
     if payload['model']['architecture'] != architecture or (payload.get('baselineModel') and payload['baselineModel']['architecture'] != architecture):
         raise ValueError('evaluation model architecture differs from held-out modality')
@@ -644,8 +675,6 @@ def pixel_candidate(prediction: dict, source, source_id: str, source_sha: str, e
     footprint = {'type': 'Polygon', 'coordinates': [[[a, b] for a, b in zip(longitudes, latitudes)]]}
     area = max(1e-06, (right - left) * (bottom - top) * abs(source.transform.a * source.transform.e - source.transform.b * source.transform.d))
     flags = ['HEIGHT_UNVERIFIED', 'HEIGHT_RANGE_REVIEW_REQUIRED', *prediction.get('reviewFlags', [])]
-    if prediction['kind'] == 'LOW_CLIFF':
-        flags.extend(['BASE_GEOMETRY_UNVERIFIED', 'FACE_ATTACHMENT_UNVERIFIED'])
     return {'stableKey': digest({'source': source_sha, 'engine': engine, 'kind': prediction['kind'], 'pixelBox': [round(left, 2), round(top, 2), round(right, 2), round(bottom, 2)]}), 'kind': prediction['kind'], 'location': {'type': 'Point', 'coordinates': [lon[0], lat[0]]}, 'footprint': footprint, 'base': None, 'sourceFace': None, 'metrics': {'heightMetres': None, 'heightUncertaintyMetres': None, 'faceSlopeDegrees': None, 'baseMeanSlopeDegrees': None, 'baseP90SlopeDegrees': None, 'baseMaxStepMetres': None, 'prominenceMetres': None, 'areaSquareMetres': area}, 'score': prediction['score'], 'reasonCodes': ['INDEPENDENT_TERRAIN_OBJECT'], 'reviewFlags': flags}
 
 

@@ -16,7 +16,14 @@ async function setup(c:Parameters<Parameters<typeof discoveryDatabaseFixture>[1]
     parentPlaceId:null,expectedParentAggregateRevision:null,featureKind:'BOULDER',
     location:{type:'Point',coordinates:[-8.5,40]},positionSource:'MANUAL'})).place;
   const target={recordKind:'PLACE' as const,recordId:place.placeId,fieldKey:'NAME'};
-  const owner=ownerFixture(place.placeId,'Retained draft'),service=new CollaborationService(pool,owner.client);
+  const region=ownerFixture(randomUUID(),'Fixture region',{kind:'REGION',parentId:null}).record;
+  const area=ownerFixture(randomUUID(),'Fixture area',{kind:'AREA',parentId:region.id}).record;
+  const sector=ownerFixture(randomUUID(),'Fixture sector',{kind:'SECTOR',parentId:area.id}).record;
+  const owner=ownerFixture(place.placeId,'Retained draft',{parentId:sector.id}),service=new CollaborationService(pool,owner.client);
+  for(const record of [region,area,sector,owner.record])await c.query(
+    'INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,$2,true,$3,$4)',
+    [record.id,record.revision,[record.id],JSON.stringify(record)]);
+  await c.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
   return {actor,target,owner,service};
 }
 describe.skipIf(!file)('existing editor commands with climbing ownership',()=>{
@@ -33,7 +40,7 @@ describe.skipIf(!file)('existing editor commands with climbing ownership',()=>{
         expectedFieldRevision:draft.fieldRevision,value:'Owner name'},'original-browser-credential');
       expect(owner.writes).toBe(1);expect(owner.record).toMatchObject({name:'Owner name',description:'New source description'});
       expect(saved).toMatchObject({value:'Owner name',fieldRevision:draft.fieldRevision+1});
-      expect((await c.query('SELECT name FROM rockdev.boulders WHERE id=$1',[target.recordId])).rows[0].name).toBe('Owner name');
+      expect((await c.query('SELECT name FROM rockdev.boulders WHERE id=$1',[target.recordId])).rows[0].name).toBe('Retained draft');
       const projection=(await c.query('SELECT snapshot FROM rockdev.service_projection_ledger_v6 WHERE record_id=$1',[target.recordId])).rows[0].snapshot;
       expect(projection.record.name).toBe('Owner name');
       const intents=(await c.query('SELECT * FROM rockdev.climbing_field_intents WHERE actor_user_id=$1',[actor])).rows;

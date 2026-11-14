@@ -89,7 +89,7 @@ describe("issued discovery scan evidence",()=>{
     expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:"scan_apron_policy_binding"}));
     receipt.runs[0]!.statistics.apronMinimumSourceHeightExclusiveMetres=20;
     receipt.runs[0]!.statistics.maximumLowCliffHeightMetres=5;
-    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:"scan_short_cliff_policy_binding"}));
+    expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:"scan_attached_boulder_policy_binding"}));
     receipt.runs[0]!.statistics.maximumLowCliffHeightMetres=10;
     delete receipt.runs[0]!.statistics.maximumBoulderHeightMetres;
     expect(()=>validateDiscoveryScanReceipt(payload,receipt)).toThrow(expect.objectContaining({code:"scan_height_policy_binding"}));

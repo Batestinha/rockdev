@@ -68,7 +68,7 @@ export function LidarPipelineHealthPanel({online=true}:{online?:boolean}) {
     AREA_TOO_BROAD:t("Area wider than 5 km"),NOT_ESTABLISHED_PHYSICAL_PLACE:t("Not an established physical place"),
     NO_CURRENT_INDEPENDENT_PRESENCE:t("No current independent presence")} as Record<string,string>)[code]??code;
   const partitionName=(code:string)=>({TRAIN:t("Training set"),VALIDATION:t("Validation set"),TEST:t("Test set"),BUFFER:t("Separation buffer")} as Record<string,string>)[code]??code;
-  const kindName=(code:string)=>code==="LOW_CLIFF"?t("Low-cliff"):t("Boulder-candidate");
+  const kindName=(code:string)=>t("Boulder-candidate");
   const measureName=(code:string)=>code==="POSITIVES"?t("confirmed places"):code==="NEGATIVES"?t("rejected candidates"):t("geographic areas");
   const counts=(record:Record<string,number>)=>Object.entries(record).sort((a,b)=>b[1]-a[1]).map(([code,n])=>({code,n}));
   if(!health)return <Card size="small" title={t("LiDAR pipeline")}>{error?<Alert type="warning" message={tm(error)}/>:<Typography.Text type="secondary">{t("Loading…")}</Typography.Text>}</Card>;

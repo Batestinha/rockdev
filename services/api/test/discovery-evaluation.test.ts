@@ -9,7 +9,7 @@ import { discoveryDigest, discoveryUuid } from "../src/rockdev/discovery-support
 const sha=discoveryDigest("isolated evaluation artifact");
 const artifact={key:`discovery/artifacts/sha256/${sha.slice(0,2)}/${sha}`,sha256:sha,byteSize:128,mediaType:"application/octet-stream"};
 const raster=(key:string)=>{const digest=discoveryDigest(key);return {...artifact,sha256:digest,key:`discovery/artifacts/sha256/${digest.slice(0,2)}/${digest}`};};
-const kinds=["BOULDER","LOW_CLIFF"] as const;
+const kinds=["BOULDER"] as const;
 type Kind=typeof kinds[number];
 function scene(area:number,options:{kind?:Kind;count?:number;partition?:"TRAIN"|"VALIDATION"|"TEST"}={}):DiscoveryLearningScene {
   const kind=options.kind??"BOULDER",count=options.count??20;
@@ -90,12 +90,12 @@ describe("discovery independent evaluation and promotion",()=>{
   it("reports deduplicated evidence for every partition without advancing TRAIN from held-out labels",()=>{
     const train=scene(0,{partition:"TRAIN"});train.annotations[0]!.presence=false;
     const duplicated=annotated({...train,sceneId:"overlapping-train-window"});
-    const validation=scene(1,{partition:"VALIDATION",kind:"LOW_CLIFF",count:2});
+    const validation=scene(1,{partition:"VALIDATION",kind:"BOULDER",count:2});
     const test=scene(2,{partition:"TEST",count:0});
     const counts=learningEvidenceCounts([annotated(train),duplicated,validation,test]);
     expect(counts.BOULDER.TRAIN).toEqual({positiveObjects:19,negativeObjects:1,geographicAreas:1});
     expect(counts.BOULDER.TEST).toEqual({positiveObjects:0,negativeObjects:1,geographicAreas:1});
-    expect(counts.LOW_CLIFF.VALIDATION).toEqual({positiveObjects:2,negativeObjects:0,geographicAreas:1});
+    expect(counts.BOULDER.VALIDATION).toEqual({positiveObjects:2,negativeObjects:0,geographicAreas:1});
     expect(learningSceneCounts([validation,test])).toEqual({positives:0,negatives:0,trainingAreas:0});
   });
 
@@ -133,14 +133,14 @@ describe("discovery independent evaluation and promotion",()=>{
     expect(()=>evaluateDiscoveryReceipt(regression.payload,regression.receipt)).toThrow(expect.objectContaining({code:"baseline_missing"}));
   });
 
-  it("does not trade a weak class for an improved aggregate score",()=>{
+  it("requires minimum recall even when F2 improves over the baseline",()=>{
     const scenes=kinds.flatMap(kind=>Array.from({length:5},(_,area)=>scene(area,{kind})));
     const {payload,receipt}=fixture(scenes,{kinds:[...kinds],hits:20,baselineHits:10});
-    for(const result of receipt.scenes.filter(r=>r.sceneId.includes("LOW_CLIFF")))result.predictions=result.predictions.slice(0,16);
+    for(const result of receipt.scenes.filter(r=>r.sceneId.includes("BOULDER")))result.predictions=result.predictions.slice(0,16);
     const result=evaluateDiscoveryReceipt(payload,receipt);
     expect(result.metrics.current.overall.f2).toBeGreaterThan(result.metrics.baseline.overall.f2);
-    expect(result.metrics.current.byKind.LOW_CLIFF?.recall).toBe(.8);
-    expect(result.reasonCodes).toContain("LOW_CLIFF_RECALL_BELOW_85_PERCENT");expect(result.gatePassed).toBe(false);
+    expect(result.metrics.current.byKind.BOULDER?.recall).toBe(.8);
+    expect(result.reasonCodes).toContain("BOULDER_RECALL_BELOW_85_PERCENT");expect(result.gatePassed).toBe(false);
   });
 
   it("counts duplicate detections as false positives and enforces precision on reviewed background",()=>{
@@ -229,7 +229,7 @@ describe("discovery independent evaluation and promotion",()=>{
     expect(evaluateDiscoveryReceipt(payload,receipt).metrics.current.overall.falsePositives).toBe(1);
   });
 
-  it("rejects per-class F2 regression even when recall and aggregate F2 improve",()=>{
+  it("rejects F2 regression even when recall improves",()=>{
     const scenes=kinds.flatMap(kind=>Array.from({length:5},(_,area)=>scene(area,{kind})));
     const {payload,receipt}=fixture(scenes,{kinds:[...kinds],hits:20,baselineHits:10});
     for(const result of receipt.scenes.filter(r=>r.sceneId.includes("BOULDER"))) {
@@ -237,15 +237,15 @@ describe("discovery independent evaluation and promotion",()=>{
       for(let i=0;i<6;i++)result.predictions.push({kind:"BOULDER",box:[200,200,212,212],score:.9});
     }
     const result=evaluateDiscoveryReceipt(payload,receipt);
-    expect(result.metrics.current.overall.f2).toBeGreaterThan(result.metrics.baseline.overall.f2);
+    expect(result.metrics.current.overall.f2).toBeLessThan(result.metrics.baseline.overall.f2);
     expect(result.metrics.current.byKind.BOULDER!.recall).toBeGreaterThan(result.metrics.baseline.byKind.BOULDER!.recall);
     expect(result.reasonCodes).toContain("BOULDER_F2_REGRESSION");expect(result.gatePassed).toBe(false);
   });
 
-  it("does not infer a boulder's absence from a negative label for a different class",()=>{
+  it("does not infer absence in an unreviewed part of a scene",()=>{
     const partial=scene(0);partial.fullyReviewed=false;
-    partial.annotations.push({...partial.annotations[0]!,objectId:discoveryUuid("not a low cliff"),
-      observationId:discoveryUuid("negative low cliff observation"),presence:false,kind:"LOW_CLIFF",box:[180,180,192,192]});
+    partial.annotations.push({...partial.annotations[0]!,objectId:discoveryUuid("absent boulder outside prediction"),
+      observationId:discoveryUuid("negative boulder observation"),presence:false,kind:"BOULDER",box:[210,210,222,222]});
     const {payload,receipt}=fixture([annotated(partial)],{hits:20,baselineHits:10});
     receipt.scenes[0]!.predictions.push({kind:"BOULDER",box:[180,180,192,192],score:.9});
     expect(evaluateDiscoveryReceipt(payload,receipt).metrics.current.overall.falsePositives).toBe(0);

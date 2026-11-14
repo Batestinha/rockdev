@@ -11,7 +11,7 @@ export type IneligibleReason='RETIRED'|'BUSTED'|'ARCHIVED'|'DELETED'|'QUARANTINE
 export type PublicationAction='APPROVE'|'WITHDRAW';
 export const policyFor=(mode:ProjectionMode,automatic=false):PublicationPolicy=>mode==='V2'&&automatic?'STAGE_AUTOMATIC':mode==='V1'?'STAGE_ADVANCED':mode==='PAUSED'?'PAUSED':'EXPLICIT_APPROVAL';
 type PlaceRow={id:string;kind:string;name:string;lifecycle:string;aggregate_revision:string;deleted:boolean;archived:boolean;quarantined:boolean;ancestors_retired:boolean};
-type Ref={placeId:string;name:string;kind:'REGION'|'AREA'|'SECTOR'|'BOULDER'|'SEARCH_AREA'|'LOW_CLIFF'|'CLIFF_TO_APRON'};
+type Ref={placeId:string;name:string;kind:'REGION'|'AREA'|'SECTOR'|'BOULDER'|'SEARCH_AREA'|'BOULDER'|'CLIFF_TO_APRON'};
 
 /** Deleted wins over quarantine, archive, bust, then a retired or missing ancestor. */
 export function ineligibleReason(p:Pick<PlaceRow,'lifecycle'|'deleted'|'archived'|'quarantined'|'ancestors_retired'>):IneligibleReason|null{

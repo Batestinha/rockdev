@@ -64,7 +64,7 @@ export class ClimbingNative{
   }
   async mediaPlaces(actor:string,placeId:string,includeArchived:boolean){
     const place=await this.record(actor,placeId,includeArchived);
-    if(['BOULDER','LOW_CLIFF','CLIFF','ROUTE'].includes(place.kind))return {kind:'BOULDER' as const,ids:[place.id],available:place.stage!=='ARCHIVED'};
+    if(['BOULDER','CLIFF','ROUTE'].includes(place.kind))return {kind:'BOULDER' as const,ids:[place.id],available:place.stage!=='ARCHIVED'};
     if(place.kind!=='SECTOR')throw new ClimbingTransportError(404,'climbing_unavailable');
     const ids:string[]=[];let cursor:string|undefined;
     do{

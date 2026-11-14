@@ -16,13 +16,13 @@ export async function undrawnProblems(db:DiscoveryDatabase,placeIds?:string[],pr
 /** Owner problems with no active drawing on a kept photo: the same set the offline workspace carries. */
 export async function ownerUndrawnProblems(db:DiscoveryDatabase,placeIds?:string[],problemId?:string):Promise<RockdevUndrawnProblem[]>{
  const rows=(await db.query(`SELECT jsonb_build_object('problemId',p.id,
-  'boulderId',CASE WHEN parent.record->>'kind'='BOULDER' THEN p.record->>'parentId' END,
-  'containerPlaceId',CASE WHEN parent.record->>'kind' IS DISTINCT FROM 'BOULDER' THEN p.record->>'parentId' END,
+  'boulderId',coalesce(p.record#>>'{climb,rockId}',CASE WHEN parent.record->>'kind'='BOULDER' THEN p.record->>'parentId' END),
+  'containerPlaceId',CASE WHEN p.record#>>'{climb,rockId}' IS NULL AND parent.record->>'kind' IS DISTINCT FROM 'BOULDER' THEN p.record->>'parentId' END,
   'name',p.record->>'name','description',coalesce(p.record->>'description',''),'grade',p.record#>>'{grade,value}',
   'revision',p.revision,'updatedAt',p.updated_at,'archived',p.record->>'stage'='ARCHIVED') record
  FROM rockdev.climbing_cache p LEFT JOIN rockdev.climbing_cache parent ON parent.id=p.record->>'parentId'
  WHERE p.available AND p.record->>'kind' IN('PROBLEM','ROUTE','PITCH') AND coalesce(p.record->>'name','')<>''
-  AND ($1::text[] IS NULL OR p.record->>'parentId'=ANY($1::text[]) OR EXISTS(SELECT 1 FROM rockdev.climbing_cache route WHERE route.id=ANY($1::text[]) AND route.available AND route.record->>'kind'='ROUTE' AND route.record#>'{route,pitchIds}' ? p.id)) AND ($2::text IS NULL OR p.id=$2)
+  AND ($1::text[] IS NULL OR p.record->>'parentId'=ANY($1::text[]) OR p.record#>>'{climb,rockId}'=ANY($1::text[]) OR EXISTS(SELECT 1 FROM rockdev.climbing_cache route WHERE route.id=ANY($1::text[]) AND route.available AND route.record->>'kind'='ROUTE' AND route.record#>'{route,pitchIds}' ? p.id)) AND ($2::text IS NULL OR p.id=$2)
   AND NOT EXISTS(SELECT 1 FROM rockdev.topo_lines line JOIN rockdev.drawing_documents drawing ON drawing.id=line.drawing_document_id
    JOIN rockdev.protected_photos photo ON photo.id=drawing.photo_id
    WHERE line.canonical_problem_id=p.id AND line.state='ACTIVE' AND photo.deleted_at IS NULL)

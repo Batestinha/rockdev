@@ -53,8 +53,8 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       expect((await discoveryGeology(client,object,"BOULDER",observedUnsuitable())).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"BOULDER",{...observedUnsuitable(),conflictingObjectEvidence:true})).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"BOULDER",{...observedUnsuitable(),composition:"MIXED"})).gate.decision).toBe("NO_VETO");
-      expect((await discoveryGeology(client,object,"LOW_CLIFF",observedUnsuitable("BASE"))).gate.decision).toBe("NO_VETO");
-      expect((await discoveryGeology(client,object,"LOW_CLIFF",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("NO_VETO");
+      expect((await discoveryGeology(client,object,"BOULDER",observedUnsuitable("BASE"))).gate.decision).toBe("NO_VETO");
+      expect((await discoveryGeology(client,object,"BOULDER",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",observedUnsuitable("BASE"))).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",observedUnsuitable("SOURCE_FACE"))).gate.decision).toBe("NO_VETO");
       expect((await discoveryGeology(client,object,"CLIFF_TO_APRON",{...observedUnsuitable("SOURCE_FACE"),composition:"MIXED"})).gate.decision).toBe("NO_VETO");
@@ -132,7 +132,7 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       const landing=await point(client,30002,-24997);
       const apron=await discoveryArtificialExclusions(client,footprint,"CLIFF_TO_APRON",face,street,landing);
       expect(apron.some(r=>r.startsWith("ARTIFICIAL_LANDING_ROAD_SURFACE:"))).toBe(true);
-      const base=await discoveryArtificialExclusions(client,face,"LOW_CLIFF",face,street);
+      const base=await discoveryArtificialExclusions(client,face,"BOULDER",face,street);
       expect(base.some(r=>r.startsWith("ARTIFICIAL_BASE_ROAD_SURFACE:"))).toBe(true);
       const beside=await polygon(client,[30005,-24999,30008,-24996]);
       expect(await discoveryArtificialExclusions(client,beside,"BOULDER",null)).toEqual([]);
@@ -212,7 +212,7 @@ describe.skipIf(!file)("current discovery geology and identity (isolated PostGIS
       const viewport={west:Math.min(...corners.map(p=>p.coordinates[0]))-.001,south:Math.min(...corners.map(p=>p.coordinates[1]))-.001,
         east:Math.max(...corners.map(p=>p.coordinates[0]))+.001,north:Math.max(...corners.map(p=>p.coordinates[1]))+.001};
       const short=await candidate("unverified-short-face",30820);
-      const shortRow=await retainVisualRun(client,{...run,modality:'VISUAL',engine:'OWL_VIT',statistics:visualStatistics,candidates:[{...short,kind:'LOW_CLIFF',metrics:{...short.metrics,heightMetres:null,prominenceMetres:null}}]});
+      const shortRow=await retainVisualRun(client,{...run,modality:'VISUAL',engine:'OWL_VIT',statistics:visualStatistics,candidates:[{...short,kind:'BOULDER',metrics:{...short.metrics,heightMetres:null,prominenceMetres:null}}]});
       expect((await service.map(viewport)).candidates.some(c=>c.objectId===shortRow.object_id)).toBe(false);
       expect((await service.map({...viewport,includeExcluded:"true"})).candidates.some(c=>c.objectId===shortRow.object_id)).toBe(false);
       expect(await service.candidate(shortRow.id)).toBeUndefined();

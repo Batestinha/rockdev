@@ -423,7 +423,7 @@ def run(work, source_root, acquisition_root, directory, pdal, time_budget=900, c
             "policyMaskSha256": mask["sha256"], "pointPolicy": work.get("detectors", {}).get("policy", POLICY), "totalCorePoints": total_core,
             "eligibleCorePoints": eligible_core, "excludedCorePoints": excluded_core,
             "minimumBoulderHeightMetres": 2, "maximumBoulderHeightMetres": 10,
-            "minimumLowCliffHeightMetres": 2, "maximumLowCliffHeightMetres": 10,
+            "minimumAttachedBoulderHeightMetres": 2, "maximumAttachedBoulderHeightMetres": 10,
             "apronMinimumSourceHeightExclusiveMetres": 20, "apronPolicy": "connected-receiving-terrain-v1" if work.get("detectors") else "point-source-face-v2",
             "diagnosticsVersion": "point-stage-counts-v2", **{f"diagnostic_{k}":v for k,v in diagnostics.items()},
             "maximumWindowSeconds": diagnostics["maximumWindowMilliseconds"]/1000, "excerptBytes": used, "omittedExcerpts": len(omitted), "scoreMeaning": "RANKING_NOT_PROBABILITY"}

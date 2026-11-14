@@ -23,7 +23,7 @@ export const PlaceCommandBasisSchema = z.discriminatedUnion("kind",[
   z.object({...BasisBase,kind:z.enum(["REGION","AREA","SECTOR","SEARCH_AREA"]),lifecycle:RockdevPlaceLifecycleSchema,
     labelPoint:GeoJsonPointSchema,footprint:RockdevPlaceGeometryUpdateRequestSchema.shape.footprint,
     footprintMode:z.enum(["AUTOMATIC","CURATED","PROVISIONAL"])}).strict(),
-  z.object({...BasisBase,kind:z.literal("BOULDER"),featureKind:z.enum(["BOULDER","LOW_CLIFF"]).optional(),parentId:UuidSchema.nullable(),lifecycle:RockdevPlaceLifecycleSchema.optional(),location:GeoJsonPointSchema.nullable(),
+  z.object({...BasisBase,kind:z.literal("BOULDER"),featureKind:z.enum(["BOULDER"]).optional(),parentId:UuidSchema.nullable(),lifecycle:RockdevPlaceLifecycleSchema.optional(),location:GeoJsonPointSchema.nullable(),
     positionSource:z.enum(["MANUAL","GPS","MERGIN","DETECTOR"]).nullable()}).strict(),
 ]);
 export type PlaceCommandBasis = z.infer<typeof PlaceCommandBasisSchema>;

@@ -235,11 +235,11 @@ describe("service-authored field-v6 projection",()=>{
       applyServiceProjectionV6(database,{schemaVersion:6,contract:"topomare.rockdev.service-projection.v6",
         mutationId:mutation,recordKind:"PLACE",recordId:boulder,placeId:boulder,fieldKey:"STRUCTURAL",
         fieldRevision:1,actorUserId:actor,subjectKind:"BOULDER",characteristics:[],
-        record:{id:boulder,parent_feature_id:nextParent,name:"After",feature_kind:"LOW_CLIFF",
+        record:{id:boulder,parent_feature_id:nextParent,name:"After",feature_kind:"BOULDER",
           lifecycle:"BUSTED",aggregate_revision:2,geometry_revision:1,source_feature_id:boulder,
           location:null,updated_at:observedAt}});
       expect(database.prepare("SELECT parent_id,feature_kind,name FROM development_places WHERE id=?").get(boulder))
-        .toMatchObject({parent_id:nextParent,feature_kind:"LOW_CLIFF",name:"After"});
+        .toMatchObject({parent_id:nextParent,feature_kind:"BOULDER",name:"After"});
     }finally{database.close();}
   });
 

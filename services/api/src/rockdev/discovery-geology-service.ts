@@ -95,7 +95,7 @@ export async function discoveryArtificialExclusions(db:DiscoveryDatabase,footpri
       AND coalesce(f.properties->>'uncertain','false')<>'true' AND ST_Covers(f.geometry,ST_GeomFromGeoJSON($1)) LIMIT 32`,[JSON.stringify(location)]);
     reasons.push(...landings.rows.map(r=>`ARTIFICIAL_${kind==="CLIFF_TO_APRON"?"LANDING":"ANCHOR"}_${r.kind}:${r.snapshot_id}:${r.feature_id}`));
   }
-  if(kind==="LOW_CLIFF"&&base) {
+  if(kind==="BOULDER"&&base) {
     const obstacles=await db.query<{kind:string;feature_id:string;snapshot_id:string}>(`SELECT f.kind,f.feature_id,f.snapshot_id
       FROM rockdev.discovery_exclusion_features f JOIN rockdev.geographic_search_snapshots s USING(snapshot_id)
       CROSS JOIN (SELECT ST_GeomFromGeoJSON($1) g) q WHERE s.active
@@ -103,14 +103,14 @@ export async function discoveryArtificialExclusions(db:DiscoveryDatabase,footpri
       AND ST_Area(ST_Intersection(f.geometry,q.g)::geography)>0.5 LIMIT 32`,[JSON.stringify(base)]);
     reasons.push(...obstacles.rows.map(r=>`ARTIFICIAL_BASE_${r.kind}:${r.snapshot_id}:${r.feature_id}`));
   }
-  if(options.allowInferred!==false&&(location||(kind==="LOW_CLIFF"&&base))) {
+  if(options.allowInferred!==false&&(location||(kind==="BOULDER"&&base))) {
     const corridors=await db.query<{feature_id:string;packet_sha256:string;at_anchor:boolean}>(`SELECT f.feature_id,f.packet_sha256,
       coalesce(ST_Covers(f.geometry,ST_GeomFromGeoJSON($1)),false) at_anchor
       FROM rockdev.discovery_current_road_corridors f
       WHERE ($1::jsonb IS NOT NULL AND ST_Covers(f.geometry,ST_GeomFromGeoJSON($1)))
         OR ($2::jsonb IS NOT NULL AND ST_Intersects(f.geometry,ST_GeomFromGeoJSON($2))
           AND ST_Area(ST_Intersection(f.geometry,ST_GeomFromGeoJSON($2))::geography)>.5)
-      ORDER BY f.packet_sha256,f.feature_id LIMIT 32`,[location?JSON.stringify(location):null,kind==="LOW_CLIFF"&&base?JSON.stringify(base):null]);
+      ORDER BY f.packet_sha256,f.feature_id LIMIT 32`,[location?JSON.stringify(location):null,kind==="BOULDER"&&base?JSON.stringify(base):null]);
     reasons.push(...corridors.rows.map(r=>`ROAD_CORRIDOR_${r.at_anchor?"ANCHOR":"BASE"}_REVIEW:${r.packet_sha256}:${r.feature_id}`));
   }
   const areas=await db.query<{id:string}>(`SELECT e.id FROM rockdev.discovery_area_exclusions e
