@@ -9,7 +9,7 @@ import type {DatabasePool} from '../database.js';
 export type OwnerFieldBasis={fieldRevision:number;canonicalId:string;canonicalRevision:number;value:unknown};
 export type OwnerFieldIntent={request_sha256:string;canonical_id:string;command:FieldEdit};
 const key=(target:FieldTarget)=>[target.recordKind,target.recordId,target.fieldKey];
-export async function climbingCacheConfigured(c:PoolClient){
+export async function climbingCacheConfigured(c:Pick<PoolClient,'query'>){
   if(!(await c.query("SELECT to_regclass('rockdev.climbing_cache_state') present")).rows[0]?.present)return false;
   return Boolean((await c.query('SELECT configured FROM rockdev.climbing_cache_state WHERE singleton')).rows[0]?.configured);
 }

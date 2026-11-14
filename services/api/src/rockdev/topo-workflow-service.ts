@@ -376,14 +376,14 @@ export class RockdevTopoWorkflowService {
       const problem=await this.photos.climbing.record(actor,problemId);
       if(problem.revision!==expectedRevision)throw new RockdevPhotoPolicyError('idempotency_conflict','The climb changed; reload before attaching it');
       const drawing=await this.startTopo(actor,photoId);
-      return this.photos.createLine(actor,drawing.drawingDocumentId,{mutationId,problemName:problem.name,
+      return this.photos.createLine(actor,drawing.drawingDocumentId,{mutationId,problemName:problem.name||null,
         description:problem.description,...(problem.grade?.system==='Font'?{gradeSystem:'Font' as const,gradeValue:problem.grade.value}:{}),
         observedAt:new Date().toISOString(),characteristics:[]},{draft:true,sourceProblemId:problemId,expectedSourceRevision:problem.revision});
     }
     const problem=(await this.pool.query('SELECT * FROM rockdev.undrawn_problems WHERE id=$1',[problemId])).rows[0];
     if(!problem)throw new RockdevPhotoPolicyError('line_not_found','Problem was not found');
     const drawing=await this.startTopo(actor,photoId);
-    return this.photos.createLine(actor,drawing.drawingDocumentId,{mutationId,problemName:problem.name,
+    return this.photos.createLine(actor,drawing.drawingDocumentId,{mutationId,problemName:problem.name||null,
       description:problem.description,...(problem.grade?{gradeSystem:'Font',gradeValue:problem.grade}:{}),observedAt:new Date().toISOString(),characteristics:[]},
       {draft:true,sourceProblemId:problemId,expectedSourceRevision:expectedRevision});
   }

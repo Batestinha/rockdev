@@ -8,8 +8,9 @@ distinguishes internal **Raw Facts** from assembled **RockSuite Records** in the
 **RockSuite Climb**, with no Raw Fact delivery or downstream assembly repair.
 Rockexplorer retains boundary checks and authoritative records. One climb is an
 import. Genuine omissions must remain visible; pending or failed processing must not be called
-genuine absence. The versioned implementation requires the shared 1.27.0 artifact and
-migration 413. Report runtime activation only with deployment evidence.
+genuine absence. The versioned implementation requires the shared 1.28.0 artifact and
+migration 414. Canonical cleaned photos and lines enter the existing native drawing
+workflow without source interpretation. Report runtime activation only with deployment evidence.
 
 ## Ownership
 

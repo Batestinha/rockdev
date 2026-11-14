@@ -1,6 +1,6 @@
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import {Button,Modal,Select,Space,Typography,Alert} from 'antd';
-import {AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
+import {IngestionDetails,AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
 import {approachGradeSummary,approachExposureStars,approachSteepnessStars,approachDistanceCharacteristic,canonicalJson,type ApproachRecordV3,type ApproachPathRecordV3,
   type ApproachGradeSummary,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {loadApproachElevation,type ApproachElevationEstimate} from './approach-elevation.js';
@@ -22,7 +22,7 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
   useEffect(()=>{if(!element.current)return;if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect();}},{rootMargin:'200px'});
     observer.observe(element.current);return()=>observer.disconnect();},[]);
-  useEffect(()=>{if(!visible)return;const controller=new AbortController();
+  useEffect(()=>{if(!visible||path.classification)return;const controller=new AbortController();
     pending=pending.catch(()=>undefined).then(async()=>{if(controller.signal.aborted)return;
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(60_000)]);
       const [edgeResult,elevationResult]=await Promise.allSettled([
@@ -31,7 +31,7 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
       setResult({identity,grades:approachGradeSummary(sections,edgeResult.status==='fulfilled'?edgeResult.value:undefined),
         ...(elevationResult.status==='fulfilled'?{elevation:elevationResult.value}:{})});
     });return()=>controller.abort();
-  },[visible,identity]);
+  },[visible,identity,path.classification]);
   const [open,setOpen]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState<string>(),[form,setForm]=useState<ApproachRatingOverrides>();
   const exposure=path.exposure,reviewed=exposure?.geometryRevision===path.geometryRevision;
   const steepness=path.characteristics.find(v=>v.key==='APPROACH_STEEPNESS'&&v.status==='ACTIVE'&&v.geometryRevision===path.geometryRevision);
@@ -44,6 +44,7 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
   ];
   const choices=[{value:0,label:t('Automatic')},{value:3,label:'★★★'},{value:2,label:'★★'},{value:1,label:'★'}];
   const show=()=>{setError(undefined);setForm({distance:distance?.stars??null,exposure:exposure&&reviewed?exposure.rating:null,steepness:steepness?.value.stars??null,geometryRevision:path.geometryRevision,revision:path.characteristicsRevision});setOpen(true);};
+  if(path.classification)return <div ref={element} className="approach-metrics"><IngestionDetails classification={path.classification}/>{afterSummary}{details}</div>;
   return <div ref={element} className="approach-metrics">
     <Typography.Text className="approach-metrics__summary">{[`${Math.round(path.distanceMetres)} m`,
       elevation?.status==='COMPLETE'&&elevation.ascentMetres!==null?`↑ ${Math.round(elevation.ascentMetres)} m ↓ ${Math.round(elevation.descentMetres??0)} m`:'',

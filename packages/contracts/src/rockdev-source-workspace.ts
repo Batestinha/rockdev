@@ -5,7 +5,7 @@ import {RockdevOfflineWorkspaceManifestV15Schema,type RockdevOfflineWorkspaceMan
 import {OfflineTrailContextSchema} from './rockdev-trails.js';
 import {PathNetworkSectionSchema} from './path-network.js';
 export const RockdevUndrawnProblemSchema=z.object({problemId:UuidSchema,boulderId:UuidSchema.nullable(),containerPlaceId:UuidSchema.nullable(),
- name:z.string().min(1).max(240),description:z.string().max(10000),grade:z.string().max(120).nullable(),
+ name:z.string().max(240),description:z.string().max(10000),grade:z.string().max(120).nullable(),
  revision:z.number().int().positive().safe(),updatedAt:IsoDateTimeSchema,archived:z.boolean()}).strict();
 export type RockdevUndrawnProblem=z.infer<typeof RockdevUndrawnProblemSchema>;
 export type RockdevOfflineWorkspaceManifestV16=Omit<RockdevOfflineWorkspaceManifestV15,'schemaVersion'|'contract'>&{
