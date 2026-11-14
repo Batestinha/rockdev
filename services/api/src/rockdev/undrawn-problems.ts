@@ -21,7 +21,7 @@ export async function ownerUndrawnProblems(db:DiscoveryDatabase,placeIds?:string
   'name',p.record->>'name','description',coalesce(p.record->>'description',''),'grade',p.record#>>'{grade,value}',
   'revision',p.revision,'updatedAt',p.updated_at,'archived',p.record->>'stage'='ARCHIVED') record
  FROM rockdev.climbing_cache p LEFT JOIN rockdev.climbing_cache parent ON parent.id=p.record->>'parentId'
- WHERE p.available AND p.record->>'kind' IN('PROBLEM','ROUTE','PITCH') AND coalesce(p.record->>'name','')<>''
+ WHERE p.available AND p.record->>'kind' IN('PROBLEM','ROUTE','PITCH')
   AND ($1::text[] IS NULL OR p.record->>'parentId'=ANY($1::text[]) OR p.record#>>'{climb,rockId}'=ANY($1::text[]) OR EXISTS(SELECT 1 FROM rockdev.climbing_cache route WHERE route.id=ANY($1::text[]) AND route.available AND route.record->>'kind'='ROUTE' AND route.record#>'{route,pitchIds}' ? p.id)) AND ($2::text IS NULL OR p.id=$2)
   AND NOT EXISTS(SELECT 1 FROM rockdev.topo_lines line JOIN rockdev.drawing_documents drawing ON drawing.id=line.drawing_document_id
    JOIN rockdev.protected_photos photo ON photo.id=drawing.photo_id

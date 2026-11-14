@@ -1,0 +1,58 @@
+import {createHash,randomUUID} from 'node:crypto';
+import sharp from 'sharp';
+import {afterEach,describe,expect,it,vi} from 'vitest';
+import {ownerFixture} from './climbing-owner-fixture.js';
+import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
+import {receiveCanonicalTopo} from '../src/rockdev/canonical-topo-import.js';
+
+afterEach(()=>vi.restoreAllMocks());
+async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
+  const bytes=await sharp({create:{width:12,height:9,channels:3,background:'#555'}}).jpeg().toBuffer();
+  const sha=createHash('sha256').update(bytes).digest('hex'),sourceId=randomUUID(),documentId=randomUUID();
+  const record=kind==='PROBLEM'?ownerFixture(randomUUID(),'Unnamed source problem',{kind,parentId:'physical-rock'}).record:
+    ropedCreationRecord(randomUUID(),kind,'physical-rock','Source climb');
+  const strokes=[[{x:.1,y:.8},{x:.4,y:.2}],[{x:.4,y:.2},{x:.6,y:.1}]];
+  record.sources=[{sourceId:randomUUID(),subjectId:'other-source'},{sourceId,subjectId:'original-subject'}];
+  record.climb={schemaVersion:1,ownership:'ROCK',rockId:'physical-rock',routeId:kind==='PITCH'?'associated-route':null,
+    sectorId:null,areaId:null,regionId:null,omissions:[],drawings:strokes.map(points=>({photoId:'photo',photoSha256:sha,points}))};
+  record.media=[{id:'photo',assetId:'prepared-asset',kind:'PHOTO',provider:'CATALOG',status:'READY',sha256:sha,
+    revision:1,byteSize:bytes.length,mimeType:'image/jpeg',problemIds:[],preparation:{schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',
+      sourceId,sourceDocumentId:documentId,sourcePages:[3,4],originalSha256:'a'.repeat(64),outputSha256:sha,
+      cleanupId:randomUUID(),verificationId:randomUUID(),outcome:'CLEANED',reason:'Verified synthetic preparation',lineMatchingSha256:'b'.repeat(64)}}];
+  const writes:{sql:string;values:unknown[]}[]=[],client={release:vi.fn(),query:vi.fn(async(sql:string,values:unknown[]=[])=>{
+    writes.push({sql,values});return {rows:sql.includes('canonical_topo_receipts')?[{sequence:'-1'}]:[]};
+  })};
+  const pool={query:vi.fn(async(sql:string)=>sql.includes('climbing_cache_state')?{rowCount:1,rows:[]}:
+    {rows:[{record,media:record.media[0],key:'immutable-input-key'}]}),connect:vi.fn(async()=>client)};
+  return {bytes,sha,sourceId,documentId,record,strokes,pool,writes,client};
+}
+describe('prepared owner topo transport',()=>{
+  it.each(['PROBLEM','ROUTE','PITCH'] as const)('retains source identity, printed page and every stroke for %s',async(kind)=>{
+    const f=await fixture(kind),fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(f.bytes));
+    expect(await receiveCanonicalTopo(f.pool as never,'https://fixture.invalid/','test-token')).toBe(1);
+    expect(fetch.mock.calls[0]![0]).toBe('https://fixture.invalid/v1/rockdev-projections/source-maps/prepared-asset/'+f.sha);
+    const insert=f.writes.find(q=>q.sql.includes('INSERT INTO rockdev.source_topo_inbox'))!;
+    expect(insert.values.slice(0,6)).toEqual(['-1',f.sourceId,f.documentId,f.sha,12,9]);
+    expect(insert.values[9]).toBe(3);
+    expect(JSON.parse(insert.values[7] as string)).toEqual([{sourceSubjectId:'original-subject',label:f.record.name,
+      points:f.strokes[0],strokes:f.strokes}]);
+    expect(f.writes.at(-1)!.sql).toBe('COMMIT');
+  });
+  it('does not import bytes whose hash differs from the accepted preparation',async()=>{
+    const f=await fixture();vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response('wrong image'));
+    await expect(receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','test-token')).rejects.toThrow('canonical_topo_asset_mismatch');
+    expect(f.pool.connect).not.toHaveBeenCalled();
+  });
+  it('waits for a fresh replica without fetching or writing',async()=>{
+    const f=await fixture();f.pool.query.mockResolvedValue({rowCount:0,rows:[]});
+    const fetch=vi.spyOn(globalThis,'fetch');
+    expect(await receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','test-token')).toBe(0);
+    expect(fetch).not.toHaveBeenCalled();expect(f.pool.connect).not.toHaveBeenCalled();
+  });
+  it('requires the photo preparation source to occur on the climb',async()=>{
+    const f=await fixture();f.record.media[0]!.preparation!.sourceId=randomUUID();
+    const fetch=vi.spyOn(globalThis,'fetch');
+    await expect(receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','test-token')).rejects.toThrow('canonical_topo_source_binding');
+    expect(fetch).not.toHaveBeenCalled();
+  });
+});

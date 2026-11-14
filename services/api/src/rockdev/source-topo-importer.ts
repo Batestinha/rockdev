@@ -9,6 +9,7 @@ import type {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
 import type {RockdevPhotoReplacementService} from "./photo-replacement-service.js";
 import {climbingCacheConfigured} from './climbing-editor-fields.js';
 import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
+import {receiveCanonicalTopo} from './canonical-topo-import.js';
 
 /** Every photo, problem and line written here carries this actor, so a source
  * import can never be mistaken for something a person drew. */
@@ -253,8 +254,8 @@ export class SourceTopoImporter{
     const current=new Set((await this.pool.query<{id:string}>('SELECT id FROM rockdev.topo_lines WHERE drawing_document_id=$1',[restyled.drawing_id])).rows.map(line=>line.id));
     const lines=(await this.lines(importId)).filter(line=>!line.line_id||current.has(line.line_id));
     for(const line of lines.filter(item=>!item.contribution_id)){
-      const points=RockdevOfflineMarkupV1Schema.parse(line.markup).strokes[0]!.points;
-      line.markup=sourceMarkup(restyled.image_sha256,restyled.image_width,restyled.image_height,points);
+      const strokes=RockdevOfflineMarkupV1Schema.parse(line.markup).strokes.map(stroke=>stroke.points);
+      line.markup=sourceMarkup(restyled.image_sha256,restyled.image_width,restyled.image_height,strokes[0]!,strokes);
       await this.pool.query('UPDATE rockdev.source_topo_import_lines SET markup=$2::jsonb WHERE operation_id=$1',[line.operation_id,JSON.stringify(line.markup)]);
     }
     return lines;
@@ -377,7 +378,7 @@ const FeedSchema=z.object({items:z.array(z.object({sequence:z.number().int().pos
   lines:z.array(z.object({sourceSubjectId:z.string().min(1),label:z.string().min(1).max(100),
     points:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(2).max(1024)})).min(1),
   imageBase64:z.string().min(1),provisional:z.boolean().optional()})).max(5)});
-type InboxLine=z.infer<typeof FeedSchema>["items"][number]["lines"][number];
+type InboxLine=z.infer<typeof FeedSchema>["items"][number]["lines"][number]&{strokes?:{x:number;y:number}[][]};
 type SourceProblem={id:string;boulder_id:string|null;drawing_document_id:string|null;archived_at:Date|null};
 
 async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string):Promise<SourceProblem|undefined>{
@@ -399,8 +400,8 @@ async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string)
       CASE WHEN NOT problem.available OR problem.record->>'stage'='ARCHIVED' THEN problem.updated_at END archived_at
     FROM rockdev.climbing_cache problem LEFT JOIN rockdev.climbing_media_bindings parent
       ON parent.id::text=problem.record->>'parentId'
-    -- A guide's topo draws problems, routes and pitches; each line's photo belongs to its climb's parent place
-    -- (a problem's boulder, a route's cliff or sector, a pitch's route), as the native line guard requires (migration 405).
+    -- Current source climbs have a physical rock parent; historical records
+    -- retain their original parent binding until the producer replaces them.
     WHERE problem.record->>'kind' IN ('PROBLEM','ROUTE','PITCH') AND problem.record->'sources' @> $1::jsonb
     ORDER BY problem.id LIMIT 2${lock?' FOR SHARE OF problem':''}`,[JSON.stringify([{sourceId,subjectId}])])).rows;
   // Conflicting source identity is not permission to pick an arbitrary route.
@@ -410,16 +411,17 @@ async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string)
 }
 
 /** A line the width of what a person draws by default on this size of photo. */
-export function sourceMarkup(sha:string,width:number,height:number,points:InboxLine["points"]){
+export function sourceMarkup(sha:string,width:number,height:number,points:InboxLine["points"],strokes?:InboxLine['strokes']){
   const short=Math.min(width,height),pixels=Math.round(1.25*Math.max(8,Math.min(20,Math.round(short*0.005))));
   return RockdevOfflineMarkupV1Schema.parse({schemaVersion:1,contract:"topomare.rockdev.offline-markup.v1",image:{sha256:sha,width,height},
-    strokes:[{colour:"YELLOW",widthFraction:Math.min(0.05,Math.max(0.001,pixels/short)),points}]});
+    strokes:(strokes??[points]).map(points=>({colour:"YELLOW",widthFraction:Math.min(0.05,Math.max(0.001,pixels/short)),points}))});
 }
 
 /** Takes what RockDB passes on and turns each line into an import once its problem exists. */
 export class SourceTopoFeed{
   constructor(private readonly pool:DatabasePool,private readonly origin:string,private readonly token:string){}
   async receive(){
+    if(await climbingCacheConfigured(this.pool))return receiveCanonicalTopo(this.pool,this.origin,this.token);
     const state=(await this.pool.query<{after_sequence:string}>("SELECT after_sequence FROM rockdev.source_topo_feed_state")).rows[0]!;
     const response=await fetch(`${this.origin.replace(/\/$/u,"")}/v1/rockdev-projections/source-topos?after=${state.after_sequence}&limit=1`,
       {headers:{authorization:`Bearer ${this.token}`},redirect:"error",signal:AbortSignal.timeout(60_000)});
@@ -474,7 +476,7 @@ export class SourceTopoFeed{
         // import is still being drawn, its line is already queued here: the repeat is the same line.
         await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)
           ON CONFLICT(import_id,operation_id) DO NOTHING`,
-          [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points))]);
+          [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points,line.strokes))]);
         await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
         await client.query("COMMIT");
       }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
@@ -553,13 +555,13 @@ export class SourceTopoFeed{
           const operationId=derivedUuid(`rockdev:source-topo-replace-line:${importId}:${line.id}`);
           await client.query(`INSERT INTO rockdev.source_topo_restyle_lines(import_id,source_line_id,operation_id,batch_id,markup) VALUES($1,$2,$3,$4,$5::jsonb)`,
             [importId,line.id,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),
-              JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,byProblem.get(line.problem_id)!.points))]);
+              JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,byProblem.get(line.problem_id)!.points,byProblem.get(line.problem_id)!.strokes))]);
         }
         const onPrimary=new Set(primary.lines.map(line=>line.problem_id));
         for(const {line,problem} of group.filter(item=>!onPrimary.has(item.problem.id))){
           const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
           await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)`,
-            [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points))]);
+            [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points,line.strokes))]);
         }
         for(const {line} of group.filter(item=>item.open))await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
         await client.query(`INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail) VALUES('source-topo-importer','source_topo_import.replace',

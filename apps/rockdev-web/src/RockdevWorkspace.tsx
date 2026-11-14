@@ -11,7 +11,7 @@ import type {CliffRouteKind} from '@topomare/rockexplorer/climbing/roped-model';
 import {ropedEditorBatch} from './roped-editor-batch.js';
 import {saveRopedBatch} from './roped-api.js';
 import {ropedPlaceSpatial} from './roped-place-spatial.js';
-import {AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews} from '@topomare/rockexplorer';
+import {IngestionDetails,AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews} from '@topomare/rockexplorer';
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
@@ -2829,6 +2829,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {value1:selectedPlace.groupCounts.advanced,value2:selectedPlace.groupCounts.eligible})}</Typography.Text>:null}
               </Space>
             </Card>
+            {'record' in selectedPlace&&selectedPlace.record?<IngestionDetails container={selectedPlace.record.container}/>:null}
             {'record' in selectedPlace&&selectedPlace.record?<SourceMaps title={t('Guide maps')} maps={sourceMapViews(
               (selectedPlace.record.media??[]).filter(reference=>reference.kind==='SOURCE_MAP'),
               reference=>reference.sha256?`/api/v1/rockdev/places/${encodeURIComponent(selectedPlace.placeId)}/source-maps/${encodeURIComponent(reference.assetId)}/${reference.sha256}`:undefined)}/>:null}
