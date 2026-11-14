@@ -1,3 +1,4 @@
+import {developmentStageLabel} from './presentation-registry.js';
 import {useLanguage} from './language.js';
 import type { RockdevPlaceMerginCommand } from "@topomare/rockdev-contracts";
 import { Alert, Button, List, Space, Tag, Typography } from "antd";
@@ -74,7 +75,7 @@ export function RockdevPlaceCommandsPanel({ placeId, online, refreshVersion, onS
           <Space wrap><Typography.Text strong>{t(operationLabels[command.request.operation])}</Typography.Text>
             <Tag color={command.status === "applied" ? "green" : terminal.has(command.status) ? "red" : "blue"}>{t(command.status)}</Tag></Space>
           {command.request.operation === "RENAME" ? <Typography.Text>{command.request.name}</Typography.Text> : null}
-          {command.request.operation === "LIFECYCLE" ? <Typography.Text>{t(command.request.lifecycle.toLowerCase().replaceAll("_", " "))}</Typography.Text> : null}
+          {command.request.operation === "LIFECYCLE" ? <Typography.Text>{t(developmentStageLabel(command.request.lifecycle))}</Typography.Text> : null}
           <Typography.Text>{command.request.reason}</Typography.Text>
           <Typography.Text type="secondary">{t("Requested {value1} · updated {value2}", {value1: new Date(command.createdAt).toLocaleString(dateLocale), value2: new Date(command.statusAt).toLocaleString(dateLocale)})}</Typography.Text>
           <Typography.Text type="secondary">{command.source.projectId}{command.sourceProjectVersion !== undefined ? t(" · version {value1}", {value1: command.sourceProjectVersion}) : ""}</Typography.Text>

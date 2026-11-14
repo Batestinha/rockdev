@@ -4,14 +4,13 @@ import {CharacteristicFilterControl} from './CharacteristicFilterControl.js';
 import {MapVectorSymbol} from './MapVectorSymbol.js';
 import {useLanguage} from './language.js';
 import {mapVectorKindGroups,mapVectorKinds,mapVectorStages,defaultMapVectorStages,toggleMapVectorGroup,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
-import {candidateStatusPresentation,lifecyclePresentation} from './presentation-registry.js';
+import {candidateStatusPresentation,lifecyclePresentation,developmentStageLabel} from './presentation-registry.js';
 import type {BrowseArchive,BrowseKind,BrowseStage} from './workspace-location.js';
 
 const recordKinds:BrowseKind[]=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','PHOTO','PROBLEM','CLIFF','ROUTE','PITCH','CLIMBING_FACILITY','CANDIDATE'];
 export function recordKindLabel(kind:BrowseKind):string{
   return kind==='CLIMBING_FACILITY'?'Climbing Gym':kind==='SEARCH_AREA'?'Scouting area':kind==='CLIFF_TO_APRON'?'Rockfall prospect · earlier scanner':kind.toLowerCase().replaceAll('_',' ');
 }
-const stageLabel=(stage:string)=>stage.toLowerCase().replaceAll('_',' ');
 export interface ResultsFilterState {kind:BrowseKind|undefined;stage:BrowseStage|undefined;characteristics:CharacteristicFilterQueryV2;archive:BrowseArchive;
   mapKinds:readonly MapVectorKind[];mapStages:readonly MapVectorStage[];showBustedSearchAreas:boolean}
 export interface ResultsFilterActions {onKind:(kind:BrowseKind|undefined)=>void;onStage:(stage:BrowseStage|undefined)=>void;
@@ -33,7 +32,7 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
           onChange={kind=>actions.onKind(kind??undefined)} options={[...recordKinds,...(['CLIFF_TO_APRON'].includes(value.kind??'')?[value.kind!]:[])]
             .map(kind=>({value:kind,label:t(recordKindLabel(kind))}))}/>
         {value.kind!=='CLIMBING_FACILITY'?<Select allowClear aria-label={t('Filter stage')} placeholder={t('All stages')} value={value.stage??null} style={{width:200}}
-          onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation).filter(stage=>stage!=='BUSTED'),'UNREVIEWED'].map(stage=>({value:stage as BrowseStage,label:t(stageLabel(stage))}))}/>:null}
+          onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation).filter(stage=>stage!=='BUSTED'),'UNREVIEWED'].map(stage=>({value:stage as BrowseStage,label:t(developmentStageLabel(stage))}))}/>:null}
         <Segmented aria-label={t('Archived records')} value={value.archive} onChange={archive=>actions.onArchive(archive as BrowseArchive)}
           options={[{value:'ACTIVE',label:t('Active')},{value:'ARCHIVED',label:t('Archived')},{value:'ALL',label:t('Active and archived')}]}/>
       </Space>

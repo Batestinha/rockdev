@@ -1,3 +1,4 @@
+import {developmentStageLabel} from './presentation-registry.js';
 import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
@@ -103,7 +104,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
    <ImportedClimbDetails id={r.id} record={r} online={source.online}/>
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
-   {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))} onChange={stage=>update({stage})}/>)}
+   {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'].map(value=>({value,label:t(developmentStageLabel(value))}))} onChange={stage=>update({stage})}/>)}
    <Space wrap>{field('Latitude',<InputNumber<number> aria-label={t('Latitude')} min={-90} max={90} value={latitude} onChange={setLatitude}/>)}
      {field('Longitude',<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude}/>)}
      {field('Position uncertainty (m)',<InputNumber<number> aria-label={t('Position uncertainty (m)')} min={0} max={20000000} value={uncertainty} onChange={setUncertainty}/>)}
@@ -200,7 +201,7 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
    <Button type="link" onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
    <Select size="small" aria-label={t('Stage of {value1}',{value1:i.name})} value={i.lifecycle} disabled={!canRoute||busy!==undefined||status.get(i.id)!==undefined&&status.get(i.id)!=='SAVED'} style={{minWidth:170}}
-    options={[...STAGES,...(STAGES.includes(i.lifecycle as typeof STAGES[number])?[]:[i.lifecycle])].map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}))}
+    options={[...STAGES,...(STAGES.includes(i.lifecycle as typeof STAGES[number])?[]:[i.lifecycle])].map(value=>({value,label:t(developmentStageLabel(value))}))}
     onChange={stage=>void changeStage(i.id,stage as typeof STAGES[number])}/>
    {onPosition?<Button size="small" disabled={!online} onClick={()=>onPosition({id:i.id,kind:'ROUTE',name:i.name})}>{t(point?'Move start on map':'Place start on map')}</Button>:null}
    {onOsm&&point?<Button size="small" disabled={!online} onClick={()=>onOsm({id:i.id,name:i.name,coordinate:point})}>{t('Add to OpenStreetMap')}</Button>:null}</Space>
