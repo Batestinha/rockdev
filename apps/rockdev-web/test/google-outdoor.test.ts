@@ -1,6 +1,6 @@
 import {describe,expect,it,vi} from 'vitest';
 import {outdoorWayFacts} from '@topomare/rockexplorer/map/vocabulary';
-import {createGoogleOsmElements} from '../src/google-osm-elements.js';
+import {createGoogleOsmElements,googleDashUnitMetres} from '../src/google-osm-elements.js';
 class Element extends EventTarget {
   attributes=new Map<string,string>();children:Element[]=[];
   constructor(readonly options:Record<string,unknown>){super();}
@@ -10,6 +10,15 @@ class Element extends EventTarget {
 const sdk={Polyline3DInteractiveElement:Element,Polyline3DElement:Element,Marker3DInteractiveElement:Element,PinElement:Element,
   AltitudeMode:{CLAMP_TO_GROUND:'CLAMP_TO_GROUND'}};
 describe('native Google outdoor display',()=>{
+  it('expands world-space dash lengths when zooming out, preserving visible gaps',()=>{
+    const feature={key:'scale',kind:'TRAIL' as const,geometry:{type:'LineString' as const,coordinates:[[0,0],[.003,0]]},properties:{highway:'path',trail_visibility:'good'}};
+    const span=(zoom:number)=>{
+      const lines=createGoogleOsmElements(sdk as never,feature,{names:false,onTrail:vi.fn(),onBuilding:vi.fn()},48,googleDashUnitMetres({zoom,north:0,south:0})) as unknown as Element[];
+      const path=lines[0]!.options.path as {lng:number;lat:number}[];
+      expect(lines.length).toBeGreaterThan(3);return path.at(-1)!.lng-path[0]!.lng;
+    };
+    expect(span(14)/span(18)).toBeCloseTo(16,3);
+  });
   it('retains true gaps, aligned outer strokes and picking on every native fragment',()=>{
     const p={highway:'path',surface:'asphalt',sac_scale:'demanding_mountain_hiking',trail_visibility:'bad',access:'private'},onTrail=vi.fn();
     const result=createGoogleOsmElements(sdk as never,{key:'owned',kind:'TRAIL',geometry:{type:'LineString',coordinates:[[-9,39],[-9.001,39.001]]},properties:p},

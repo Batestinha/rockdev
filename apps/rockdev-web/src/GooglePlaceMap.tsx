@@ -9,7 +9,7 @@ import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {GoogleThematicScene} from './google-thematic-features.js';
 import {useLanguage} from './language.js';
 import {loadOsmSceneFeatures,type OsmViewport} from './osm-overlay-features.js';
-import {createGoogleOsmElements} from './google-osm-elements.js';
+import {createGoogleOsmElements,googleDashUnitMetres} from './google-osm-elements.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
@@ -109,6 +109,7 @@ export function GooglePlaceMap(input: Props) {
   const [sceneReady,setSceneReady]=useState(false);
   const [zoom, setZoom] = useState(11);
   const [osmViewport,setOsmViewport]=useState<OsmViewport>();
+  const dashUnitMetres=googleDashUnitMetres(osmViewport);
   const [osmMessage,setOsmMessage]=useState<string>();
   const [coverageMessage,setCoverageMessage]=useState<string>();
   const osmElements=useRef(new Map<string,{elements:HTMLElement[];signature:string;road:boolean;hit?:MapHit}>());
@@ -408,7 +409,7 @@ export function GooglePlaceMap(input: Props) {
         if(++operations>=24||performance.now()-sliceStarted>=4){await new Promise(resolve=>setTimeout(resolve,0));
           c.signal.throwIfAborted();operations=0;sliceStarted=performance.now();}
         if((feature.kind==='LABEL'||feature.kind==='POI')&&++markerCount>250){setOsmMessage('Zoom in to see more OSM detail.');continue;}
-        const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled,fragmentBudget]);keep.add(key);
+        const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled,fragmentBudget,dashUnitMetres]);keep.add(key);
         const retained=osmElements.current.get(key);
         if(retained?.signature===signature){
           if(elementCount+retained.elements.length>12000){keep.delete(key);setOsmMessage('Zoom in to see more OSM detail.');}
@@ -418,7 +419,7 @@ export function GooglePlaceMap(input: Props) {
         const hit=feature.kind==='WATER'?undefined:osmMapHit(feature.kind==='LABEL'?(feature.properties.label_group==='roads'?'ROAD':feature.properties.label_group==='trails'?'TRAIL':'POI'):feature.kind,feature.key,feature.geometry,feature.properties);
         const elements=createGoogleOsmElements(sdk,feature,{names:props.labelsEnabled,
           ...(hit?{onHit:(event:Event)=>dispatchGoogleHits(event,[hit],geometryCoordinates(hit.geometry)[0])}:{}),
-          onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)},fragmentBudget);
+          onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)},fragmentBudget,dashUnitMetres);
         if(!elements.length){keep.delete(key);continue;}
         if(elementCount+elements.length>12000){for(const element of elements)element.remove();keep.delete(key);setOsmMessage('Zoom in to see more OSM detail.');continue;}
         elementCount+=elements.length;
@@ -429,16 +430,16 @@ export function GooglePlaceMap(input: Props) {
       if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');
     }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load in this 3D view. Use 2D for the complete layer.');});
     return ()=>c.abort();
-  },[props.active,props.mapCatalog,osmIds,osmCategories,props.roadsEnabled,props.trailsEnabled,props.viaFerratasEnabled,props.poisEnabled,props.labelsEnabled,props.buildingsEnabled,osmViewport,revision,sceneReady]);
+  },[props.active,props.mapCatalog,osmIds,osmCategories,props.roadsEnabled,props.trailsEnabled,props.viaFerratasEnabled,props.poisEnabled,props.labelsEnabled,props.buildingsEnabled,osmViewport,revision,sceneReady,dashUnitMetres]);
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;if(!instance||!sdk||!props.active){thematicScene.clear();return;}
     try{thematicScene.sync(sdk,instance,props.thematicFeatures??[],point=>{
       if(latest.current.inspectCoordinate)latest.current.onInspectCoordinate?.(point,{...pickInput.current});},(event,feature)=>{
         if(feature.authoredTrail)dispatchGoogleHits(event,[authoredTrailHit(feature.authoredTrail,feature.geometry)],geometryCoordinates(feature.geometry)[0]);
-        else if(feature.authorityRoute)dispatchGoogleHits(event,[authorityRouteHit(feature.authorityRoute,feature.geometry)],geometryCoordinates(feature.geometry)[0]);});}
+        else if(feature.authorityRoute)dispatchGoogleHits(event,[authorityRouteHit(feature.authorityRoute,feature.geometry)],geometryCoordinates(feature.geometry)[0]);},dashUnitMetres);}
     catch(error){props.onRasterError?.(error instanceof Error?error.message:'Map layers could not render');}
-  },[props.active,props.thematicFeatures,revision,thematicScene]);
+  },[props.active,props.thematicFeatures,revision,thematicScene,dashUnitMetres]);
 
   useEffect(()=>{
     const instance=map.current,sdk=library.current;

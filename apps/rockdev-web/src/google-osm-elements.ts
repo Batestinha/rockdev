@@ -9,6 +9,14 @@ import {createGoogleCoveragePolygon} from './google-coverage-polygons.js';
 import {osmRoadStyle,OSM_ROAD_CASING} from './osm-roads.js';
 import {osmWaterStyle} from './osm-water.js';
 
+/** Keep native geometry dashes legible as the camera changes scale. Quantized
+ * zoom/latitude retain the same elements during small viewport adjustments. */
+export function googleDashUnitMetres(view:{zoom:number;north:number;south:number}|undefined):number {
+  if(!view)return 3;
+  const latitude=Math.round((view.north+view.south)/2),zoom=Math.round(view.zoom*4)/4;
+  return Math.max(.1,3*156543.03392*Math.cos(latitude*Math.PI/180)/2**zoom);
+}
+
 /** Same retained Rockdev/OSM data as MapLibre and Cesium, not Google Places.
  * No provider terrain measurements or additional billable APIs are involved. */
 function createGooglePointElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneFeature,options:{
@@ -42,7 +50,7 @@ function createGooglePointElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneFeatur
 }
 
 /** Each dash is a native, clamped line. All fragments preserve one inspection identity. */
-export function createGoogleOsmElements(sdk:GoogleMaps3DLibrary,feature:OsmSceneFeature,options:Parameters<typeof createGooglePointElement>[2],maximumFragments=48):HTMLElement[]{
+export function createGoogleOsmElements(sdk:GoogleMaps3DLibrary,feature:OsmSceneFeature,options:Parameters<typeof createGooglePointElement>[2],maximumFragments=48,dashUnitMetres=3):HTMLElement[]{
   const p=feature.properties,g=feature.geometry;
   if(g.type!=='LineString'||!['WATER','ROAD','TRAIL'].includes(feature.kind)){
     const element=createGooglePointElement(sdk,feature,options);return element?[element]:[];
@@ -50,7 +58,7 @@ export function createGoogleOsmElements(sdk:GoogleMaps3DLibrary,feature:OsmScene
   const water=feature.kind==='WATER',trail=feature.kind==='TRAIL';
   const style=water?osmWaterStyle(p):p.highway||trail?outdoorWayFacts(p):osmRoadStyle(p);
   const dash=water?('seasonal' in style&&style.seasonal?OUTDOOR_WATER.seasonalDash:[1,0]):trail&&'dash' in style?style.dash:[1,0];
-  const pieces=lineDashFragments(g.coordinates,dash,3,maximumFragments),elements:HTMLElement[]=[];
+  const pieces=lineDashFragments(g.coordinates,dash,dashUnitMetres,maximumFragments),elements:HTMLElement[]=[];
   const Constructor=!water&&(options.onHit||trail)?sdk.Polyline3DInteractiveElement:(sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement);
   const label=`OSM ${water?'watercourse':trail?'viaFerrata' in style&&style.viaFerrata?'via ferrata':'trail':'road'}: ${osmLabelText(p)||String(p.highway??p.trailClass??p.ref??'')}`;
   const add=(coordinates:number[][],stroke:string,width:number,zIndex:number,edge?:string)=>{
@@ -71,7 +79,7 @@ export function createGoogleOsmElements(sdk:GoogleMaps3DLibrary,feature:OsmScene
   }else if(water){for(const part of pieces)add(part,style.color,style.width,5);}
   else{
     const casing='casing' in style?style.casing:OSM_ROAD_CASING,surface='surfaceDash' in style?style.surfaceDash:[1,2];
-    for(const part of lineDashFragments(g.coordinates,surface,3,maximumFragments))add(part,casing,style.width+3,10);
+    for(const part of lineDashFragments(g.coordinates,surface,dashUnitMetres,maximumFragments))add(part,casing,style.width+3,10);
     add(g.coordinates,style.color,style.width,11);
   }
   return elements;
