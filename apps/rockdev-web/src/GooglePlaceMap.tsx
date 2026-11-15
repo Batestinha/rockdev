@@ -410,14 +410,18 @@ export function GooglePlaceMap(input: Props) {
         if((feature.kind==='LABEL'||feature.kind==='POI')&&++markerCount>250){setOsmMessage('Zoom in to see more OSM detail.');continue;}
         const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled,fragmentBudget]);keep.add(key);
         const retained=osmElements.current.get(key);
-        if(retained?.signature===signature){elementCount+=retained.elements.length;continue;}
+        if(retained?.signature===signature){
+          if(elementCount+retained.elements.length>12000){keep.delete(key);setOsmMessage('Zoom in to see more OSM detail.');}
+          else elementCount+=retained.elements.length;
+          continue;
+        }
         const hit=feature.kind==='WATER'?undefined:osmMapHit(feature.kind==='LABEL'?(feature.properties.label_group==='roads'?'ROAD':feature.properties.label_group==='trails'?'TRAIL':'POI'):feature.kind,feature.key,feature.geometry,feature.properties);
         const elements=createGoogleOsmElements(sdk,feature,{names:props.labelsEnabled,
           ...(hit?{onHit:(event:Event)=>dispatchGoogleHits(event,[hit],geometryCoordinates(hit.geometry)[0])}:{}),
           onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)},fragmentBudget);
-        if(!elements.length)continue;
+        if(!elements.length){keep.delete(key);continue;}
+        if(elementCount+elements.length>12000){for(const element of elements)element.remove();keep.delete(key);setOsmMessage('Zoom in to see more OSM detail.');continue;}
         elementCount+=elements.length;
-        if(elementCount>12000){for(const element of elements)element.remove();keep.delete(key);setOsmMessage('Zoom in to see more OSM detail.');continue;}
         const previous=osmElements.current.get(key)?.elements;instance.append(...elements);
         osmElements.current.set(key,{elements,signature,road:feature.kind==='ROAD',...(hit?{hit}:{})});previous?.forEach(element=>element.remove());
       }

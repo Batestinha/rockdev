@@ -9,6 +9,16 @@ const distanceLine:ThematicFeature={key:'distance-line',name:'Distance',color:'#
 const feature:ThematicFeature={key:'area',name:'Area with hole',color:'#16a085',opacity:.2,highlight:false,geometry:{type:'Polygon',coordinates:[outer,hole]}};
 afterEach(()=>{vi.unstubAllGlobals();});
 describe('thematic geometry across native renderers',()=>{
+  it('keeps dense native route views bounded without dropping a route or its picking identity',()=>{
+    class Line extends EventTarget{constructor(readonly options:Record<string,unknown>){super();}remove(){}}
+    const routes=Array.from({length:200},(_,i):ThematicFeature=>({key:'route-'+i,name:'Route '+i,color:'#08734b',opacity:1,highlight:false,
+      geometry:{type:'LineString',coordinates:[[-9,38],[-8.5,38]]},authorityRoute:{} as never}));
+    const picked=new Set<string>(),lines=googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polyline3DInteractiveElement:Line} as never,
+      routes,()=>{},(_event,route)=>picked.add(route.key));
+    expect(lines.length).toBeLessThanOrEqual(6000);expect(lines.length).toBeGreaterThan(routes.length);
+    for(const line of lines)line.dispatchEvent(new Event('gmp-click'));
+    expect(picked.size).toBe(routes.length);
+  });
   it('keeps authored trails separately selectable in Cesium and Google and removes them when toggled off',()=>{
     const trail:ThematicFeature={key:'rockdev-trail:one',name:'Authored ridge',color:'#ed7b1a',opacity:1,highlight:false,lineWidth:3,
       geometry:{type:'LineString',coordinates:[[-9,38],[-8.99,38.01]]},authoredTrail:{trailId:'10000000-0000-4000-8000-000000000001',name:'Authored ridge',revision:1,difficulty:'T4'}};
