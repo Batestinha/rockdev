@@ -24,8 +24,9 @@ overlays.sync({hierarchyPlaces:[],accessOverlay,thematicFeatures:[
 ]} as never,{west:-9.16,east:-9.14,south:38.74,north:38.76,zoom:17});
 const look=(height:number)=>{viewer.camera.lookAt(Cartesian3.fromDegrees(-9.15,38.75,height),new HeadingPitchRange(0,-.95,650));viewer.camera.lookAtTransform(Matrix4.IDENTITY);};
 look(0);
+let meshReady=false;
 Object.assign(window,{nativeLines:{viewer,errors,overlays,ready:true,
- count:()=>overlays.osm.entities.values.length,
+ count:()=>overlays.osm.entities.values.length,meshLoaded:()=>meshReady,
  classification:()=>overlays.osm.entities.values.every(e=>e.polyline?.classificationType?.getValue(viewer.clock.currentTime)===ClassificationType.BOTH),
- async mesh(){const tiles=await Cesium3DTileset.fromUrl('/fixture/tileset.json');viewer.scene.primitives.add(tiles);viewer.scene.globe.show=false;look(100);return true;},
+ async mesh(){const tiles=await Cesium3DTileset.fromUrl('/fixture/tileset.json');tiles.tileFailed.addEventListener((e:{message:string})=>errors.push(e.message));tiles.tileVisible.addEventListener(()=>{meshReady=true;});viewer.scene.primitives.add(tiles);viewer.scene.globe.show=false;look(100);return true;},
 }});

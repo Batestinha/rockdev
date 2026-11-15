@@ -11,19 +11,19 @@ let browser;
 try{
  await server.listen();const base=server.resolvedUrls.local[0],fixture=cesiumFixture(base.replace(/\/$/,''),{color:[.65,.65,.58,1]});
  browser=await chromium.launch({headless:true,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
- const page=await browser.newPage({viewport:{width:1100,height:900}}),errors=[];page.on('pageerror',e=>errors.push(e.message));
+ const page=await browser.newPage({viewport:{width:1100,height:900}}),errors=[];page.setDefaultTimeout(60000);page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/*',async route=>{
   const url=new URL(route.request().url());
   if(url.pathname.startsWith('/cesium/')){const name=url.pathname.slice(8);if(name.includes('..'))return route.abort();
    try{return route.fulfill({body:await readFile(resolve('node_modules/cesium/Build/Cesium',name)),contentType:extname(name)==='.js'?'application/javascript':extname(name)==='.json'?'application/json':extname(name)==='.png'?'image/png':'application/octet-stream'});}catch{return route.fulfill({status:404});}}
   if(url.pathname==='/fixture/tileset.json')return route.fulfill({json:fixture.tileset});
   if(url.pathname==='/fixture/surface.glb')return route.fulfill({body:fixture.glb,contentType:'model/gltf-binary'});
-  if(url.pathname==='/fixture/facade.png')return route.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2ZxkAAAAASUVORK5CYII=','base64'),contentType:'image/png'});
+  if(url.pathname==='/fixture/facade.png')return route.fulfill({body:Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4////fwAJ+wP9KobjigAAAABJRU5ErkJggg==','base64'),contentType:'image/png'});
   if(url.origin!==new URL(base).origin)return route.abort();return route.continue();
  });
  await page.goto(base+'test/line-clarity-cesium.html');await page.waitForFunction(()=>window.nativeLines?.ready,{},{timeout:60000});
  for(const mode of ['terrain','mesh']){
-  if(mode==='mesh')await page.evaluate(()=>window.nativeLines.mesh());
+  if(mode==='mesh'){await page.evaluate(()=>window.nativeLines.mesh());await page.waitForFunction(()=>window.nativeLines.meshLoaded()||window.nativeLines.errors.length>0);}
   await page.waitForTimeout(4000);
   const result=await page.evaluate(()=>{
    const f=window.nativeLines,canvas=f.viewer.canvas,ctx=canvas.getContext('webgl2'),pixels=new Uint8Array(canvas.width*canvas.height*4);ctx.readPixels(0,0,canvas.width,canvas.height,ctx.RGBA,ctx.UNSIGNED_BYTE,pixels);
