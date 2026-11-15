@@ -65,7 +65,7 @@ export function AppliedFilterChips({value,actions}:{value:ResultsFilterState;act
   const characteristicCount=new Set(value.characteristics.map(filter=>filter.key)).size;
   const chips=[
     ...(value.kind?[{key:'kind',label:t('Type: {value}',{value:t(recordKindLabel(value.kind))}),clear:()=>actions.onKind(undefined)}]:[]),
-    ...(value.stage?[{key:'stage',label:t('Stage: {value}',{value:t(stageLabel(value.stage))}),clear:()=>actions.onStage(undefined)}]:[]),
+    ...(value.stage?[{key:'stage',label:t('Stage: {value}',{value:t(developmentStageLabel(value.stage))}),clear:()=>actions.onStage(undefined)}]:[]),
     ...(characteristicCount?[{key:'characteristics',label:t('{count} characteristic filters',{count:characteristicCount}),clear:()=>actions.onCharacteristics([])}]:[]),
     ...(value.archive!=='ACTIVE'?[{key:'archived',label:t(value.archive==='ARCHIVED'?'Archived only':'Including archived'),clear:()=>actions.onArchive('ACTIVE')}]:[]),
     ...(hiddenKinds.length?[{key:'map-kinds',label:t('Map hides {count} object types',{count:hiddenKinds.length}),clear:()=>actions.onMapKinds([...mapVectorKinds])}]:[]),
