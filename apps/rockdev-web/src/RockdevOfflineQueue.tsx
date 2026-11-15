@@ -1,3 +1,4 @@
+import {developmentStageLabel} from './presentation-registry.js';
 import { useState } from "react";
 import { Alert, Button, Collapse, Descriptions, Empty, Popconfirm, Space, Tag, Typography } from "antd";
 import { ListChecks, RefreshCw, Trash2 } from "lucide-react";
@@ -18,7 +19,7 @@ function valueText(value:unknown,t:(english:string)=>string):string{
     const coordinates=draft.location?.coordinates;
     if(Array.isArray(coordinates)&&coordinates.length===2&&coordinates.every(number=>typeof number==="number"&&Number.isFinite(number)))
       return `${coordinates[1].toFixed(6)}, ${coordinates[0].toFixed(6)}${typeof draft.positionSource==="string"?` (${draft.positionSource.toLowerCase()})`:""}`;
-    if(typeof draft.lifecycle==="string")return draft.lifecycle.replaceAll("_"," ").toLowerCase();
+    if(typeof draft.lifecycle==="string")return t(developmentStageLabel(draft.lifecycle));
     if(typeof draft.archiveState==="string")return t(draft.archiveState==="ARCHIVED"?"Archived":"Active");
   }
   return t("Structured draft value");

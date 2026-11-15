@@ -23,14 +23,15 @@ describe("search area and opportunity symbols (user, 2026-11-13)", () => {
     const html=renderToStaticMarkup(createElement(LanguageProvider,{children:createElement(MapObjectKey,{kinds:mapVectorKinds})}));
     const groups=html.split('class="map-key-object-group"');expect(groups).toHaveLength(4);
     expect(groups[1]).toContain('aria-label="Places in development"');expect(groups[1]).not.toContain('MACHINE_BOULDER');
-    expect(groups[1]).toContain('Boulders being explored and developed');
-    expect(groups[2]).toContain('aria-label="Search areas"');expect(groups[2]).toContain('Places someone chose to search');
+    expect(groups[1]).toContain('aria-label="Help: Places in development"');
+    expect(groups[1]).not.toContain('Boulders being explored and developed');
+    expect(groups[2]).toContain('aria-label="Search areas"');expect(groups[2]).toContain('aria-label="Help: Search areas"');
     expect(groups[2]).toContain('Boulder search area');expect(groups[2]).toContain('Cliff search area');expect(groups[2]).not.toContain('data-role="OPPORTUNITY"');
-    expect(groups[3]).toContain('aria-label="Opportunities"');expect(groups[3]).toContain('suggested by machine and map sources');
+    expect(groups[3]).toContain('aria-label="Opportunities"');expect(groups[3]).toContain('aria-label="Help: Opportunities"');
     expect(groups[3]).not.toContain('data-role="SEARCH"');expect(html).not.toContain('Exposed Bedrock');
     const labels=['Rock cluster','Exposed bedrock','Rockfall receiving area','Imported area'];
     expect(labels.map(label=>groups[3]!.indexOf(label))).toEqual(labels.map(label=>groups[3]!.indexOf(label)).sort((a,b)=>a-b));
-    expect(html).toContain('An amber outline marks an opportunity');expect(html).not.toContain('Magnifying glasses mark opportunities');
+    expect(html).not.toContain('An amber outline marks an opportunity');expect(html).not.toContain('Magnifying glasses mark opportunities');
   });
   it("marks every search area with a magnifying glass over what it searches for, without a lifecycle badge", () => {
     const manual=renderToStaticMarkup(createElement(PlaceSymbol,{kind:"SEARCH_AREA",lifecycle:"DEVELOPMENT_STARTED",prospect:{origin:"MANUAL",areaType:null,foundBoulders:0}}));
@@ -52,16 +53,16 @@ describe("container place symbols", () => {
     const early=renderToStaticMarkup(createElement(PlaceSymbol,{kind,lifecycle:"DEVELOPMENT_STARTED"}));
     const advanced=renderToStaticMarkup(createElement(PlaceSymbol,{kind,lifecycle:"DEVELOPMENT_ADVANCED"}));
     expect(early).toContain(`>${letter}</text>`);
-    expect(early).toContain('fill="#d46b08"');expect(early).toContain('>◆</text>');
+    expect(early).toContain('fill="#5278A7"');expect(early).toContain('>⋯</text>');
     expect(advanced).toContain(`>${letter}</text>`);
-    expect(advanced).toContain('fill="#237804"');expect(advanced).toContain('>★</text>');
+    expect(advanced).toContain('fill="#44D62C"');expect(advanced).toContain('>✓</text>');
   });
   it("draws sector, area and region legend symbols as plain letters", () => {
     for (const [kind, letter] of [["SECTOR", "S"], ["AREA", "A"], ["REGION", "R"]] as const) {
       const html=renderToStaticMarkup(createElement(MapVectorSymbol,{kind}));
       expect(html).toContain(`>${letter}</text>`);
       expect(html).not.toContain("◆");
-      expect(html).not.toContain("#d46b08");
+      expect(html).not.toContain("#5278A7");
     }
   });
 });
