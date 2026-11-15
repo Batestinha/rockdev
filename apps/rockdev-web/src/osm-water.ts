@@ -1,5 +1,6 @@
 // The same streams and rivers the 2D map draws, for the 3D maps.
-export const OSM_WATER_COLOR='#519db5';
+import {OUTDOOR_WATER} from '@topomare/rockexplorer/map/vocabulary';
+export const OSM_WATER_COLOR=OUTDOOR_WATER.color;
 const LARGE_WATERWAYS=new Set(['river','canal']);
 export function osmWaterStyle(properties:Record<string,unknown>){
   const seasonal=properties.intermittent==='yes'||(properties.seasonal!==undefined&&properties.seasonal!=='no');

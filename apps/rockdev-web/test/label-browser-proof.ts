@@ -9,7 +9,7 @@ import {loadOsmSceneFeatures,osmTiles} from '../src/osm-overlay-features.js';
 import {outdoorMapLayers,installOutdoorImages} from '../src/outdoor-map-style.js';
 import {osmLabelCanvas,osmMakiSvg,selectOsmSymbols} from '../src/osm-label-rendering.js';
 import {osmSources} from './osm-fixture.js';
-import {createGoogleOsmElement} from '../src/google-osm-elements.js';
+import {createGoogleOsmElements} from '../src/google-osm-elements.js';
 import type {GoogleMaps3DLibrary} from '../src/google-maps-loader.js';
 import type {WorkspaceMapProps} from '../src/workspace-map-types.js';
 
@@ -119,10 +119,10 @@ export async function labelBrowserProof(){
   if(!customElements.get('label-proof-google-marker'))customElements.define('label-proof-google-marker',Marker);
   const sdk={Marker3DInteractiveElement:Marker,AltitudeMode:{CLAMP_TO_GROUND:'CLAMP_TO_GROUND'}} as unknown as GoogleMaps3DLibrary;
   const callbacks={names:true,onTrail:()=>{},onBuilding:()=>{}};
-  const googleName=createGoogleOsmElement(sdk,named,callbacks),googleSymbol=createGoogleOsmElement(sdk,unnamed!,callbacks);
+  const googleName=createGoogleOsmElements(sdk,named,callbacks)[0],googleSymbol=createGoogleOsmElements(sdk,unnamed!,callbacks)[0];
   const nameImage=googleName?.querySelector('template')?.content.querySelector('img'),symbolImage=googleSymbol?.querySelector('template')?.content.querySelector('img');
   check('google-custom-image-construction',!!nameImage?.src.startsWith('data:image/png')&&!!symbolImage?.src.startsWith('data:image/svg+xml')&&nameImage.alt==='Escola Açucena');
-  check('google-names-switch-construction',createGoogleOsmElement(sdk,named,{...callbacks,names:false})===undefined);
+  check('google-names-switch-construction',createGoogleOsmElements(sdk,named,{...callbacks,names:false}).length===0);
   check('no-cesium-rendering-errors',errors.length===0,errors);
   return {passed:true,checks,errors,cleanup:()=>{overlays.destroy();viewer.destroy();container.remove();}};
 }

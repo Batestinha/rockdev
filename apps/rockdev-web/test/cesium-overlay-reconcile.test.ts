@@ -1,8 +1,8 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
-import {Event as CesiumEvent,Color,JulianDate,Cartographic} from 'cesium';
+import {Event as CesiumEvent,Color,JulianDate,Cartographic,ClassificationType} from 'cesium';
 import {CesiumSceneOverlays} from '../src/cesium-scene-overlays.js';
 import type {OsmSceneFeature} from '../src/osm-overlay-features.js';
-import {outdoorWayFacts,outdoorDashMask} from '@topomare/rockdev-contracts';
+import {outdoorWayFacts,outdoorDashMask} from '@topomare/rockexplorer/map/vocabulary';
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();});
 function setup(){
   vi.useFakeTimers();vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{
@@ -73,6 +73,13 @@ describe('incremental OSM entities',()=>{
     const facts=outdoorWayFacts(feature.properties),time=JulianDate.now();
     expect(fill.polyline?.material?.getValue(time)).toMatchObject({color:Color.fromCssColorString(facts.color),dashPattern:outdoorDashMask(facts.dash)});
     expect(casing.polyline?.material?.getValue(time).color).toEqual(Color.fromCssColorString(facts.casing));
+    const halo=overlays.osm.entities.getById('osm:outdoor-trail:halo')!;
+    for(const entity of [fill,casing,halo]){
+      expect(entity.polyline?.classificationType?.getValue(time)).toBe(ClassificationType.BOTH);
+      expect(entity.polyline?.clampToGround?.getValue(time)).toBe(true);
+      expect(entity.polyline?.material?.getValue(time).dashLength).toBe(fill.polyline?.material?.getValue(time).dashLength);
+      expect(entity.polyline?.material?.getValue(time).dashPattern).toBe(fill.polyline?.material?.getValue(time).dashPattern);
+    }
     expect(fill.polyline?.zIndex?.getValue()).toBeGreaterThan(casing.polyline?.zIndex?.getValue());
     overlays.action([{id:fill},{id:casing}])?.run();
     expect(onMapHits.mock.calls[0]![0].hits).toHaveLength(1);

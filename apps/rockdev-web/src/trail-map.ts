@@ -1,8 +1,10 @@
+import {OUTDOOR_NEUTRAL} from '@topomare/rockexplorer/map/vocabulary';
+import {OUTDOOR_DIFFICULTIES} from '@topomare/rockexplorer/map/vocabulary';
 import {simplifyTrail} from '@topomare/rockexplorer/map/simplify-trail';
 import {MAP_OBJECT_ZOOMS} from '@topomare/rockexplorer/map/zoom-levels';
 export {simplifyTrail} from '@topomare/rockexplorer/map/simplify-trail';
 import {z} from 'zod';
-import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,TrailRecordSchema,pathDifficulty,trailLines,type TrailRecord,type TrailCoordinate} from '@topomare/rockdev-contracts';
+import {TrailRecordSchema,pathDifficulty,trailLines,type TrailRecord,type TrailCoordinate} from '@topomare/rockdev-contracts';
 import type {ThematicFeature} from './thematic-features.js';
 import type {MapHit} from './map-hits.js';
 export const TrailMapInfoSchema=TrailRecordSchema.pick({trailId:true,name:true,revision:true,difficulty:true});

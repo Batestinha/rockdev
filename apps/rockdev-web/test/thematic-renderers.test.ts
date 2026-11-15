@@ -9,6 +9,16 @@ const distanceLine:ThematicFeature={key:'distance-line',name:'Distance',color:'#
 const feature:ThematicFeature={key:'area',name:'Area with hole',color:'#16a085',opacity:.2,highlight:false,geometry:{type:'Polygon',coordinates:[outer,hole]}};
 afterEach(()=>{vi.unstubAllGlobals();});
 describe('thematic geometry across native renderers',()=>{
+  it('keeps dense native route views bounded without dropping a route or its picking identity',()=>{
+    class Line extends EventTarget{constructor(readonly options:Record<string,unknown>){super();}remove(){}}
+    const routes=Array.from({length:200},(_,i):ThematicFeature=>({key:'route-'+i,name:'Route '+i,color:'#08734b',opacity:1,highlight:false,
+      geometry:{type:'LineString',coordinates:[[-9,38],[-8.5,38]]},authorityRoute:{} as never}));
+    const picked=new Set<string>(),lines=googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polyline3DInteractiveElement:Line} as never,
+      routes,()=>{},(_event,route)=>picked.add(route.key));
+    expect(lines.length).toBeLessThanOrEqual(6000);expect(lines.length).toBeGreaterThan(routes.length);
+    for(const line of lines)line.dispatchEvent(new Event('gmp-click'));
+    expect(picked.size).toBe(routes.length);
+  });
   it('keeps authored trails separately selectable in Cesium and Google and removes them when toggled off',()=>{
     const trail:ThematicFeature={key:'rockdev-trail:one',name:'Authored ridge',color:'#ed7b1a',opacity:1,highlight:false,lineWidth:3,
       geometry:{type:'LineString',coordinates:[[-9,38],[-8.99,38.01]]},authoredTrail:{trailId:'10000000-0000-4000-8000-000000000001',name:'Authored ridge',revision:1,difficulty:'T4'}};
@@ -16,6 +26,7 @@ describe('thematic geometry across native renderers',()=>{
     const chosen=vi.fn(),[line]=googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polyline3DInteractiveElement:Line} as never,[trail],()=>undefined,chosen);
     line!.dispatchEvent(new Event('gmp-click'));expect(chosen).toHaveBeenCalledWith(expect.any(Event),trail);
     expect((line as unknown as Line).options).toMatchObject({strokeColor:trail.color,altitudeMode:'ground',strokeWidth:3});
+    expect(Number((line as unknown as Line).options.zIndex)).toBeGreaterThan(22);
     vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
     const viewer={canvas:new EventTarget(),isDestroyed:()=>false,useDefaultRenderLoop:true,
       scene:{postUpdate:new CesiumEvent(),requestRender:vi.fn()},creditDisplay:{addStaticCredit:vi.fn(),removeStaticCredit:vi.fn()},
@@ -23,6 +34,7 @@ describe('thematic geometry across native renderers',()=>{
     const overlays=new CesiumSceneOverlays(viewer as never,()=>0),hits=vi.fn(),props={hierarchyPlaces:[],thematicFeatures:[trail],onMapHits:hits},viewport={west:-10,east:-7,south:37,north:40,zoom:12};
     overlays.setInteractionProps(props as never);overlays.sync(props as never,viewport);
     const entity=overlays.thematic.entities.getById('thematic:'+trail.key+':0');expect(entity?.polyline).toBeDefined();
+    expect(entity!.polyline!.zIndex!.getValue()).toBeGreaterThan(4);
     overlays.action([{id:entity}])?.run();expect(hits.mock.calls[0]![0].hits[0]).toMatchObject({kind:'AUTHORED_TRAIL',id:trail.authoredTrail!.trailId});
     overlays.sync({...props,thematicFeatures:[]} as never,viewport);expect(overlays.thematic.entities.getById('thematic:'+trail.key+':0')).toBeUndefined();overlays.destroy();
   });
