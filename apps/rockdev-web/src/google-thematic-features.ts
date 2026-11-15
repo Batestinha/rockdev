@@ -43,7 +43,7 @@ export function googleThematicFeatures(sdk:GoogleMaps3DLibrary,features:readonly
       const dash=f.authorityRoute?OUTDOOR_OFFICIAL_ROUTE.dash:f.authoredTrail?OUTDOOR_AUTHORED_DASH:[1,0];
       for(const line of lines.flatMap(line=>lineDashFragments(line,dash,3,48))){const element=new ((f.authorityRoute||f.authoredTrail)?sdk.Polyline3DInteractiveElement:sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({
         path:line.map(p=>({lng:p[0],lat:p[1]})),altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,
-        strokeColor:f.color,strokeWidth:f.lineWidth??(f.highlight?3:1.5),zIndex:f.highlight?998:(f.stack??0),
+        strokeColor:f.color,strokeWidth:f.authorityRoute?OUTDOOR_OFFICIAL_ROUTE.width:f.lineWidth??(f.highlight?3:1.5),zIndex:f.highlight?998:f.authorityRoute?100:f.authoredTrail?110:(f.stack??0),
         ...((f.authorityRoute||f.authoredTrail)?{outerColor:OUTDOOR_LINE_HALO,outerWidth:.4}:{})});
         if(f.authorityRoute||f.authoredTrail)element.addEventListener('gmp-click',event=>{event.stopPropagation();route?.(event,f);});elements.push(element);}
       if((f.authorityRoute||f.authoredTrail)&&f.label&&lines[0]?.length){const p=lines[0][Math.floor(lines[0].length/2)]!;

@@ -63,7 +63,7 @@ async function readRouteTile(source:AuthorityRouteSource,tile:TileAddress,budget
     if(decoded.coordinates>budget.coordinates||decoded.parts>budget.parts)return decoded;
     const authorityRoute=authorityRouteProperties(raw.properties.authorityRoute,source);
     decoded.features.push({key:`authority:${source.sourceVersion}:${tile.z}/${tile.x}/${tile.y}:${i}`,name:authorityRoute.name,
-      authorityRoute,geometry,color:OFFICIAL_ROUTE_COLOR,opacity:1,highlight:false,stack:4});
+      authorityRoute,geometry,color:OFFICIAL_ROUTE_COLOR,lineWidth:OUTDOOR_OFFICIAL_ROUTE.width,opacity:1,highlight:false,stack:4});
   }
   rememberRouteTile(key,decoded);
   return decoded;

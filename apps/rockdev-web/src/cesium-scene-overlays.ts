@@ -383,7 +383,7 @@ export class CesiumSceneOverlays {
         if(f.geometry.type==='Point')this.marker(source,'thematic:'+f.key,f.geometry.coordinates,f.name,this.glyph(f.label??'•',f.color),f.label?24:14);
         else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
           (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>{
-            const width=f.lineWidth??(f.highlight?3:1.5),order=f.highlight?998:-30+(f.stack??0);
+            const width=f.authorityRoute?OUTDOOR_OFFICIAL_ROUTE.width:f.lineWidth??(f.highlight?3:1.5),order=f.highlight?998:f.authorityRoute?10:f.authoredTrail?12:-30+(f.stack??0);
             const dash=f.authorityRoute?OUTDOOR_OFFICIAL_ROUTE.dash:f.authoredTrail?OUTDOOR_AUTHORED_DASH:false;
             if(dash)this.line(source,`thematic:${f.key}:${i}:casing`,line,OUTDOOR_LINE_HALO,width*1.8,dash,false,order,undefined,1,width);
             this.line(source,`thematic:${f.key}:${i}`,line,f.color,width,dash,false,order+(dash?1:0));

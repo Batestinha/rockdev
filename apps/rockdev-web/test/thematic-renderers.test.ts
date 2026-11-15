@@ -16,6 +16,7 @@ describe('thematic geometry across native renderers',()=>{
     const chosen=vi.fn(),[line]=googleThematicFeatures({AltitudeMode:{CLAMP_TO_GROUND:'ground'},Polyline3DInteractiveElement:Line} as never,[trail],()=>undefined,chosen);
     line!.dispatchEvent(new Event('gmp-click'));expect(chosen).toHaveBeenCalledWith(expect.any(Event),trail);
     expect((line as unknown as Line).options).toMatchObject({strokeColor:trail.color,altitudeMode:'ground',strokeWidth:3});
+    expect(Number((line as unknown as Line).options.zIndex)).toBeGreaterThan(22);
     vi.stubGlobal('window',new EventTarget());vi.stubGlobal('document',Object.assign(new EventTarget(),{hidden:false}));
     const viewer={canvas:new EventTarget(),isDestroyed:()=>false,useDefaultRenderLoop:true,
       scene:{postUpdate:new CesiumEvent(),requestRender:vi.fn()},creditDisplay:{addStaticCredit:vi.fn(),removeStaticCredit:vi.fn()},
@@ -23,6 +24,7 @@ describe('thematic geometry across native renderers',()=>{
     const overlays=new CesiumSceneOverlays(viewer as never,()=>0),hits=vi.fn(),props={hierarchyPlaces:[],thematicFeatures:[trail],onMapHits:hits},viewport={west:-10,east:-7,south:37,north:40,zoom:12};
     overlays.setInteractionProps(props as never);overlays.sync(props as never,viewport);
     const entity=overlays.thematic.entities.getById('thematic:'+trail.key+':0');expect(entity?.polyline).toBeDefined();
+    expect(entity!.polyline!.zIndex!.getValue()).toBeGreaterThan(4);
     overlays.action([{id:entity}])?.run();expect(hits.mock.calls[0]![0].hits[0]).toMatchObject({kind:'AUTHORED_TRAIL',id:trail.authoredTrail!.trailId});
     overlays.sync({...props,thematicFeatures:[]} as never,viewport);expect(overlays.thematic.entities.getById('thematic:'+trail.key+':0')).toBeUndefined();overlays.destroy();
   });
