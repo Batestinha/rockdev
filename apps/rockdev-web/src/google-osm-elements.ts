@@ -1,6 +1,6 @@
 import {osmLabelCanvas,osmMakiSvg} from './osm-label-rendering.js';
 import {osmLabelText,osmLabelStyle} from '@topomare/rockdev-contracts';
-import {outdoorWayFacts,OUTDOOR_LINE_HALO} from '@topomare/rockexplorer/map/vocabulary';
+import {outdoorWayFacts,OUTDOOR_LINE_HALO,OUTDOOR_WATER} from '@topomare/rockexplorer/map/vocabulary';
 import {lineDashFragments} from '@topomare/rockexplorer/map/line-dashes';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
 import type {GoogleMaps3DLibrary} from './google-maps-loader.js';
@@ -49,7 +49,7 @@ export function createGoogleOsmElements(sdk:GoogleMaps3DLibrary,feature:OsmScene
   }
   const water=feature.kind==='WATER',trail=feature.kind==='TRAIL';
   const style=water?osmWaterStyle(p):p.highway||trail?outdoorWayFacts(p):osmRoadStyle(p);
-  const dash=water?('seasonal' in style&&style.seasonal?[7,3]:[1,0]):trail&&'dash' in style?style.dash:[1,0];
+  const dash=water?('seasonal' in style&&style.seasonal?OUTDOOR_WATER.seasonalDash:[1,0]):trail&&'dash' in style?style.dash:[1,0];
   const pieces=lineDashFragments(g.coordinates,dash,3,maximumFragments),elements:HTMLElement[]=[];
   const Constructor=!water&&(options.onHit||trail)?sdk.Polyline3DInteractiveElement:(sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement);
   const label=`OSM ${water?'watercourse':trail?'viaFerrata' in style&&style.viaFerrata?'via ferrata':'trail':'road'}: ${osmLabelText(p)||String(p.highway??p.trailClass??p.ref??'')}`;
