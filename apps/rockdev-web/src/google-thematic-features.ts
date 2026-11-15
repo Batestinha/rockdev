@@ -20,7 +20,7 @@ export class GoogleThematicScene {
     const fragmentBudget=routeFragmentBudget(features);
     try{
       for(const feature of features){
-        const signature=JSON.stringify([feature.geometry,feature.outline,feature.color,feature.opacity,feature.highlight,feature.label,feature.name,feature.stack,feature.lineWidth,feature.authorityRoute,feature.authoredTrail,feature.mixed,feature.rockTypeIds,fragmentBudget]);
+        const signature=JSON.stringify([feature.geometry,feature.outline,feature.color,feature.opacity,feature.highlight,feature.label,feature.name,feature.stack,feature.lineWidth,feature.authorityRoute,feature.authoredTrail,feature.mixed,feature.rockTypeIds,feature.authorityRoute||feature.authoredTrail?fragmentBudget:null]);
         if(this.records.get(feature.key)?.signature===signature)continue;
         prepared.set(feature.key,{signature,elements:googleThematicFeatures(sdk,[feature],point=>this.inspect(point),(event,f)=>this.route?.(event,f),fragmentBudget)});
       }
