@@ -56,29 +56,25 @@ describe("discovery height review presentation",()=>{
     expect(render(candidate(3,[],"BOULDER"))).toContain("This earlier result used a 2–10 m exposed-height filter");
     expect(render(candidate(21,[],"CLIFF_TO_APRON"))).not.toContain("predictions require an exposed height of 2–10 m");
   });
-  it("groups boulder opportunities separately from terrain opportunities in the rendered legend",()=>{
+  it("keeps direct and area opportunity icons visible with help on demand",()=>{
     const html=renderLocalized(createElement(MapLegend,{candidates:true}));
-    const direct=html.match(/role="group" aria-label="Boulder opportunities">([\s\S]*?)<\/div>/)?.[1];
-    const location=html.match(/role="group" aria-label="Terrain opportunities">([\s\S]*?)<\/div>/)?.[1];
-    expect(direct).toContain("Boulder");
-    expect(direct).toContain("imported cave or map record");
-    expect(html).not.toContain("2–10 m");
-    expect(html).not.toContain("over 20 m");
-    for(const label of ["Rock cluster","Rockfall receiving area","Exposed bedrock"])expect(location).toContain(label);
-    expect(location).not.toContain("created by hand");
-    expect(html).toContain("An amber outline marks an opportunity");expect(html).not.toContain("Magnifying glasses mark opportunities");
-    expect(html).toContain('data-artwork="MACHINE_BOULDER"');
+    const opportunities=html.match(/class="map-key-object-group" aria-label="Opportunities">([\s\S]*?)<\/section>/)?.[1];
+    for(const label of ["Boulder","Cliff","Rock cluster","Rockfall receiving area","Exposed bedrock"])
+      expect(opportunities).toContain(`aria-label="Help: ${label}"`);
+    for(const artwork of ['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','ROCKFALL_RECEIVING','EXPOSED_BEDROCK'])
+      expect(opportunities).toContain(`data-artwork="${artwork}"`);
+    expect(html).not.toContain("2–10 m");expect(html).not.toContain("over 20 m");
+    expect(html).not.toContain("An amber outline marks an opportunity");
   });
-  it('explains feature icons and lifecycle badges once when both map layers are visible',()=>{
+  it('provides legend help and shows each development stage once',()=>{
     const html=renderLocalized(createElement(MapLegend,{candidates:true,places:true}));
     expect(html).toContain('Rock features');
-    expect(html).toContain('The picture identifies the object');
-    expect(html).toContain('Container marker behavior');
-    expect(html).toContain('S, A and R identify sectors, areas and regions');
-    for(const label of ['>Potential<','Busted','Early','Advanced']) {
-      expect(html.split(label)).toHaveLength(2);
-    }
-    expect(html).not.toContain('Scouted');
+    expect(html).toContain('aria-label="Help: Development stages"');
+    expect(html).toContain('aria-label="Help: Container marker behavior"');
+    expect(html).not.toContain('The picture identifies the object');
+    expect(html).not.toContain('S, A and R identify sectors, areas and regions');
+    for(const label of ['Early','Advanced'])expect(html.split(`>${label}<`)).toHaveLength(2);
+    expect(html).not.toContain('>Potential<');expect(html).not.toContain('Scouted');
   });
   it.each(["BOULDER"] as const)("keeps unreviewed %s detections clearly provisional",kind=>{
     const html=render({...candidate(3,[],kind),status:"UNREVIEWED"});
