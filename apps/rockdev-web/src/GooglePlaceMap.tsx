@@ -9,7 +9,7 @@ import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {GoogleThematicScene} from './google-thematic-features.js';
 import {useLanguage} from './language.js';
 import {loadOsmSceneFeatures,type OsmViewport} from './osm-overlay-features.js';
-import {createGoogleOsmElement} from './google-osm-elements.js';
+import {createGoogleOsmElements} from './google-osm-elements.js';
 import { useEffect, useMemo, useRef, useState, type ComponentProps, type MouseEvent as ReactMouseEvent } from "react";
 import {useMobileMapContextMenu} from './useMobileMapContextMenu.js';
 import { PlaceMap } from "./PlaceMap.js";
@@ -111,7 +111,7 @@ export function GooglePlaceMap(input: Props) {
   const [osmViewport,setOsmViewport]=useState<OsmViewport>();
   const [osmMessage,setOsmMessage]=useState<string>();
   const [coverageMessage,setCoverageMessage]=useState<string>();
-  const osmElements=useRef(new Map<string,{element:HTMLElement;signature:string;road:boolean;hit?:MapHit}>());
+  const osmElements=useRef(new Map<string,{elements:HTMLElement[];signature:string;road:boolean;hit?:MapHit}>());
   const coverageHits=useRef<MapHit[]>([]);
   const markers = useRef(new Map<string, { element: GoogleMarkerElement; signature: string; item:GoogleMarkerItem; activate: () => void }>());
   const polygons=useRef(new Map<string,{element:HTMLElement;signature:string;interactive:boolean}>());
@@ -366,7 +366,7 @@ export function GooglePlaceMap(input: Props) {
       map.current?.removeEventListener('gmp-steadychange',initialSceneReady);
       for(const event of ['pointerdown','wheel','keydown'])map.current?.removeEventListener(event,cancelGroundTarget,true);
       markers.current.clear(); icons.current.clear();
-      for (const value of osmElements.current.values()) value.element.remove();
+      for (const value of osmElements.current.values()) for(const element of value.elements)element.remove();
       osmElements.current.clear();
       for(const polygon of polygons.current.values())polygon.element.remove();polygons.current.clear();
       for(const polygon of selectedPolygons.current)polygon.remove();selectedPolygons.current=[];
@@ -384,11 +384,11 @@ export function GooglePlaceMap(input: Props) {
   const osmCategories=(props.poiCategories??[]).join(',');
   useEffect(()=>{
     const c=new AbortController(),sdk=library.current,instance=map.current;
-    const clear=()=>{for(const value of osmElements.current.values())value.element.remove();osmElements.current.clear();};
+    const clear=()=>{for(const value of osmElements.current.values())for(const element of value.elements)element.remove();osmElements.current.clear();};
     setOsmMessage(undefined);
     if(!props.active){clear();return ()=>c.abort();}
     if(!props.roadsEnabled)for(const [key,value] of osmElements.current)if(value.road){
-      value.element.remove();osmElements.current.delete(key);
+      for(const element of value.elements)element.remove();osmElements.current.delete(key);
     }
     if(!sceneReady||!props.mapCatalog||!osmViewport||!sdk||!instance)return ()=>c.abort();
     void loadOsmSceneFeatures(props.mapCatalog,osmViewport,osmIds?osmIds.split(','):[],{
@@ -400,22 +400,28 @@ export function GooglePlaceMap(input: Props) {
       if(c.signal.aborted)return;
       await Promise.all([document.fonts.load('13px "Noto Sans"'),document.fonts.load('italic 13px "Noto Sans"')]);c.signal.throwIfAborted();
       let markerCount=0,operations=0,sliceStarted=performance.now();const keep=new Set<string>();
+      const lineCount=result.features.filter(f=>f.geometry.type==='LineString').length;
+      const fragmentBudget=Math.max(3,Math.min(48,Math.floor(6000/Math.max(1,lineCount)/3)));
+      let elementCount=0;
       for(const feature of result.features){
         c.signal.throwIfAborted();
         if(++operations>=24||performance.now()-sliceStarted>=4){await new Promise(resolve=>setTimeout(resolve,0));
           c.signal.throwIfAborted();operations=0;sliceStarted=performance.now();}
         if((feature.kind==='LABEL'||feature.kind==='POI')&&++markerCount>250){setOsmMessage('Zoom in to see more OSM detail.');continue;}
-        const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled]);keep.add(key);
-        if(osmElements.current.get(key)?.signature===signature)continue;
+        const key=feature.key,signature=JSON.stringify([feature.kind,feature.geometry,feature.properties,props.labelsEnabled,fragmentBudget]);keep.add(key);
+        const retained=osmElements.current.get(key);
+        if(retained?.signature===signature){elementCount+=retained.elements.length;continue;}
         const hit=feature.kind==='WATER'?undefined:osmMapHit(feature.kind==='LABEL'?(feature.properties.label_group==='roads'?'ROAD':feature.properties.label_group==='trails'?'TRAIL':'POI'):feature.kind,feature.key,feature.geometry,feature.properties);
-        const element=createGoogleOsmElement(sdk,feature,{names:props.labelsEnabled,
+        const elements=createGoogleOsmElements(sdk,feature,{names:props.labelsEnabled,
           ...(hit?{onHit:(event:Event)=>dispatchGoogleHits(event,[hit],geometryCoordinates(hit.geometry)[0])}:{}),
-          onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)});
-        if(!element)continue;
-        const previous=osmElements.current.get(key)?.element;instance.append(element);
-        osmElements.current.set(key,{element,signature,road:feature.kind==='ROAD',...(hit?{hit}:{})});previous?.remove();
+          onTrail:properties=>latest.current.onTrailSegment?.(properties),onBuilding:facts=>latest.current.onBuildingSelect?.(facts)},fragmentBudget);
+        if(!elements.length)continue;
+        elementCount+=elements.length;
+        if(elementCount>12000){for(const element of elements)element.remove();keep.delete(key);setOsmMessage('Zoom in to see more OSM detail.');continue;}
+        const previous=osmElements.current.get(key)?.elements;instance.append(...elements);
+        osmElements.current.set(key,{elements,signature,road:feature.kind==='ROAD',...(hit?{hit}:{})});previous?.forEach(element=>element.remove());
       }
-      for(const [key,value] of osmElements.current)if(!keep.has(key)){value.element.remove();osmElements.current.delete(key);}
+      for(const [key,value] of osmElements.current)if(!keep.has(key)){for(const element of value.elements)element.remove();osmElements.current.delete(key);}
       if(result.limited)setOsmMessage('Zoom in to see more OSM detail.');
     }).catch(()=>{if(!c.signal.aborted)setOsmMessage('OSM overlays could not load in this 3D view. Use 2D for the complete layer.');});
     return ()=>c.abort();

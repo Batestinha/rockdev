@@ -1,3 +1,5 @@
+import {lineDashFragments} from '@topomare/rockexplorer/map/line-dashes';
+import {OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_AUTHORED_DASH,OUTDOOR_LINE_HALO} from '@topomare/rockexplorer/map/vocabulary';
 import type {GoogleMaps3DLibrary} from './google-maps-loader.js';
 import {createGoogleCoveragePolygon,googleCoverageFillColor} from './google-coverage-polygons.js';
 import type {ThematicFeature} from './thematic-features.js';
@@ -38,10 +40,11 @@ export function googleThematicFeatures(sdk:GoogleMaps3DLibrary,features:readonly
       marker.addEventListener('gmp-click',event=>{event.stopPropagation();inspect(coordinate);});elements.push(marker);
     }else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
       const lines=f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates;
-      for(const line of lines){const element=new ((f.authorityRoute||f.authoredTrail)?sdk.Polyline3DInteractiveElement:sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({
+      const dash=f.authorityRoute?OUTDOOR_OFFICIAL_ROUTE.dash:f.authoredTrail?OUTDOOR_AUTHORED_DASH:[1,0];
+      for(const line of lines.flatMap(line=>lineDashFragments(line,dash,3,48))){const element=new ((f.authorityRoute||f.authoredTrail)?sdk.Polyline3DInteractiveElement:sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({
         path:line.map(p=>({lng:p[0],lat:p[1]})),altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,
         strokeColor:f.color,strokeWidth:f.lineWidth??(f.highlight?3:1.5),zIndex:f.highlight?998:(f.stack??0),
-        ...((f.authorityRoute||f.authoredTrail)?{outerColor:'#b8b2a7',outerWidth:.4}:{})});
+        ...((f.authorityRoute||f.authoredTrail)?{outerColor:OUTDOOR_LINE_HALO,outerWidth:.4}:{})});
         if(f.authorityRoute||f.authoredTrail)element.addEventListener('gmp-click',event=>{event.stopPropagation();route?.(event,f);});elements.push(element);}
       if((f.authorityRoute||f.authoredTrail)&&f.label&&lines[0]?.length){const p=lines[0][Math.floor(lines[0].length/2)]!;
         const label=new sdk.Marker3DInteractiveElement({position:{lng:p[0],lat:p[1]},altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,label:f.label,drawsWhenOccluded:true});

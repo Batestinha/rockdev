@@ -1,5 +1,7 @@
 import {osmLabelCanvas,osmMakiSvg} from './osm-label-rendering.js';
-import {outdoorWayFacts,osmLabelText,osmLabelStyle} from '@topomare/rockdev-contracts';
+import {osmLabelText,osmLabelStyle} from '@topomare/rockdev-contracts';
+import {outdoorWayFacts,OUTDOOR_LINE_HALO} from '@topomare/rockexplorer/map/vocabulary';
+import {lineDashFragments} from '@topomare/rockexplorer/map/line-dashes';
 import type {OsmSceneFeature} from './osm-overlay-features.js';
 import type {GoogleMaps3DLibrary} from './google-maps-loader.js';
 import {buildingMapFacts,type BuildingMapFacts} from './map-annotations.js';
@@ -9,33 +11,11 @@ import {osmWaterStyle} from './osm-water.js';
 
 /** Same retained Rockdev/OSM data as MapLibre and Cesium, not Google Places.
  * No provider terrain measurements or additional billable APIs are involved. */
-export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneFeature,options:{
+function createGooglePointElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneFeature,options:{
   names:boolean;onTrail:(properties:Record<string,unknown>)=>void;onBuilding:(facts:BuildingMapFacts)=>void;
   onHit?:(event:Event)=>void;
 }):HTMLElement|undefined {
   const p=feature.properties,g=feature.geometry,name=osmLabelText(p);
-  if(feature.kind==='WATER'){
-    if(g.type!=='LineString')return;
-    const style=osmWaterStyle(p);
-    return new (sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement)({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
-      altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:style.seasonal?style.color+'99':style.color,strokeWidth:style.width,zIndex:5}) as unknown as HTMLElement;
-  }
-  if(feature.kind==='ROAD'&&g.type==='LineString'){
-    const style=p.highway?outdoorWayFacts(p):osmRoadStyle(p);
-    const element=new (options.onHit?sdk.Polyline3DInteractiveElement:(sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement))({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
-      altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:style.color,strokeWidth:style.width,
-      outerColor:'casing' in style?style.casing:OSM_ROAD_CASING,outerWidth:Math.min(.5,1/style.width),zIndex:10});
-    if(options.onHit)element.addEventListener('gmp-click',event=>{event.stopPropagation();options.onHit?.(event);});
-    element.setAttribute('aria-label',`OSM road: ${name||String(p.ref??'Road')}`);return element;
-  }
-  if(feature.kind==='TRAIL'&&g.type==='LineString'){
-    const trail={...outdoorWayFacts(p),label:String(p.highway??p.trailClass??'Path')};
-    const element=new sdk.Polyline3DInteractiveElement({path:g.coordinates.map(c=>({lng:c[0],lat:c[1]})),
-      altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:trail.color,strokeWidth:trail.width,
-      outerColor:trail.casing,outerWidth:0.4,zIndex:10});
-    element.setAttribute('aria-label',`OSM ${trail.viaFerrata?'via ferrata':'trail'}: ${name||trail.label}`);
-    element.addEventListener('gmp-click',event=>{event.stopPropagation();if(options.onHit)options.onHit(event);else options.onTrail(p);});return element;
-  }
   if(feature.kind==='BUILDING'&&g.type==='Polygon'){
     const polygon=createGoogleCoveragePolygon(sdk,g.coordinates,{fillColor:'#c9c6be33',strokeColor:'#c9c6be',strokeWidth:1});
     // A fallback without picking is not silently presented as feature parity.
@@ -59,4 +39,40 @@ export function createGoogleOsmElement(sdk:GoogleMaps3DLibrary,feature:OsmSceneF
   template.content.append(image);element.append(template);
   if(options.onHit)element.addEventListener('gmp-click',event=>{event.stopPropagation();options.onHit?.(event);});
   element.setAttribute('aria-label',`OSM ${poi?'point of interest':'label'}: ${name||String(p.kind??'')}`);return element;
+}
+
+/** Each dash is a native, clamped line. All fragments preserve one inspection identity. */
+export function createGoogleOsmElements(sdk:GoogleMaps3DLibrary,feature:OsmSceneFeature,options:Parameters<typeof createGooglePointElement>[2],maximumFragments=48):HTMLElement[]{
+  const p=feature.properties,g=feature.geometry;
+  if(g.type!=='LineString'||!['WATER','ROAD','TRAIL'].includes(feature.kind)){
+    const element=createGooglePointElement(sdk,feature,options);return element?[element]:[];
+  }
+  const water=feature.kind==='WATER',trail=feature.kind==='TRAIL';
+  const style=water?osmWaterStyle(p):p.highway||trail?outdoorWayFacts(p):osmRoadStyle(p);
+  const dash=water?('seasonal' in style&&style.seasonal?[7,3]:[1,0]):trail&&'dash' in style?style.dash:[1,0];
+  const pieces=lineDashFragments(g.coordinates,dash,3,maximumFragments),elements:HTMLElement[]=[];
+  const Constructor=!water&&(options.onHit||trail)?sdk.Polyline3DInteractiveElement:(sdk.Polyline3DElement??sdk.Polyline3DInteractiveElement);
+  const label=`OSM ${water?'watercourse':trail?'viaFerrata' in style&&style.viaFerrata?'via ferrata':'trail':'road'}: ${osmLabelText(p)||String(p.highway??p.trailClass??p.ref??'')}`;
+  const add=(coordinates:number[][],stroke:string,width:number,zIndex:number,edge?:string)=>{
+    const element=new Constructor({path:coordinates.map(c=>({lng:c[0],lat:c[1]})),
+      altitudeMode:sdk.AltitudeMode.CLAMP_TO_GROUND,drawsOccludedSegments:true,strokeColor:stroke,strokeWidth:width,zIndex,
+      ...(edge?{outerColor:edge,outerWidth:.25}:{})});
+    element.setAttribute('aria-label',label);
+    if(!water)element.addEventListener('gmp-click',event=>{event.stopPropagation();if(options.onHit)options.onHit(event);else if(trail)options.onTrail(p);});
+    elements.push(element);
+  };
+  if(trail){
+    for(const part of pieces){
+      add(part,OUTDOOR_LINE_HALO,style.width*1.9,20);
+      add(part,'casing' in style?style.casing:OSM_ROAD_CASING,style.width*1.5,21);
+      add(part,style.color,style.width,22);
+    }
+    if('viaFerrata' in style&&style.viaFerrata)add(g.coordinates,style.color,1,23);
+  }else if(water){for(const part of pieces)add(part,style.color,style.width,5);}
+  else{
+    const casing='casing' in style?style.casing:OSM_ROAD_CASING,surface='surfaceDash' in style?style.surfaceDash:[1,2];
+    for(const part of lineDashFragments(g.coordinates,surface,3,maximumFragments))add(part,casing,style.width+3,10);
+    add(g.coordinates,style.color,style.width,11);
+  }
+  return elements;
 }

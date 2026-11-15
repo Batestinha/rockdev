@@ -1,4 +1,5 @@
-import {AuthorityRoutePropertiesSchema,boundsIntersect,polygonBounds,OUTDOOR_OFFICIAL_ROUTE,type AuthorityRouteSource,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
+import {OUTDOOR_OFFICIAL_ROUTE} from '@topomare/rockexplorer/map/vocabulary';
+import {AuthorityRoutePropertiesSchema,boundsIntersect,polygonBounds,type AuthorityRouteSource,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {VectorTile} from '@mapbox/vector-tile';
 import Pbf from 'pbf';
 import {openPersistentPmtiles} from './offline-pmtiles.js';

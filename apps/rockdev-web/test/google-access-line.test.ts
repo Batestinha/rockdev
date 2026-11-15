@@ -26,9 +26,9 @@ describe('Google saved access lines',()=>{
   it('preserves complete coordinates, ground clamping and preferred styling',()=>{
     const element=createGoogleAccessLines(sdk,line,vi.fn())[0] as unknown as Interactive;
     expect(element.options).toEqual({path:[{lng:-9.09,lat:38.44},{lng:-9.08,lat:38.45}],
-      altitudeMode:'CLAMP_TO_GROUND',drawsOccludedSegments:true,strokeColor:'#f59e0b',strokeWidth:7,zIndex:320});
+      altitudeMode:'CLAMP_TO_GROUND',drawsOccludedSegments:true,strokeColor:'#e58b00',strokeWidth:5,outerColor:'#fffdf7',outerWidth:.4,zIndex:320});
     const other=createGoogleAccessLines(sdk,{...line,preferred:false},vi.fn())[0] as unknown as Interactive;
-    expect(other.options).toMatchObject({strokeColor:'#2f855a',strokeWidth:4,zIndex:300});
+    expect(other.options).toMatchObject({strokeColor:'#7c3aed',strokeWidth:4,zIndex:300});
   });
   it('uses non-interactive geometry while drawing, without intercepting map gestures',()=>{
     const element=createGoogleAccessLines(sdk,line,undefined)[0] as unknown as Plain;
@@ -45,7 +45,7 @@ describe('Google saved access lines',()=>{
     const open=vi.fn(),elements=createGoogleAccessLines(sdk,{...line,coordinates,connectorRanges:[[0,1]]},open) as unknown as Interactive[];
     expect(elements.length).toBeGreaterThan(2);
     expect(elements.at(-1)!.options.path).toEqual(coordinates.slice(1).map(([lng,lat])=>({lng,lat})));
-    expect(elements.slice(0,-1).every(element=>(element.options.path as {lat:number}[]).every(point=>point.lat===38.44))).toBe(true);
+    expect(elements.slice(0,-2).every(element=>(element.options.path as {lat:number}[]).every(point=>point.lat===38.44))).toBe(true);
     for(const element of elements){expect(element.attributes.get('aria-label')).toBe('Ridge, Valley');element.dispatchEvent(new Event('gmp-click'));}
     expect(open).toHaveBeenCalledTimes(elements.length);expect(open).toHaveBeenLastCalledWith(line.choices);
   });

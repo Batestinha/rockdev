@@ -9,7 +9,9 @@ import {osmMakiSvg} from './osm-label-rendering.js';
 import {placeNameOnMap} from './map-overlay-policy.js';
 import {drapedBoundaryPoints,fillMissingHeights} from './cesium-draped-boundary.js';
 import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
-import {outdoorWayFacts,osmLabelText,osmLabelStyle,outdoorDashMask,OUTDOOR_VISIBILITY,OUTDOOR_WAY_COLORS} from '@topomare/rockdev-contracts';
+import {osmLabelText,osmLabelStyle} from '@topomare/rockdev-contracts';
+import {outdoorWayFacts,outdoorDashMask,OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_AUTHORED_DASH,OUTDOOR_LINE_HALO,OUTDOOR_WATER} from '@topomare/rockexplorer/map/vocabulary';
+import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from '@topomare/rockexplorer/map/access-presentation';
 import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   Cartographic,ConstantProperty,type ConstantPositionProperty,type Entity,type Viewer} from 'cesium';
@@ -156,11 +158,11 @@ export class CesiumSceneOverlays {
         verticalOrigin:VerticalOrigin.TOP,horizontalOrigin:HorizontalOrigin.CENTER,
         disableDepthTestDistance:Number.POSITIVE_INFINITY}}:{})});
   }
-  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed:boolean|readonly number[]=false,restricted=false,zIndex=2,casing?:string,alpha=1){
+  private line(source:CustomDataSource,id:string,coordinates:readonly Point[],stroke:string,width=3,dashed:boolean|readonly number[]=false,restricted=false,zIndex=2,casing?:string,alpha=1,dashWidth=width){
     if(coordinates.length<2)return;
     source.entities.add({id,polyline:{positions:coordinates.map(position),width:width+(casing?2:0),clampToGround:true,zIndex,
-      classificationType:ClassificationType.CESIUM_3D_TILE,
-      material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:16,...(typeof dashed==='boolean'?{}:{dashPattern:outdoorDashMask(dashed)})}):
+      classificationType:ClassificationType.BOTH,
+      material:dashed?new PolylineDashMaterialProperty({color:color(stroke),dashLength:typeof dashed==='boolean'?16:dashWidth*dashed.reduce((sum,n)=>sum+n,0),...(typeof dashed==='boolean'?{}:{dashPattern:outdoorDashMask(dashed)})}):
         restricted||casing?new PolylineOutlineMaterialProperty({color:color(stroke),outlineColor:color(casing??RESTRICTED_TRAIL_CASING),outlineWidth:casing?1:2}):color(stroke,alpha)}});
   }
   /** A place boundary that stays continuous, like on the 2D map: it rides just above the
@@ -344,11 +346,15 @@ export class CesiumSceneOverlays {
           const key='access:'+line.lineId,pieces=accessLinePieces(line);
           const action={priority:150,hits:()=>hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),run:()=>overlay.onPaths(line.choices)};
           pieces.forEach((piece,index)=>{const pieceKey=key+':'+index;
-            this.line(source,pieceKey,piece.coordinates,line.preferred?'#15803d':'#64748b',line.preferred?6:4,piece.connector?[1,2]:false);
+            const width=line.preferred?5:4,dash=piece.connector?[1,2]:false;
+            this.line(source,pieceKey+':halo',piece.coordinates,OUTDOOR_LINE_HALO,width+4,dash,false,30,undefined,1,width);
+            this.line(source,pieceKey,piece.coordinates,line.preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR,width,dash,false,31);
+            if(line.preferred)this.line(source,pieceKey+':centre',piece.coordinates,OUTDOOR_LINE_HALO,1.2,dash,false,32,undefined,1,width);
+            if(!props.approachDraft){this.actions.set(pieceKey+':halo',action);if(line.preferred)this.actions.set(pieceKey+':centre',action);}
             if(!props.approachDraft)this.actions.set(pieceKey,action);
           });
           const labelKey=key+':label';this.marker(source,labelKey,line.coordinates[Math.floor(line.coordinates.length/2)]!,
-            [...new Set(line.choices.map(choice=>choice.name))].join(' / '),this.glyph('·','#15803d'),8,true);
+            [...new Set(line.choices.map(choice=>choice.name))].join(' / '),this.glyph('·',line.preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR),8,true);
           if(!props.approachDraft)this.actions.set(labelKey,action);
         }
         for(const parking of overlay.parkings){
@@ -378,8 +384,9 @@ export class CesiumSceneOverlays {
         else if(f.geometry.type==='LineString'||f.geometry.type==='MultiLineString'){
           (f.geometry.type==='LineString'?[f.geometry.coordinates]:f.geometry.coordinates).forEach((line,i)=>{
             const width=f.lineWidth??(f.highlight?3:1.5),order=f.highlight?998:-30+(f.stack??0);
-            if(f.authorityRoute||f.authoredTrail)this.line(source,`thematic:${f.key}:${i}:casing`,line,OUTDOOR_WAY_COLORS.unknown,width+1.4,false,false,order);
-            this.line(source,`thematic:${f.key}:${i}`,line,f.color,width,(f.authorityRoute||f.authoredTrail)?OUTDOOR_VISIBILITY.unknown:false,false,order+((f.authorityRoute||f.authoredTrail)?1:0));
+            const dash=f.authorityRoute?OUTDOOR_OFFICIAL_ROUTE.dash:f.authoredTrail?OUTDOOR_AUTHORED_DASH:false;
+            if(dash)this.line(source,`thematic:${f.key}:${i}:casing`,line,OUTDOOR_LINE_HALO,width*1.8,dash,false,order,undefined,1,width);
+            this.line(source,`thematic:${f.key}:${i}`,line,f.color,width,dash,false,order+(dash?1:0));
           });
         }else{
           // Mixed rock-type stripes are drawn unlit by CesiumRockPatternFills;
@@ -447,22 +454,24 @@ export class CesiumSceneOverlays {
         const start=source.entities.values.length;
         if(feature.kind==='WATER'){
           // Below roads and trails, and not selectable.
-          if(g.type==='LineString'){const style=osmWaterStyle(p);this.line(source,id,g.coordinates,style.color,style.width,style.seasonal?[3,3]:false,false,-1);}
+          if(g.type==='LineString'){const style=osmWaterStyle(p);this.line(source,id,g.coordinates,style.color,style.width,style.seasonal?OUTDOOR_WATER.seasonalDash:false,false,-1);}
         }else if(feature.kind==='ROAD'&&g.type==='LineString'){
           const style=p.highway?outdoorWayFacts(p):osmRoadStyle(p);
           // Ground primitives are batched by material, not insertion order.
           // An explicit stack keeps the wider casing below its fill, and both
           // below trails/editor lines even after an asynchronous rebuild.
-          this.line(source,id+':casing',g.coordinates,'casing' in style?style.casing:OSM_ROAD_CASING,style.width+2,false,false,0);
+          this.line(source,id+':casing',g.coordinates,style.casing,style.width+3,style.surfaceDash,false,0,undefined,1,2);
           this.line(source,id,g.coordinates,style.color,style.width,false,false,1);
           const action={priority:-10,hits:()=>[osmMapHit('ROAD',feature.key,g,p)],run:()=>undefined};
           this.osmActions.set(id,action);this.osmActions.set(id+':casing',action);
         }else if(feature.kind==='TRAIL'&&g.type==='LineString'){
           const style=outdoorWayFacts(p);
-          this.line(source,id+':casing',g.coordinates,style.casing,style.width+1.8,false,false,2);
-          this.line(source,id,g.coordinates,style.color,style.width,style.dash,false,3);
+          this.line(source,id+':halo',g.coordinates,OUTDOOR_LINE_HALO,style.width*1.9,style.dash,false,2,undefined,1,style.width);
+          this.line(source,id+':casing',g.coordinates,style.casing,style.width*1.5,style.dash,false,3,undefined,1,style.width);
+          this.line(source,id,g.coordinates,style.color,style.width,style.dash,false,4);
+          if(style.viaFerrata)this.line(source,id+':cable',g.coordinates,style.color,1,false,false,5);
           const action={priority:-10,hits:()=>[osmMapHit('TRAIL',feature.key,g,p)],run:()=>this.osmProps?.onTrailSegment?.(p)};
-          this.osmActions.set(id,action);this.osmActions.set(id+':casing',action);
+          this.osmActions.set(id,action);this.osmActions.set(id+':casing',action);this.osmActions.set(id+':halo',action);if(style.viaFerrata)this.osmActions.set(id+':cable',action);
         }else if(feature.kind==='BUILDING'&&g.type==='Polygon'){
           this.area(source,id,g,'#c9c6be',.2,1,'#c9c6be',{priority:-30,hits:()=>[osmMapHit('BUILDING',feature.key,g,p)],run:()=>this.osmProps?.onBuildingSelect?.(buildingMapFacts(p))});
         }else{
