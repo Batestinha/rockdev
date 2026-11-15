@@ -8,6 +8,8 @@ let browser;
 try{
  await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:900,height:900}}),errors=[],batches=[];
+ // This connected-editor fixture mocks every service and also runs with Docker networking disabled.
+ await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true}));
  page.on('pageerror',e=>errors.push(e.message));
  await page.route('**/platform-api/v1/auth/session',route=>route.fulfill({json:{authenticated:true,user:{id:'11111111-1111-4111-8111-111111111111',displayName:'Isolated fixture actor'}}}));
  await page.route('**/api/health/live',route=>route.fulfill({json:{status:'ok'}}));
