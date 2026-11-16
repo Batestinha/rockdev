@@ -72,16 +72,27 @@ export class SourceTopoImporter{
       FROM audit WHERE i.id::text=audit.target_id`);
     const pending=(await this.pool.query<ImportRow>(`SELECT id,boulder_id,image_sha256,image_mime_type,image_width,image_height,image_bytes,
       upload_mutation_id,upload_id,photo_id,created_at FROM rockdev.source_topo_imports
-      WHERE state='PENDING' ORDER BY (SELECT count(*) FROM rockdev.audit_events e WHERE e.target_type='source_topo_import'
-        AND e.target_id=source_topo_imports.id::text AND e.action='source_topo_import.retry'),created_at LIMIT 5`)).rows;
+      WHERE state='PENDING' AND (NOT $1::boolean OR (
+        EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
+          AND refreshed_at>clock_timestamp()-interval '60 seconds')
+        AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c
+          WHERE (c.id=source_topo_imports.boulder_id::text OR source_topo_imports.boulder_id::text=ANY(c.aliases))
+          AND c.available AND c.record->>'stage'<>'ARCHIVED')))
+      ORDER BY (SELECT count(*) FROM rockdev.audit_events e WHERE e.target_type='source_topo_import'
+        AND e.target_id=source_topo_imports.id::text AND e.action='source_topo_import.retry'),created_at LIMIT 5`,[Boolean(this.photos.climbing)])).rows;
+    let failure:unknown;
     for(const row of pending){
       try{await this.advance(row);}
       catch(error){
-        if(!(error instanceof RockdevPhotoPolicyError))throw error;
+        // A withdrawn legacy owner must not hold every later canonical topo.
+        // The replica filter runs before LIMIT; transport failures after that
+        // snapshot remain retryable and cannot abort this admitted batch.
+        if(!(error instanceof RockdevPhotoPolicyError)){failure??=error;continue;}
         await this.pool.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code=$2,completed_at=clock_timestamp() WHERE id=$1`,[row.id,error.code]);
       }
     }
     if(this.replacements)await this.restyle(this.replacements);
+    if(failure)throw failure;
   }
 
   /** Swaps an earlier import for the current look through the normal photo replacement.
