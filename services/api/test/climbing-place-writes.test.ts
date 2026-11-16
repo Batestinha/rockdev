@@ -9,8 +9,8 @@ import {ClimbingPlaces} from '../src/rockdev/climbing-places.js';
 import {AccessService} from '../src/access-service.js';
 import {createServer} from '../src/server.js';
 
-function fixture(){
-  let current:ClimbingRecord=ClimbingRecordSchema.parse({id:'canonical:physical',revision:8,kind:'BOULDER',name:'Boulder',description:'',parentId:null,
+function fixture(kind:ClimbingRecord['kind']='BOULDER'){
+  let current:ClimbingRecord=ClimbingRecordSchema.parse({id:'canonical:physical',revision:8,kind,name:'Boulder',description:'',parentId:null,
     stage:'DEVELOPMENT_STARTED',visibility:'PUBLIC',generated:false,spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
     sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
   let lost=false,allowed=true;const receipts=new Map<string,ClimbingRecord>();
@@ -33,6 +33,16 @@ function fixture(){
   return {client,service:new ClimbingPlaces(client),transport,loseReply(){lost=true;},revoke(){allowed=false;}};
 }
 describe('existing place writes transport owner commands',()=>{
+  it('offers physical positioning while container geometry stays derived by the owner',async()=>{
+    for(const kind of ['REGION','AREA','SECTOR'] as const){
+      const owner=fixture(kind),detail=await owner.service.detail('credential','canonical:physical');
+      expect(detail.capabilities.geometry.transport).toBe('BLOCKED');
+      expect(detail.capabilities.position.transport).toBe('BLOCKED');
+      expect(owner.transport.mock.calls.every(([,init])=>init?.method!=='POST')).toBe(true);
+    }
+    for(const kind of ['BOULDER','CLIFF'] as const)
+      expect((await fixture(kind).service.detail('credential','canonical:physical')).capabilities.position.transport).toBe('DIRECT');
+  });
   it('lets the owner authorize its direct bridge and forwards a denial without consulting native route grants',async()=>{
     const transport=vi.fn<typeof fetch>().mockResolvedValue(Response.json({},{status:403})),authorize=vi.fn(()=>{throw Error('Duplicate native authorization');}),
       query=vi.fn(()=>{throw Error('Native record lookup');});
