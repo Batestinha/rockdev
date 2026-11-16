@@ -2,6 +2,7 @@ import {z} from 'zod';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingEditorPlacesQuerySchema,type ClimbingEditorPlacesQuery} from '@topomare/rockexplorer/climbing/editor-places';
 import {RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
+import {isContainerKind,isPositionedRockKind} from '@topomare/rockexplorer/climbing/container-definitions';
 import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingEditorPlaceMutationSchema} from '@topomare/rockexplorer/climbing/editor-places';
 import type {ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
@@ -78,10 +79,11 @@ export class ClimbingPlaces{
   page(credential:string,view:ClimbingEditorPlacesQuery['view'],raw:unknown){return this.owner.editorPlaces(credential,this.query(view,raw));}
   list(credential:string,view:ClimbingEditorPlacesQuery['view'],raw:unknown){return this.owner.editorPlaceList(credential,this.query(view,raw));}
   async detail(credential:string,id:string){
-    const result=await this.owner.editorPlace(credential,RecordIdSchema.parse(id)),physical=result.place.kind==='BOULDER';
+    const result=await this.owner.editorPlace(credential,RecordIdSchema.parse(id)),physical=isPositionedRockKind(result.place.kind);
     // These are transport capabilities, not grants. The owner checks the exact
     // mutation permission and revision again when the person acts.
     const direct={transport:'DIRECT' as const},blocked={transport:'BLOCKED' as const,reason:'invalid_place_kind' as const};
-    return {...result,capabilities:{rename:direct,lifecycle:direct,position:physical?direct:blocked,geometry:physical?blocked:direct}};
+    return {...result,capabilities:{rename:direct,lifecycle:direct,position:physical?direct:blocked,
+      geometry:physical||isContainerKind(result.place.kind)?blocked:direct}};
   }
 }
