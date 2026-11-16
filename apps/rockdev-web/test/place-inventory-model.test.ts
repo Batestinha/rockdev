@@ -23,11 +23,11 @@ describe('place inventory presentation',()=>{
       .toEqual([['Arrábida',2],['Standalone and ungrouped',1]]);
   });
   it('retains downloaded saved places offline with parent breadcrumbs and lifecycle filters',()=>{
-    const cached=[{...region,labelPoint:point},{...standalone,parentPlaceId:root}] as unknown as RockdevPlaceV4[];
+    const cached=[{...region,lifecycle:'SCOUTED',labelPoint:point},{...standalone,parentPlaceId:root}] as unknown as RockdevPlaceV4[];
     const entries=offlineInventory(cached,'',undefined,undefined);
     expect(entries).toMatchObject([{recordType:'PLACE',placeId:root},{recordType:'PLACE',placeId:standalone.placeId,
       breadcrumbs:[{placeId:root,name:'Arrábida'}]}]);
     expect(offlineInventory(cached,'block','CLIFF',undefined)).toEqual([]);
-    expect(offlineInventory(cached,'',undefined,'DEVELOPMENT_STARTED')).toHaveLength(1);
+    expect(offlineInventory(cached,'',undefined,'DEVELOPMENT_STARTED').map(entry=>entry.placeId)).toEqual([standalone.placeId]);
   });
 });
