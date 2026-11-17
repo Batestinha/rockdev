@@ -28,4 +28,18 @@ describe('editor climbing owner transport',()=>{
       expect(JSON.parse(transport.mock.calls[0]![1]?.body as string)).toEqual(edit);
     }finally{await server.close();}
   });
+  it('transports qualified information edits with the original revision and human credential',async()=>{
+    const {server,transport}=fixture(409);try{
+      const edit={mutationId:'00000000-0000-4000-8000-000000000002',expectedRevision:7,field:'INFORMATION',key:'descents',
+        value:[{id:'exit',kind:'DOWNCLIMB',text:'Use the slab on the right.'}]};
+      const url='/v1/rockdev/climbing/records/anti-social/fields';
+      expect((await server.inject({method:'POST',url,payload:edit})).statusCode).toBe(401);
+      expect(transport).not.toHaveBeenCalled();
+      expect((await server.inject({method:'POST',url,payload:edit,headers:{authorization:'Bearer synthetic-human'}})).statusCode).toBe(409);
+      expect(JSON.parse(transport.mock.calls[0]![1]?.body as string)).toEqual(edit);
+      expect(transport.mock.calls[0]![1]?.headers).toMatchObject({'x-topomare-climbing-credential':credential});
+      expect((await server.inject({method:'POST',url,payload:{...edit,value:[{...edit.value[0],kind:'FLY'}]},headers:{authorization:'Bearer synthetic-human'}})).statusCode).toBe(400);
+      expect(transport).toHaveBeenCalledTimes(1);
+    }finally{await server.close();}
+  });
 });

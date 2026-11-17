@@ -3,7 +3,7 @@ import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
 import {RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
-import {type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
@@ -89,7 +89,6 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
     {field('Rope length (m)',<InputNumber<number> aria-label={t('Rope length (m)')} min={1} max={200} value={v.ropeLengthMetres??null} onChange={ropeLengthMetres=>set({ropeLengthMetres})}/>)}</Space>
    {qualityAndRock(record,change)}
    {field('Gear',<Input.TextArea aria-label={t('Gear')} value={v.gearNotes} maxLength={10000} onChange={e=>set({gearNotes:e.target.value})}/>)}
-   {field('First ascent',<Input aria-label={t('First ascent')} value={v.firstAscent} maxLength={2000} onChange={e=>set({firstAscent:e.target.value})}/>)}
    {field('Obligatory grade (French)',<Input aria-label={t('Obligatory grade (French)')} value={v.obligatoryGrade?.value??''} maxLength={100} onChange={e=>set({obligatoryGrade:e.target.value?{system:'French',value:e.target.value}:null})}/>)}
    {field('Aid grade',<Input aria-label={t('Aid grade')} value={v.aidGrade??''} maxLength={100} onChange={e=>set({aidGrade:e.target.value||null})}/>)}
    {field('Seriousness / commitment',<Input aria-label={t('Seriousness / commitment')} value={v.seriousness??''} maxLength={2000} onChange={e=>set({seriousness:e.target.value||null})}/>)}
@@ -101,7 +100,8 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
  return <Modal open={!picking} width={760} title={t(r?.kind==='CLIFF'?'Edit cliff':r?.kind==='PITCH'?'Edit pitch':'Edit route')} onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okButtonProps={{disabled:!draft||!loaded}} destroyOnHidden>
   {error?<Alert type="error" message={error} action={<Button onClick={()=>setRevision(v=>v+1)}>{t('Reload')}</Button>}/>:null}
   {r?<Form component="div" layout="vertical">
-   <ImportedClimbDetails id={r.id} record={r} online={source.online}/>
+   <ImportedClimbDetails id={r.id} record={r} online={source.online} onDraftChange={patch=>update(ClimbingRecordSchema.parse({...r,...patch}))}>{section=><>
+   {section==='overview'?<>
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
    {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'].map(value=>({value,label:t(developmentStageLabel(value))}))} onChange={stage=>update({stage})}/>)}
@@ -109,6 +109,8 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
      {field('Longitude',<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude}/>)}
      {field('Position uncertainty (m)',<InputNumber<number> aria-label={t('Position uncertainty (m)')} min={0} max={20000000} value={uncertainty} onChange={setUncertainty}/>)}
      {mapPick?<Button onClick={()=>void pickOnMap(r.name||t(r.kind==='CLIFF'?'New cliff':'New route')).then(c=>{if(c){setLongitude(c[0]);setLatitude(c[1]);}})}>{t('Place on map')}</Button>:null}</Space>
+   </>:null}
+   {section==='climbing'?<>
    {r.kind==='CLIFF'?<>
     {field('Height (m)',<InputNumber<number> aria-label={t('Height (m)')} min={0.1} value={r.cliff?.heightMetres??null} onChange={heightMetres=>update({cliff:{schemaVersion:1,heightMetres,aspectDegrees:r.cliff?.aspectDegrees??null,notes:r.cliff?.notes??''}})}/>)}
     {field('Aspect (degrees)',<InputNumber<number> aria-label={t('Aspect (degrees)')} min={0} max={359.99} value={r.cliff?.aspectDegrees??null} onChange={aspectDegrees=>update({cliff:{schemaVersion:1,heightMetres:r.cliff?.heightMetres??null,aspectDegrees,notes:r.cliff?.notes??''}})}/>)}
@@ -148,7 +150,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
       {b.position?<Typography.Text type="secondary">{`${b.position.coordinates[1].toFixed(6)}, ${b.position.coordinates[0].toFixed(6)}`}
         <Button type="link" size="small" onClick={()=>setBelayPosition(b.id,null)}>{t('Clear position')}</Button></Typography.Text>:null}</Space>)}
     <Button onClick={()=>update({route:{...structure,belays:[...structure.belays,{id:crypto.randomUUID(),name:`${t('Belay')} ${structure.belays.length+1}`,kind:'UNKNOWN',description:'',position:null,observations:[]}]}})}>{t('Add belay')}</Button>
-    <Typography.Title level={5}>{t('Descent')}</Typography.Title>
+    <Typography.Title level={5}>{t('Descent / Downclimb')}</Typography.Title>
     {structure.descents.map((d,di)=><div key={d.id}><Input aria-label={t('Descent name')} value={d.name} onChange={e=>update({route:{...structure,descents:structure.descents.map((x,i)=>i===di?{...x,name:e.target.value}:x)}})}/>
      {d.steps.map((step,si)=>{const set=(patch:Partial<typeof step>)=>update({route:{...structure,descents:structure.descents.map((x,i)=>i===di?{...x,steps:x.steps.map((s,j)=>j===si?{...s,...patch} as typeof s:s)}:x)}});
       return <Space key={si} align="start" wrap><strong>{t(step.kind==='WALK'?'Walk':'Rappel')}</strong><InputNumber<number> aria-label={t('Descent length (m)')} min={0.1} value={step.lengthMetres} onChange={lengthMetres=>set({lengthMetres})}/>
@@ -160,6 +162,12 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
     <Button onClick={()=>update({route:{...structure,descents:[...structure.descents,{id:crypto.randomUUID(),name:t('Descent'),steps:[{kind:'WALK',directions:'',segmentIds:[],lengthMetres:null}]}]}})}>{t('Add descent')}</Button>
    </>:null}
   {draft?.original&&['CLIFF','ROUTE'].includes(r.kind)?<details onToggle={event=>setMediaOpen(event.currentTarget.open)}><summary>{t('Photos & Topos')}</summary>{mediaOpen?<RockdevMediaPanel placeId={r.id} roped placeKind={r.kind}/>:null}</details>:null}
+  </>:null}
+  {section==='history'?<>
+    {r.roped?field('First ascent',<Input aria-label={t('First ascent')} value={r.roped.firstAscent} maxLength={2000} onChange={e=>update({roped:{...r.roped!,firstAscent:e.target.value}})}/>):null}
+    {pitches.filter(p=>p.record.parentId===r.id&&p.record.roped).map(p=><div key={p.record.id}><strong>{p.record.name}</strong>{field('First ascent',<Input aria-label={t('First ascent')} value={p.record.roped!.firstAscent} onChange={e=>setPitches(items=>items.map(item=>item.record.id===p.record.id?{...item,record:{...item.record,roped:{...item.record.roped!,firstAscent:e.target.value}}}:item))}/>)}</div>)}
+  </>:null}
+  </>}</ImportedClimbDetails>
   </Form>:<Typography.Text>{t('Loading…')}</Typography.Text>}
  </Modal>;
 }

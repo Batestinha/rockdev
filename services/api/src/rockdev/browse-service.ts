@@ -138,7 +138,7 @@ export class RockdevBrowseService {
       photo:row.photo_id?{id:row.photo_id,capturedAt:row.captured_at!.toISOString(),previewKind:row.preview_kind!}:null,
       problem:row.problem_id?{id:row.problem_id,problemName:row.problem_name,
         presentationName:rockdevProblemPresentationName(row.problem_name,row.stable_code!),stableCode:row.stable_code!,
-        grade:row.grade,description:row.description!,characteristics:CharacteristicReadValueSchema.array().max(3).parse(row.characteristics),
+        grade:row.grade,description:row.description!,characteristics:CharacteristicReadValueSchema.array().max(32).parse(row.characteristics),
         archiveState:row.problem_archived_at?"ARCHIVED" as const:"ACTIVE" as const,
         catalogState:(row.catalog_state??"NOT_LINKED") as "NOT_LINKED"|"LINKED"|"ATTENTION_REQUIRED"|"DISCONNECTED"}:null,
       lifecycleState:row.drawing_archived_at?"ARCHIVED":row.lifecycle_state,

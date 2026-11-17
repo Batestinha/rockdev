@@ -75,7 +75,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   };
   return <Card size="small" title={name} aria-label={t("Saved problem {value1}", {value1: name})}>
     <Space direction="vertical" style={{width:"100%"}}>
-      <ImportedClimbDetails id={problem.problemId} online={offline.online}/>
+      <ImportedClimbDetails id={problem.problemId} record={problem.record} online={offline.online}>
       <Space wrap>{problem.gradeValue?<GradeChip grade={problem.gradeValue}/>:null}<Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
       <div style={{whiteSpace:"pre-wrap"}}><ProblemDescription value={problem.description} references={references}/></div>
       <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
@@ -83,6 +83,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
           {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>
       {notice?<Typography.Text>{tm(notice)}</Typography.Text>:null}
       {error?<Alert type="error" message={tm(error)}/>:null}
+      </ImportedClimbDetails>
     </Space>
     <Modal title={t("Edit {value1}", {value1: name})} open={editing} confirmLoading={busy} okText={t("Save on device")} onOk={()=>void save()}
       onCancel={()=>{if(!busy)setEditing(false);}}>

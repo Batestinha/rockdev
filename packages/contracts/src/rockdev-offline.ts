@@ -1477,7 +1477,7 @@ export const RockdevOfflineProblemV1Schema = z.object({
   stableCode: z.string().regex(/^R[0-9]{3,}$/u),
   name: z.string().trim().min(1).max(240),
   metadataRevision: z.number().int().positive().safe(),
-  characteristics: z.array(CharacteristicReadValueSchema).max(3),
+  characteristics: z.array(CharacteristicReadValueSchema).max(32),
 }).strict().superRefine((problem,context)=>{
   const keys=problem.characteristics.map(value=>value.key);
   if(new Set(keys).size!==keys.length||keys.some(key=>!["LANDING","HIGHBALL","TIDE_DEPENDENT"].includes(key)))

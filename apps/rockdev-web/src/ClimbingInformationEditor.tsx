@@ -1,0 +1,141 @@
+import {useEffect,useState} from 'react';
+import {Alert,Button,Dropdown,Form,Input,InputNumber,Modal,Select,Space} from 'antd';
+import {apiRequest} from '@topomare/rockdev-web-ui';
+import {ClimbingInformation,characteristicLabels,ACCESS_CHARACTERISTICS,CLIMBING_CHARACTERISTICS} from '@topomare/rockexplorer';
+import {ClimbingRecordSchema,type ClimbingRecord,type RecordPatch} from '@topomare/rockexplorer/climbing/model';
+import {FieldEditSchema,fieldPatch,type FieldTarget} from '@topomare/rockexplorer/climbing/fields';
+import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
+import {AdditionalCharacteristicKeySchema} from '@topomare/rockexplorer/climbing/characteristic-details';
+import {informationAppliesTo,type RecordInformationField} from '@topomare/rockexplorer/climbing/record-information';
+import {climbingCharacteristicAppliesTo} from '@topomare/rockexplorer/climbing/characteristic-registry';
+import {ROCK_TYPE_LEAVES} from '@topomare/rockexplorer/map/rock-types';
+import {loadClimbingRecord,loadRopedChildren} from './climbing-record-api.js';
+import {useLanguage} from './language.js';
+
+const choices:Record<string,readonly string[]>={
+ WALL_ANGLE:['SLAB','VERTICAL','OVERHANG','ROOF'],HOLD_TYPES:['CRIMP','EDGE','SLOPER','POCKET','JUG','PINCH','CRACK','HUECO'],
+ MOVEMENT_STYLE:['COMPRESSION','DYNAMIC','POWERFUL','TECHNICAL','BALANCE','ENDURANCE','MANTLE','LAYBACK','JAMMING'],
+ ROCK_STABILITY:['SOLID','FRIABLE','LOOSE','FRAGILE'],SEA_EXPOSURE:['WAVES','SWELL','SEA_SPRAY','CALM_SEA_REQUIRED'],
+ SUN_EXPOSURE:['MORNING_SUN','AFTERNOON_SUN','ALL_DAY_SUN','SHADE','MIXED'],WIND_EXPOSURE:['EXPOSED','SHELTERED','WIND_CORRIDOR'],
+ START_POSITION:['SIT','CROUCH','STAND','HANG','LYING'],FINISH_RULE:['TOP_OUT','DROP_OFF','MATCH','JOIN_CLIMB','ELIMINATE'],
+ accessRules:['CLOSURE','CAPACITY_LIMIT','PERMISSION','SITE_PRACTICE'],history:['FIRST_ASCENT','OPENED','EQUIPPED','FIRST_FREE_ASCENT','REBOLTED','DEVELOPMENT'],
+ equipment:['BOLTS','BELAY','ANCHOR','OTHER'],descents:['DOWNCLIMB','WALK','RAPPEL','LOWER_OFF'],
+};
+const headings:Record<RecordInformationField,string>={accessRules:'Access restrictions and site rules',history:'Ascent and development history',equipment:'Equipment observations',descents:'Descent / Downclimb'};
+type Target=Extract<FieldTarget,{field:'CHARACTERISTIC'|'INFORMATION'}>;
+type Row=Record<string,unknown>;
+function optionalValues(value:unknown):unknown{
+ if(value===undefined||value===null||value==='')return undefined;
+ if(Array.isArray(value))return value.length?value.map(optionalValues).filter(v=>v!==undefined):undefined;
+ if(typeof value==='object'){
+  const entries=Object.entries(value).flatMap(([key,value])=>{const clean=optionalValues(value);return clean===undefined?[]:[[key,clean]];});
+  return entries.length?Object.fromEntries(entries):undefined;
+ }
+ return value;
+}
+/** The adapter submits the owner's field command. Saving one entry group never
+ * overwrites an unrelated characteristic or changes retained source evidence. */
+export function ClimbingInformationEditor({record,section,online,onChanged,onDraftChange,omitCharacteristics=[]}:{record:ClimbingRecord;section:'climbing'|'access'|'history'|'sources';online:boolean;onChanged:()=>void;onDraftChange?:((patch:RecordPatch)=>void)|undefined;omitCharacteristics?:readonly string[]}){
+ const {t,tm,dateLocale}=useLanguage(),[current,setCurrent]=useState(record),[target,setTarget]=useState<Target>(),[basis,setBasis]=useState<ClimbingRecord>(),
+  [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[form]=Form.useForm<{entries:Row[]}>();
+ const [related,setRelated]=useState<{value:string;label:string}[]>([]),[belays,setBelays]=useState<{value:string;label:string}[]>([]);
+ useEffect(()=>setCurrent(record),[record]);
+ const begin=async(next:Target)=>{
+  setError(undefined);setBusy(true);
+  try{let fresh=current;
+   if(!onDraftChange)fresh=await loadClimbingRecord(current.id);
+   setCurrent(fresh);setBasis(fresh);setTarget(next);
+   const characteristic=next.field==='CHARACTERISTIC'?fresh.characteristics.find(value=>value.key===next.key):undefined;
+   const entries=next.field==='INFORMATION'?fresh.information?.[next.key]??[]:characteristic?.key==='ROCK_TYPE'
+    ?[{text:characteristic.value.printed??'',rockTypeIds:characteristic.value.rockTypeIds}]:characteristic&&'observations' in characteristic.value?characteristic.value.observations:[];
+   form.setFieldValue('entries',structuredClone(entries));
+   setRelated([]);setBelays((fresh.route?.belays??[]).map(b=>({value:b.id,label:b.name||t('Belay')})));
+   if(online&&['START_POSITION','FINISH_RULE'].includes(next.key)){
+    const parent=fresh.climb?.rockId??fresh.parentId;
+    if(parent){const rock=await loadClimbingRecord(parent);
+     if(rock.kind==='BOULDER'){const children=await loadRopedChildren(parent);setRelated(children.items.filter(item=>item.kind==='PROBLEM'&&item.id!==fresh.id).map(item=>({value:item.id,label:item.name})));}}
+   }
+   if(online&&fresh.kind==='PITCH'&&['history','equipment'].includes(next.key)){
+    const routeId=fresh.climb?.routeId??fresh.parentId;
+    if(routeId){const route=await loadClimbingRecord(routeId);setBelays((route.route?.belays??[]).map(b=>({value:b.id,label:b.name||t('Belay')})));}
+   }
+  }catch(caught){setError(caught instanceof Error?caught.message:String(caught));}finally{setBusy(false);}
+ };
+ const save=async()=>{
+  if(!basis||!target)return;
+  setBusy(true);setError(undefined);
+  try{await form.validateFields();const values=form.getFieldsValue(true) as {entries:Row[]};
+   const original=target.field==='INFORMATION'?basis.information?.[target.key]??[]:(()=>{const v=basis.characteristics.find(value=>value.key===target.key);return v&&'observations' in v.value?v.value.observations:[];})();
+   const entries=values.entries.map(entry=>{
+    const cleaned=optionalValues(entry) as Row;
+    // A human rewrite is a correction; it must not impersonate the source.
+    if(!original.some(value=>canonicalValue(value)===canonicalValue(cleaned))){delete cleaned.sourceId;delete cleaned.evidenceIds;delete cleaned.sourceDate;}
+    return cleaned;
+   });
+   const value=target.field==='INFORMATION'?entries:!entries.length?null:target.key==='ROCK_TYPE'
+    ?{key:'ROCK_TYPE',valueSchemaVersion:1,value:{printed:entries[0]!.text,rockTypeIds:entries[0]!.rockTypeIds}}
+    :{key:target.key,valueSchemaVersion:1,value:{observations:entries}};
+   const command=FieldEditSchema.parse({...target,mutationId:crypto.randomUUID(),expectedRevision:basis.revision,value});
+   if(onDraftChange){const patch=fieldPatch(current,basis,command);onDraftChange(patch);setCurrent(ClimbingRecordSchema.parse({...current,...patch}));setTarget(undefined);return;}
+   const response=await apiRequest(`/v1/rockdev/climbing/records/${encodeURIComponent(basis.id)}/fields`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(command)});
+   if(!response.ok)throw Error(response.status===409?t('This record changed. Refresh before saving.'):t('Could not save changes'));
+   const receipt=await response.json() as {record:unknown};setCurrent(ClimbingRecordSchema.parse(receipt.record));
+   setTarget(undefined);onChanged();
+  }catch(caught){setError(caught instanceof Error?caught.message:String(caught));}finally{setBusy(false);}
+ };
+ const key=target?.key??'',isInfo=target?.field==='INFORMATION',label=target?(isInfo?headings[key as RecordInformationField]:characteristicLabels[key as keyof typeof characteristicLabels]):'';
+ const options=(items:readonly string[])=>items.map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}));
+ const text=(index:number,name:string,label:string)=> <Form.Item name={[index,name]} label={t(label)}><Input maxLength={2000}/></Form.Item>;
+ const available:Target[]=[...(section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:[])
+  .filter(key=>(key==='ROCK_TYPE'||AdditionalCharacteristicKeySchema.safeParse(key).success)&&climbingCharacteristicAppliesTo(key,current.kind))
+  .map(key=>({field:'CHARACTERISTIC' as const,key:key as Exclude<typeof key,'APPROACH_DISTANCE'>})),
+  ...(section==='climbing'?['equipment','descents'] as const:section==='access'?['accessRules'] as const:section==='history'?['history'] as const:[])
+  .filter(key=>informationAppliesTo(key,current.kind)).map(key=>({field:'INFORMATION' as const,key}))];
+ return <>
+  {(online||onDraftChange)&&available.length?<Dropdown menu={{items:available.map(value=>({key:value.key,label:t(value.field==='INFORMATION'?headings[value.key]:characteristicLabels[value.key]),onClick:()=>void begin(value)}))}} trigger={['click']}>
+   <Button disabled={busy}>{t('Add information')}</Button>
+  </Dropdown>:null}
+  <ClimbingInformation kind={current.kind} characteristics={current.characteristics.filter(value=>!omitCharacteristics.includes(value.key))} information={current.information} section={section} sources={current.sources}
+   characteristicAction={(online||onDraftChange)&&section!=='sources'?key=>key==='ROCK_TYPE'||AdditionalCharacteristicKeySchema.safeParse(key).success?<Button size="small" disabled={busy} onClick={()=>void begin({field:'CHARACTERISTIC',key:key as Exclude<typeof key,'APPROACH_DISTANCE'>})}>{t('Edit')}</Button>:null:undefined}
+   informationAction={(online||onDraftChange)&&section!=='sources'?key=><Button size="small" disabled={busy} onClick={()=>void begin({field:'INFORMATION',key})}>{t('Edit')}</Button>:undefined}/>
+  {!target&&error?<Alert type="error" message={tm(error)}/>:null}
+  <Modal title={t(label)} open={Boolean(target)} onCancel={()=>{if(!busy)setTarget(undefined);}} onOk={()=>void save()} confirmLoading={busy} destroyOnHidden>
+   <Form form={form} layout="vertical"><Form.List name="entries">{(fields,{add,remove})=><>
+    {fields.map(field=><section key={field.key} style={{borderBottom:'1px solid var(--rd-border)',marginBottom:16}}>
+     {isInfo?<Form.Item name={[field.name,'id']} hidden><Input/></Form.Item>:null}
+     {choices[key]?<Form.Item name={[field.name,isInfo?(key==='equipment'?'component':'kind'):key==='START_POSITION'?'position':key==='FINISH_RULE'?'kind':'types']} label={t('Type')} rules={isInfo&&key!=='descents'?[{required:true}]:[]}>
+      <Select allowClear {...(!isInfo&&!['START_POSITION','FINISH_RULE'].includes(key)?{mode:'multiple' as const}:{})} options={options(choices[key]!)}/></Form.Item>:null}
+     <Form.Item name={[field.name,'text']} label={t(key==='ROCK_TYPE'?'Rock type':'Description')} rules={[{required:key!=='ROCK_TYPE',whitespace:true,max:key==='ROCK_TYPE'?240:4000}]}><Input.TextArea rows={3} maxLength={key==='ROCK_TYPE'?240:4000}/></Form.Item>
+     {key==='ROCK_TYPE'?<Form.Item name={[field.name,'rockTypeIds']} label={t('Rock types')}><Select mode="multiple" maxCount={8} options={ROCK_TYPE_LEAVES.map(leaf=>({value:leaf.id,label:dateLocale.startsWith('pt')?leaf.portuguese:leaf.name}))}/></Form.Item>:null}
+     {['START_POSITION','FINISH_RULE'].includes(key)?<Form.Item name={[field.name,'relatedClimbId']} label={t('Related problem')}><Select allowClear options={related}/></Form.Item>:null}
+     {['history','equipment'].includes(key)&&belays.length?<Form.Item name={[field.name,'belayId']} label={t('Belay')}><Select allowClear options={belays}/></Form.Item>:null}
+     {key==='DRYING_TIME'?<><Form.Item name={[field.name,'minimumHours']} label={t('Minimum hours')}><InputNumber min={0} max={8760}/></Form.Item><Form.Item name={[field.name,'maximumHours']} label={t('Maximum hours')}><InputNumber min={0} max={8760}/></Form.Item>{text(field.name,'conditions','Conditions')}</>:null}
+     {key==='WET_SENSITIVE'?<Form.Item name={[field.name,'sensitive']} label={t('Sensitive when wet')}><Select allowClear options={[{value:true,label:t('Yes')},{value:false,label:t('No')}]}/></Form.Item>:null}
+     {key==='WIND_EXPOSURE'?text(field.name,'direction','Wind direction'):null}
+     {key==='START_POSITION'?text(field.name,'holds','Starting holds'):null}
+     {key==='SEASONAL_SUITABILITY'?<Form.Item name={[field.name,'months']} label={t('Months')}><Select mode="multiple" options={Array.from({length:12},(_,i)=>({value:i+1,label:new Intl.DateTimeFormat(dateLocale,{month:'long'}).format(new Date(2000,i,1))}))}/></Form.Item>:null}
+     {key==='accessRules'?<>
+      <Form.Item name={[field.name,'mandatory']} label={t('Mandatory')}><Select allowClear options={[{value:true,label:t('Yes')},{value:false,label:t('No')}]}/></Form.Item>
+      {text(field.name,'reason','Reason')}{text(field.name,'validFrom','Valid from (YYYY-MM-DD)')}{text(field.name,'validUntil','Valid until (YYYY-MM-DD)')}
+      <Form.Item name={[field.name,'recurrence','start']} label={t('Annual start (MM-DD)')}><Input placeholder="01-01"/></Form.Item>
+      <Form.Item name={[field.name,'recurrence','end']} label={t('Annual end (MM-DD)')}><Input placeholder="07-14"/></Form.Item>
+      <Form.Item name={[field.name,'capacity','maximum']} label={t('Maximum people or vehicles')}><InputNumber min={0} max={100000}/></Form.Item>
+      <Form.Item name={[field.name,'capacity','unit']} label={t('Limit applies to')}><Select allowClear options={options(['CLIMBERS_PER_SECTOR','CLIMBERS_PER_PLACE','PEOPLE_PER_GROUP','VEHICLES'])}/></Form.Item>
+     </>:null}
+     {key==='history'?<>{text(field.name,'dateText','Date or period')}<Form.Item name={[field.name,'people']} label={t('People')}><Select mode="tags"/></Form.Item>
+       {text(field.name,'from','From (YYYY-MM-DD)')}{text(field.name,'until','Until (YYYY-MM-DD)')}{text(field.name,'material','Material')}</>:null}
+     {key==='equipment'?<><Form.Item name={[field.name,'condition']} label={t('Condition')}><Select allowClear options={options(['GOOD','WORN','CORRODED','MISSING','UNSAFE','UNKNOWN'])}/></Form.Item>{text(field.name,'material','Material')}</>:null}
+     {key==='descents'?<Form.Item name={[field.name,'lengthMetres']} label={t('Length (metres)')}><InputNumber min={0.01} max={100000}/></Form.Item>:null}
+     <Form.Item name={[field.name,'observedAt']} label={t('Observed at')}
+      getValueProps={(value:unknown)=>({value:typeof value==='string'?new Date(new Date(value).getTime()-new Date(value).getTimezoneOffset()*60000).toISOString().slice(0,16):''})}
+      getValueFromEvent={(event:{target:{value:string}})=>event.target.value?new Date(event.target.value).toISOString():undefined}>
+      <Input type="datetime-local"/>
+     </Form.Item>
+     <Button danger type="text" onClick={()=>remove(field.name)}>{t('Remove')}</Button>
+    </section>)}
+    <Button disabled={key==='ROCK_TYPE'&&fields.length>0} onClick={()=>add(isInfo?{id:crypto.randomUUID(),text:''}:{text:''})}>{t('Add observation')}</Button>
+   </>}</Form.List></Form>
+   {error?<Alert type="error" message={tm(error)}/>:null}
+  </Modal>
+ </>;
+}

@@ -40,6 +40,8 @@ import {
   readPhotoReplacement, restoreProblem, updateProblem,
 } from "./media-api.js";
 import {CollaborativeProblemEditor} from "./CollaborativeProblemEditor.js";
+import {ImportedClimbDetails} from './ImportedClimbDetails.js';
+import {CatalogSourceDetails} from './CatalogSourceDetails.js';
 import {collaborationActivityLabel,currentCollaborators,subscribePlaceCollaboration} from "./place-collaboration-stream.js";
 import {loadActorLabels} from "./actor-labels-api.js";
 import {
@@ -521,9 +523,9 @@ export function RockdevMediaPanel({
       {editorPhoto?.canAddProblem&&kindsReady?editorGroupKind==='CLIFF'?<Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addRopedLine('ROUTE',editorGroup!.id,editorPhoto.id)}>{t("Add another route")}</Button>:
         editorGroupKind==='ROUTE'?<Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addRopedLine('PITCH',editorGroup!.id,editorPhoto.id)}>{t("Add another pitch line")}</Button>:
         <Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addProblem(editorPhoto.id,editorPhoto.drawing)}>{t("Add another problem")}</Button>:null}
-      {editorProblem?<CollaborativeProblemEditor key={editorProblem.id} problem={editorProblem} references={referencesForPhoto(editorPhoto?.id)} onActivity={reload}
+      {editorProblem?<ImportedClimbDetails key={editorProblem.id} id={editorProblem.id} online={offline.online} sources={<CatalogSourceDetails recordId={editorProblem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={editorProblem} references={referencesForPhoto(editorPhoto?.id)} onActivity={reload}
         roped={editorGroupKind==='CLIFF'||editorGroupKind==='ROUTE'?{grade:(()=>{const item=ropedItems.get(editorProblem.id);return item?ropedTopoGrade(item.details):undefined;})(),
-          onEdit:onEditClimb?()=>onEditClimb(editorProblem.id):undefined}:undefined}/>:<Skeleton active/>}
+          onEdit:onEditClimb?()=>onEditClimb(editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton active/>}
       <Typography.Text type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</Typography.Text>
       {error?<Alert type="warning" message={tm(error)}/>:null}
     </Space>,workflowEditor.sidebarHost):null}
@@ -535,7 +537,7 @@ export function RockdevMediaPanel({
         <Button loading={busy} onClick={() => void saveProblem(false)}>{t("Save draft")}</Button>
         <Button type="primary" icon={<PenLine size={15} />} loading={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>}
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
-      {problemTarget?.problem?<CollaborativeProblemEditor problem={problemTarget.problem} references={referencesForPhoto(problemTarget.photoId)} onActivity={reload}/>:
+      {problemTarget?.problem?<ImportedClimbDetails id={problemTarget.problem.id} online={offline.online} sources={<CatalogSourceDetails recordId={problemTarget.problem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={problemTarget.problem} references={referencesForPhoto(problemTarget.photoId)} onActivity={reload}/></ImportedClimbDetails>:
         <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields draft references={referencesForPhoto(problemTarget?.photoId)} /></Form>}
     </Modal>
 

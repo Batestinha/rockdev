@@ -955,7 +955,7 @@ export const RockdevTopoLineRecordSchema = z
     gradeValue: z.string().trim().min(1).max(50).optional(),
     description: z.string().trim().max(10_000).optional(),
     state: z.enum(["ACTIVE", "WITHDRAWN"]),
-    characteristics: z.array(CharacteristicReadValueSchema).max(3).default([]),
+    characteristics: z.array(CharacteristicReadValueSchema).max(32).default([]),
     metadataRevision: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).default(1),
     renamePending: z.boolean().default(false),
   })
