@@ -26,7 +26,7 @@ export const sourceImportAccess=(delegate:{check(input:{userId:string;applicatio
 interface ImportRow{id:string;boulder_id:string;image_sha256:string;image_mime_type:string;image_width:number;image_height:number;
   image_bytes:Buffer;upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
 interface RestyleRow{import_id:string;source_photo_id:string;image_sha256:string;image_width:number;image_height:number;image_bytes:Buffer;upload_mutation_id:string;
-  replacement_mutation_id:string;replacement_id:string|null;upload_id:string|null;created_at:Date}
+  replacement_mutation_id:string;replacement_id:string|null;upload_id:string|null;created_at:Date;owner_moved?:boolean}
 interface RestyledPhoto{photo_id:string;drawing_id:string;image_sha256:string;image_width:number;image_height:number}
 interface LineRow{operation_id:string;batch_id:string;source_problem_id:string;markup:unknown;line_id:string|null;contribution_id:string|null;contribution_state:string|null;rejection_code:string|null}
 
@@ -98,8 +98,14 @@ export class SourceTopoImporter{
   /** Swaps an earlier import for the current look through the normal photo replacement.
    * Replacement conflicts mean "not ready yet", so the row simply waits for the next pass. */
   private async restyle(replacements:RockdevPhotoReplacementService){
-    const rows=(await this.pool.query<RestyleRow>(`SELECT restyle.*,import.photo_id source_photo_id FROM rockdev.source_topo_restyles restyle
+    const rows=(await this.pool.query<RestyleRow>(`SELECT restyle.*,import.photo_id source_photo_id,
+      coalesce(replacement.state IN ('AWAITING_UPLOAD','CANCELLED') AND replacement.candidate_photo_id IS NULL
+        AND replacement.source_snapshot->>'boulderId'<>submission.boulder_id::text,false) owner_moved
+      FROM rockdev.source_topo_restyles restyle
       JOIN rockdev.source_topo_imports import ON import.id=restyle.import_id
+      LEFT JOIN rockdev.photo_replacements replacement ON replacement.id=restyle.replacement_id
+      LEFT JOIN rockdev.protected_photos photo ON photo.id=import.photo_id
+      LEFT JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
       WHERE restyle.state='PENDING' AND import.state='APPLIED' ORDER BY restyle.created_at LIMIT 5`)).rows;
     let failure:unknown;
     for(const row of rows){
@@ -111,6 +117,16 @@ export class SourceTopoImporter{
   }
 
   private async advanceRestyle(replacements:RockdevPhotoReplacementService,row:RestyleRow){
+    if(row.owner_moved&&row.replacement_id){
+      const mutationId=derivedUuid(`rockdev:source-topo-relocated:${row.import_id}:${row.replacement_id}`);
+      const next=await replacements.restartRelocatedSource(SOURCE_IMPORT_ACTOR,row.replacement_id,mutationId);
+      if(next.replacementId!==row.replacement_id){
+        await this.pool.query(`UPDATE rockdev.source_topo_restyles SET replacement_id=$2,replacement_mutation_id=$3,
+          upload_id=NULL,upload_mutation_id=$4 WHERE import_id=$1 AND replacement_id=$5 AND state='PENDING'`,
+          [row.import_id,next.replacementId,mutationId,derivedUuid(`rockdev:source-topo-relocated-upload:${next.replacementId}`),row.replacement_id]);
+        return;
+      }
+    }
     const replacementId=row.replacement_id??(await replacements.begin(SOURCE_IMPORT_ACTOR,row.source_photo_id,{mutationId:row.replacement_mutation_id})).replacementId;
     if(!row.replacement_id)await this.pool.query('UPDATE rockdev.source_topo_restyles SET replacement_id=$2 WHERE import_id=$1',[row.import_id,replacementId]);
     let draft=await replacements.read(SOURCE_IMPORT_ACTOR,replacementId);
@@ -590,9 +606,11 @@ export class SourceTopoFeed{
 /** The import of this source that put a photo on its boulder, or replaced one that did.
  * An import that failed after its photo and lines landed still counts: the lines are its own. */
 async function sourcePhotoImport(client:PoolClient,sourceId:string,photoId:string){
-  return (await client.query<{id:string;image_sha256:string;created_at:Date}>(`SELECT i.id,i.image_sha256,i.created_at FROM rockdev.source_topo_imports i
+  return (await client.query<{id:string;image_sha256:string;created_at:Date}>(`SELECT i.id,blob.sha256 image_sha256,i.created_at FROM rockdev.source_topo_imports i
     LEFT JOIN rockdev.source_topo_restyles r ON r.import_id=i.id AND r.state='APPLIED'
     LEFT JOIN rockdev.photo_replacements pr ON pr.id=r.replacement_id AND pr.state='COMPLETED'
+    JOIN rockdev.protected_photos photo ON photo.id=coalesce(pr.candidate_photo_id,i.photo_id)
+    JOIN rockdev.media_blobs blob ON blob.id=photo.blob_id
     WHERE i.source_id=$1 AND i.state IN ('APPLIED','FAILED') AND coalesce(pr.candidate_photo_id,i.photo_id)=$2::uuid
     ORDER BY i.created_at DESC LIMIT 1`,[sourceId,photoId])).rows[0];
 }
