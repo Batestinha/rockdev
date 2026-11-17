@@ -1406,8 +1406,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [accessFitRevision,setAccessFitRevision]=useState(0);
   const accessRevision=useMemo(()=>({online:offline.online,snapshot:offline.snapshot,queue:offline.queue,actor:offline.actorId,reloadVersion}),
     [offline.online,offline.snapshot,offline.queue,offline.actorId,reloadVersion]);
+  // Server ancestry when loaded; otherwise the loaded hierarchy (offline, or before the detail request returns).
+  // The server chain is kept only while it belongs to the selected place: until the next detail arrives it still
+  // describes the previous selection, which made Escape re-select the place just navigated to.
+  const selectedAncestry=useMemo(()=>selectedAncestorChain.length&&selectedAncestorChain.at(-1)?.placeId===selectedPlace?.parentPlaceId?
+    selectedAncestorChain:placeAncestry(selectedPlace,contextPlaces),[selectedAncestorChain,selectedPlace,contextPlaces]);
+  const selectedAccessOwner=selectedPlace&&['REGION','AREA','SECTOR'].includes(selectedPlace.kind)?selectedPlace:
+    selectedAncestry.filter(place=>['REGION','AREA','SECTOR'].includes(place.kind)).at(-1);
   const accessPlaceIds=[...(mainView==='map'?mapContainerContext.parkingPlaceIds:[]),
-    ...(placeTab==='access'&&selectedPlace&&['REGION','AREA','SECTOR'].includes(selectedPlace.kind)?[selectedPlace.placeId]:[])];
+    ...(placeTab==='access'&&selectedAccessOwner?[selectedAccessOwner.placeId]:[])];
   const mapAccess=useContainerAccess(accessPlaceIds,async(sectorId,signal):Promise<RockdevAccessPlaceResponseV3>=>{
     if(offline.online)return loadSharedPlaceAccess(sectorId,signal);
     const workspace=offline.snapshot?.workspace;
@@ -1423,6 +1430,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:placeKind==='SECTOR'?access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1:null};
   },accessRevision);
   const selectedSectorAccess=mapAccess.values.find(access=>access.placeId===selectedPlace?.placeId);
+  const selectedAccessDetails=mapAccess.values.find(access=>access.placeId===selectedAccessOwner?.placeId);
   const accessRequest=useMemo(()=>accessCameraRequest&&selectedPlace&&accessCameraRequest.placeId===selectedPlace.placeId?{...accessCameraRequest,place:selectedPlace,
     points:selectedSectorAccess?.parkings.filter(parking=>!parking.tombstonedAt).map(parking=>parking.location.coordinates)}:undefined,
     [accessCameraRequest,selectedPlace,selectedSectorAccess]);
@@ -1481,11 +1489,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return undefined;
   },[createOpen,createdInline,queuedInline,createKind,createRadius,createLongitude,createLatitude,detailsOpen,selectedPlace,searchRadiusPreview]);
   const mapContainerFootprints=useMemo(()=>searchAreaDraft?[...containerFootprints,searchAreaDraft]:containerFootprints,[containerFootprints,searchAreaDraft]);
-  // Server ancestry when loaded; otherwise the loaded hierarchy (offline, or before the detail request returns).
-  // The server chain is kept only while it belongs to the selected place: until the next detail arrives it still
-  // describes the previous selection, which made Escape re-select the place just navigated to.
-  const selectedAncestry=useMemo(()=>selectedAncestorChain.length&&selectedAncestorChain.at(-1)?.placeId===selectedPlace?.parentPlaceId?
-    selectedAncestorChain:placeAncestry(selectedPlace,contextPlaces),[selectedAncestorChain,selectedPlace,contextPlaces]);
   // A container with sketch-placed Boulders, or one of those Boulders, offers the whole cluster for correction.
   // Online, the editor loads the full sibling list itself, so a lone selected sketch Boulder is enough to start.
   const selectedSketchCluster=useMemo<SketchClusterIntent|undefined>(()=>{
@@ -2809,7 +2812,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 requestWorkspaceOpen({panel:'osm',osmPoint:{...(point?{coordinate:[point[0],point[1]] as [number,number]}:{}),name:selectedPlace.name,subject:{kind:'PLACE',id:selectedPlace.placeId},
                   preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'||selectedPlace.kind==='CLIFF'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
             }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>
-              <Button onClick={()=>setPlaceTab('climbing')}>{t('View topo')}</Button><Button onClick={()=>setPlaceAction('sync')}>{t('Sync')}</Button><Button onClick={()=>setPlaceAction('rockdb')}>{t('Open in RockDB')}</Button>
+              <Button onClick={()=>setPlaceAction('sync')}>{t('Sync')}</Button><Button onClick={()=>setPlaceAction('rockdb')}>{t('Open in RockDB')}</Button>
             </Space>
             {placeTab==='overview'?<>
               <Space direction="vertical" size="small" className="site-detail-stack">
@@ -2855,10 +2858,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             {placeTab==='sources'&&'record' in selectedPlace?<DiscoveryProvenance origins={selectedPlace.record.discoveryOrigins}/>:null}
             {'record' in selectedPlace&&['climbing','access','history','sources'].includes(placeTab)?<ClimbingInformationEditor key={selectedPlace.placeId+':'+placeTab} record={selectedPlace.record} section={normalizePlaceSection(placeTab) as 'climbing'|'access'|'history'|'sources'} omitCharacteristics={placeTab==='access'?['TIDE_DEPENDENT']:[]} online={offline.online} onChanged={refreshPlaces}/>:null}
             {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open approaches in Paths')}</Button>:null}
-            {placeTab==='access'&&selectedPlace.kind!=='SECTOR'&&selectedSectorAccess?<>
-              {selectedSectorAccess.parkings.map(parking=><AccessCard key={parking.parkingId} kind="parking" name={parking.name}
-                {...(navigationAvailable?{onRoute:()=>route.routeTo(parking.location.coordinates)}:{})}><p>{parking.notes}</p></AccessCard>)}
-              {selectedSectorAccess.unmapped?<UnmappedAccessCards access={selectedSectorAccess.unmapped}/>:null}
+            {placeTab==='access'&&selectedAccessOwner&&!selectedAccessDetails?(mapAccess.failed.includes(selectedAccessOwner.placeId)?
+              <Alert type="warning" message={t('Could not load parking and approaches')} action={<Button onClick={refreshPlaces}>{t('Retry')}</Button>}/>:
+              <div role="status">{t('Loading…')}</div>):null}
+            {placeTab==='access'&&selectedAccessDetails?<>
+              {selectedAccessOwner?.placeId!==selectedPlace.placeId?<Typography.Title level={5}>{t('Parking and Approach')} · {selectedAccessOwner?.name}</Typography.Title>:null}
+              {selectedAccessDetails.parkings.filter(parking=>!parking.tombstonedAt).map(parking=><AccessCard key={parking.parkingId} kind="parking" name={parking.name}
+                {...(navigationAvailable?{onRoute:()=>route.routeTo(parking.location.coordinates)}:{})}><p style={{whiteSpace:'pre-wrap'}}>{parking.notes}</p></AccessCard>)}
+              {selectedAccessDetails.approaches.filter(approach=>!approach.retiredAt).flatMap(approach=>approach.paths.filter(path=>!path.retiredAt&&approach.owners.some(owner=>!owner.retiredAt&&owner.sectorId===selectedAccessDetails.placeId&&owner.pathId===path.pathId)).map(path=>
+                <AccessCard key={approach.approachId+':'+path.pathId} kind="approach" name={approach.name||t('Unnamed approach')}
+                  {...(selectedAccessOwner?.kind==='SECTOR'?{onOpen:()=>openSectorPaths.current(selectedAccessOwner,`access-path-${approach.approachId}-${path.pathId}`)}:{})}>
+                  <p style={{whiteSpace:'pre-wrap'}}>{path.notes}</p>
+                </AccessCard>))}
+              {selectedAccessDetails.unmapped?<UnmappedAccessCards access={selectedAccessDetails.unmapped}/>:null}
             </>:null}
             {placeAction==='sync'?<Modal open title={t('Sync')} footer={null} onCancel={()=>setPlaceAction(undefined)}>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
