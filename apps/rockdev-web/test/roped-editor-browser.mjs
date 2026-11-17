@@ -70,7 +70,7 @@ try{
  let provenance={};
  await page.route('**/api/v1/rockdev/climbing/explorer/detail?**',request=>request.fulfill({json:{
   id:'20000000-0000-4000-8000-000000000001',parentId:null,kind:'ROUTE',name:'Credit fixture',description:'',
-  source:'CLIMBING_INGEST',sourceId:'guide',subjectId:'climb',context:false,geometry:null,extent:null,
+  source:provenance.createdByHuman?'ROCKDEV':'CLIMBING_INGEST',sourceId:'guide',subjectId:'climb',context:false,geometry:null,extent:null,
   revision:1,updatedAt:'2026-11-17T00:00:00Z',details:{},rootIds:[],lifecycle:'DEVELOPMENT_ADVANCED',media:[],
   path:[],hasChildren:false,hasProblems:false,provenance:{owner:'ROCKEXPLORER',...provenance}}}));
  await page.setViewportSize({width:390,height:900});
