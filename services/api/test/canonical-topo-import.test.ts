@@ -12,7 +12,7 @@ async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
   const record=kind==='PROBLEM'?ownerFixture(randomUUID(),'Unnamed source problem',{kind,parentId:'physical-rock'}).record:
     ropedCreationRecord(randomUUID(),kind,'physical-rock','Source climb');
   const strokes=[[{x:.1,y:.8},{x:.4,y:.2}],[{x:.4,y:.2},{x:.6,y:.1}]];
-  record.sources=[{sourceId:randomUUID(),subjectId:'other-source'},{sourceId,subjectId:'original-subject'}];
+  record.sources=[{sourceId:randomUUID(),subjectId:'other-source'},{sourceId,subjectId:'original-subject',title:'Cabo da Roca'}];
   record.climb={schemaVersion:1,ownership:'ROCK',rockId:'physical-rock',routeId:kind==='PITCH'?'associated-route':null,
     sectorId:null,areaId:null,regionId:null,omissions:[],drawings:strokes.map(points=>({photoId:'photo',photoSha256:sha,points}))};
   record.media=[{id:'photo',assetId:'prepared-asset',kind:'PHOTO',provider:'CATALOG',status:'READY',sha256:sha,
@@ -41,6 +41,7 @@ describe('prepared owner topo transport',()=>{
     const insert=f.writes.find(q=>q.sql.includes('INSERT INTO rockdev.source_topo_inbox'))!;
     expect(insert.values.slice(0,6)).toEqual(['-1',f.sourceId,f.documentId,f.sha,12,9]);
     expect(insert.values[9]).toBe(3);
+    expect(insert.values[6]).toBe('Cabo da Roca');
     expect(JSON.parse(insert.values[7] as string)).toEqual([{sourceSubjectId:'original-subject',label:f.record.name,
       points:f.strokes[0],strokes:f.strokes}]);
     expect(f.writes.at(-1)!.sql).toBe('COMMIT');

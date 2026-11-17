@@ -50,7 +50,8 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
       (sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes,provisional)
       VALUES($1,$2,$3,$4,$5,$6,$10,$7,$8::jsonb,$9,false)`,
       [receipt.sequence,source.sourceId,media.preparation.sourceDocumentId,sha,info.width,info.height,
-        media.attribution||'Rockingest · verified topo preparation',JSON.stringify(lines),bytes,media.preparation.sourcePages[0]]);
+        media.attribution||[...new Set([source.guide,source.title,source.edition].filter(Boolean))].join(' · ')||'Source document',
+        JSON.stringify(lines),bytes,media.preparation.sourcePages[0]]);
     await client.query('COMMIT');return receipt?1:0;
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }
