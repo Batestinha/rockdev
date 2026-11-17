@@ -43,7 +43,7 @@ export function UndrawnProblemDetails({id,onClose}:{id:string;onClose:()=>void})
  };
  return <Modal open title={problem?.name??t('Problem')} footer={null} onCancel={onClose} destroyOnClose>
   <Space direction="vertical" style={{width:'100%'}}>
-   <ImportedClimbDetails id={id} online={offline.online}/>
+   <ImportedClimbDetails id={id} record={problem?.record} online={offline.online} sources={<CatalogSourceDetails recordId={id} online={offline.online}/>} >
    {error?<Alert type="error" message={tm(error)}/>:null}{notice?<Alert type="success" message={notice}/>:null}
    {problem?.archived?<Alert type="info" message={t('Archived')}/>:problem&&offline.online?
     <CollaborativeProblemEditor key={id} metadataOnly references={references} problem={{id,problemName:problem.name,...(problem.grade?{gradeValue:problem.grade}:{}),description:problem.description,characteristics:[]}} onActivity={()=>setRefresh(v=>v+1)}/>:
@@ -53,7 +53,7 @@ export function UndrawnProblemDetails({id,onClose}:{id:string;onClose:()=>void})
      <Form.Item name="description" label={t('Description')}><ProblemDescriptionInput references={references}/></Form.Item>
      <Button htmlType="submit" loading={busy} disabled={!offline.unlocked}>{t('Save on device')}</Button>
     </Form>:!offline.online?<Alert type="info" message={t('Download this problem before editing offline')}/>:null}
-   <CatalogSourceDetails recordId={id} online={offline.online}/>
+   </ImportedClimbDetails>
   </Space>
  </Modal>;
 }

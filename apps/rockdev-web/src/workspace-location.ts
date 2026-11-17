@@ -1,3 +1,4 @@
+import {normalizePlaceSection,type PlaceSection} from '@topomare/rockexplorer';
 import {currentDevelopmentStage} from '@topomare/rockexplorer/climbing/retired-stage';
 import {CharacteristicFilterQueryParameterV2Schema,type CharacteristicFilterQueryV2} from '@topomare/rockdev-contracts';
 
@@ -12,7 +13,7 @@ const recordKinds=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','CLIFF_TO_AP
 const recordStages=['BUSTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','UNREVIEWED','ARCHIVED'] as const;
 export type BrowseKind=typeof recordKinds[number];
 export type BrowseStage=typeof recordStages[number];
-export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;tab:'overview'|'access'|'media'|'sync'|'rockdb';
+export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;tab:PlaceSection|'sync'|'rockdb';
   browseMode?:BrowseMode;browseSort?:BrowseSort;browseArchive?:BrowseArchive;boulder?:string;photo?:string;problem?:string;
   query?:string;kind?:BrowseKind|undefined;stage?:BrowseStage|undefined;characteristics?:CharacteristicFilterQueryV2;
   pathView?:PathWorkspaceView;adminView?:AdministrationView}
@@ -21,7 +22,7 @@ const pathViews=['trails','approaches'] as const;
 const adminViews=['providers','appearance','grouping','datasets','discovery'] as const;
 /** Retired administration sections keep working as links to their new homes. */
 const legacyAdminViews:Record<string,AdministrationView>={acquisition:'datasets','map-behavior':'appearance'};
-const tabs=['overview','access','media','sync','rockdb'] as const;
+
 const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
 export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const q=url.searchParams,legacy=q.get('workspace');
@@ -37,7 +38,7 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
   const pathView=pathViews.find(value=>value===q.get('pathView')),adminView=adminViews.find(value=>value===q.get('adminView'))??legacyAdminViews[q.get('adminView')??''];
   const base:WorkspaceLocation={view,panel,place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
     ...(pathView?{pathView}:{}),...(adminView?{adminView}:{}),
-    tab:requestedTab==='catalog'?'rockdb':tabs.find(value=>value===requestedTab)??'overview'};
+    tab:requestedTab==='catalog'||requestedTab==='rockdb'?'rockdb':requestedTab==='sync'?'sync':normalizePlaceSection(requestedTab)};
   const query=q.get('q')?.slice(0,240),kind=recordKinds.find(value=>value===q.get('kind')),stage=recordStages.find(value=>value===currentDevelopmentStage(q.get('stage')));
   const raw=q.get('characteristics');
   const filters=CharacteristicFilterQueryParameterV2Schema.safeParse(raw&&raw.length<=8192?raw:undefined);

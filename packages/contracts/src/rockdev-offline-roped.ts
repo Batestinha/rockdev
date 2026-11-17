@@ -1,6 +1,7 @@
 import {z} from 'zod';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
-import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {ClimbingRecordSchema} from './climbing-record.js';
 import {ClimbingCommandBatchSchema,type ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
 import type {RockdevOfflinePermitPermissionV1Schema} from './rockdev-offline-permit.js';
 

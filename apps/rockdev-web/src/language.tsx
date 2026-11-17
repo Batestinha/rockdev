@@ -22,6 +22,9 @@ export type RockdevLanguage = "en" | "pt";
 export const languageStorageKey = "rockdev-language-v1";
 
 const portuguese: Record<string, string> = {
+  'Condition':'Estado',
+  'Could not save changes':'Não foi possível guardar as alterações',
+  'Climbing information':'Informações de escalada',
   'Loading':'A carregar',
   'Could not load related places':'Não foi possível carregar os locais relacionados',
   'Enter both latitude and longitude':'Preenche a latitude e a longitude',

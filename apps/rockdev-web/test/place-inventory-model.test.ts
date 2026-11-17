@@ -28,6 +28,6 @@ describe('place inventory presentation',()=>{
     expect(entries).toMatchObject([{recordType:'PLACE',placeId:root},{recordType:'PLACE',placeId:standalone.placeId,
       breadcrumbs:[{placeId:root,name:'Arrábida'}]}]);
     expect(offlineInventory(cached,'block','CLIFF',undefined)).toEqual([]);
-    expect(offlineInventory(cached,'',undefined,'DEVELOPMENT_STARTED').map(entry=>entry.placeId)).toEqual([standalone.placeId]);
+    expect(offlineInventory(cached,'',undefined,'DEVELOPMENT_STARTED')).toMatchObject([{recordType:'PLACE',placeId:standalone.placeId}]);
   });
 });

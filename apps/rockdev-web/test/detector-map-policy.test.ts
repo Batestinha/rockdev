@@ -16,7 +16,7 @@ describe("discovery candidate map presentation", () => {
       "rockdev-discovery-MACHINE_BOULDER-UNREVIEWED","rockdev-discovery-ROCKFALL_RECEIVING-BUSTED","rockdev-discovery-MACHINE_BOULDER-DEVELOPMENT_STARTED"]);
     expect(collection.features.map(feature => feature.properties?.selected)).toEqual([false,true,false]);
     expect(collection.features.map(feature => feature.properties?.color)).toEqual(["#1766b4","#b5470b","#1766b4"]);
-    expect(collection.features.map(feature => feature.properties?.reviewColor)).toEqual(["#e8930c","#737373","#1677ff"]);
+    expect(collection.features.map(feature => feature.properties?.reviewColor)).toEqual(["#e8930c","#737373","#5278A7"]);
     expect(collection.features[0]!.properties).toMatchObject({score:.7,modalities:"LIDAR · VISUAL",geologicalDecision:"NO_VETO"});
     expect(detectorCandidatesGeoJson(candidates, undefined, false).features).toEqual([]);
   });

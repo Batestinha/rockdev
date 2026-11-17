@@ -21,9 +21,11 @@ describe('ICNF datasets feed the ICNF overlay',()=>{
   expect(readFileSync(new URL('../src/OverlayLayersPanel.tsx',import.meta.url),'utf8')).toContain('states:model.panelStates');
  });
  it('fetches fresh imagery once, and an outage refresh replaces the value',()=>{
-  const once=imageryTileRefresh('/t/{z}.png?localPublicationRevision=6',0);expect(once).toBe('/t/{z}.png?localPublicationRevision=6&recovery=20261113');
-  expect(imageryTileRefresh(once,3)).toBe('/t/{z}.png?localPublicationRevision=6&recovery=20261116');
-  expect(imageryTileRefresh('/t/{z}.png',0)).toBe('/t/{z}.png?recovery=20261113');
+  const once=imageryTileRefresh('/t/{z}.png?localPublicationRevision=6',0),initial=new URL(once,'https://fixture.test');
+  const recovery=Number(initial.searchParams.get('recovery'));expect(recovery).toBeGreaterThan(0);
+  expect(initial.searchParams.get('localPublicationRevision')).toBe('6');
+  expect(imageryTileRefresh(once,3)).toBe(`/t/{z}.png?localPublicationRevision=6&recovery=${recovery+3}`);
+  expect(imageryTileRefresh('/t/{z}.png',0)).toBe(`/t/{z}.png?recovery=${recovery}`);
  });
  it('moves rock types to the geological map online, keeping them for saved areas',()=>{
   expect(thematicLayerShown('geology.rock-types',true,1)).toBe(false);expect(thematicLayerShown('geology.rock-types',false,1)).toBe(true);

@@ -13,8 +13,9 @@ function value(key:CharacteristicReadValue["key"],payload:Record<string,unknown>
 
 describe("versioned characteristic filter catalog",()=>{
   it("lists every registered key and gives a new key a presence control without viewport code",()=>{
-    // QUALITY and ROCK_TYPE joined the registry in Rockexplorer 1.16.0 (route quality and rock).
-    expect(CHARACTERISTIC_FILTER_CATALOG.entries).toHaveLength(10);
+    // The 13 qualified observation keys join the existing 10 characteristics.
+    expect(CHARACTERISTIC_FILTER_CATALOG.entries).toHaveLength(23);
+    expect(CHARACTERISTIC_FILTER_CATALOG.entries.find(entry=>entry.key==='DRYING_TIME')).toMatchObject({facets:[]});
     const entries=characteristicFilterCatalogEntries({...CHARACTERISTIC_DEFINITIONS,
       EXPOSURE:{presentation:{label:"Exposure",description:"Exposed climbing"},appliesTo:["PROBLEM"]}},
       CHARACTERISTIC_FILTER_FACETS);

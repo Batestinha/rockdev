@@ -207,7 +207,7 @@ export class RockdevOfflineFieldService {
         ORDER BY document.id LIMIT 50001`,[ids])).rows.map(row=>row.record);
       const parsedProblems=RockdevOfflineWorkspaceManifestV12Schema.innerType().shape.fieldProblems.parse(fieldProblems).map(problem=>{
         const record=this.climbing?.current()?.nativeProblems.get(problem.problemId);if(!record)return problem;
-        return {...problem,name:record.name,description:record.description,gradeValue:record.grade?.value??null,
+        return {...problem,record,name:record.name,description:record.description,gradeValue:record.grade?.value??null,
           metadataRevision:record.revision,lifecycleRevision:record.revision,
           archiveState:record.stage==='ARCHIVED'?'ARCHIVED' as const:problem.archiveState,
           characteristics:record.characteristics.map(value=>({...value,resolution:'DIRECT' as const,
@@ -279,7 +279,7 @@ export class RockdevOfflineFieldService {
         boulderId:record.climb?.rockId??(record.parentId&&places.get(record.parentId)?.kind==='BOULDER'?record.parentId:null),
         containerPlaceId:record.climb?.rockId?null:record.parentId&&places.get(record.parentId)?.kind!=='BOULDER'?record.parentId:null,
         name:record.name,description:record.description,grade:record.grade?.value??null,revision:record.revision,updatedAt,
-        archived:record.stage==='ARCHIVED'})):await undrawnProblems(client,base.placeHierarchy.places.map(p=>p.placeId));
+        archived:record.stage==='ARCHIVED',record})):await undrawnProblems(client,base.placeHierarchy.places.map(p=>p.placeId));
       const revisions=(await client.query(`SELECT record_id,field_key,revision FROM rockdev.collaboration_field_revisions
         WHERE record_kind='PROBLEM' AND record_id=ANY($1::uuid[])`,[problems.map(p=>p.problemId)])).rows;
       const fields=owner?owner.fieldRevisions.filter(field=>field.recordKind==='PROBLEM'&&problems.some(problem=>problem.problemId===field.recordId)):
@@ -1501,7 +1501,7 @@ export class RockdevOfflineFieldService {
     return result.rows.map(row=>({problemId:row.problem_id,sourceFeatureId:row.problem_id,boulderId:row.boulder_id,
       sourceBoulderFeatureId:sourceById.get(row.boulder_id)!,projectId,projectionId:row.projection_id,stableCode:row.stable_code,
       name:row.problem_name,description:row.description,metadataRevision:this.safeInteger(row.metadata_revision,"problem metadata revision"),
-      characteristics:CharacteristicReadValueSchema.array().max(3).parse(row.characteristics)}));
+      characteristics:CharacteristicReadValueSchema.array().max(32).parse(row.characteristics)}));
   }
 
   private async activeProblemsV5(actorUserId:string,projectId:string,assignments:RockdevPlaceFieldAssignmentV2[]):Promise<RockdevOfflineProblemV1[]> {
@@ -1528,7 +1528,7 @@ export class RockdevOfflineFieldService {
     return result.rows.map(row=>({problemId:row.problem_id,sourceFeatureId:row.problem_id,boulderId:row.boulder_id,
       sourceBoulderFeatureId:sourceById.get(row.boulder_id)!,projectId,projectionId:row.projection_id,stableCode:row.stable_code,
       name:row.problem_name,metadataRevision:this.safeInteger(row.metadata_revision,"problem metadata revision"),
-      characteristics:CharacteristicReadValueSchema.array().max(3).parse(row.characteristics)}));
+      characteristics:CharacteristicReadValueSchema.array().max(32).parse(row.characteristics)}));
   }
 
   private async resolveAssignablePlace(

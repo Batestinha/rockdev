@@ -6,7 +6,7 @@ const root=fileURLToPath(new URL('./fixtures/roped/',import.meta.url));
 const server=await createServer({root,configFile:false,...(process.env.VITE_CACHE_DIR?{cacheDir:process.env.VITE_CACHE_DIR}:{}),esbuild:{jsx:'automatic'},server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../../../..',import.meta.url))]}}});
 let browser;
 try{
- await server.listen();browser=await chromium.launch({headless:true,args:['--no-sandbox']});
+ await server.listen();browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox']});
  const page=await browser.newPage({viewport:{width:900,height:900}}),errors=[],batches=[];
  // This connected-editor fixture mocks every service and also runs with Docker networking disabled.
  await page.addInitScript(()=>Object.defineProperty(navigator,'onLine',{configurable:true,get:()=>true}));
@@ -25,6 +25,7 @@ try{
  });
  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Two pitch trad route');
  assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).count(),0);
+ await page.getByRole('button',{name:'Climbing',exact:true}).click();
  await page.getByRole('textbox',{name:'Source grade',exact:true}).first().fill('6b/6b+');
  await page.getByRole('combobox',{name:'Protection',exact:true}).first().press('ArrowDown');
  await page.getByText('Traditional',{exact:true}).click();
@@ -32,6 +33,25 @@ try{
  await page.getByRole('button',{name:'Add pitch',exact:true}).click();
  await page.getByRole('button',{name:'Add pitch',exact:true}).click();
  await page.getByRole('checkbox',{name:'All pitches recorded in climbing order'}).check();
+ await page.getByRole('button',{name:'History',exact:true}).click();
+ await page.getByRole('button',{name:'Add information',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Ascent and development history',exact:true}).click();
+ await page.getByRole('button',{name:'Add observation',exact:true}).click();
+ const informationDialog=page.getByRole('dialog',{name:'Ascent and development history'});
+ await informationDialog.getByLabel('Type',{exact:true}).click();
+ await page.getByText('first ascent',{exact:true}).click();
+ await informationDialog.getByLabel('Description',{exact:true}).fill('First climbed by Ana.');
+ await informationDialog.getByLabel('Date or period',{exact:true}).fill('about 1998');
+ await informationDialog.getByRole('button',{name:'OK',exact:true}).click();
+ await page.getByRole('button',{name:'Climbing',exact:true}).click();
+ await page.getByRole('button',{name:'Add information',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Equipment observations',exact:true}).click();
+ const equipmentDialog=page.getByRole('dialog',{name:'Equipment observations'});
+ await equipmentDialog.getByRole('button',{name:'Add observation',exact:true}).click();
+ await equipmentDialog.getByLabel('Description',{exact:true}).fill('Equipment was in good condition in 2021.');
+ await equipmentDialog.getByRole('button',{name:'OK',exact:true}).click();
+ await page.getByRole('button',{name:'Parking and Approach',exact:true}).click();
+ assert.equal(await page.getByRole('textbox',{name:'Descent directions',exact:true}).count(),0);
  await page.getByRole('button',{name:'OK',exact:true}).click();
  await page.getByText('This record changed. Reload before saving.',{exact:true}).waitFor();
  assert.equal(await page.locator('body').getAttribute('data-saved'),null);
@@ -42,6 +62,9 @@ try{
  const records=batches[0].commands.map(c=>c.record),route=records.find(r=>r.kind==='ROUTE'),pitches=records.filter(r=>r.kind==='PITCH');
  assert(records.every(record=>record.visibility==='PUBLIC'));
  assert.equal(pitches.length,2);assert.deepEqual(route.route.pitchIds,pitches.map(p=>p.id));assert.equal(route.route.pitchSequenceComplete,true);
+ assert.equal(route.information.history[0].text,'First climbed by Ana.');assert.equal(route.information.history[0].dateText,'about 1998');
+ assert.equal(route.information.equipment[0].text,'Equipment was in good condition in 2021.');
+ assert.equal(Object.hasOwn(route.information.equipment[0],'component'),false,'General equipment notes must not invent a component');
  assert.equal(route.roped.protectionStyle,'TRAD');assert.deepEqual(route.grade,{system:'FRENCH',value:'6b/6b+'});
  assert(pitches.every(p=>p.parentId===route.id));assert.deepEqual(errors,[]);
  console.log('Roped editor browser passed: ordered pitches, original grade, atomic save, conflict retention and stable retry identity.');

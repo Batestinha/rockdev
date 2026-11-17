@@ -1,6 +1,7 @@
 import {z} from "zod";
 import {IsoDateTimeSchema,Sha256Schema,UuidSchema} from "./common.js";
 import {CharacteristicReadValueSchema} from "./characteristics.js";
+import {ClimbingRecordSchema} from './climbing-record.js';
 import {RockdevOfflineWorkspaceManifestV11Schema} from "./rockdev-collaboration.js";
 
 export const ROCKDEV_WORKSPACE_V12_CONTRACT="topomare.rockdev.offline.v12" as const;
@@ -12,7 +13,8 @@ export const RockdevOfflineFieldProblemV12Schema=z.object({
   description:z.string().max(10_000),gradeValue:z.string().max(50).nullable(),
   metadataRevision:z.number().int().positive().safe(),
   lifecycleRevision:z.number().int().positive().safe(),archiveState:z.enum(["ACTIVE","ARCHIVED"]),
-  characteristics:z.array(CharacteristicReadValueSchema).max(3),
+  characteristics:z.array(CharacteristicReadValueSchema).max(32),
+  record:ClimbingRecordSchema.optional(),
 }).strict();
 export type RockdevOfflineFieldProblemV12=z.infer<typeof RockdevOfflineFieldProblemV12Schema>;
 

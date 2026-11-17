@@ -3,6 +3,8 @@ import {Alert,Button,Collapse,Space,Tag,Typography} from 'antd';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {z} from 'zod';
 import {ClimbingSourceReviewSchema,SourceReviewFieldSchema} from '@topomare/rockexplorer/climbing/source-review';
+import {RecordInformationSchema,INFORMATION_FIELDS} from '@topomare/rockexplorer/climbing/record-information';
+import {ObservationBasisSchema} from '@topomare/rockexplorer/climbing/characteristic-details';
 import {useLanguage} from './language.js';
 const Source=z.object({binding:z.object({source_id:z.string().uuid(),source_subject_id:z.string(),withdrawn_at:z.string().nullable(),scanner_derived:z.boolean()}).passthrough(),
  claims:z.array(z.object({revisionId:z.string(),field:z.string(),value:z.unknown(),uncertain:z.boolean(),citation:z.object({pageNumber:z.number().nullable(),sourceText:z.string().nullable()})})).max(100),
@@ -35,6 +37,11 @@ export function CatalogSourceDetails({recordId,online}:{recordId:string;online:b
  const valueText=(value:unknown):string=>{
   if(value===null||value===undefined)return t('Not supplied');
   if(typeof value==='string'||typeof value==='number'||typeof value==='boolean')return String(value);
+  if(Array.isArray(value))return value.length?value.map(valueText).join(' · '):t('Not supplied');
+  const information=RecordInformationSchema.safeParse(value);
+  if(information.success)return INFORMATION_FIELDS.flatMap(field=>(information.data[field]??[]).map(entry=>entry.text)).join(' · ')||t('Not supplied');
+  const observations=z.object({value:z.object({observations:z.array(ObservationBasisSchema.passthrough())})}).safeParse(value);
+  if(observations.success)return observations.data.value.observations.map(entry=>entry.text).join(' · ');
   const point=z.object({type:z.literal('Point'),coordinates:z.tuple([z.number(),z.number()])}).safeParse(value);
   if(point.success)return `${point.data.coordinates[1].toFixed(6)}, ${point.data.coordinates[0].toFixed(6)}`;
   const spatial=z.object({normalized:z.object({geometry:z.unknown()}).nullable()}).safeParse(value);
@@ -48,7 +55,7 @@ export function CatalogSourceDetails({recordId,online}:{recordId:string;online:b
   const polygon=z.object({type:z.enum(['Polygon','MultiPolygon'])}).safeParse(value);
   return polygon.success?t('Mapped boundary'):t('Source evidence');
  };
- const fieldLabel=(key:string)=>t(({name:'Name',description:'Description',grade:'Grade',stage:'Stage',characteristics:'Characteristics',spatial:'Location',location:'Location',footprint:'Boundary',spatial_observation:'Location',subject_relation:'Parent',sourceClaims:'Source evidence',unsupportedSubject:'Place type'} as Record<string,string>)[key]??key);
+ const fieldLabel=(key:string)=>t(({name:'Name',description:'Description',grade:'Grade',stage:'Stage',characteristics:'Characteristics',information:'Climbing information',spatial:'Location',location:'Location',footprint:'Boundary',spatial_observation:'Location',subject_relation:'Parent',sourceClaims:'Source evidence',unsupportedSubject:'Place type'} as Record<string,string>)[key]??key);
  if('evidence' in source)return <Collapse items={[{key:'source',label:t('Source and changes'),children:<Space direction="vertical" style={{width:'100%'}}>
   {source.sources.some(s=>s.withdrawn)?<Tag>{t('Source withdrawn · local work retained')}</Tag>:null}
   {source.sources.some(s=>s.scannerDerived)?<Tag>{t('Scanner lineage retained')}</Tag>:null}

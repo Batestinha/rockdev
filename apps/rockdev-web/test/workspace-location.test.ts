@@ -15,6 +15,7 @@ describe('workspace location',()=>{
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=places')).view).toBe('browse');
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=discovery'))).toMatchObject({view:'map',panel:'discovery'});
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=administration'))).toMatchObject({view:'map',panel:'administration'});
+    expect(readWorkspaceLocation(new URL('https://rockdev.example/?tab=media')).tab).toBe('climbing');
     const legacyRockdb=readWorkspaceLocation(new URL('https://rockdev.example/?tab=catalog'));
     expect(legacyRockdb.tab).toBe('rockdb');
     expect(writeWorkspaceLocation(new URL('https://rockdev.example/?tab=catalog'),legacyRockdb).searchParams.get('tab')).toBe('rockdb');
@@ -40,7 +41,7 @@ describe('workspace location',()=>{
   it('preserves media links while the map owns navigation and clears them when Browse closes media',()=>{
     const id='11111111-1111-4111-8111-111111111111';
     const url=new URL(`https://rockdev.example/?view=map&photo=${id}&problem=${id}`);
-    const location={view:'map' as const,panel:null,place:undefined,candidate:undefined,tab:'media' as const};
+    const location={view:'map' as const,panel:null,place:undefined,candidate:undefined,tab:'climbing' as const};
     expect(writeWorkspaceLocation(url,location).searchParams.get('photo')).toBe(id);
     expect(writeWorkspaceLocation(url,location).searchParams.get('problem')).toBe(id);
     expect(writeWorkspaceLocation(url,{...location,view:'browse'}).searchParams.has('photo')).toBe(false);

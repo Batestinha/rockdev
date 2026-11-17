@@ -4,6 +4,7 @@ import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/clim
 import {ClimbingRecordSchema,RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
 import {ClimbingCommandBatchSchema,EditSchema,MergeSchema,ObserveSchema} from '@topomare/rockexplorer/climbing/record-state';
 import {MediaAttachSchema} from '@topomare/rockexplorer/climbing/media';
+import {FieldEditSchema} from '@topomare/rockexplorer/climbing/fields';
 import {RockdevOfflineRopedClimbsV1Schema,ROCKDEV_OFFLINE_ROPED_CLIMBS_V1_CONTRACT} from '@topomare/rockdev-contracts';
 
 type Authorize=(request:FastifyRequest,reply:FastifyReply,work:(credential:string)=>Promise<unknown>)=>Promise<unknown>;
@@ -40,6 +41,7 @@ export function registerClimbingEditorRoutes(server:FastifyInstance,client:Climb
   route('POST','/records',(credential,request)=>{const body=z.object({mutationId:z.string().uuid(),record:ClimbingRecordSchema}).strict().parse(request.body);
     return client.create(credential,body.mutationId,body.record);});
   route('PATCH','/records/:id',(credential,request)=>client.edit(credential,id(request),EditSchema.parse(request.body)));
+  route('POST','/records/:id/fields',(credential,request)=>client.field(credential,id(request),FieldEditSchema.parse(request.body)));
   route('POST','/records/:id/observations',(credential,request)=>client.observe(credential,id(request),ObserveSchema.parse(request.body)));
   route('POST','/records/:id/media',(credential,request)=>client.attachMedia(credential,id(request),MediaAttachSchema.parse(request.body)));
   route('POST','/commands',(credential,request)=>client.batch(credential,ClimbingCommandBatchSchema.parse(request.body)));
