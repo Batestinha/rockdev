@@ -25,7 +25,7 @@ try{
  });
  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Two pitch trad route');
  assert.equal(await page.getByRole('combobox',{name:'Visibility',exact:true}).count(),0);
- await page.getByRole('button',{name:'Climbing',exact:true}).click();
+ await page.getByRole('button',{name:'Topos',exact:true}).click();
  await page.getByRole('textbox',{name:'Source grade',exact:true}).first().fill('6b/6b+');
  await page.getByRole('combobox',{name:'Protection',exact:true}).first().press('ArrowDown');
  await page.getByText('Traditional',{exact:true}).click();
@@ -43,7 +43,7 @@ try{
  await informationDialog.getByLabel('Description',{exact:true}).fill('First climbed by Ana.');
  await informationDialog.getByLabel('Date or period',{exact:true}).fill('about 1998');
  await informationDialog.getByRole('button',{name:'OK',exact:true}).click();
- await page.getByRole('button',{name:'Climbing',exact:true}).click();
+ await page.getByRole('button',{name:'Topos',exact:true}).click();
  await page.getByRole('button',{name:'Add information',exact:true}).click();
  await page.getByRole('menuitem',{name:'Equipment observations',exact:true}).click();
  const equipmentDialog=page.getByRole('dialog',{name:'Equipment observations'});
