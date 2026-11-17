@@ -2869,7 +2869,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 <AccessCard key={approach.approachId+':'+path.pathId} kind="approach" name={approach.name||t('Unnamed approach')}
                   {...(selectedAccessOwner?.kind==='SECTOR'?{onOpen:()=>openSectorPaths.current(selectedAccessOwner,`access-path-${approach.approachId}-${path.pathId}`)}:{})}>
                   <p style={{whiteSpace:'pre-wrap'}}>{path.notes}</p>
-                </AccessCard>)))}
+                </AccessCard>))}
               {selectedAccessDetails.unmapped?<UnmappedAccessCards access={selectedAccessDetails.unmapped}/>:null}
             </>:null}
             {placeAction==='sync'?<Modal open title={t('Sync')} footer={null} onCancel={()=>setPlaceAction(undefined)}>
