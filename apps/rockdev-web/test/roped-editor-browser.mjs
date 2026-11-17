@@ -43,6 +43,13 @@ try{
  await informationDialog.getByLabel('Description',{exact:true}).fill('First climbed by Ana.');
  await informationDialog.getByLabel('Date or period',{exact:true}).fill('about 1998');
  await informationDialog.getByRole('button',{name:'OK',exact:true}).click();
+ await page.getByRole('button',{name:'Climbing',exact:true}).click();
+ await page.getByRole('button',{name:'Add information',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Equipment observations',exact:true}).click();
+ const equipmentDialog=page.getByRole('dialog',{name:'Equipment observations'});
+ await equipmentDialog.getByRole('button',{name:'Add observation',exact:true}).click();
+ await equipmentDialog.getByLabel('Description',{exact:true}).fill('Equipment was in good condition in 2021.');
+ await equipmentDialog.getByRole('button',{name:'OK',exact:true}).click();
  await page.getByRole('button',{name:'Parking and Approach',exact:true}).click();
  assert.equal(await page.getByRole('textbox',{name:'Descent directions',exact:true}).count(),0);
  await page.getByRole('button',{name:'OK',exact:true}).click();
@@ -56,6 +63,8 @@ try{
  assert(records.every(record=>record.visibility==='PUBLIC'));
  assert.equal(pitches.length,2);assert.deepEqual(route.route.pitchIds,pitches.map(p=>p.id));assert.equal(route.route.pitchSequenceComplete,true);
  assert.equal(route.information.history[0].text,'First climbed by Ana.');assert.equal(route.information.history[0].dateText,'about 1998');
+ assert.equal(route.information.equipment[0].text,'Equipment was in good condition in 2021.');
+ assert.equal(Object.hasOwn(route.information.equipment[0],'component'),false,'General equipment notes must not invent a component');
  assert.equal(route.roped.protectionStyle,'TRAD');assert.deepEqual(route.grade,{system:'FRENCH',value:'6b/6b+'});
  assert(pitches.every(p=>p.parentId===route.id));assert.deepEqual(errors,[]);
  console.log('Roped editor browser passed: ordered pitches, original grade, atomic save, conflict retention and stable retry identity.');

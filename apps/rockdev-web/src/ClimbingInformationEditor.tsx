@@ -103,7 +103,7 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
    <Form form={form} layout="vertical"><Form.List name="entries">{(fields,{add,remove})=><>
     {fields.map(field=><section key={field.key} style={{borderBottom:'1px solid var(--rd-border)',marginBottom:16}}>
      {isInfo?<Form.Item name={[field.name,'id']} hidden><Input/></Form.Item>:null}
-     {choices[key]?<Form.Item name={[field.name,isInfo?(key==='equipment'?'component':'kind'):key==='START_POSITION'?'position':key==='FINISH_RULE'?'kind':'types']} label={t('Type')} rules={isInfo&&key!=='descents'?[{required:true}]:[]}>
+     {choices[key]?<Form.Item name={[field.name,isInfo?(key==='equipment'?'component':'kind'):key==='START_POSITION'?'position':key==='FINISH_RULE'?'kind':'types']} label={t('Type')} rules={isInfo&&['accessRules','history'].includes(key)?[{required:true}]:[]}>
       <Select allowClear {...(!isInfo&&!['START_POSITION','FINISH_RULE'].includes(key)?{mode:'multiple' as const}:{})} options={options(choices[key]!)}/></Form.Item>:null}
      <Form.Item name={[field.name,'text']} label={t(key==='ROCK_TYPE'?'Rock type':'Description')} rules={[{required:key!=='ROCK_TYPE',whitespace:true,max:key==='ROCK_TYPE'?240:4000}]}><Input.TextArea rows={3} maxLength={key==='ROCK_TYPE'?240:4000}/></Form.Item>
      {key==='ROCK_TYPE'?<Form.Item name={[field.name,'rockTypeIds']} label={t('Rock types')}><Select mode="multiple" maxCount={8} options={ROCK_TYPE_LEAVES.map(leaf=>({value:leaf.id,label:dateLocale.startsWith('pt')?leaf.portuguese:leaf.name}))}/></Form.Item>:null}
