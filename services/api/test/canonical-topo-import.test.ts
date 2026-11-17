@@ -12,7 +12,7 @@ async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
   const record=kind==='PROBLEM'?ownerFixture(randomUUID(),'Unnamed source problem',{kind,parentId:'physical-rock'}).record:
     ropedCreationRecord(randomUUID(),kind,'physical-rock','Source climb');
   const strokes=[[{x:.1,y:.8},{x:.4,y:.2}],[{x:.4,y:.2},{x:.6,y:.1}]];
-  record.sources=[{sourceId:randomUUID(),subjectId:'other-source'},{sourceId,subjectId:'original-subject'}];
+  record.sources=[{sourceId:randomUUID(),subjectId:'other-source'},{sourceId,subjectId:'original-subject',title:'Cabo da Roca'}];
   record.climb={schemaVersion:1,ownership:'ROCK',rockId:'physical-rock',routeId:kind==='PITCH'?'associated-route':null,
     sectorId:null,areaId:null,regionId:null,omissions:[],drawings:strokes.map(points=>({photoId:'photo',photoSha256:sha,points}))};
   record.media=[{id:'photo',assetId:'prepared-asset',kind:'PHOTO',provider:'CATALOG',status:'READY',sha256:sha,
@@ -22,11 +22,41 @@ async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
   const writes:{sql:string;values:unknown[]}[]=[],client={release:vi.fn(),query:vi.fn(async(sql:string,values:unknown[]=[])=>{
     writes.push({sql,values});return {rows:sql.includes('canonical_topo_receipts')?[{sequence:'-1'}]:[]};
   })};
+  const entries=[{record,media:record.media[0]!}];
   const pool={query:vi.fn(async(sql:string)=>sql.includes('climbing_cache_state')?{rowCount:1,rows:[]}:
-    {rows:[{record,media:record.media[0],key:'immutable-input-key'}]}),connect:vi.fn(async()=>client)};
-  return {bytes,sha,sourceId,documentId,record,strokes,pool,writes,client};
+    {rows:[{entries,key:'immutable-input-key'}]}),connect:vi.fn(async()=>client)};
+  return {bytes,sha,sourceId,documentId,record,strokes,pool,writes,client,entries};
 }
 describe('prepared owner topo transport',()=>{
+  it('transports all accepted siblings together for native photo replacement',async()=>{
+    const f=await fixture('ROUTE'),sibling=structuredClone(f.record);
+    sibling.id=randomUUID();sibling.printedLabel='2';sibling.sources[1]!.subjectId='second-subject';
+    sibling.climb!.drawings=[{...sibling.climb!.drawings[0]!,points:[{x:.2,y:.8},{x:.6,y:.1}]}];
+    f.entries.push({record:sibling,media:sibling.media[0]!});
+    const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(f.bytes));
+    expect(await receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','test-token')).toBe(1);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    const insert=f.writes.find(q=>q.sql.includes('INSERT INTO rockdev.source_topo_inbox'))!;
+    expect(JSON.parse(insert.values[7] as string)).toEqual([
+      {sourceSubjectId:'original-subject',label:f.record.name,points:f.strokes[0],strokes:f.strokes},
+      {sourceSubjectId:'second-subject',label:'2',points:sibling.climb!.drawings[0]!.points,strokes:[sibling.climb!.drawings[0]!.points]},
+    ]);
+  });
+  it('refuses to mix accepted photos from different physical rocks',async()=>{
+    const f=await fixture('ROUTE'),sibling=structuredClone(f.record);
+    sibling.id=randomUUID();sibling.climb!.rockId='different-rock';sibling.sources[1]!.subjectId='second-subject';
+    f.entries.push({record:sibling,media:sibling.media[0]!});
+    const fetch=vi.spyOn(globalThis,'fetch');
+    await expect(receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','test-token')).rejects.toThrow('canonical_topo_group_binding');
+    expect(fetch).not.toHaveBeenCalled();expect(f.pool.connect).not.toHaveBeenCalled();
+  });
+  it('does not import preserved source ink as a clean native drawing background',async()=>{
+    const f=await fixture();f.record.media[0]!.preparation!.outcome='ORIGINAL_PRESERVED';
+    const fetch=vi.spyOn(globalThis,'fetch');
+    await expect(receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','test-token')).rejects.toThrow('canonical_topo_clean_display_required');
+    expect(fetch).not.toHaveBeenCalled();expect(f.pool.connect).not.toHaveBeenCalled();
+    expect(f.pool.query.mock.calls.some(([sql])=>sql.includes("IN('CLEANED','ALREADY_CLEAN')"))).toBe(true);
+  });
   it.each(['PROBLEM','ROUTE','PITCH'] as const)('retains source identity, printed page and every stroke for %s',async(kind)=>{
     const f=await fixture(kind),fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(f.bytes));
     expect(await receiveCanonicalTopo(f.pool as never,'https://fixture.invalid/','test-token')).toBe(1);
@@ -34,6 +64,7 @@ describe('prepared owner topo transport',()=>{
     const insert=f.writes.find(q=>q.sql.includes('INSERT INTO rockdev.source_topo_inbox'))!;
     expect(insert.values.slice(0,6)).toEqual(['-1',f.sourceId,f.documentId,f.sha,12,9]);
     expect(insert.values[9]).toBe(3);
+    expect(insert.values[6]).toBe('Cabo da Roca');
     expect(JSON.parse(insert.values[7] as string)).toEqual([{sourceSubjectId:'original-subject',label:f.record.name,
       points:f.strokes[0],strokes:f.strokes}]);
     expect(f.writes.at(-1)!.sql).toBe('COMMIT');

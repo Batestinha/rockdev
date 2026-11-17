@@ -67,5 +67,24 @@ try{
  assert.equal(Object.hasOwn(route.information.equipment[0],'component'),false,'General equipment notes must not invent a component');
  assert.equal(route.roped.protectionStyle,'TRAD');assert.deepEqual(route.grade,{system:'FRENCH',value:'6b/6b+'});
  assert(pitches.every(p=>p.parentId===route.id));assert.deepEqual(errors,[]);
+ let provenance={};
+ await page.route('**/api/v1/rockdev/climbing/explorer/detail?**',request=>request.fulfill({json:{
+  id:'20000000-0000-4000-8000-000000000001',parentId:null,kind:'ROUTE',name:'Credit fixture',description:'',
+  source:provenance.createdByHuman?'ROCKDEV':'CLIMBING_INGEST',sourceId:'guide',subjectId:'climb',context:false,geometry:null,extent:null,
+  revision:1,updatedAt:'2026-11-17T00:00:00Z',details:{},rootIds:[],lifecycle:'DEVELOPMENT_ADVANCED',media:[],
+  path:[],hasChildren:false,hasProblems:false,provenance:{owner:'ROCKEXPLORER',...provenance}}}));
+ await page.setViewportSize({width:390,height:900});
+ for(const kind of ['ROUTE','PROBLEM'])for(const scenario of [
+  {provenance:{sources:[{sourceId:'guide',subjectId:'climb',title:'Cabo da Roca'}],humanEdited:false},credits:['Cabo da Roca']},
+  {provenance:{sources:[],createdByHuman:true},credits:['RockDev']},
+  {provenance:{sources:[{sourceId:'guide',subjectId:'climb',title:'Cabo da Roca'}],humanEdited:true},credits:['Cabo da Roca','RockDev']},
+ ]){
+  provenance=scenario.provenance;
+  await page.goto(server.resolvedUrls.local[0]+'?credits='+kind);
+  const credits=page.locator('[data-source-credits]');
+  await page.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll('[data-source-credits] .ant-tag')].map(tag=>tag.textContent))===JSON.stringify(expected),scenario.credits);
+  assert.deepEqual(await credits.locator('.ant-tag').allTextContents(),scenario.credits);
+ }
+ assert.deepEqual(errors,[]);
  console.log('Roped editor browser passed: ordered pitches, original grade, atomic save, conflict retention and stable retry identity.');
 }finally{await browser?.close();await server.close();}
