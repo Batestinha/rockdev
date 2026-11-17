@@ -52,6 +52,7 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
         b.object_key,b.sha256,b.byte_size,b.mime_type,1 revision_number,NULL::jsonb verification_result,s.captured_at
         FROM rockdev.protected_photos p JOIN rockdev.photo_submissions s ON s.id=p.submission_id JOIN rockdev.media_blobs b ON b.id=p.blob_id
         WHERE s.boulder_id=$1 AND p.deleted_at IS NULL AND b.purged_at IS NULL
+          AND p.publication_state='ACTIVE' AND s.archived_at IS NULL
           AND EXISTS(SELECT 1 FROM rockdev.climbing_presented_photos presented WHERE presented.photo_id=p.id)
         ORDER BY p.id LIMIT 4097`,[body.placeId])).rows;
       const drawings=(await c.query<NativeMedia&{id:string}>(`SELECT d.id,s.boulder_id place_id,p.id photo_id,r.id revision_id,
@@ -60,7 +61,8 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
         JOIN rockdev.presented_drawing_revisions shown ON shown.drawing_document_id=d.id
         JOIN rockdev.drawing_revisions r ON r.id=shown.revision_id AND r.verified
         JOIN rockdev.protected_photos p ON p.id=d.photo_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
-        WHERE s.boulder_id=$1 AND p.deleted_at IS NULL
+        WHERE s.boulder_id=$1 AND p.deleted_at IS NULL AND p.publication_state='ACTIVE' AND s.archived_at IS NULL
+          AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
           AND EXISTS(SELECT 1 FROM rockdev.climbing_presented_photos presented WHERE presented.photo_id=p.id)
         ORDER BY d.id LIMIT 4097`,[body.placeId])).rows;
       const bindings=new Map((await c.query<{id:string;canonical_problem_id:string;kind:'PROBLEM'|'ROUTE'|'PITCH'}>(`SELECT line.id,line.canonical_problem_id,core.record->>'kind' kind FROM rockdev.topo_lines line JOIN rockdev.climbing_cache core ON core.id=line.canonical_problem_id

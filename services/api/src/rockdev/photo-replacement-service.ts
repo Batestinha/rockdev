@@ -189,6 +189,57 @@ export class RockdevPhotoReplacementService {
     return this.photos.createUploadIntent(actorId,snapshot.boulderId,request,replacementId);
   }
 
+  /** An untouched source photo can follow its climbs to a corrected owner while
+   * an empty replacement is waiting. Keep that draft as cancelled history and
+   * start a new one only when the owner is the sole snapshot difference. */
+  async restartRelocatedSource(actorInput:string,replacementInput:string,mutationInput:string){
+    const actorId=UuidSchema.parse(actorInput),replacementId=UuidSchema.parse(replacementInput),mutationId=UuidSchema.parse(mutationInput);
+    await this.requireEditor(actorId);
+    const before=(await this.pool.query<DraftRow>('SELECT * FROM rockdev.photo_replacements WHERE id=$1 AND actor_user_id=$2',
+      [replacementId,actorId])).rows[0];
+    if(!before)throw conflict('Source replacement was not found');
+    if(this.photos.climbing)await this.photos.climbing.photo(actorId,before.source_photo_id,true);
+    const client=await this.pool.connect();
+    try{
+      await client.query('BEGIN');
+      const old=(await client.query<DraftRow>('SELECT * FROM rockdev.photo_replacements WHERE id=$1 AND actor_user_id=$2 FOR UPDATE',
+        [replacementId,actorId])).rows[0]!;
+      // A crash after this transaction but before the importer records the new
+      // identity resumes the same replacement, including any upload in progress.
+      const prior=(await client.query<DraftRow>('SELECT * FROM rockdev.photo_replacements WHERE actor_user_id=$1 AND mutation_id=$2',
+        [actorId,mutationId])).rows[0];
+      if(prior){
+        if(prior.source_photo_id!==old.source_photo_id)throw conflict('Recovery mutation belongs to another photo');
+        await client.query('COMMIT');return this.present(prior);
+      }
+      if(old.state!=='AWAITING_UPLOAD'||old.candidate_photo_id||old.candidate_drawing_id)throw conflict('Only an empty source replacement can follow its owner');
+      const previous=SnapshotSchema.parse(old.source_snapshot),current=await this.snapshot(client,old.source_photo_id,'drawingBase' in previous);
+      if(current.boulderId===previous.boulderId){await client.query('COMMIT');return this.present(old);}
+      if(canonicalJson({...previous,boulderId:current.boulderId})!==canonicalJson(current))throw conflict('Source photo or drawing changed beyond its owner');
+      const native=(await client.query(`SELECT 1 FROM rockdev.source_topo_restyles r
+        JOIN rockdev.source_topo_imports i ON i.id=r.import_id
+        WHERE r.replacement_id=$1 AND r.state='PENDING' AND i.state='APPLIED'
+          AND i.photo_id=$2 AND i.boulder_id=$3 AND NOT i.provisional`,[replacementId,old.source_photo_id,current.boulderId])).rowCount;
+      const started=(await client.query('SELECT 1 FROM rockdev.photo_upload_intents WHERE replacement_id=$1 LIMIT 1',[replacementId])).rowCount;
+      const edited=(await client.query(`SELECT 1 FROM rockdev.topo_line_contributions
+        WHERE line_id=ANY($1::uuid[]) AND NOT source_import LIMIT 1`,[current.lines.map(line=>line.id)])).rowCount;
+      const open=current.drawingDocumentId&&(await client.query(`SELECT 1 FROM rockdev.topo_editor_leases
+        WHERE drawing_document_id=$1 AND released_at IS NULL LIMIT 1`,[current.drawingDocumentId])).rowCount;
+      if(!native||started||edited||open)throw conflict('Source replacement needs review before restarting');
+      await client.query(`UPDATE rockdev.photo_replacements SET state='CANCELLED',cancelled_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1`,[replacementId]);
+      const next=(await client.query<DraftRow>(`INSERT INTO rockdev.photo_replacements
+        (id,source_photo_id,actor_user_id,mutation_id,state,source_snapshot,source_snapshot_sha256,catalog_link_id)
+        VALUES($1,$2,$3,$4,'AWAITING_UPLOAD',$5::jsonb,$6,$7) RETURNING *`,
+        [randomUUID(),old.source_photo_id,actorId,mutationId,canonicalJson(current),digest(current),old.catalog_link_id])).rows[0]!;
+      await client.query(`INSERT INTO rockdev.audit_events(actor_user_id,action,target_type,target_id,detail)
+        VALUES($1,'rockdev.photo.replacement.restarted_after_owner_move','photo.replacement',$2,$3::jsonb)`,
+        [actorId,next.id,JSON.stringify({previousReplacementId:replacementId,sourcePhotoId:old.source_photo_id,
+          previousOwnerId:previous.boulderId,ownerId:current.boulderId})]);
+      await client.query('COMMIT');return this.present(next);
+    }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}
+    finally{client.release();}
+  }
+
   async prepare(actorInput: string, replacementInput: string) {
     const actorId=UuidSchema.parse(actorInput),replacementId=UuidSchema.parse(replacementInput);
     await this.requireEditor(actorId);
