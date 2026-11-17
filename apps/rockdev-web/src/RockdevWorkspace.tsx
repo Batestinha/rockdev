@@ -28,6 +28,7 @@ import {ListSurface,PlaceSections,isCoordinateEntry} from '@topomare/rockexplore
 import {useContainerAccess} from '@topomare/rockexplorer/map/use-container-access';
 import {ExplorerWorkspace,ExplorerProvider,MapControls,ExplorerPanelHost} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
+import {RecordSourceCredits} from './RecordSourceCredits.js';
 import {DiscoveryOpportunities} from './DiscoveryOpportunities.js';
 import {useDiscoverySources,useSavedOpportunitySources} from './use-discovery-sources.js';
 import {candidateSourceKeys,placeSourceKeys,matchesOpportunitySource,orderedOpportunities} from './discovery-opportunities.js';
@@ -2779,6 +2780,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
           <PlaceDetailContent>
             <PlaceBreadcrumb ancestors={selectedAncestry} current={selectedPlace.name} onSelect={selectMapPlace}/>
+            <RecordSourceCredits id={selectedPlace.placeId} record={'record' in selectedPlace?selectedPlace.record:undefined} online={offline.online}/>
             {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)} consumption={'record' in selectedPlace?selectedPlace.record.searchArea?.consumption:undefined}/>:null}
             <PlaceSections kind={selectedPlace.kind} active={placeTab} onChange={key=>{setPlaceTab(key as typeof placeTab);if(key==='access'&&selectedPlace.kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlace.placeId,key:crypto.randomUUID()});}}}
               />

@@ -1,7 +1,7 @@
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {z} from 'zod';
 import {ClimbingRecordSchema,RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
-import {ClimbingExplorerPageSchema} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingExplorerItemSchema,ClimbingExplorerPageSchema} from '@topomare/rockexplorer/climbing/explorer';
 import {ClimbingCommandBatchSchema,type ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
 async function request(path:string,init:RequestInit={}){
  const response=await apiRequest('/v1/rockdev/climbing'+path,{...init,cache:'no-store',redirect:'error',signal:init.signal?AbortSignal.any([init.signal,AbortSignal.timeout(60_000)]):AbortSignal.timeout(60_000)});
@@ -11,6 +11,7 @@ async function request(path:string,init:RequestInit={}){
  finally{await reader.cancel().catch(()=>undefined);reader.releaseLock();}return JSON.parse(text) as unknown;
 }
 export const loadClimbingRecord=async(id:string,signal?:AbortSignal)=>ClimbingRecordSchema.parse(await request('/records/'+encodeURIComponent(RecordIdSchema.parse(id)),signal?{signal}:{}));
+export const loadClimbingAttribution=async(id:string,signal?:AbortSignal)=>ClimbingExplorerItemSchema.parse(await request('/explorer/detail?'+new URLSearchParams({id:RecordIdSchema.parse(id)}),signal?{signal}:{}));
 export const loadRopedChildren=async(id:string,signal?:AbortSignal)=>ClimbingExplorerPageSchema.parse(await request('/explorer?'+new URLSearchParams({parent:id,mode:'TREE',limit:'5000'}),signal?{signal}:{}));
 export async function saveClimbingBatch(input:ClimbingCommandBatch){
  const batch=ClimbingCommandBatchSchema.parse(input),receipt=z.object({records:z.array(ClimbingRecordSchema),sequence:z.string(),replayed:z.boolean()}).strict()

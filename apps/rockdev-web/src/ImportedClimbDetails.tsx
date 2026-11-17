@@ -5,6 +5,7 @@ import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
 import {type ClimbingRecord,type RecordPatch} from '@topomare/rockexplorer/climbing/model';
 import {loadClimbingRecord} from './climbing-record-api.js';
 import {useLanguage} from './language.js';
+import {RecordSourceCredits} from './RecordSourceCredits.js';
 
 export function ImportedClimbDetails({id,record,online=true,children,sources,onDraftChange}:{id:string;record?:ClimbingRecord|undefined;online?:boolean|undefined;children?:ReactNode|((section:PlaceSection)=>ReactNode);sources?:ReactNode;onDraftChange?:((patch:RecordPatch)=>void)|undefined}){
  const {t,dateLocale}=useLanguage(),[loaded,setLoaded]=useState<{forId:string;record:ClimbingRecord}>(),[version,setVersion]=useState(0),[section,setSection]=useState<PlaceSection>('overview');
@@ -19,6 +20,7 @@ export function ImportedClimbDetails({id,record,online=true,children,sources,onD
  const value=onDraftChange?record:loaded?.forId===id?loaded.record:record;
  return <ExplorerProvider t={t} locale={dateLocale}>
   <PlaceSections kind={value?.kind??'PROBLEM'} active={section} onChange={key=>setSection(key as PlaceSection)}/>
+  <RecordSourceCredits id={id} record={value} online={online&&(!onDraftChange||Boolean(value?.revision))}/>
   {loading?<div role="status">{t('Loading…')}</div>:null}
   {error?<Alert type="warning" message={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>}/>:null}
   {typeof children==='function'?children(section):section==='overview'?children??<p style={{whiteSpace:'pre-wrap'}}>{value?.description||t('Not recorded')}</p>:null}
