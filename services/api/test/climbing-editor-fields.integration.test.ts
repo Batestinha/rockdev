@@ -12,9 +12,11 @@ async function setup(c:Parameters<Parameters<typeof discoveryDatabaseFixture>[1]
   await c.query(`SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-owner-editor',$2::uuid)
     WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)`,['a'.repeat(64),actor]);
   const access={currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})} as unknown as AccessService;
+  // This retained local record has no photo. Development comes from the owner
+  // fixture below; current local creation cannot assign it manually.
   const place=(await new RockdevPlaceService(pool,access).createBoulder(actor,{mutationId:randomUUID(),name:'Retained draft',
     parentPlaceId:null,expectedParentAggregateRevision:null,featureKind:'BOULDER',
-    location:{type:'Point',coordinates:[-8.5,40]},positionSource:'MANUAL'})).place;
+    location:{type:'Point',coordinates:[-8.5,40]},positionSource:'MANUAL'},undefined,'BUSTED')).place;
   const target={recordKind:'PLACE' as const,recordId:place.placeId,fieldKey:'NAME'};
   const region=ownerFixture(randomUUID(),'Fixture region',{kind:'REGION',parentId:null}).record;
   const area=ownerFixture(randomUUID(),'Fixture area',{kind:'AREA',parentId:region.id}).record;
