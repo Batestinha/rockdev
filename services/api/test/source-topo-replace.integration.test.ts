@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from "node:crypto";
+import sharp from 'sharp';
 import {describe,expect,it,vi} from "vitest";
 import type {PoolClient} from "pg";
 import {discoveryDatabaseFixture} from "./discovery-database-fixture.js";
@@ -13,7 +14,7 @@ const sha=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 /** A boulder whose source photos are seeded as rows, the way earlier imports left them.
  * Only the importer's decisions are under test here: foreign keys and the drawing
  * provisioning shape are relaxed inside the fixture transaction, which rolls back. */
-async function boulderWithCrops(owner:PoolClient){
+async function boulderWithCrops(owner:PoolClient,kind:'PROBLEM'|'ROUTE'='PROBLEM'){
   const sourceId=randomUUID(),boulder=randomUUID(),person=randomUUID();
   await owner.query("SET LOCAL session_replication_role=replica");
   await owner.query("ALTER TABLE rockdev.drawing_documents DROP CONSTRAINT rockdev_drawing_locked_background_contract, DROP CONSTRAINT rockdev_drawing_provisioning_shape");
@@ -24,10 +25,10 @@ async function boulderWithCrops(owner:PoolClient){
     sources:subjectId?[{sourceId,subjectId}]:[],characteristics:[],media:[],establishment:[],grade:null,
     sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
   const cache=async(r:ClimbingRecord)=>owner.query('INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,true,$2,$3)',[r.id,[r.id],JSON.stringify(r)]);
-  await cache(record(boulder,'BOULDER',randomUUID()));
+  await cache(record(boulder,kind==='ROUTE'?'CLIFF':'BOULDER',randomUUID()));
   await owner.query('INSERT INTO rockdev.climbing_media_bindings(id,canonical_id) VALUES($1::uuid,$2) ON CONFLICT DO NOTHING',[boulder,boulder]);
   const problems:string[]=[];
-  for(const subject of ['s1','s2','s3']){const id=randomUUID();problems.push(id);await cache(record(id,'PROBLEM',boulder,subject));}
+  for(const subject of ['s1','s2','s3']){const id=randomUUID();problems.push(id);await cache(record(id,kind,boulder,subject));}
   let code=100;
   /** A photo an import of this source put on the boulder, with the lines it drew. */
   const crop=async(image:Buffer,problemIds:string[],options:{state?:string;createdMinutesAgo?:number;provisional?:boolean}={})=>{
@@ -68,6 +69,40 @@ async function boulderWithCrops(owner:PoolClient){
 const decided=async(owner:PoolClient)=>(await owner.query("SELECT source_subject_id,outcome FROM rockdev.source_topo_inbox_lines ORDER BY source_subject_id")).rows;
 
 describe.skipIf(!file)("source topo replacement across crops",()=>{
+  it('replaces a printed cliff photo when individually accepted routes arrive, without replaying unchanged input',async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const f=await boulderWithCrops(owner,'ROUTE');
+      const original=await f.crop(Buffer.from('guide photo with three printed lines'),f.problems,{provisional:true});
+      const image=await sharp({create:{width:120,height:90,channels:3,background:'#555'}}).jpeg().toBuffer(),digest=sha(image),document=randomUUID();
+      const preparation:NonNullable<ClimbingRecord['media'][number]['preparation']>={schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',sourceId:f.sourceId,
+        sourceDocumentId:document,sourcePages:[7],originalSha256:'a'.repeat(64),outputSha256:digest,
+        cleanupId:randomUUID(),verificationId:randomUUID(),outcome:'CLEANED',reason:'Synthetic verified cleanup',lineMatchingSha256:'b'.repeat(64)};
+      const prepare=async(index:number)=>{
+        const record=ClimbingRecordSchema.parse((await owner.query('SELECT record FROM rockdev.climbing_cache WHERE id=$1',[f.problems[index]])).rows[0].record);
+        record.printedLabel=String(index+1);
+        record.media=[{id:'prepared-photo',assetId:'prepared-asset',kind:'PHOTO',provider:'CATALOG',status:'READY',sha256:digest,
+          byteSize:image.length,mimeType:'image/jpeg',revision:1,problemIds:[],preparation}];
+        record.climb={schemaVersion:1,ownership:'ROCK',rockId:f.boulder,routeId:null,sectorId:null,areaId:null,regionId:null,omissions:[],
+          drawings:[{photoId:'prepared-photo',photoSha256:digest,points:[{x:.2+index/10,y:.9},{x:.3+index/10,y:.1}]}]};
+        await owner.query('UPDATE rockdev.climbing_cache SET record=$2 WHERE id=$1',[record.id,JSON.stringify(record)]);
+      };
+      const download=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(image));
+      try{
+        const feed=new SourceTopoFeed(pool,'https://fixture.invalid','fixture');
+        await prepare(0);expect(await feed.receive()).toBe(1);await feed.admit();
+        expect((await owner.query('SELECT 1 FROM rockdev.source_topo_restyles')).rowCount).toBe(0);
+        await prepare(1);await prepare(2);expect(await feed.receive()).toBe(1);await feed.admit();
+        const replacements=(await owner.query(`SELECT i.photo_id,r.import_id FROM rockdev.source_topo_restyles r
+          JOIN rockdev.source_topo_imports i ON i.id=r.import_id WHERE r.image_sha256=$1`,[digest])).rows;
+        expect(replacements).toHaveLength(1);expect(replacements[0].photo_id).toBe(original.photo);
+        expect((await owner.query('SELECT source_line_id FROM rockdev.source_topo_restyle_lines WHERE import_id=$1 ORDER BY source_line_id',
+          [replacements[0].import_id])).rows.map(r=>r.source_line_id)).toEqual([...f.problems].sort());
+        expect(await feed.receive()).toBe(0);expect(download).toHaveBeenCalledTimes(2);
+        await owner.query(`UPDATE rockdev.climbing_cache SET record=jsonb_set(record,'{description}','"Unrelated description edit"') WHERE id=$1`,[f.problems[0]]);
+        expect(await feed.receive()).toBe(0);expect(download).toHaveBeenCalledTimes(2);
+      }finally{download.mockRestore();}
+    });
+  });
   it("replaces the fullest crop and draws the other crop's problems on the new photo",async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const fixture=await boulderWithCrops(owner),[p1,p2,p3]=fixture.problems as [string,string,string];
