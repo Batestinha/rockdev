@@ -11,7 +11,7 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
     AND refreshed_at>clock_timestamp()-interval '60 seconds'`)).rowCount)return 0;
   // Native photo replacement needs every accepted line on that photo. Sending
   // one climb made its siblings look unrelated and kept the printed original.
-  const row=(await pool.query(`WITH prepared AS (SELECT c.id,c.updated_at,c.record,m.value media
+  const row=(await pool.query<{entries:{record:unknown;media:{id:string}}[];key:string}>(`WITH prepared AS (SELECT c.id,c.updated_at,c.record,m.value media
     FROM rockdev.climbing_cache c CROSS JOIN LATERAL jsonb_array_elements(c.record->'media') m(value)
     WHERE c.available AND c.record->>'stage'<>'ARCHIVED' AND c.record#>>'{climb,ownership}'='ROCK'
       AND m.value->>'kind'='PHOTO' AND m.value->>'status'='READY' AND m.value ? 'preparation'
