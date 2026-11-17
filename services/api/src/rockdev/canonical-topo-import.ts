@@ -1,6 +1,7 @@
 import {createHash} from 'node:crypto';
 import sharp from 'sharp';
 import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
+import {canOverlaySourcePhoto} from '@topomare/rockexplorer/climbing/topo-display';
 import type {DatabasePool} from '../database.js';
 
 /** Consume the accepted owner record. This adapter transports already prepared
@@ -13,6 +14,8 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
     FROM rockdev.climbing_cache c CROSS JOIN LATERAL jsonb_array_elements(c.record->'media') m(value)
     WHERE c.available AND c.record->>'stage'<>'ARCHIVED' AND c.record#>>'{climb,ownership}'='ROCK'
       AND m.value->>'kind'='PHOTO' AND m.value->>'status'='READY' AND m.value ? 'preparation'
+      AND m.value#>>'{preparation,outcome}' IN('CLEANED','ALREADY_CLEAN')
+      AND m.value#>>'{preparation,outputSha256}'=m.value->>'sha256'
       AND EXISTS(SELECT 1 FROM jsonb_array_elements(c.record#>'{climb,drawings}') d WHERE d->>'photoId'=m.value->>'id'
         AND d->>'photoSha256'=m.value->>'sha256')
       AND NOT EXISTS(SELECT 1 FROM rockdev.canonical_topo_receipts r WHERE r.key=
@@ -23,6 +26,7 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
   const sources=record.sources.filter(s=>s.sourceId===media.preparation?.sourceId&&s.subjectId);
   const source=sources[0];
   if(!source||!media.preparation||media.preparation.outputSha256!==media.sha256)throw Error('canonical_topo_source_binding');
+  if(!canOverlaySourcePhoto(media))throw Error('canonical_topo_clean_display_required');
   const drawings=record.climb!.drawings.filter(d=>d.photoId===media.id&&d.photoSha256===media.sha256);
   const response=await fetch(`${origin.replace(/\/$/u,'')}/v1/rockdev-projections/source-maps/${encodeURIComponent(media.assetId)}/${media.sha256}`,
     {headers:{authorization:`Bearer ${token}`},redirect:'error',signal:AbortSignal.timeout(60000)});

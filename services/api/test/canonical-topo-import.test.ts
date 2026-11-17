@@ -27,6 +27,13 @@ async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
   return {bytes,sha,sourceId,documentId,record,strokes,pool,writes,client};
 }
 describe('prepared owner topo transport',()=>{
+  it('does not import preserved source ink as a clean native drawing background',async()=>{
+    const f=await fixture();f.record.media[0]!.preparation!.outcome='ORIGINAL_PRESERVED';
+    const fetch=vi.spyOn(globalThis,'fetch');
+    await expect(receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','test-token')).rejects.toThrow('canonical_topo_clean_display_required');
+    expect(fetch).not.toHaveBeenCalled();expect(f.pool.connect).not.toHaveBeenCalled();
+    expect(f.pool.query.mock.calls.some(([sql])=>sql.includes("IN('CLEANED','ALREADY_CLEAN')"))).toBe(true);
+  });
   it.each(['PROBLEM','ROUTE','PITCH'] as const)('retains source identity, printed page and every stroke for %s',async(kind)=>{
     const f=await fixture(kind),fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(f.bytes));
     expect(await receiveCanonicalTopo(f.pool as never,'https://fixture.invalid/','test-token')).toBe(1);
