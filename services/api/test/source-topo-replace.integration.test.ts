@@ -49,7 +49,7 @@ async function boulderWithCrops(owner:PoolClient,kind:'PROBLEM'|'ROUTE'='PROBLEM
       VALUES($1,$2,$3,clock_timestamp(),'DIRECT',$4,$5)`,[submission,boulder,person,sha(image),randomUUID()]);
     await owner.query(`INSERT INTO rockdev.media_blobs(object_key,sha256,byte_size,mime_type,width,height,verified_at)
       VALUES($1,$2,$3,'image/jpeg',100,80,clock_timestamp()) ON CONFLICT(sha256) DO NOTHING`,
-      ['sha256/'+sha(image),sha(image),image.length]);
+      ['sha256/'+sha(image).slice(0,2)+'/'+sha(image),sha(image),image.length]);
     const blob=(await owner.query('SELECT id FROM rockdev.media_blobs WHERE sha256=$1',[sha(image)])).rows[0].id;
     await owner.query(`INSERT INTO rockdev.protected_photos(id,submission_id,uploader_user_id,blob_id,canonical_pixel_sha256,pixel_decoder_sha256)
       VALUES($1,$2,$3,$4,$5,$5)`,[photo,submission,person,blob,'c'.repeat(64)]);
@@ -159,7 +159,8 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
       const before=(await owner.query('SELECT revision FROM rockdev.climbing_media_places WHERE place_id=$1',[f.boulder])).rows[0].revision;
       await owner.query(`UPDATE rockdev.climbing_cache SET record=jsonb_set(record,'{media}',$2) WHERE id=$1`,
         [f.boulder,JSON.stringify([{id:old.photo,provider:'ROCKDEV'}])]);
-      await owner.query('UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp() WHERE id=$1',[old.submission]);
+      await owner.query(`UPDATE rockdev.photo_submissions SET archived_at=clock_timestamp(),archived_by=$2,
+        archive_reason='Superseded synthetic source photo' WHERE id=$1`,[old.submission,SOURCE_IMPORT_ACTOR]);
       await owner.query(await readFile(new URL('../../../db/migrations/416_current_presented_media.sql',import.meta.url),'utf8'));
       expect(BigInt((await owner.query('SELECT revision FROM rockdev.climbing_media_places WHERE place_id=$1',[f.boulder])).rows[0].revision)).toBeGreaterThan(BigInt(before));
       expect((await owner.query('SELECT 1 FROM rockdev.climbing_presented_photos WHERE photo_id=$1',[old.photo])).rowCount).toBe(0);
