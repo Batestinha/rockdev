@@ -14,7 +14,7 @@ const creditRecord=ClimbingRecordSchema.parse({id:'20000000-0000-4000-8000-00000
  spatial:{point:null,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
  sources:[{sourceId:'guide',subjectId:'climb',title:'Cabo da Roca'}],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
 createRoot(document.getElementById('root')!).render(<LanguageProvider><RockdevOfflineProvider session={session}>
- {creditKind?<ImportedClimbDetails id={creditRecord.id} record={creditRecord}/>: 
+ {creditKind?<ImportedClimbDetails id={creditRecord.id} record={creditRecord}/>:
   <RopedEditor create={{kind:'ROUTE',parentId:'sector'}} onClose={()=>{}} onSaved={()=>{document.body.dataset.saved='true';}}/>
  }
 </RockdevOfflineProvider></LanguageProvider>);
