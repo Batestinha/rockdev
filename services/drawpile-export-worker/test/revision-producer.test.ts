@@ -61,13 +61,15 @@ describe("drawing revision crash and replay boundaries", () => {
       const save=vi.fn(),releaseRevision=vi.fn();
       const producer=new DrawingRevisionProducerService({checkpointRevision:vi.fn().mockResolvedValue(checkpoint),releaseRevision},
         {verify:vi.fn().mockResolvedValue({artifacts:[{kind:'PNG',object_key:'preview.png',byte_size:png.length,sha256:pngSha256}],
-          bundle:{manifest:{presentation},activeLineMappingVerified:true,activeLinePixelCounts:{[line.problemId]:12},photoLayerBottomVerified:true,
+          bundle:{manifest:{presentation,background:{blobSha256:'e'.repeat(64)},activeLineIds:[line.problemId]},activeLineMappingVerified:true,activeLinePixelCounts:{[line.problemId]:12},photoLayerBottomVerified:true,
             routeBrushPolicyVerified:true,manifestSha256:'d'.repeat(64),verificationSignature:'fixture',verifiedAt:result.verifiedAt}})},
         {publish:vi.fn().mockResolvedValue({objectKey:result.renderedObjectKey,byteSize:png.length})} as never,
         {load:vi.fn().mockResolvedValue(undefined),save,markReleased:vi.fn()},root);
       const rendered=await producer.reconcile(revision);
       expect(rendered.renderedPngSha256).toBe(pngSha256);
       expect(rendered.verificationResult.presentation).toEqual(presentation);
+      expect(rendered.verificationResult.background).toEqual({blobSha256:'e'.repeat(64)});
+      expect(rendered.verificationResult.activeLineIds).toEqual([line.problemId]);
       expect(save).toHaveBeenCalledWith(revision,rendered);expect(releaseRevision).toHaveBeenCalledOnce();
       expect(releaseRevision.mock.calls[0]![0]).not.toHaveProperty('numbering');
     }finally{await rm(root,{recursive:true,force:true});}

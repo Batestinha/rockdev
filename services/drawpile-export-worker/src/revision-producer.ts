@@ -305,6 +305,8 @@ export class DrawingRevisionProducerService {
           checkpointNonce: checkpoint.checkpointNonce,
           activeLineMappingVerified: verified.bundle.activeLineMappingVerified,
           activeLinePixelCounts: verified.bundle.activeLinePixelCounts,
+          background: verified.bundle.manifest.background,
+          activeLineIds: verified.bundle.manifest.activeLineIds,
           photoLayerBottomVerified: verified.bundle.photoLayerBottomVerified,
           routeBrushPolicyVerified: verified.bundle.routeBrushPolicyVerified,
           manifestSha256: verified.bundle.manifestSha256,
