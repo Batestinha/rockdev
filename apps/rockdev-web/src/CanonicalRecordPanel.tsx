@@ -27,9 +27,10 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
   if(error)return <Alert type="warning" message={error} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>}/>;
   if(!view)return <div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
   const select=(next:string)=>{
+    onSection('overview');
     const related=[...view.ancestors,...view.children,...view.access].find(record=>record.id===next);
     if(related&&['REGION','AREA','SECTOR','BOULDER','CLIFF','CLIMBING_FACILITY','SEARCH_AREA'].includes(related.kind))onPlace(next);
-    else{setSelected(next);onSection('overview');}
+    else setSelected(next);
   };
   return <><RecordNavigation view={view} section={normalizePlaceSection(section)} onSection={onSection} onSelect={select}/>
     <RecordDetails onRoute={onRoute} view={view} section={normalizePlaceSection(section)} onSelect={select}
