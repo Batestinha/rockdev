@@ -1456,7 +1456,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>(),parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
       for(const parking of access.parkings)if(!parking.tombstonedAt&&(placeTab==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
-        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,coordinate:parking.location.coordinates});
+        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,estimated:parking.estimated,coordinate:parking.location.coordinates});
         parkingOwners.set(parking.parkingId,parking.placeIds.find(id=>mapContainerContext.accessSectorIds.includes(id))??
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
@@ -2768,23 +2768,23 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         </Space>:null}
       </WorkspacePanel>
       <WorkspacePanel
-        title={shownPanel&&shownPanel.host===selectedPlace?.placeId?shownPanel.title:selectedPlace?.name??t("Location details")}
+        title={shownPanel&&shownPanel.host===selectedPlaceId?shownPanel.title:selectedPlace?.name??t("Location details")}
         scrollKey={selectedPlace?selectedPlace.placeId+':'+placeTab:undefined}
         open={!authoredTrails.open&&!offlinePanelOpen&&detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
         compact={compactLayout&&sheetDetent==='peek'}
         summary={selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?<Space wrap><Tag>{t(selectedPlace.kind==='CLIMBING_FACILITY'?'Climbing Gym':selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>{selectedPlace.kind!=='CLIMBING_FACILITY'?<AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>:null}</Space>:undefined}
         backLabel={selectionBackLabel} onBack={backMapSelection} onClose={closeMapSelection}
       >
-        {!selectedPlace&&(selectedPlaceLoading||offline.online&&!selectedPlaceError)?<div role="status" aria-live="polite"><Typography.Paragraph>{t('Loading…')}</Typography.Paragraph><Skeleton active/></div>:null}
-        {selectedPlaceError?<Alert type="warning" message={t("Could not refresh the selected place")} description={selectedPlaceError}/>:null}
         {selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?
           <Alert type="info" showIcon message={t("Saved on this device")}
             description={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")}/>:null}
-        {selectedPlace&&!offlineBoulderDraftIds.has(selectedPlace.placeId) ? (
+        {selectedPlaceId&&!offlineBoulderDraftIds.has(selectedPlaceId) ? (
           <PlaceDetailContent>
-            <CanonicalRecordPanel onRoute={navigationAvailable?route.routeTo:undefined} onShow={setShownPanel} id={selectedPlace.placeId} online={offline.online} revision={reloadVersion}
-              section={placeTab} onSection={section=>{setPlaceTab(section as typeof placeTab);if(section==='access'&&selectedPlace.kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlace.placeId,key:crypto.randomUUID()});}}} onPlace={selectMapPlace}/>
-            {(!shownPanel||shownPanel.host!==selectedPlace.placeId||shownPanel.isHost)?<details className="rockdev-record-authoring" open={authoringOpen} onToggle={event=>setAuthoringOpen(event.currentTarget.open)}><summary>{t('Edit facts and drawings')}</summary>{authoringOpen?<>
+            <CanonicalRecordPanel onRoute={navigationAvailable?route.routeTo:undefined} onShow={setShownPanel} id={selectedPlaceId} online={offline.online} revision={reloadVersion}
+              section={placeTab} onSection={(section,kind)=>{setPlaceTab(section as typeof placeTab);if(section==='access'&&kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlaceId,key:crypto.randomUUID()});}}} onPlace={selectMapPlace}/>
+            {!selectedPlace&&(selectedPlaceLoading||selectedPlaceError)?<details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
+              {selectedPlaceError?<Alert type="warning" message={t('Could not refresh the selected place')} description={selectedPlaceError}/>:<Skeleton active/>}</details>:null}
+            {selectedPlace&&(!shownPanel||shownPanel.host!==selectedPlace.placeId||shownPanel.isHost)?<details className="rockdev-record-authoring" open={authoringOpen} onToggle={event=>setAuthoringOpen(event.currentTarget.open)}><summary>{t('Edit facts and drawings')}</summary>{authoringOpen?<>
             {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)} consumption={'record' in selectedPlace?selectedPlace.record.searchArea?.consumption:undefined}/>:null}
             <Space wrap><Dropdown trigger={['click']} menu={{items:[
               ...(selectedPlace.kind==='CLIMBING_FACILITY'?[{key:'facility',label:t('Edit climbing gym'),icon:<Pencil size={15}/>,disabled:!offline.online||!bootstrap?.capabilities.canCurate}]:[]),

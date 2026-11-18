@@ -523,7 +523,7 @@ export function PlaceMap({
   const geographic=useMemo(()=>geographicSelection?{name:geographicSelection.name,location:geographicSelection.location,bounds:geographicSelection.bounds??null}:undefined,
     [geographicSelection,geographicLocateRevision]);
   const access=useMemo(()=>({
-    parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,coordinate:p.coordinate})),
+    parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,estimated:p.estimated,coordinate:p.coordinate})),
     lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,routeIds:line.choices.map(choice=>`${choice.approachId}:${choice.pathId}`),coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
   }),[accessOverlay]);
   const footprints=useMemo(()=>containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),[containerFootprints,selectedFootprint]);

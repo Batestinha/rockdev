@@ -71,6 +71,15 @@ export async function normalizePathTopology(db:Db,sections:C.ApproachSection[]){
     if(!s.path){last=undefined;continue;}
     const old=await pathNetworkHead(db,s.path.segmentId);
     if(old&&!old.children.length&&s.path.revision===old.record.metadata.revision){
+      if(s.traversal&&'fromFraction' in s.traversal&&s.traversal.anchors){
+        const [partial]=C.resolvePathTraversal(s,[old.record]);
+        if(partial?.mode!=='FREE'||!partial.traversal||partial.coordinates.length!==s.coordinates.length||
+          partial.coordinates.some((p,i)=>C.approachLength([p,s.coordinates[i]!])>.01))
+          conflict('Refresh the saved traversal of this shared path.');
+        // The two endpoints can lie inside physical edges. Their source junctions and fractions are the topology.
+        if(partial?.mode==='FREE'&&partial.traversal){s.traversal=partial.traversal;s.coordinates=partial.coordinates;}
+        delete s.topology;last=undefined;continue;
+      }
       const expected=s.traversal?C.resolvePathTraversal(s,[old.record])[0]:{mode:'FREE' as const,topology:old.record.topology};
       if(expected?.mode!=='FREE'||!expected.topology)throw new C.RockdevTrailError('revision_conflict','Refresh this shared path before using it.');
       if(s.topology&&C.canonicalJson(s.topology.nodeIds)!==C.canonicalJson(expected.topology.nodeIds))conflict('A retained path revision cannot change its junction identities.');
@@ -160,7 +169,8 @@ export class PathNetworkService{
   * selection as an empty network: that would turn a temporary read failure into an off-path shortcut. */
  async approachTrails(raw:unknown){
   const request=ApproachTrailRequestSchema.parse(raw),[x,y]=request.point,dy=APPROACH_TRAIL_READ_METRES/111_000,
-   dx=dy/Math.max(.08,Math.cos(y*Math.PI/180)),selection=await this.list({bbox:[Math.max(-180,x-dx),Math.max(-85,y-dy),Math.min(180,x+dx),Math.min(85,y+dy)],limit:128});
+   dx=dy/Math.max(.08,Math.cos(y*Math.PI/180)),xs=[x,...request.trace?.map(p=>p[0])??[]],ys=[y,...request.trace?.map(p=>p[1])??[]],
+   selection=await this.list({bbox:[Math.max(-180,Math.min(...xs)-dx),Math.max(-85,Math.min(...ys)-dy),Math.min(180,Math.max(...xs)+dx),Math.min(85,Math.max(...ys)+dy)],limit:128});
   if(selection.nextCursor)throw Object.assign(Error('Authored trail selection exceeds its bound'),{statusCode:413});
   const issuedAt=new Date().toISOString(),proof={schemaVersion:1 as const,request,issuedAt,
    expiresAt:new Date(Date.parse(issuedAt)+60_000).toISOString(),sections:selection.sections.map(s=>({mode:'FREE' as const,

@@ -24,7 +24,7 @@ export type WorkspaceApproachDraft=import('./map-line-draft.js').MapLineDraft;
 export type WorkspaceAccessPathChoice={sectorId?:string;approachId:string;pathId:string;name:string;preferred:boolean;preferenceTier:number|null};
 export type WorkspaceAccessOverlay={
   sectorId:string;
-  parkings:{parkingId:string;name:string;coordinate:ApproachCoordinate}[];
+  parkings:{parkingId:string;name:string;estimated?:boolean|undefined;coordinate:ApproachCoordinate}[];
   lines:{lineId:string;coordinates:ApproachCoordinate[];connectorRanges?:[number,number][];preferred:boolean;choices:WorkspaceAccessPathChoice[]}[];
   onParking:(parkingId:string)=>void;onPaths:(choices:WorkspaceAccessPathChoice[])=>void;
 };

@@ -33,7 +33,7 @@ export function registerExplorerProvider(input:{server:FastifyInstance;pool:Data
   };
   const opts={onRequest:authenticate,preHandler:async(request:FastifyRequest,reply:FastifyReply)=>{if(input.sharedGeography&&!request.url.slice(base.length).startsWith('/media/'))return forwardGeography(input.sharedGeography,'/v1'+request.url.slice(base.length),request,reply);}};
   registerClimbingMediaProvider(input,authenticate);
-  input.server.post(base+'/approach-trails',{onRequest:authenticate,bodyLimit:1024},async(request,reply)=>{
+  input.server.post(base+'/approach-trails',{onRequest:authenticate,bodyLimit:32768},async(request,reply)=>{
     reply.header('cache-control','private, no-store');
     if(!input.pathNetwork)return reply.code(503).send({error:'authored_trails_unavailable'});
     return input.pathNetwork.approachTrails(request.body);

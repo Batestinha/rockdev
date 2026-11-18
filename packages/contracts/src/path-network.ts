@@ -82,6 +82,33 @@ export function resolvePathTraversal(saved:Extract<ApproachSection,{mode:'FREE'}
   const range=saved.traversal;
   let from=range&&'fromNodeId' in range?range.fromNodeId:saved.topology?.nodeIds[0]??allIds[0]!,
     to=range&&'toNodeId' in range?range.toNodeId:saved.topology?.nodeIds.at(-1)??allIds.at(-1)!;
+  if(range&&'fromFraction' in range&&range.anchors){
+    const joined=joinApproachCoordinates(leaves.map(s=>s.coordinates)),lengths=[0];
+    for(let i=1;i<joined.length;i++)lengths.push(lengths[i-1]!+approachLength([joined[i-1]!,joined[i]!]));
+    const distance=(anchor:NonNullable<typeof range.anchors>[number])=>{
+      const a=allIds.indexOf(anchor.start),b=allIds.indexOf(anchor.end);
+      if(a<0||b<=a||allIds.lastIndexOf(anchor.start)!==a||allIds.lastIndexOf(anchor.end)!==b)throw Error('Restore the recorded trail junctions before updating this traversal');
+      return lengths[a]!+(lengths[b]!-lengths[a]!)*anchor.fraction;
+    };
+    const start=distance(range.anchors[0]),end=distance(range.anchors[1]),reverse=start>end;
+    let offset=0;
+    const parts:ApproachSection[]=[];
+    for(const leaf of leaves){
+      const span=approachLength(leaf.coordinates),lo=Math.max(offset,Math.min(start,end)),hi=Math.min(offset+span,Math.max(start,end));
+      if(hi-lo>.001){
+        const fromFraction=((reverse?hi:lo)-offset)/span,toFraction=((reverse?lo:hi)-offset)/span;
+        const local=(f:number)=>{const at=f*span;let current=0;
+          for(let i=1;i<leaf.coordinates.length;i++){const next=current+approachLength(leaf.coordinates.slice(i-1,i+1));
+            if(next>current&&(next>=at-1e-7||i===leaf.coordinates.length-1))return {start:leaf.topology.nodeIds[i-1]!,end:leaf.topology.nodeIds[i]!,fraction:Math.max(0,Math.min(1,(at-current)/(next-current)))};
+            current=next;}throw Error('Zero length trail section');};
+        const traversal={fromFraction,toFraction,anchors:[local(fromFraction),local(toFraction)] as [NonNullable<typeof range.anchors>[number],NonNullable<typeof range.anchors>[number]]};
+        parts.push({mode:'FREE',path:leaf.metadata,coordinates:traversePath(leaf.coordinates,traversal),traversal,backing:'ROCKDEV'});
+      }
+      offset+=span;
+    }
+    if(!parts.length)throw Error('A shared path lost its saved traversal');
+    return reverse?parts.reverse():parts;
+  }
   if(range&&'fromFraction' in range){
     // Legacy boundaries are retained exactly; migration never invents a match.
     const pointIds=(point:ApproachCoordinate)=>leaves.flatMap(s=>s.coordinates.flatMap((p,i)=>canonicalJson(p)===canonicalJson(point)?[s.topology.nodeIds[i]!]:[]));

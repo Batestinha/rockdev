@@ -17,7 +17,7 @@
     "pg": "^8.22.0",
     "sharp": "0.35.4",
     "zod": "^3.25.76",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.0.0-e85f6026398775d6.tgz"
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.0.0-e53d8505c2b917d5.tgz"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

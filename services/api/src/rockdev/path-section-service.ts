@@ -13,7 +13,7 @@ export const pathDigest=(value:unknown)=>createHash('sha256').update(C.canonical
 const sourceKey=(s:C.PathSource)=>`${s.sourceId}:${s.edition}`;
 /** Runs inside the owning mutation: a receipt cannot acknowledge half a path. */
 export async function retainPathSections(client:PoolClient,actor:string,mutationId:string,sections:C.ApproachSection[],
-  owner:{kind:'TRAIL'|'APPROACH';id:string;revision:number},materializeTrail=owner.kind==='APPROACH'){
+  owner:{kind:'TRAIL'|'APPROACH';id:string;revision:number}|null,materializeTrail=owner?.kind==='APPROACH'||owner===null){
   const authored=sections.flatMap(s=>s.mode==='FREE'?[s]:s.connectors).filter(s=>s.path)
     .sort((a,b)=>a.path!.segmentId.localeCompare(b.path!.segmentId)||a.path!.revision-b.path!.revision);
   if(authored.length)await client.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:path-authoring',0))");
@@ -43,7 +43,7 @@ export async function retainPathSections(client:PoolClient,actor:string,mutation
       if(materializeTrail&&metadata.classification!=='OFF_PATH'&&!(await client.query(`SELECT 1 FROM rockdev.path_segment_uses
         WHERE owner_kind='TRAIL' AND segment_id=$1 LIMIT 1`,[segmentId])).rowCount)fresh.add(segmentId);
     }
-    await client.query(`INSERT INTO rockdev.path_segment_uses(owner_kind,owner_id,owner_revision,segment_id,segment_revision) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
+    if(owner)await client.query(`INSERT INTO rockdev.path_segment_uses(owner_kind,owner_id,owner_revision,segment_id,segment_revision) VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`,
       [owner.kind,owner.id,owner.revision,segmentId,revision]);
   }
   if(fresh.size){
@@ -56,7 +56,7 @@ export async function retainPathSections(client:PoolClient,actor:string,mutation
     }
     for(const run of runs)if(run.length)await attachTrailRun(client,actor,mutationId,run);
   }
-  if(changed.length)await refreshPathOwners(client,actor,mutationId,changed,owner);
+  if(changed.length)await refreshPathOwners(client,actor,mutationId,changed,owner??undefined);
 }
 
 /** A run that touches an existing RockDev trail becomes a branch of it; otherwise it is one new trail. */

@@ -1,3 +1,4 @@
+import {bindGuideTrails,deliverGuideTrailUpdates} from './guide-trail-bindings.js';
 import type {PoolClient} from 'pg';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingReplicaSchema,type ClimbingReplica} from '@topomare/rockexplorer/climbing/replica';
@@ -27,6 +28,7 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
       if(entry.provenance)await c.query(`UPDATE rockdev.climbing_cache SET owner_provenance=$3
         WHERE id=$1 AND revision=$2 AND owner_provenance IS NULL`,[entry.id,entry.revision,JSON.stringify(entry.provenance)]);
     }
+    if(result.rowCount)await bindGuideTrails(c,entry.record,entry.available);
     await consumeAreaOpportunities(c,entry.record,!prior,entry.available,entry.createdAt);
     await writeCorePointEvidence(c,entry.record,entry.available);
     if(!['BOULDER','AREA','SECTOR'].includes(entry.record.kind)){
@@ -57,6 +59,7 @@ export class ClimbingCache{
     await c.query('UPDATE rockdev.climbing_cache_state SET configured=true WHERE singleton');
     const page=await this.client.replica('rockdev-cache',{after:state.through,limit:100});
     await applyClimbingReplica(c,state.through,page);await c.query('COMMIT');
+    await deliverGuideTrailUpdates(c,this.client);
     await deliverOpportunityProvenance(c,this.client);return page.hasMore;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
 }

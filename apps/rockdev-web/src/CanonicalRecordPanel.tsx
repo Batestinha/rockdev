@@ -11,13 +11,16 @@ import {useRockdevOffline} from './RockdevOfflineContext.js';
 /** The adapter supplies authenticated transport and selection only. All common
  * record content, hierarchy, ratings, media and layout belong to RockExplorer. */
 export function CanonicalRecordPanel({id,online,revision,section,onSection,onPlace,onRoute,onShow}:{id:string;online:boolean;revision:number;
-  onRoute?:((coordinate:[number,number])=>void)|undefined;onShow:(shown:{host:string;title:string;isHost:boolean})=>void;section:string;onSection:(section:string)=>void;onPlace:(id:string)=>void}){
+  onRoute?:((coordinate:[number,number])=>void)|undefined;onShow:(shown:{host:string;title:string;isHost:boolean})=>void;section:string;onSection:(section:string,kind?:RecordViewV2['record']['kind'])=>void;onPlace:(id:string)=>void}){
   const {t}=useLanguage(),offline=useRockdevOffline(),[selected,setSelected]=useState(id),[loaded,setLoaded]=useState<{id:string;view:RecordViewV2}>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const view=loaded?.id===selected?loaded.view:undefined;
   useEffect(()=>{setSelected(id);setLoaded(undefined);},[id]);
   useEffect(()=>{if(view)onShow({host:id,title:climbingRecordName(view.record),isHost:selected===id});},[id,selected,view,onShow]);
   useEffect(()=>{let stopped=false;if(online)return;
-    void offline.readRecordView(selected).then(saved=>{if(!stopped)setLoaded(saved?{id:selected,view:saved}:undefined);}).catch(()=>undefined);
+    void offline.readRecordView(selected).then(saved=>{if(!stopped)setLoaded(current=>{
+      if(current?.id===selected&&current.view.record.visibility==='PUBLIC'&&(!saved||saved.record.revision===current.view.record.revision))return current;
+      return saved?{id:selected,view:saved}:undefined;
+    });}).catch(()=>undefined);
     return()=>{stopped=true;};},[selected,online,offline.readRecordView,offline.unlocked]);
   useEffect(()=>{if(!online)return;const abort=new AbortController();setError('');
     void loadClimbingAttribution(selected,abort.signal).then(item=>{if(!item.view)throw Error('The shared record view is unavailable');
@@ -32,7 +35,7 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
     if(related&&['REGION','AREA','SECTOR','BOULDER','CLIFF','CLIMBING_FACILITY','SEARCH_AREA'].includes(related.kind))onPlace(next);
     else setSelected(next);
   };
-  return <><RecordNavigation view={view} section={normalizePlaceSection(section)} onSection={onSection} onSelect={select}/>
+  return <><RecordNavigation view={view} section={normalizePlaceSection(section)} onSection={key=>onSection(key,view.record.kind)} onSelect={select}/>
     <RecordDetails onRoute={onRoute} view={view} section={normalizePlaceSection(section)} onSelect={select}
       imageUrl={imageUrl}/></>;
 }
