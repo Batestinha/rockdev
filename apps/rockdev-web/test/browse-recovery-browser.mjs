@@ -8,6 +8,8 @@ import { build } from 'esbuild';
 import { firefox } from 'playwright-core';
 import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
 import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingEditorBrowseIndex} from '@topomare/rockexplorer/climbing/editor-browse';
+import {emptyRatingAuthority,resolveRatings} from '@topomare/rockexplorer/climbing/ratings';
 import { RockdevBrowsePageV2Schema, RockdevPlaceMediaResponseV5Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
 import {isolatedBrowserHeaders,workspaceDrawpileBoundary} from '../../../scripts/tests/workspace-drawpile-boundary.mjs';
 
@@ -31,13 +33,28 @@ const time = '2026-09-22T00:00:00.000Z', counts = {}, requests = [], errors = []
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const drawingId='33333333-3333-4333-8333-333333333333',problemId='44444444-4444-4444-8444-444444444444';
 const secondProblemId='55555555-5555-4555-8555-555555555555';
-const browseClimbs=['PROBLEM','PROBLEM','ROUTE','PITCH'].map((kind,index)=>ClimbingRecordSchema.parse({
-  id:`44444444-1111-4111-8111-00000000000${index}`,kind,name:['Drawn problem','Undrawn problem','Browse route','Browse pitch'][index],
-  parentId:null,revision:1,description:'Shared published record',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
+const publishedFields={
+  revision:1,description:'Shared published record',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
   spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
+};
+const climbId=index=>`44444444-1111-4111-8111-00000000000${index}`;
+const rock=ClimbingRecordSchema.parse({...publishedFields,id:ids[0],parentId:null,kind:'BOULDER',name:'Fixture rock',
+  media:[{id:drawingId,assetId:drawingId,kind:'PHOTO',revision:1,problemIds:[climbId(0)]}]});
+const browseClimbs=['PROBLEM','PROBLEM','ROUTE','PITCH'].map((kind,index)=>ClimbingRecordSchema.parse({
+  ...publishedFields,id:climbId(index),kind,name:['Drawn problem','Undrawn problem','Browse route','Browse pitch'][index],
+  parentId:kind==='PITCH'?climbId(2):rock.id,
+  ...(index===0?{presentation:{mediaOrder:[],numberingRevision:1,numberingPending:false,stableCode:null,photoId:drawingId,documentId:null}}:{}),
 }));
-const owner=new ClimbingExplorerIndex(browseClimbs.map(record=>({record,updatedAt:time})),new Map(),'browse-regression');
+const mediaRock=ClimbingRecordSchema.parse({...publishedFields,id:ids[1],parentId:null,kind:'BOULDER',name:'Root 2'});
+const lockedRatings=resolveRatings({kind:'PROBLEM',createdByHuman:true,baseline:null,sourceQuality:null,
+  authority:{...emptyRatingAuthority(),gradeEverEstablished:true,grade:{lower:'6A',upper:'6A',voters:5}}});
+const mediaProblems=[{id:problemId,name:'Fixture problem'},{id:secondProblemId,name:'Second line'}].map(problem=>
+  ClimbingRecordSchema.parse({...publishedFields,...problem,kind:'PROBLEM',parentId:mediaRock.id,ratings:lockedRatings,grade:lockedRatings.grade.value}));
+const owner=new ClimbingExplorerIndex([rock,...browseClimbs,mediaRock,...mediaProblems].map(record=>({record,updatedAt:time})),new Map(),'browse-regression');
+const browseNodes=new Map(new ClimbingEditorBrowseIndex(owner).nodes({mode:'FLAT'}).map(node=>[node.problemId,node]));
+assert.equal(browseNodes.get(climbId(0)).photoId,drawingId);
+assert.equal(browseNodes.get(climbId(1)).photoId,null);
 const capabilities={canAddProblem:false,canEditProblem:true,canOpenEditor:true,canArchiveProblem:true,
   canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
 let problemName='Fixture problem', description='Start on the low holds', metadataRevision=1;
@@ -66,6 +83,13 @@ const server = createServer(async (request, response) => {
       const item=owner.item(url.searchParams.get('id'));
       return item?send(item):send({},404);
     }
+    if (url.pathname === '/api/v1/rockdev/climbing/explorer') return send(owner.page(Object.fromEntries(url.searchParams)));
+    if (url.pathname.startsWith('/api/v1/rockdev/climbing/records/')) {
+      const record=owner.records.get(url.pathname.split('/').at(-1));return record?send(record):send({},404);
+    }
+    if (url.pathname === '/api/v1/rockdev/problems/without-drawing') return send({problems:[]});
+    if (request.method==='POST'&&url.pathname==='/api/v18/rockdev/offline/workspace') return send({message:'No offline pack in this fixture'},404);
+    if (/^\/api\/v1\/rockdev\/records\/[^/]+\/source$/.test(url.pathname)) return send({source:null});
     if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/events$/))return send('',204);
     if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/collaboration$/))return send({
       sequence:0,leases:[],presence:[],activity:[]});
@@ -120,7 +144,7 @@ const server = createServer(async (request, response) => {
         if(isProblem)problemArchived=lifecycle[3]==='archive';else topoArchived=lifecycle[3]==='archive';
         return send({targetId:lifecycle[2],targetKind:isProblem?'PROBLEM':'TOPO',archiveState:lifecycle[3]==='archive'?'ARCHIVED':'ACTIVE',lifecycleRevision:2,replayed:false});
       }
-      throw Error('Unexpected fixture mutation');
+      throw Error(`Unexpected fixture mutation: ${request.method} ${url.pathname}`);
     }
     // The list also asks for opportunities (records=CANDIDATES); this fixture has none.
     if (url.pathname.endsWith('/browse') && url.searchParams.get('records') === 'CANDIDATES')
@@ -139,10 +163,7 @@ const server = createServer(async (request, response) => {
       return send(RockdevBrowsePageV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',mode,
         nextCursor:second?null:'page-two',filterCatalogVersion:1,nodes:entries.map(({id,name},index)=>{
           const climb=!second&&index>=96?browseClimbs[index-96]:undefined;
-          if(climb)return {nodeId:`${climb.kind.toLowerCase()}:${climb.id}`,parentNodeId:null,kind:climb.kind,name:climb.name,
-            path:[{nodeId:`${climb.kind.toLowerCase()}:${climb.id}`,kind:climb.kind,name:climb.name}],placeId:ids[0],candidateId:null,
-            photoId:index===96?drawingId:null,problemId:climb.id,mapPlaceId:ids[0],stage:climb.stage,archiveState:'ACTIVE',
-            lastEditedAt:time,grade:null,description:climb.description,characteristics:[],matched:true,hasChildren:false};
+          if(climb)return browseNodes.get(climb.id);
           return {
           nodeId:`place:${id}`,parentNodeId:'branch:ungrouped',kind:'BOULDER',name,
           path:[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'},
@@ -285,7 +306,9 @@ try {
     await eventually(()=>evaluate(`document.querySelector(${JSON.stringify(selector)})?.dataset.section==='climbing'`));
     assert.equal(await evaluate(`Boolean(document.querySelector('[role="dialog"] form'))`),false);
     await evaluate(`document.querySelector('[role="dialog"] .ant-modal-close').click()`);
+    await eventually(()=>evaluate(`!document.querySelector(${JSON.stringify(selector)})`));
   }
+  console.log(JSON.stringify({canonicalBrowseClimbs:browseClimbs.map(climb=>climb.name),passed:true}));
   await click('Tree'); await eventually(() => has('Ungrouped'));
   // A loading button ignores clicks; wait for the tree's first page to settle before paging.
   await eventually(() => evaluate(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Load more results' && b.getClientRects().length && !b.classList.contains('ant-btn-loading') && !b.disabled)`));
@@ -312,6 +335,9 @@ try {
   await click('Retry preview'); await eventually(() => evaluate(`Boolean(document.querySelector('img.boulder-photo')?.complete)`));
   await menu('Edit problem');
   await eventually(()=>evaluate(`Boolean(document.querySelector('input[id$="-PROBLEM_NAME"]'))`));
+  assert.equal(await has('Grade is resolved from source evidence and community votes.'),true);
+  assert.equal(await evaluate(`Boolean(document.querySelector('[id$="-GRADE_VALUE"]'))`),false);
+  await eventually(()=>evaluate(`['Highball','Tide dependent'].every(name=>[...document.querySelectorAll('label')].some(label=>label.textContent.trim()===name&&label.querySelector('input:enabled')))`));
   await evaluate(`(() => {const input=document.querySelector('input[id$="-PROBLEM_NAME"]');input.dispatchEvent(new FocusEvent('focusin',{bubbles:true}));})()`);
   await eventually(()=>writes.some(write=>write.path.endsWith('/PROBLEM_NAME/lease')));
   await eventually(()=>has('Editing'));
@@ -380,6 +406,7 @@ try {
   assert.ok(writes.some(write=>write.method==='PATCH'&&write.path.endsWith('/DESCRIPTION')));
   assert.deepEqual(errors, []);
   await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, mobile, browserEngine, requests, writes, checks: [
+    'canonical record and Topos for drawn and undrawn problems, routes and pitches',
     'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery',
     'tree and flat parity', 'Browse Show on map action', 'sticky long-list side panel', 'standalone boulder media recovery',
     'preview recovery', 'problem edit recovery', 'problem characteristic field save',
@@ -399,5 +426,5 @@ try {
   if(browser&&browser.exitCode===null&&browser.signalCode===null){browser.kill('SIGTERM');await once(browser,'exit');}
   await playwrightBrowser?.close();server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
   for(const name of ['browser-browse-recovery.js','browser-browse-recovery.css'])await rm(path.join(run,name),{force:true});
-  await rm(path.join(run,'profile'),{recursive:true,force:true});
+  await rm(path.join(run,'profile'),{recursive:true,force:true,maxRetries:5,retryDelay:200});
 }

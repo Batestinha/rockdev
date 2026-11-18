@@ -316,14 +316,14 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
       onFocus={()=>void focus("CHARACTERISTIC_LANDING")} onBlur={()=>void blur("CHARACTERISTIC_LANDING")}
       onChange={value=>change("CHARACTERISTIC_LANDING",value?characteristic("LANDING",{stars:value}):null)}/>
       {status("CHARACTERISTIC_LANDING")}{conflict("CHARACTERISTIC_LANDING")}</div>
-    <div className="collaboration-field"><Checkbox checked={highball!==null} disabled={!hydrated||!rating.editable}
+    <div className="collaboration-field"><Checkbox checked={highball!==null} disabled={!hydrated}
       onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
       onChange={event=>change("CHARACTERISTIC_HIGHBALL",event.target.checked?characteristic("HIGHBALL",{}):null)}>{t("Highball")}</Checkbox>
       {highball?<InputNumber aria-label={t("Known height in metres")} disabled={!hydrated} min={0.01} max={100} value={highball.value?.heightMetres??null}
         onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
         onChange={value=>change("CHARACTERISTIC_HIGHBALL",characteristic("HIGHBALL",value?{heightMetres:value}:{}))}/>:null}
       {status("CHARACTERISTIC_HIGHBALL")}{conflict("CHARACTERISTIC_HIGHBALL")}</div>
-    <div className="collaboration-field"><Checkbox checked={tide!==null} disabled={!hydrated||!rating.editable}
+    <div className="collaboration-field"><Checkbox checked={tide!==null} disabled={!hydrated}
       onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
       onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",event.target.checked?characteristic("TIDE_DEPENDENT",{}):null)}>{t("Tide dependent")}</Checkbox>
       {tide?<Space><InputNumber aria-label={t("Maximum tide height in metres")} disabled={!hydrated} min={0.01} max={20}
