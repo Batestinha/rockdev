@@ -33,9 +33,9 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
    setLatitude(r.spatial.point?.coordinates[1]??null);setLongitude(r.spatial.point?.coordinates[0]??null);setUncertainty(r.spatial.horizontalUncertaintyMetres);
    if(r.kind==='ROUTE'&&r.parentId){const peers=await loadChildren(r.parentId,controller.signal);if(!controller.signal.aborted)setSiblings(peers.items.filter(p=>p.kind==='ROUTE'&&p.id!==r.id));}
    if(r.kind==='ROUTE'){const paths=await loadSegments(controller.signal);if(!controller.signal.aborted)setSegments(paths.items);}
-   setDraft({record:{...r,grade:r.gradeConversion?.source??r.grade,gradeConversion:undefined},original:create?null:r});
+   setDraft({record:{...r,grade:r.ratings?.grade.editableInRockDev?r.gradeConversion?.source??r.grade:r.grade,gradeConversion:undefined},original:create?null:r});
    const ids=r.route?.pitchIds??[],loaded:Draft[]=[];
-   for(let i=0;i<ids.length;i+=4){const part=await Promise.all(ids.slice(i,i+4).map(id=>loadRecord(id,controller.signal)));loaded.push(...part.map(record=>({record:{...record,grade:record.gradeConversion?.source??record.grade,gradeConversion:undefined},original:record})));}
+   for(let i=0;i<ids.length;i+=4){const part=await Promise.all(ids.slice(i,i+4).map(id=>loadRecord(id,controller.signal)));loaded.push(...part.map(record=>({record:{...record,grade:record.ratings?.grade.editableInRockDev?record.gradeConversion?.source??record.grade:record.grade,gradeConversion:undefined},original:record})));}
    if(!controller.signal.aborted){setPitches(loaded);setLoaded(true);}
   })().catch(e=>{if(!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));});
   return()=>controller.abort();
@@ -60,15 +60,10 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
   const others=(key:string)=>record.characteristics.filter(c=>c.key!==key);
   const quality=record.characteristics.find(c=>c.key==='QUALITY')?.value as {stars:number;outOf?:number}|undefined;
   const rock=record.characteristics.find(c=>c.key==='ROCK_TYPE')?.value as {printed?:string;rockTypeIds?:string[]}|undefined;
-  const setQuality=(next:{stars:number;outOf?:number}|undefined)=>change({characteristics:[...others('QUALITY'),...(next?[{key:'QUALITY' as const,valueSchemaVersion:1 as const,value:next}]:[])]});
   const setRock=(next:{printed?:string;rockTypeIds?:string[]})=>{const printed=next.printed?.trim(),ids=next.rockTypeIds?.length?next.rockTypeIds:undefined;
    change({characteristics:[...others('ROCK_TYPE'),...(printed||ids?[{key:'ROCK_TYPE' as const,valueSchemaVersion:1 as const,value:{...(printed?{printed}:{}),...(ids?{rockTypeIds:ids}:{})}}]:[])]});};
   return <Space wrap align="start">
-   {field('Quality (stars)',<Select allowClear aria-label={t('Quality (stars)')} style={{minWidth:120}} value={quality?.stars}
-    options={Array.from({length:(quality?.outOf??5)+1},(_,stars)=>({value:stars,label:stars?'★'.repeat(stars):t('No stars')}))}
-    onChange={stars=>setQuality(stars===undefined?undefined:{stars,...(quality?.outOf?{outOf:quality.outOf}:{})})}/>)}
-   {field('Out of',<Select allowClear aria-label={t('Out of')} style={{minWidth:100}} value={quality?.outOf} disabled={!quality}
-    options={[3,4,5].map(value=>({value,label:String(value)}))} onChange={outOf=>quality&&setQuality({stars:outOf?Math.min(quality.stars,outOf):quality.stars,...(outOf?{outOf}:{})})}/>)}
+   {field('Quality (stars)',<Typography.Text>{quality?`${quality.stars}${quality.outOf?` / ${quality.outOf}`:t(' · scale unknown')}`:t('Not recorded')}</Typography.Text>)}
    {field('Rock type',<Input aria-label={t('Rock type')} value={rock?.printed??''} maxLength={240} onChange={e=>setRock({...rock,printed:e.target.value})}/>)}
    {field('Rock type (shared taxonomy)',<Select mode="multiple" allowClear aria-label={t('Rock type (shared taxonomy)')} style={{minWidth:220}} value={rock?.rockTypeIds??[]} maxCount={8}
     optionFilterProp="label" options={ROCK_TYPE_LEAVES.map(leaf=>({value:leaf.id,label:language==='pt'?leaf.portuguese:leaf.name}))} onChange={rockTypeIds=>setRock({...rock,rockTypeIds})}/>)}
@@ -76,12 +71,13 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
  };
  const climbFields=(record:ClimbingRecord,change:(patch:Partial<ClimbingRecord>)=>void)=>{
   const v=record.roped??emptyRopedClimb(),set=(patch:Partial<typeof v>)=>change({roped:{...v,...patch}}),grade=record.grade,converted=grade?convertRouteGrade(grade):null;
+  const gradeEditable=![draft,...pitches].find(d=>d?.record.id===record.id)?.original||record.ratings?.grade.editableInRockDev===true;
   return <>
    {field('Protection',<Select aria-label={t('Protection')} value={v.protectionStyle} onChange={protectionStyle=>set({protectionStyle})}
     options={['SPORT','TRAD','MIXED','UNKNOWN'].map(value=>({value,label:<Space><RopedSymbol protectionStyle={value} size={32}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[value]!)}</Space>}))}/>)}
-   {field('Source grade',<Space.Compact style={{width:'100%'}}><Select aria-label={t('Grade system')} value={grade?.system??'FRENCH'} style={{minWidth:150}}
+   {field('Grade',<Space.Compact style={{width:'100%'}}><Select disabled={!gradeEditable} aria-label={t('Grade system')} value={grade?.system??'FRENCH'} style={{minWidth:150}}
     options={ROUTE_GRADE_SYSTEMS.map(value=>({value,label:value}))} onChange={system=>change({grade:{system,value:grade?.value??''}})}/>
-    <Input aria-label={t('Source grade')} value={grade?.value??''} maxLength={100} onChange={e=>change({grade:e.target.value?{system:grade?.system??'FRENCH',value:e.target.value}:null})}/></Space.Compact>)}
+    <Input disabled={!gradeEditable} aria-label={t('Source grade')} value={grade?.value??''} maxLength={100} onChange={e=>change({grade:e.target.value?{system:grade?.system??'FRENCH',value:e.target.value}:null})}/></Space.Compact>)}
    {converted?<Typography.Paragraph type="secondary">{converted.french?`${t('French')}: ${converted.french.value}`:t('Conversion unavailable')}</Typography.Paragraph>:null}
    {field('Length (m)',<InputNumber<number> aria-label={t('Length (m)')} min={0.1} max={100000} value={v.lengthMetres} onChange={lengthMetres=>set({lengthMetres})}/>)}
    {field('Bolts',<InputNumber<number> aria-label={t('Bolts')} min={0} max={10000} precision={0} value={v.boltCount} onChange={boltCount=>set({boltCount})}/>)}
@@ -203,7 +199,7 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
  return <section aria-label={t('Roped climbing')}><Typography.Title level={5}>{t('Routes')}</Typography.Title>
   {error?<Alert type="warning" message={tm(error)}/>:null}
   <Space wrap><Button disabled={!canRoute} onClick={()=>setEditor({create:{kind:'ROUTE',parentId:placeId}})}>{t('Add route')}</Button>
-   {kind==='SECTOR'?<Button disabled={!canCliff} onClick={()=>online&&onAddCliff?onAddCliff():setEditor({create:{kind:'CLIFF',parentId:placeId}})}>{t('Add cliff')}</Button>:<Button disabled={!canCliff} onClick={()=>setEditor({id:placeId})}>{t('Edit cliff')}</Button>}</Space>
+   {kind==='SECTOR'?<Button disabled={!canCliff} onClick={()=>online&&onAddCliff?onAddCliff():setEditor({create:{kind:'CLIFF',parentId:placeId}})}>{t('Add cliff')}</Button>:kind==='CLIFF'?<Button disabled={!canCliff} onClick={()=>setEditor({id:placeId})}>{t('Edit cliff')}</Button>:null}</Space>
   {!online?<Typography.Paragraph type="secondary">{t('Offline: changes are saved on this device and sent when you reconnect.')}</Typography.Paragraph>:null}
   {items.filter(i=>i.kind==='ROUTE').map(i=>{const point=pointOf(i);return <div key={i.id}><Space wrap>
    <Button type="link" onClick={()=>setEditor({id:i.id})}>{i.name}</Button>

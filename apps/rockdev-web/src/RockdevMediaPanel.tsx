@@ -92,7 +92,7 @@ function problemDetails({problem,variant=false,references,onReference,busy,onEdi
   const ropedProtection=roped?.item?ropedTopoProtection(roped.item.details):undefined;
   return {id:problem.id,name:problem.presentationName,number:problem.archiveState==='ACTIVE'?problem.number:undefined,
     label:problem.archiveState==='ACTIVE'?problem.label:undefined,
-    grade:roped?(roped.item?ropedTopoGrade(roped.item.details):undefined):problem.gradeValue??undefined,description:problem.description,
+    grade:roped?.item?ropedTopoGrade(roped.item.details):problem.gradeValue??undefined,description:problem.description,
     ...(ropedProtection?{protectionStyle:ropedProtection}:{}),
     references,onReference,characteristics:problem.characteristics,
     badges:<>{variant?<Tag>{t('Variant')}</Tag>:null}{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
@@ -146,7 +146,7 @@ export function RockdevMediaPanel({
   const pendingRoped=useRef<RopedPhotoPending|undefined>(undefined);
   const groupKind=useCallback((id:string)=>media?.scopeKind==='BOULDER'?placeKind??(roped?'CLIFF':'BOULDER'):childKinds?.get(id)??'BOULDER',[media?.scopeKind,placeKind,roped,childKinds]);
   const kindsReady=media?.scopeKind==='BOULDER'||childKinds!==undefined;
-  const ropedGroupKey=media?media.boulders.filter(b=>b.photos.length&&['CLIFF','ROUTE'].includes(groupKind(b.id))).map(b=>b.id).join(','):'';
+  const ropedGroupKey=media?media.boulders.filter(b=>b.photos.length).map(b=>b.id).join(','):'';
   useEffect(()=>{
     if(!offline.online||!media){return;}
     const controller=new AbortController();
@@ -460,8 +460,8 @@ export function RockdevMediaPanel({
                     problems={groupProblemVariants((photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[])
                       .map(problem=>({...problem,variantOfId:problem.variantOfId??null}))).flatMap(({problem,variant})=>[problemDetails({
                       problem,variant,references:referencesForPhoto(photo.id),onReference:openReference,busy,t,
-                      roped:['CLIFF','ROUTE'].includes(groupKind(boulder.id))?{item:ropedItems.get(problem.id),kind:groupKind(boulder.id)==='ROUTE'?'PITCH':'ROUTE',
-                        onEdit:onEditClimb?()=>onEditClimb(problem.id):undefined}:undefined,
+                      roped:problem.climb&&problem.climb.kind!=='PROBLEM'?{item:ropedItems.get(problem.climb.id),kind:problem.climb.kind,
+                        onEdit:onEditClimb?()=>onEditClimb(problem.climb?.id??problem.id):undefined}:undefined,
                       onEdit:()=>openProblem(photo.id,photo.drawing!,problem),onResume:()=>void launchEditor(problem.id,photo.id),
                       onArchive:()=>setArchiveTarget({id:problem.id,restore:false,revision:problem.metadataRevision}),onRestore:()=>setArchiveTarget({id:problem.id,restore:true,revision:problem.metadataRevision}),
                     }),
@@ -472,10 +472,10 @@ export function RockdevMediaPanel({
                     lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
                       photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")}
                     actions={<>
-                  {photo.canAddProblem && kindsReady && !['CLIFF','ROUTE'].includes(groupKind(boulder.id)) ?
+                  {photo.canAddProblem && kindsReady && groupKind(boulder.id)!=='ROUTE' ?
                     <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add problem")} title={t("Add problem")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => void addProblem(photo.id, photo.drawing)}/> : null}
-                  {photo.canAddProblem && kindsReady && groupKind(boulder.id)==='CLIFF' ?
+                  {photo.canAddProblem && kindsReady && groupKind(boulder.id)!=='ROUTE' ?
                     <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add route")} title={t("Add route")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => void addRopedLine('ROUTE',boulder.id,photo.id)}/> : null}
                   {photo.canAddProblem && kindsReady && groupKind(boulder.id)==='ROUTE' ?
@@ -514,18 +514,20 @@ export function RockdevMediaPanel({
     {recentActivity.length?<Typography.Text type="secondary" aria-label={t("Recent collaboration activity")}>
       {recentActivity.join(" · ")}</Typography.Text>:null}
     {workflowEditor.sidebarHost&&workflowEditor.target?createPortal(<Space direction="vertical" className="topo-workspace-sidebar" style={{width:'100%'}}>
-      <Typography.Text strong>{t(editorGroupKind==='CLIFF'?"Routes on this photo":editorGroupKind==='ROUTE'?"Pitches on this photo":"Problems on this photo")}</Typography.Text>
+      <Typography.Text strong>{t('Climbs on this photo')}</Typography.Text>
       {editorProblems.map((problem,index)=><Button key={problem.id} block type={problem.id===workflowEditor.target?.problemId?'primary':'default'}
         aria-current={problem.id===workflowEditor.target?.problemId?'true':undefined} disabled={busy||workflowEditor.target?.closing===true}
         onClick={()=>void launchEditor(problem.id,workflowEditor.target!.photoId)}>
         <span>{problem.problemName?.trim()||t("Problem {number}",{number:problem.number??index+1})}</span>
         <Tag color={problem.complete?'green':'warning'}>{t(problem.id===workflowEditor.target?.problemId&&workflowEditor.target?.closing?'Verifying drawing':problem.complete?'Complete':'Draft')}</Tag></Button>)}
-      {editorPhoto?.canAddProblem&&kindsReady?editorGroupKind==='CLIFF'?<Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addRopedLine('ROUTE',editorGroup!.id,editorPhoto.id)}>{t("Add another route")}</Button>:
-        editorGroupKind==='ROUTE'?<Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addRopedLine('PITCH',editorGroup!.id,editorPhoto.id)}>{t("Add another pitch line")}</Button>:
-        <Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addProblem(editorPhoto.id,editorPhoto.drawing)}>{t("Add another problem")}</Button>:null}
+      {editorPhoto?.canAddProblem&&kindsReady?<>
+        {editorGroupKind==='ROUTE'?<Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addRopedLine('PITCH',editorGroup!.id,editorPhoto.id)}>{t("Add another pitch line")}</Button>:<>
+          <Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addRopedLine('ROUTE',editorGroup!.id,editorPhoto.id)}>{t("Add another route")}</Button>
+          <Button icon={<Plus size={15}/>} disabled={busy||workflowEditor.target.closing} onClick={()=>void addProblem(editorPhoto.id,editorPhoto.drawing)}>{t("Add another problem")}</Button></>}
+      </>:null}
       {editorProblem?<ImportedClimbDetails key={editorProblem.id} id={editorProblem.id} online={offline.online} sources={<CatalogSourceDetails recordId={editorProblem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={editorProblem} references={referencesForPhoto(editorPhoto?.id)} onActivity={reload}
-        roped={editorGroupKind==='CLIFF'||editorGroupKind==='ROUTE'?{grade:(()=>{const item=ropedItems.get(editorProblem.id);return item?ropedTopoGrade(item.details):undefined;})(),
-          onEdit:onEditClimb?()=>onEditClimb(editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton active/>}
+        roped={editorProblem.climb&&editorProblem.climb.kind!=='PROBLEM'?{grade:(()=>{const item=ropedItems.get(editorProblem.climb?.id??editorProblem.id);return item?ropedTopoGrade(item.details):undefined;})(),
+          onEdit:onEditClimb?()=>onEditClimb(editorProblem.climb?.id??editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton active/>}
       <Typography.Text type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</Typography.Text>
       {error?<Alert type="warning" message={tm(error)}/>:null}
     </Space>,workflowEditor.sidebarHost):null}
@@ -537,7 +539,9 @@ export function RockdevMediaPanel({
         <Button loading={busy} onClick={() => void saveProblem(false)}>{t("Save draft")}</Button>
         <Button type="primary" icon={<PenLine size={15} />} loading={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>}
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
-      {problemTarget?.problem?<ImportedClimbDetails id={problemTarget.problem.id} online={offline.online} sources={<CatalogSourceDetails recordId={problemTarget.problem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={problemTarget.problem} references={referencesForPhoto(problemTarget.photoId)} onActivity={reload}/></ImportedClimbDetails>:
+      {problemTarget?.problem?<ImportedClimbDetails id={problemTarget.problem.id} online={offline.online} sources={<CatalogSourceDetails recordId={problemTarget.problem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={problemTarget.problem} references={referencesForPhoto(problemTarget.photoId)} onActivity={reload}
+        roped={problemTarget.problem.climb&&problemTarget.problem.climb.kind!=='PROBLEM'?{grade:(()=>{const item=ropedItems.get(problemTarget.problem!.climb!.id);return item?ropedTopoGrade(item.details):undefined;})(),
+          onEdit:onEditClimb?()=>onEditClimb(problemTarget.problem!.climb!.id):undefined}:undefined}/></ImportedClimbDetails>:
         <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields draft references={referencesForPhoto(problemTarget?.photoId)} /></Form>}
     </Modal>
 

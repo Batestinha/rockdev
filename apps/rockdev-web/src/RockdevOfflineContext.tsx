@@ -1,3 +1,6 @@
+import {saveRecordMedia} from './record-view-media-cache.js';
+import {loadClimbingAttribution} from './climbing-record-api.js';
+import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import {readRetiredDevelopmentStages} from '@topomare/rockexplorer/climbing/retired-stage';
 import {prepareOfflineApplication} from './application-update.js';
 import type {ApproachEditorDraft} from './approach-editor-draft.js';
@@ -71,6 +74,8 @@ import {
 } from "./offline-storage.js";
 
 interface RockdevOfflineController {
+  readRecordView(id:string):Promise<RecordViewV2|undefined>;
+  cacheRecordView(view:RecordViewV2):Promise<void>;
   actorId: string;
   supported: boolean;
   checkingSupport: boolean;
@@ -370,6 +375,13 @@ export function RockdevOfflineProvider({
     try{const climbs=await loadOfflineRopedClimbs();if(storeRef.current===store)await store.saveRopedClimbs(session.user.id,climbs);}
     catch(error){setStatus(error instanceof Error?error.message:'Could not save routes for offline use');}
   }, [saveSnapshot, session.user.id]);
+  const readRecordView=useCallback(async(id:string)=>{
+    const store=storeRef.current;if(!store)return undefined;
+    return store.readRecordView(session.user.id,id);
+  },[session.user.id]);
+  const cacheRecordView=useCallback(async(view:RecordViewV2)=>{
+    const store=storeRef.current;if(store)await store.saveRecordView(session.user.id,view);
+  },[session.user.id]);
   const saveRopedOffline=useCallback(async()=>{
     const store=storeRef.current;if(!store||!navigator.onLine)throw Error('Connect and unlock offline storage to save routes.');
     const climbs=await loadOfflineRopedClimbs();if(storeRef.current!==store)throw Error('Offline storage was locked during the download.');
@@ -437,14 +449,31 @@ export function RockdevOfflineProvider({
     const feed=await loadMapNodeViewport({...bounds,zoom:19,limit:5_000,includeArchived:false,
       archive:"ACTIVE",q:"",characteristicFilters:[]});
     if(feed.truncated)throw new Error("This area contains too many places. Zoom in and save smaller areas to include all photos.");
-    const boulders=feed.places.filter(place=>place.kind==="BOULDER"&&place.location&&
-      insideSavedArea(place.location.coordinates as [number,number],bounds));
+    const boulders=feed.places.filter(place=>{
+      if(!['BOULDER','CLIFF','REGION','AREA','SECTOR'].includes(place.kind))return false;
+      const point=place.kind==='BOULDER'?place.location:place.labelPoint;
+      return point&&insideSavedArea(point.coordinates as [number,number],bounds);
+    });
     if(boulders.length>2_000)throw new Error("Zoom in before downloading protected photos for this area");
     const media: {placeId:string;result:RockdevPlaceMediaResponse}[]=[];
     for(const place of boulders){
       if(storeRef.current!==store)throw new Error("Offline workspace changed during the photo download");
       media.push({placeId:place.placeId,result:await loadPlaceMedia(place.placeId,undefined,
         {boulderCharacteristicFilters:[],problemCharacteristicFilters:[]})});
+    }
+    const pendingViews=boulders.map(place=>place.placeId),savedViews=new Set<string>(),savedMedia=new Set<string>();
+    let sharedBytes=0;
+    for(let offset=0;offset<pendingViews.length;offset++){
+      const id=pendingViews[offset]!;if(savedViews.has(id))continue;
+      if(savedViews.size>=2000)throw Error('Save a smaller area to include every shared record');
+      if(storeRef.current!==store)throw Error('Offline workspace changed during the download');
+      const {view}=await loadClimbingAttribution(id);if(!view)throw Error('The shared record view is unavailable');
+      await store.saveRecordView(session.user.id,view);savedViews.add(id);
+      pendingViews.push(...view.children.filter(c=>['PROBLEM','ROUTE','PITCH'].includes(c.kind)&&!savedViews.has(c.id)).map(c=>c.id));
+      sharedBytes+=await saveRecordMedia(view,id=>store.getProtectedObject(id,session.user.id),(id,bytes)=>{
+        if(storeRef.current!==store)throw Error('Offline workspace changed during the download');
+        return store.putProtectedObject(id,session.user.id,bytes);
+      },savedMedia,512*1024*1024-sharedBytes);
     }
     const total=media.reduce((sum,item)=>sum+item.result.boulders.reduce((count,boulder)=>count+boulder.photos.length,0),0);
     let saved=0,bytes=0;
@@ -1020,7 +1049,7 @@ export function RockdevOfflineProvider({
     cacheProtectedObject,
     protectedObject,
     queueOperations,queueAccessOperations,queueFieldOperation,
-    queueBoulderDraft,saveRopedOffline,readRopedOffline,queueRopedBatch,
+    queueBoulderDraft,readRecordView,cacheRecordView,saveRopedOffline,readRopedOffline,queueRopedBatch,
     retryStaleField,
     retryStaleOperation,
     recoverApproachDraft,
@@ -1028,7 +1057,7 @@ export function RockdevOfflineProvider({
     setMobileDataAllowed,mobileDataAllowed,
   }), [canCaptureTrail,queueTrailOperations,saveTrailsOffline,readPathTracks,savePathTrack,readApproachDraft,saveApproachDraft,readTrailDraft,saveTrailDraft,cacheAreaPhotos,cachePlaceMedia, cacheProtectedObject, cacheWorkspace,readSavedWorkspace,canCapture, checkingSupport, configured, discardBatch, lock, online, queue,
     pendingCount, persistence, protectedObject,queueOperations,queueAccessOperations,queueBoulderDraft,queueFieldOperation,retryStaleField,retryStaleOperation,recoverApproachDraft,
-    saveRopedOffline,readRopedOffline,queueRopedBatch,
+    readRecordView,cacheRecordView,saveRopedOffline,readRopedOffline,queueRopedBatch,
     keyMode, requirePin, removePin, setup, snapshotView, status, supported, sync, syncing, unlock, unlocked, setMobileDataAllowed,mobileDataAllowed,rememberApproachSnapRadius,session.user.id]);
 
   return <OfflineContext.Provider value={value}><DrawpileWorkflowProvider key={session.user.id}>{children}</DrawpileWorkflowProvider></OfflineContext.Provider>;

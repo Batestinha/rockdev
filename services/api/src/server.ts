@@ -5,6 +5,7 @@ import {GeographyClient,GeographyProviderError} from '@topomare/geography-client
 import {registerGeographicSearchRoute} from './rockdev/geographic-search-route.js';
 import {ClimbingClient,ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {registerClimbingEditorRoutes} from './rockdev/climbing-routes.js';
+import {registerClimbingMediaReader} from './rockdev/climbing-media-reader.js';
 import {ClimbingBrowse} from './rockdev/climbing-browse.js';
 import {ClimbingPlaces} from './rockdev/climbing-places.js';
 import {RecordIdSchema as ClimbingRecordIdSchema} from '@topomare/rockexplorer/climbing/model';
@@ -641,6 +642,8 @@ export function createServer(input: {
     }
   };
 
+  if(input.sharedClimbing)registerClimbingMediaReader(server,{client:input.sharedClimbing,pool:input.pool,
+    media:input.rockdevMediaGateway,source:input.sourceMapBytes,credential:climbingCredential});
   if(input.sharedClimbing)registerClimbingEditorRoutes(server,input.sharedClimbing,async(request,reply,work)=>{
     // These commands are authorized by the owner against Platform with the
     // original credential, method and exact body. They do not need a duplicate

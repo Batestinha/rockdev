@@ -876,21 +876,14 @@ async function renderActiveComposite(
       prepared.push({lineId:line.lineId,stableCode:line.stableCode,start:anchor,color,labelColor:line.lineColor??'#ff00e3',ink:sampleRouteInk(mask,width,height)});
       } finally { mask.fill(0); ink.fill(0); }
     }
-    const ordered=activeRouteNumbers(prepared,envelope.activeLineIds).map(route=>({...route,number:route.number+(envelope.numbering?.offset??0)}));
-    // A guide's printed label replaces the counted number in the image; the number keeps the route's order.
-    // Labels are planned per photo when its presentation is rendered. A route that reached the photo
-    // since (a late line, a problem moved from a retired crop) has none yet: like a label the renderer
-    // cannot draw, that keeps the whole photo on counted numbers until the next render plans it.
-    const planned=envelope.numbering?.labels;
-    const printed=planned&&ordered.every(({line})=>planned[line.lineId]!==undefined)?planned:undefined;
-    const labels:RouteLabel[]=ordered.flatMap(({line,number})=>line.start?[{number,text:printed?.[line.lineId],anchor:line.start,color:line.color,ink:line.ink}]:[]);
-    const routes=ordered.map(({line,number})=>({lineId:line.lineId,number,labelColor:line.labelColor,labelDrawn:Boolean(line.start),startPosition:line.start??null,
-      ...(printed?{label:printed[line.lineId]!}:{})}));
+    const ordered=activeRouteNumbers(prepared,envelope.activeLineIds);
+    const labels:RouteLabel[]=ordered.flatMap(({line,number})=>line.start?[{number,anchor:line.start,color:line.color,ink:line.ink}]:[]);
+    const routes=ordered.map(({line,number})=>({lineId:line.lineId,number,labelColor:line.labelColor,labelDrawn:Boolean(line.start),startPosition:line.start??null}));
     const svg=routeLabelsSvg(labels,width,height);
     await sharp(output,{raw:{width,height,channels:4},limitInputPixels:MAXIMUM_CANVAS_PIXELS})
       .composite([{input:svg,blend:"over"}])
       .png({compressionLevel:9,adaptiveFiltering:false,palette:false}).toFile(outputPath);
-    return {...(envelope.numbering?{schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',numbering:envelope.numbering}:{schemaVersion:4,policy:"LEFT_TO_RIGHT_STARTS_V1"}),
+    return {schemaVersion:6,policy:'ROCKSUITE_TOPO_V2',...(envelope.numbering?{numbering:envelope.numbering}:{}),
       palette:ROUTE_PALETTE.map(color=>'#'+color.map(value=>value.toString(16).padStart(2,'0')).join('')),defaultColor:"#ff00e3",routes};
     } finally { output.fill(0); photo.data.fill(0); }
   } finally {

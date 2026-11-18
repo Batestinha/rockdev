@@ -63,8 +63,7 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
           const replay=receipts.get(batch.mutationId);if(replay)return {records:[replay],replayed:true,sequence:'1'};
           expect(batch.commands).toHaveLength(1);const command=batch.commands[0]!;
           if(command.operation!=='PHOTO_ORDER'&&command.operation!=='PROBLEM_LIFECYCLE')throw Error('Unexpected fixture command');
-          const record=records.get(command.id)!,prior=ownerStates.get(command.id),state={...newHumanRecord(record),record,
-            ...(prior?.beforeArchiveStage?{beforeArchiveStage:prior.beforeArchiveStage}:{})};
+          const record=records.get(command.id)!,prior=ownerStates.get(command.id),state={...(prior??newHumanRecord(record)),record};
           const next=command.operation==='PHOTO_ORDER'?orderPhotos(state,command):problemLifecycle(state,command);
           ownerStates.set(command.id,next);await save(next.record);receipts.set(batch.mutationId,next.record);
           return {records:[next.record],replayed:false,sequence:'1'};}),
@@ -159,14 +158,16 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
           await sync.poll(start+2*RENDER_RECHECK_MS);
           const repaired=(await pool.query('SELECT revision::text,manifest FROM rockdev.climbing_render_states WHERE place_id=$1',[place])).rows[0];
           expect(repaired.manifest).toEqual(rendered.manifest);expect(BigInt(repaired.revision)).toBe(BigInt(rendered.revision)+1n);
-          // Promotion now comes from one shared plan: it publishes exactly what migration 384's promotion did, and the
-          // read-only check says it is due exactly until it has run.
+          // Promotion requires complete proof for this image and this render revision.
           await c.query('RESET ROLE');
           const state=(await c.query('SELECT revision::text,manifest FROM rockdev.climbing_render_states WHERE place_id=$1',[place])).rows[0];
           const drawn=state.manifest.photos.find((photo:{problemIds:string[]})=>photo.problemIds.length);
           expect(drawn).toBeDefined();
-          const proof={presentation:{schemaVersion:5,numbering:{boulderId:place,revision:Number(state.revision),offset:drawn.offset,
-            ...(drawn.labels?{labels:drawn.labels}:{})},routes:drawn.problemIds.map((lineId:string,index:number)=>({lineId,number:drawn.offset+index+1}))}};
+          const image=(await c.query('SELECT b.sha256 FROM rockdev.protected_photos p JOIN rockdev.media_blobs b ON b.id=p.blob_id WHERE p.id=$1',[drawn.photoId])).rows[0].sha256;
+          const proof={activeLineIds:drawn.problemIds,background:{blobSha256:image},
+            activeLinePixelCounts:Object.fromEntries(drawn.problemIds.map((id:string)=>[id,42])),
+            presentation:{schemaVersion:6,policy:'ROCKSUITE_TOPO_V2',numbering:{boulderId:place,revision:Number(state.revision),offset:0},
+            routes:drawn.problemIds.map((lineId:string,index:number)=>({lineId,number:index+1,startPosition:[index,1],labelDrawn:true}))}};
           const verified=randomUUID();
           await c.query(`INSERT INTO rockdev.drawing_revisions(id,drawing_document_id,revision_number,cut_session_ulid,cut_reset_start_id,cut_history_position,
             recording_prefix_sha256,snapshot_sha256,active_line_mapping,metadata_revision,rendered_object_key,rendered_png_sha256,rendered_png_byte_size,
@@ -178,19 +179,9 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
           const presented=async()=>(await c.query(`SELECT p.place_id,p.revision::text,p.photo_ids,p.drawing_revisions,p.numbers,p.labels
             FROM rockdev.climbing_render_states s JOIN rockdev.climbing_render_presentations p ON p.id=s.presentation_id WHERE s.place_id=$1`,[place])).rows;
           expect(await due()).toBe(true);
-          const legacy=(await readFile(new URL('../../../db/migrations/384_printed_route_labels.sql',import.meta.url),'utf8'))
-            .match(/CREATE OR REPLACE FUNCTION rockdev\.promote_climbing_render\(target text\)[\s\S]*?END \$\$;/u)![0]
-            .replace('rockdev.promote_climbing_render(target text)','pg_temp.promote_climbing_render_384(target text)');
-          await c.query(legacy);
-          await c.query('SAVEPOINT legacy_promotion');
-          await c.query('SELECT pg_temp.promote_climbing_render_384($1)',[place]);
-          const expected=await presented();
-          await c.query('ROLLBACK TO SAVEPOINT legacy_promotion');await c.query('RELEASE SAVEPOINT legacy_promotion');
-          expect(expected).toHaveLength(1);
-          expect(expected[0]).toMatchObject({revision:state.revision,drawing_revisions:{[drawn.drawingId]:verified},
-            numbers:Object.fromEntries(drawn.problemIds.map((lineId:string,index:number)=>[lineId,drawn.offset+index+1]))});
           await c.query('SELECT rockdev.promote_climbing_render($1)',[place]);
-          expect(await presented()).toEqual(expected);
+          expect(await presented()).toMatchObject([{revision:state.revision,drawing_revisions:{[drawn.drawingId]:verified},
+            numbers:Object.fromEntries(drawn.problemIds.map((lineId:string,index:number)=>[lineId,index+1])),labels:{}}]);
           expect(await due()).toBe(false);
           // A proof that no longer matches the plan holds promotion back in both.
           await c.query(`UPDATE rockdev.climbing_render_states SET revision=revision+1 WHERE place_id=$1`,[place]);

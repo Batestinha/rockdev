@@ -13,7 +13,7 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
   // one climb made its siblings look unrelated and kept the printed original.
   const row=(await pool.query<{entries:{record:unknown;media:{id:string}}[];key:string}>(`WITH prepared AS (SELECT c.id,c.updated_at,c.record,m.value media
     FROM rockdev.climbing_cache c CROSS JOIN LATERAL jsonb_array_elements(c.record->'media') m(value)
-    WHERE c.available AND c.record->>'stage'<>'ARCHIVED' AND c.record#>>'{climb,ownership}'='ROCK'
+    WHERE c.available AND c.record->>'stage'<>'ARCHIVED' AND c.record->>'kind' IN ('PROBLEM','ROUTE','PITCH')
       AND m.value->>'kind'='PHOTO' AND m.value->>'status'='READY' AND m.value ? 'preparation'
       AND m.value#>>'{preparation,outcome}' IN('CLEANED','ALREADY_CLEAN')
       AND m.value#>>'{preparation,outputSha256}'=m.value->>'sha256'
@@ -21,11 +21,10 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
         AND d->>'photoSha256'=m.value->>'sha256')), photos AS (
       SELECT min(updated_at) updated_at,
         jsonb_agg(jsonb_build_object('record',record,'media',media) ORDER BY id,media->>'id') entries,
-        'canonical-photo-v2:'||md5(jsonb_agg(jsonb_build_object('id',id,'rock',record#>'{climb,rockId}',
-          'sources',record->'sources','label',coalesce(record->>'printedLabel',record->>'name'),
+        'canonical-photo-v3:'||md5(jsonb_agg(jsonb_build_object('id',id,'context',(record->'climb') - 'processing',
+          'sources',record->'sources',
           'media',media,'drawings',record#>'{climb,drawings}') ORDER BY id,media->>'id')::text) key
-      FROM prepared GROUP BY record#>>'{climb,rockId}',media#>>'{preparation,sourceId}',
-        media#>>'{preparation,sourceDocumentId}',media->>'sha256')
+      FROM prepared GROUP BY media->>'sha256',coalesce(record#>>'{climb,regionId}',record#>>'{climb,areaId}',record#>>'{climb,sectorId}',record#>>'{climb,rockId}'))
     SELECT entries,key FROM photos WHERE NOT EXISTS(SELECT 1 FROM rockdev.canonical_topo_receipts r WHERE r.key=photos.key)
     ORDER BY updated_at,key LIMIT 1`)).rows[0];
   if(!row)return 0;
@@ -36,16 +35,20 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
     if(!source||!media?.preparation||media.preparation.outputSha256!==media.sha256)throw Error('canonical_topo_source_binding');
     if(!canOverlaySourcePhoto(media))throw Error('canonical_topo_clean_display_required');
     const drawings=record.climb?.drawings.filter(d=>d.photoId===media.id&&d.photoSha256===media.sha256)??[];
-    if(record.climb?.ownership!=='ROCK'||!record.climb.rockId||!drawings.length)throw Error('canonical_topo_source_binding');
+    if(!record.climb?.sectorId||!drawings.length)throw Error('canonical_topo_source_binding');
     return {record,media,source,drawings};
   });
   const {record,media,source}=entries[0]!;
-  if(entries.some(entry=>entry.record.climb!.rockId!==record.climb!.rockId||entry.source.sourceId!==source.sourceId||
-    entry.media.sha256!==media.sha256||entry.media.preparation!.sourceDocumentId!==media.preparation!.sourceDocumentId))
+  if(entries.some(entry=>entry.media.sha256!==media.sha256))
     throw Error('canonical_topo_group_binding');
-  const lines=entries.map(entry=>({sourceSubjectId:entry.source.subjectId,label:(entry.record.printedLabel||entry.record.name||'Unnamed climb').slice(0,100),
-    points:entry.drawings[0]!.points,strokes:entry.drawings.map(d=>d.points)}));
-  if(new Set(lines.map(line=>line.sourceSubjectId)).size!==lines.length)throw Error('canonical_topo_duplicate_subject');
+  const mediaOwnerId=[record.climb!.rockId,record.climb!.sectorId,record.climb!.areaId,record.climb!.regionId]
+    .find(id=>id&&entries.every(entry=>[entry.record.climb!.rockId,entry.record.climb!.sectorId,entry.record.climb!.areaId,entry.record.climb!.regionId].includes(id)));
+  if(!mediaOwnerId)throw Error('canonical_topo_shared_context_pending');
+  const grouped=new Map<string,typeof entries>();
+  for(const entry of entries)grouped.set(entry.record.id,[...grouped.get(entry.record.id)??[],entry]);
+  const lines=[...grouped].map(([id,items])=>({sourceSubjectId:id,canonicalClimbId:id,mediaOwnerId,
+    label:(items[0]!.record.name||'Unnamed climb').slice(0,100),points:items[0]!.drawings[0]!.points,
+    strokes:[...new Map(items.flatMap(entry=>entry.drawings).map(d=>[JSON.stringify(d.points),d.points])).values()]}));
   const response=await fetch(`${origin.replace(/\/$/u,'')}/v1/rockdev-projections/source-maps/${encodeURIComponent(media.assetId)}/${media.sha256}`,
     {headers:{authorization:`Bearer ${token}`},redirect:'error',signal:AbortSignal.timeout(60000)});
   if(!response.ok)throw Error(`canonical_topo_asset_${response.status}`);

@@ -60,6 +60,8 @@ interface DrawingPresentationRow {
 }
 
 interface LinePresentationRow {
+  canonical_problem_id:string|null;
+  climb_kind:'PROBLEM'|'ROUTE'|'PITCH'|null;
   topo_line_id: string;
   line_color: string;
   description: string | null;
@@ -165,13 +167,14 @@ export class RockdevTopoWorkflowService {
         WHERE document.id=ANY($1::uuid[])
       `, [drawingIds]),
       lineIds.length === 0 ? { rows: [] as LinePresentationRow[] } : this.pool.query<LinePresentationRow>(`
-        SELECT line.id topo_line_id,line.description,line.line_color,coalesce(line.archived_at,line.climbing_archived_at) archived_at,line.archive_reason,
+        SELECT line.id topo_line_id,line.canonical_problem_id,core.record->>'kind' climb_kind,line.description,line.line_color,coalesce(line.archived_at,line.climbing_archived_at) archived_at,line.archive_reason,
           lease.actor_display_name active_lease_name,
           EXISTS(SELECT 1 FROM rockdev.topo_editor_launches launch
             WHERE launch.topo_line_id=line.id AND launch.consumed_at IS NULL
               AND launch.cancelled_at IS NULL AND launch.expires_at>clock_timestamp()) launch_pending,
           mapping.catalog_problem_entity_id
         FROM rockdev.topo_lines line
+        LEFT JOIN rockdev.climbing_cache core ON core.id=line.canonical_problem_id
         LEFT JOIN LATERAL (
           SELECT actor_display_name FROM rockdev.topo_editor_leases active
           WHERE active.topo_line_id=line.id AND active.released_at IS NULL
@@ -293,6 +296,7 @@ export class RockdevTopoWorkflowService {
                       const state = lineById.get(line.id);
                       return {
                         id: line.id,
+                        ...(version===5&&state?.canonical_problem_id&&state.climb_kind?{climb:{id:state.canonical_problem_id,kind:state.climb_kind}}:{}),
                         stableCode: line.stableCode,
                         problemName: line.problemName,
                         lineColor: state?.line_color ?? "#ff00e3",

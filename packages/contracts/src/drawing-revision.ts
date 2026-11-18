@@ -19,18 +19,21 @@ export const DrawingRenderedPresentationSchema=z.discriminatedUnion('schemaVersi
   z.object({schemaVersion:z.literal(5),policy:z.literal('BOULDER_PHOTO_ORDER_V1'),...presentationFields,
     numbering:BoulderNumberingContextSchema,
     routes:z.array(RenderedRouteSchema.extend({startPosition:z.tuple([z.number().int().nonnegative(),z.number().int().nonnegative()]).nullable()}).strict()).max(256)}).strict(),
+  z.object({schemaVersion:z.literal(6),policy:z.literal('ROCKSUITE_TOPO_V2'),...presentationFields,
+    numbering:BoulderNumberingContextSchema.optional(),
+    routes:z.array(RenderedRouteSchema.omit({label:true}).extend({startPosition:z.tuple([z.number().int().nonnegative(),z.number().int().nonnegative()]).nullable()}).strict()).max(256)}).strict(),
 ]).superRefine((value,ctx)=>{
   if(new Set(value.routes.map(r=>r.lineId)).size!==value.routes.length||new Set(value.routes.map(r=>r.number)).size!==value.routes.length)
     ctx.addIssue({code:'custom',message:'Rendered route identities and numbers must be unique'});
-  if(value.schemaVersion===4||value.schemaVersion===5){const sorted=[...value.routes].sort((a,b)=>a.number-b.number);let last=-Infinity;
+  if(value.schemaVersion===4||value.schemaVersion===5||value.schemaVersion===6){const sorted=[...value.routes].sort((a,b)=>a.number-b.number);let last=-Infinity;
     const offset=value.schemaVersion===5?value.numbering.offset:0;
     for(const [index,route] of sorted.entries()){const x=route.startPosition?.[0]??Infinity;
       if(route.number!==offset+index+1||x<last||route.labelDrawn!==(route.startPosition!==null))ctx.addIssue({code:'custom',message:'Route numbers must follow visible starts from left to right'});last=x;}}
   const labels=value.schemaVersion===5?value.numbering.labels:undefined;
   // A photo whose planned labels miss a route (one that reached it since they were planned) is
   // drawn with counted numbers: no route carries a label then. Otherwise every label is the numbering's.
-  const counted=value.routes.every(route=>route.label===undefined);
-  if(!counted&&value.routes.some(route=>route.label!==(labels?.[route.lineId])))ctx.addIssue({code:'custom',message:'Printed labels must be exactly the numbering\'s'});
+  const counted=value.routes.every(route=>!('label' in route)||route.label===undefined);
+  if(!counted&&value.routes.some(route=>'label' in route&&route.label!==(labels?.[route.lineId])))ctx.addIssue({code:'custom',message:'Printed labels must be exactly the numbering\'s'});
 });
 
 export type DrawingRenderedPresentation = z.infer<typeof DrawingRenderedPresentationSchema>;

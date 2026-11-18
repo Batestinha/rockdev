@@ -1,3 +1,4 @@
+import {ResolvedRatingsSchema} from '@topomare/rockexplorer/climbing/ratings';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
 import {RouteGradeConversionSchema} from '@topomare/rockexplorer/climbing/route-grades';
@@ -66,6 +67,8 @@ export async function addPitchLineOnPhoto({routeId,photoId,drawn,pitchName,pendi
 
 /** The original grade as printed, with its approximate French equivalent when the scale converts. */
 export function ropedTopoGrade(details:Record<string,unknown>):string|undefined{
+  const ratings=ResolvedRatingsSchema.safeParse(details.ratings).data;
+  if(ratings)return ratings.grade.value?shownGrade(ratings.grade.value):undefined;
   const conversion=RouteGradeConversionSchema.safeParse(details.gradeConversion).data;
   if(conversion){const source=shownGrade(conversion.source);
     return conversion.status==='CONVERTED'&&conversion.french?`${source} (≈ ${conversion.french.value})`:source;}

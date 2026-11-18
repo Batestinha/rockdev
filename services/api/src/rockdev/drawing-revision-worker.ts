@@ -192,7 +192,8 @@ function safeInteger(value: string, label: string): number {
 
 function sameSnapshot(request: DrawingRevisionRequest, result: DrawingRevisionResult): boolean {
   const presentation=DrawingRenderedPresentationSchema.safeParse(result.verificationResult.presentation);
-  if(request.numbering&&(!presentation.success||presentation.data.schemaVersion!==5||
+  if(!presentation.success||presentation.data.schemaVersion!==6)return false;
+  if(request.numbering&&(
     canonicalJson(presentation.data.numbering)!==canonicalJson(request.numbering)))return false;
   return result.idempotencyKey === request.idempotencyKey &&
     result.drawingDocumentId === request.drawingDocumentId &&

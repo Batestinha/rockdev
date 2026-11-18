@@ -47,7 +47,7 @@ describe("drawing revision crash and replay boundaries", () => {
     try{
       await writeFile(join(root,'preview.png'),png);
       const line={problemId:'118fd3dd-7f55-7c33-b2c7-66c6f7f14d20',stableCode:'R000001',semanticLayerId:'218fd3dd-7f55-7c33-b2c7-66c6f7f14d20',drawpileLayerId:'257',metadataRevision:4};
-      const numbering={boulderId:request.drawingDocumentId,revision:2,offset:6};
+      const numbering={boulderId:request.drawingDocumentId,revision:2,offset:0};
       const revision={...request,numbering,activeLines:[line],retainedLines:[{...line,active:true}]};
       const {requestedAt:_,numbering:_numbering,...identity}=revision;
       const checkpoint=DrawingRevisionCheckpointSchema.parse({...identity,checkpointNonce:'b'.repeat(64),
@@ -56,8 +56,8 @@ describe("drawing revision crash and replay boundaries", () => {
         sealedAt:'2026-09-21T12:00:01.000Z',linePresentations:[{problemId:line.problemId,layerName:'R000001 R000001'}],
         provisionEvidence:{sessionAlias:'topo-0000000000000000001',photoLayerId:1,backgroundBlobSha256:'e'.repeat(64),backgroundPixelSha256:'f'.repeat(64),adminDescriptionSha256:'a'.repeat(64),bootstrapContractSha256:'b'.repeat(64)},
         verification:{durableSynchronized:true,editingFrozen:false,exactActiveLineMapping:true}});
-      const presentation={schemaVersion:5,policy:'BOULDER_PHOTO_ORDER_V1',numbering,palette:['#ff00e3'],defaultColor:'#ff00e3',
-        routes:[{lineId:line.problemId,number:7,labelColor:'#ff00e3',labelDrawn:true,startPosition:[10,90]}]};
+      const presentation={schemaVersion:6,policy:'ROCKSUITE_TOPO_V2',numbering,palette:['#ff00e3'],defaultColor:'#ff00e3',
+        routes:[{lineId:line.problemId,number:1,labelColor:'#ff00e3',labelDrawn:true,startPosition:[10,90]}]};
       const save=vi.fn(),releaseRevision=vi.fn();
       const producer=new DrawingRevisionProducerService({checkpointRevision:vi.fn().mockResolvedValue(checkpoint),releaseRevision},
         {verify:vi.fn().mockResolvedValue({artifacts:[{kind:'PNG',object_key:'preview.png',byte_size:png.length,sha256:pngSha256}],

@@ -1,5 +1,6 @@
 import {readRetiredDevelopmentStages} from '@topomare/rockexplorer/climbing/retired-stage';
 import {RockdevOfflineWorkspaceManifestV16Schema} from '@topomare/rockdev-contracts';
+import {RecordViewV2Schema,type RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
 import {PathTrackSchema,type PathTrack} from '@topomare/rockdev-contracts';
@@ -544,6 +545,17 @@ export class RockdevEncryptedOfflineStore {
   }
 
   /** The account's saved cliffs, routes and pitches, kept beside the snapshot. */
+  async readRecordView(accountId:string,id:string):Promise<RecordViewV2|undefined>{
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    const record=await this.getRecord('record-view-v2:'+accountId+':'+id);
+    return record?RecordViewV2Schema.parse(await this.decryptRecord(record)):undefined;
+  }
+  async saveRecordView(accountId:string,view:RecordViewV2){
+    const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
+    const parsed=RecordViewV2Schema.parse(view);
+    await this.putEncrypted('record-view-v2:'+accountId+':'+parsed.record.id,parsed);
+  }
+
   async readRopedClimbs(accountId:string):Promise<RockdevOfflineRopedClimbsV1&{savedAt:string}|undefined>{
     const snapshot=await this.loadSnapshot();if(snapshot?.identity.id!==accountId)throw Error('Unlock this account’s saved workspace.');
     const record=await this.getRecord('roped-climbs:'+accountId);if(!record)return;

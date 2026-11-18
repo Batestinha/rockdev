@@ -1093,7 +1093,7 @@ export class RockdevPhotoService {
     const ownerPlace=this.climbing?await this.climbing.drawing(actorUserId,drawingDocumentId):undefined;
     const ownerProblem=this.climbing&&ownerPlace?(options?.sourceProblemId?
       await this.climbing.record(actorUserId,options.sourceProblemId):await this.climbing.createProblem(actorUserId,ownerPlace.id,request)):undefined;
-    if(ownerProblem&&(!['PROBLEM','ROUTE','PITCH'].includes(ownerProblem.kind)||ownerProblem.parentId!==ownerPlace?.id&&!ownerPlace?.route?.pitchIds.includes(ownerProblem.id)))
+    if(ownerProblem&&(!ownerPlace||!canHostClimbMedia(ownerPlace,ownerProblem)))
       throw new RockdevPhotoPolicyError('idempotency_conflict','The problem belongs to another place');
     const requestSha256 = this.requestDigest("TOPO_LINE_CREATED", {
       drawingDocumentId,
@@ -1188,11 +1188,11 @@ export class RockdevPhotoService {
           throw new RockdevPhotoPolicyError('idempotency_conflict','This problem changed or already has a drawing; refresh before attaching it');
       }
       if(options?.sourceProblemId&&this.climbing){
-        // An owner problem has one active line. A retired photo leaves its line as history,
-        // so the problem can be drawn again elsewhere, under a new line identity.
+        // One active annotation per climb on this exact view. A different view
+        // is another valid drawing of the same canonical climb.
         await client.query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))",[`rockdev:collaboration-structure:${options.sourceProblemId}`]);
         if((await client.query(`SELECT 1 FROM rockdev.topo_lines line JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
-            WHERE line.canonical_problem_id=$1 AND line.state='ACTIVE' AND line.archived_at IS NULL AND document.state<>'ARCHIVED'`,[options.sourceProblemId])).rowCount)
+            WHERE line.canonical_problem_id=$1 AND line.drawing_document_id=$2 AND line.state='ACTIVE' AND line.archived_at IS NULL AND document.state<>'ARCHIVED'`,[options.sourceProblemId,drawingDocumentId])).rowCount)
           throw new RockdevPhotoPolicyError('idempotency_conflict','This problem already has a drawing; refresh before attaching it');
       }
       const stableCode = (await client.query<{ stable_code: string }>(
@@ -1893,3 +1893,4 @@ export class RockdevPhotoService {
     return parsed;
   }
 }
+import {canHostClimbMedia} from '@topomare/rockexplorer/climbing/topo-numbering';

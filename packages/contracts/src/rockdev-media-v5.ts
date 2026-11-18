@@ -7,6 +7,7 @@ import {RockdevProblemDrawingStatusSchema,rockdevProblemComplete} from './rockde
 
 export const ROCKDEV_PLACE_MEDIA_V5_CONTRACT='topomare.rockdev.place-media.v5' as const;
 export const RockdevProblemRecordV3Schema=RockdevProblemRecordV2Schema.innerType().omit({lineDrawn:true}).extend({
+  climb:z.object({id:z.string().min(1).max(512),kind:z.enum(['PROBLEM','ROUTE','PITCH'])}).strict().optional(),
   number:z.number().int().positive().optional(),
   /** The guide's printed number, shown in place of `number` where the boulder is numbered as its guide does. */
   label:z.string().min(1).max(24).optional(),

@@ -7,7 +7,7 @@ import {MediaProofRequestSchema,MediaProofSchema,MediaChangesSchema,MediaSnapsho
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import type {DatabasePool} from '../database.js';
 import type {RockdevMediaGateway} from './photo-service.js';
-import {catalogTopoPresentation,hasVisibleTopoInk} from './catalog-topo-presentation.js';
+import {catalogTopoPresentation,catalogTopoPublication,hasVisibleTopoInk} from './catalog-topo-presentation.js';
 
 const uuid=z.string().uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/u);
 type NativeMedia={place_id:string;photo_id:string;revision_id:string|null;object_key:string;sha256:string;byte_size:string;
@@ -17,10 +17,14 @@ function reference(row:NativeMedia,assetId:string,bindings:ReadonlyMap<string,{i
   const presentation=row.revision_id?catalogTopoPresentation({id:assetId,photo_id:row.photo_id,revision_id:row.revision_id,
     sha256:row.sha256,verification_result:row.verification_result},[]):undefined;
   if(row.revision_id&&(!hasVisibleTopoInk(row.verification_result)||!presentation))return;
+  const publication=row.revision_id?catalogTopoPublication({...row,revision_id:row.revision_id},bindings):undefined;
+  if(row.revision_id&&!publication)return;
   const typed=presentation?TopoPresentationSchema.parse({...presentation,schemaVersion:presentation.routes.some(r=>['ROUTE','PITCH'].includes(bindings.get(r.problemId)?.kind??''))?2:1,routes:presentation.routes.map(route=>{const target=bindings.get(route.problemId);return {...route,problemId:target?.id??route.problemId,...(presentation.routes.some(r=>['ROUTE','PITCH'].includes(bindings.get(r.problemId)?.kind??''))?{climb:target??{id:route.problemId,kind:'PROBLEM'}}:{})};})}):undefined;
   return {id:assetId,assetId,versionId:row.revision_id,provider:'ROCKDEV',kind:row.revision_id?'TOPO':'PHOTO',
     revision:Number(row.revision_number),status:'READY',sha256:row.sha256,byteSize:Number(row.byte_size),mimeType:row.mime_type,
-    capturedAt:row.captured_at.toISOString(),problemIds:typed?.routes.map(route=>route.problemId)??[],...(typed?{presentation:typed}:{})};
+    capturedAt:row.captured_at.toISOString(),problemIds:typed?.routes.map(route=>route.problemId)??[],...(typed?{presentation:typed}:{}),
+    ...(publication?{publication,imageView:{id:row.photo_id,role:'PROCESSED' as const,originalSha256:publication.originalSha256,processing:'READY' as const}}:
+      {imageView:{id:row.photo_id,role:'ORIGINAL' as const,originalSha256:row.sha256,processing:'READY' as const}})};
 }
 /** Rockdev proves specialist bytes and their native association. The climbing
  * owner alone decides where and to whom the reference is published. */

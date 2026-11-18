@@ -61,7 +61,7 @@ export class SourceTopoImporter{
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
           AND refreshed_at>clock_timestamp()-interval '60 seconds')
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE (c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases))
-          AND c.available AND c.record->>'kind' IN ('BOULDER','CLIFF','SECTOR','ROUTE') AND c.record->>'stage'<>'ARCHIVED')
+          AND c.available AND c.record->>'kind' IN ('BOULDER','CLIFF','SECTOR','AREA','REGION','ROUTE') AND c.record->>'stage'<>'ARCHIVED')
       ORDER BY i.completed_at,i.id LIMIT 5 FOR UPDATE OF i SKIP LOCKED
     ), audit AS (
       INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)
@@ -405,10 +405,10 @@ const FeedSchema=z.object({items:z.array(z.object({sequence:z.number().int().pos
   lines:z.array(z.object({sourceSubjectId:z.string().min(1),label:z.string().min(1).max(100),
     points:z.array(z.object({x:z.number().min(0).max(1),y:z.number().min(0).max(1)})).min(2).max(1024)})).min(1),
   imageBase64:z.string().min(1),provisional:z.boolean().optional()})).max(5)});
-type InboxLine=z.infer<typeof FeedSchema>["items"][number]["lines"][number]&{strokes?:{x:number;y:number}[][]};
+type InboxLine=z.infer<typeof FeedSchema>["items"][number]["lines"][number]&{strokes?:{x:number;y:number}[][];canonicalClimbId?:string;mediaOwnerId?:string};
 type SourceProblem={id:string;boulder_id:string|null;drawing_document_id:string|null;archived_at:Date|null};
 
-async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string):Promise<SourceProblem|undefined>{
+async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string,canonical?:Pick<InboxLine,'canonicalClimbId'|'mediaOwnerId'>):Promise<SourceProblem|undefined>{
   if(!await climbingCacheConfigured(client))return (await client.query<SourceProblem>(`
     SELECT problem.id,problem.boulder_id,problem.drawing_document_id,problem.archived_at
     FROM rockdev.catalog_source_bindings binding JOIN rockdev.undrawn_problems problem ON problem.id=binding.record_id
@@ -422,15 +422,17 @@ async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string)
   // so the problem is read first and locked, and read again under the lock, only when it can be used.
   const lookup=async(lock:boolean)=>(await client.query<SourceProblem>(`
     SELECT problem.id,parent.id boulder_id,
-      (SELECT line.drawing_document_id FROM rockdev.topo_lines line WHERE line.canonical_problem_id=problem.id
-        OR line.canonical_problem_id=ANY(problem.aliases) OR line.id::text=ANY(problem.aliases) LIMIT 1) drawing_document_id,
+      NULL::uuid drawing_document_id,
       CASE WHEN NOT problem.available OR problem.record->>'stage'='ARCHIVED' THEN problem.updated_at END archived_at
     FROM rockdev.climbing_cache problem LEFT JOIN rockdev.climbing_media_bindings parent
-      ON parent.id::text=problem.record->>'parentId'
+      ON parent.canonical_id=coalesce($3::text,problem.record->>'parentId') AND parent.id::text=parent.canonical_id
     -- Current source climbs have a physical rock parent; historical records
     -- retain their original parent binding until the producer replaces them.
-    WHERE problem.record->>'kind' IN ('PROBLEM','ROUTE','PITCH') AND problem.record->'sources' @> $1::jsonb
-    ORDER BY problem.id LIMIT 2${lock?' FOR SHARE OF problem':''}`,[JSON.stringify([{sourceId,subjectId}])])).rows;
+    WHERE problem.record->>'kind' IN ('PROBLEM','ROUTE','PITCH')
+      AND (CASE WHEN $2::text IS NULL THEN problem.record->'sources' @> $1::jsonb ELSE problem.id=$2 END)
+      AND (parent.canonical_id=problem.record->>'parentId' OR parent.canonical_id IN
+        (problem.record#>>'{climb,sectorId}',problem.record#>>'{climb,areaId}',problem.record#>>'{climb,regionId}'))
+    ORDER BY problem.id LIMIT 2${lock?' FOR SHARE OF problem':''}`,[JSON.stringify([{sourceId,subjectId}]),canonical?.canonicalClimbId??null,canonical?.mediaOwnerId??null])).rows;
   // Conflicting source identity is not permission to pick an arbitrary route.
   const unique=(matches:SourceProblem[])=>{if(matches.length>1)throw new ClimbingTransportError(409,'ambiguous_source_problem');return matches[0];};
   const seen=unique(await lookup(false));
@@ -471,20 +473,22 @@ export class SourceTopoFeed{
       // A photo waits while an earlier replacement on its boulder is still under way,
       // so it can replace that boulder's photo too rather than land beside it.
       // A provisional original never replaces a photo: it only shows problems that have none yet.
-      if(!row.provisional&&await this.replace(row)==="wait")continue;
+      if(!await climbingCacheConfigured(this.pool)&&!row.provisional&&await this.replace(row)==="wait")continue;
       for(const line of row.lines){
       const client=await this.pool.connect();
       try{
         await client.query("BEGIN");
         if((await client.query("SELECT 1 FROM rockdev.source_topo_inbox_lines WHERE sequence=$1 AND source_subject_id=$2",[row.sequence,line.sourceSubjectId])).rowCount){await client.query("ROLLBACK");continue;}
-        const problem=await sourceProblem(client,row.source_id,line.sourceSubjectId);
+        const problem=await sourceProblem(client,row.source_id,line.sourceSubjectId,line);
         if(!problem||!problem.boulder_id){await client.query("ROLLBACK");continue;} // Not delivered or not placed on a boulder yet.
         if(problem.drawing_document_id||problem.archived_at){
           // Someone drew or removed this problem. Their work always stands.
           await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'ALREADY_DRAWN')",[row.sequence,line.sourceSubjectId]);
           await client.query("COMMIT");continue;
         }
-        const importId=derivedUuid(`rockdev:source-topo-import:${row.source_id}:${row.image_sha256}:${problem.boulder_id}`);
+        const importId=derivedUuid(line.canonicalClimbId?`rocksuite:source-view:${row.image_sha256}:${problem.boulder_id}`:
+          `rockdev:source-topo-import:${row.source_id}:${row.image_sha256}:${problem.boulder_id}`);
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rocksuite:source-view:${row.image_sha256}`]);
         // A later delivery of a photo the boulder already has adds its new lines to that photo:
         // the one an earlier import put there, or that replaced an earlier crop with it.
         const kept=(await client.query<{photo_id:string}>(`SELECT photo.id photo_id FROM rockdev.source_topo_imports i
@@ -492,8 +496,20 @@ export class SourceTopoFeed{
             LEFT JOIN rockdev.photo_replacements pr ON pr.id=r.replacement_id AND pr.state='COMPLETED' AND r.state='APPLIED'
             JOIN rockdev.protected_photos photo ON photo.id=CASE WHEN r.import_id IS NULL THEN i.photo_id ELSE pr.candidate_photo_id END
             JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
-          WHERE i.source_id=$1 AND i.boulder_id=$2::uuid AND i.image_sha256=$3 AND submission.archived_at IS NULL AND photo.publication_state='ACTIVE'
-          ORDER BY i.created_at DESC LIMIT 1`,[row.source_id,problem.boulder_id,row.image_sha256])).rows[0]?.photo_id??null;
+          WHERE i.boulder_id=$2::uuid AND i.image_sha256=$3 AND $1::text IS NOT NULL AND submission.archived_at IS NULL AND photo.publication_state='ACTIVE'
+          ORDER BY (SELECT count(*) FROM rockdev.topo_lines l JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id
+            WHERE d.photo_id=photo.id AND l.state='ACTIVE' AND l.archived_at IS NULL) DESC,photo.id LIMIT 1`,[row.source_id,problem.boulder_id,row.image_sha256])).rows[0]?.photo_id??null;
+        const existing=kept&&line.canonicalClimbId?(await client.query<{id:string;ink:boolean;human:boolean}>(`SELECT l.id,
+          coalesce((r.verification_result#>>ARRAY['activeLinePixelCounts',l.id::text])::bigint,0)>0 ink,
+          EXISTS(SELECT 1 FROM rockdev.topo_line_contributions c WHERE c.line_id=l.id AND NOT c.source_import) human
+          FROM rockdev.topo_lines l JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id
+          LEFT JOIN rockdev.drawing_revisions r ON r.id=d.latest_verified_revision_id
+          WHERE d.photo_id=$1 AND l.canonical_problem_id=$2 AND l.state='ACTIVE' AND l.archived_at IS NULL
+            AND d.state<>'ARCHIVED' AND d.archived_at IS NULL LIMIT 1`,[kept,problem.id])).rows[0]:undefined;
+        if(existing&&(existing.ink||existing.human)){
+          await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'ALREADY_DRAWN')",[row.sequence,line.sourceSubjectId]);
+          await client.query('COMMIT');continue;
+        }
         await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id,photo_id,provisional)
           SELECT $1::uuid,$2::uuid,$3::text,$4::integer,$5::text,$6::text,'image/jpeg',$7::integer,$8::integer,inbox.image_bytes,$9::uuid,$11::uuid,inbox.provisional FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$10::bigint
           ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL,photo_id=coalesce(EXCLUDED.photo_id,source_topo_imports.photo_id)`,
@@ -501,9 +517,9 @@ export class SourceTopoFeed{
         const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
         // A later version of the photo repeats the lines an earlier one delivered. While that earlier
         // import is still being drawn, its line is already queued here: the repeat is the same line.
-        await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)
+        await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup,line_id) VALUES($1,$2,$3,$4,$5,$6::jsonb,$7)
           ON CONFLICT(import_id,operation_id) DO NOTHING`,
-          [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points,line.strokes))]);
+          [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points,line.strokes)),existing?.id??null]);
         await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
         await client.query("COMMIT");
       }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}

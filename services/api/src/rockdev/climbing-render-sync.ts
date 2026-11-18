@@ -84,9 +84,7 @@ export class ClimbingRenderSync{
 async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean){
   const core=(await c.query(`SELECT record FROM rockdev.climbing_cache WHERE id=$1${lock?' FOR SHARE':''}`,[id])).rows[0];
   if(!core)return null;
-  const place=ClimbingRecordSchema.parse(core.record),problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
-    WHERE ((CASE WHEN record#>>'{climb,ownership}'='ROCK' THEN record#>>'{climb,rockId}' ELSE coalesce(record#>>'{climb,routeId}',record#>>'{climb,rockId}',record->>'parentId') END)=$1 OR id=ANY($2::text[])) AND record->>'kind' IN('PROBLEM','ROUTE','PITCH') ORDER BY id LIMIT 4097`,[id,place.route?.pitchIds??[]])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
-  if(problems.length>4096)throw Error('Native render exceeds its problem bound');
+  const place=ClimbingRecordSchema.parse(core.record);
   const photos=(await c.query<{photo_id:string;drawing_id:string|null}>(`SELECT p.id photo_id,d.id drawing_id FROM rockdev.climbing_media_bindings binding
     JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
     JOIN rockdev.media_blobs b ON b.id=p.blob_id LEFT JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
@@ -97,10 +95,15 @@ async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean)
     SELECT id,drawing_document_id,canonical_problem_id,stable_code,metadata_revision::text FROM rockdev.topo_lines
     WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY stable_code,id LIMIT 4097`,[photos.flatMap(p=>p.drawing_id?[p.drawing_id]:[])])).rows;
   if(lines.length>4096||lines.some(line=>!line.canonical_problem_id))throw Error('Native render awaits its owner problem bindings');
+  const problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
+    WHERE available AND record->>'stage'<>'ARCHIVED' AND record->>'kind' IN ('PROBLEM','ROUTE','PITCH')
+    AND (record->>'parentId'=$1 OR id=ANY($2::text[])) ORDER BY id LIMIT 4097`,
+    [id,[...place.route?.pitchIds??[],...lines.map(line=>line.canonical_problem_id!)]])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
+  if(problems.length>4096)throw Error('Native render exceeds its climb bound');
   const inputs:NativeTopoPhoto[]=photos.map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
     lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
       stableCode:line.stable_code,revision:Number(line.metadata_revision)}))}));
-  return withPrintedLabels(topoNumberingPlan(place,inputs,problems));
+  return topoNumberingPlan(place,inputs,problems);
 }
 export const RENDER_RECHECK_MS=30*60_000;
 /** One row per place with a protected photo while the owner replica is fresh: a digest of everything its render
@@ -148,7 +151,7 @@ export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])
       photo AS (SELECT submission id,min(parent) parent FROM line GROUP BY submission
         HAVING bool_and(parent IS NOT NULL) AND count(DISTINCT parent)=1 AND min(parent)<>$1)
     SELECT photo.id submission,target.id target,owner.id owner FROM photo
-    JOIN rockdev.climbing_cache owner ON owner.id=photo.parent AND owner.record->>'kind' IN ('BOULDER','CLIFF','ROUTE')
+    JOIN rockdev.climbing_cache owner ON owner.id=photo.parent AND owner.record->>'kind' IN ('BOULDER','CLIFF','ROUTE','SECTOR','AREA','REGION')
     JOIN rockdev.climbing_media_bindings target ON target.id::text=owner.id AND target.canonical_id=owner.id
     ORDER BY photo.id LIMIT 100`,[placeId])).rows as {submission:string;target:string;owner:string}[];
   let moved=0;
@@ -163,18 +166,8 @@ export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])
   }
   return moved;
 }
-const DRAWABLE_LABEL=/^[0-9]{1,4}'{0,2}$/u;
-type Plan=ReturnType<typeof topoNumberingPlan>;
-/** The owner's printed labels, by line on each photo, when the renderer can draw every one of them.
- * One label it cannot draw keeps the whole boulder on counted numbers, as the owner does for a missing one. */
-export function withPrintedLabels(plan:Plan){
-  const {labels:byProblem,...rest}=plan as Plan&{labels?:Record<string,string>};
-  if(!byProblem)return rest;
-  const labels=Object.fromEntries(Object.entries(byProblem).map(([id,label])=>[id,label.trim().replace(/[\u2019\u2032]/gu,"'")]));
-  if(Object.values(labels).some(label=>!DRAWABLE_LABEL.test(label))||new Set(Object.values(labels)).size!==Object.keys(labels).length)return rest;
-  return {...rest,labels,photos:rest.photos.map(photo=>photo.problemIds.length&&photo.ownerProblemIds.every(id=>labels[id]!==undefined)?
-    {...photo,labels:Object.fromEntries(photo.problemIds.map((lineId,index)=>[lineId,labels[photo.ownerProblemIds[index]!]!]))}:photo)};
-}
+/** Historical compatibility entry point; source labels are evidence only. */
+export function withPrintedLabels(plan:ReturnType<typeof topoNumberingPlan>){return plan;}
 export function startClimbingRenderSync(service:ClimbingRenderSync,onError:(error:unknown)=>void){
   let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
   const run=async()=>{let more=false;try{more=await service.poll();}catch(error){onError(error);}

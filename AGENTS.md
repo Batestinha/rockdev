@@ -8,9 +8,7 @@ distinguishes internal **Raw Facts** from assembled **RockSuite Records** in the
 **RockSuite Climb**, with no Raw Fact delivery or downstream assembly repair.
 Rockexplorer retains boundary checks and authoritative records. One climb is an
 import. Genuine omissions must remain visible; pending or failed processing must not be called
-genuine absence. The versioned implementation requires the shared 1.28.0 artifact and
-migration 414. Canonical cleaned photos and lines enter the existing native drawing
-workflow without source interpretation. Report runtime activation only with deployment evidence.
+genuine absence. The v2 implementation uses the shared 2.0.0 artifact and migration 417. RockExplorer owns the record view and published topo renderer; this app supplies factual editing, native drawing work, authorized transport and offline storage. It may edit only a RockDev-created starting grade before consensus has ever existed, and never quality. Keep route/problem discipline independent of boulder/cliff physical form. Report runtime activation only with deployment evidence.
 
 ## Ownership
 

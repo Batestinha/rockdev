@@ -56,17 +56,17 @@ describe('contributor-selected topo presentation',()=>{
     paintRoute(output,mask,3,3,[0,0,0]);
     expect([...output.slice(5*4,5*4+3)]).toEqual([0,0,0]);
     expect(routeBottomAnchor(new Uint8Array(9),3,3)).toBeUndefined();
-    expect(routeLabelsSvg([{number:2,anchor:[2,1],color:[0,0,0]}],80,80).toString()).toContain('<title>Problem 2</title>');
+    expect(routeLabelsSvg([{number:2,anchor:[2,1],color:[0,0,0]}],80,80).toString()).toContain('<title>Climb 2</title>');
     expect(routeLabelsSvg([{number:16,anchor:[160,400],color:[255,230,0]}],640,480).toString())
       .toContain('scale(0.16)');
     // A 4,000 px source shown at 320 px now has an 8 px number.
     expect(routeLabelsSvg([{number:16,anchor:[1000,2000],color:[255,230,0]}],4000,3000).toString())
       .toContain('scale(1)');
   });
-  it('draws a guide\'s printed label instead of the number, and refuses one it has no strokes for',()=>{
+  it('ignores retained source label overrides and draws the current counted number',()=>{
     const svg=routeLabelsSvg([{number:3,text:"2'",anchor:[160,400],color:[255,230,0]}],640,480).toString();
-    expect(svg).toContain("<title>Problem 2'</title>");expect(svg).toContain('M22 4 L14 32');
-    expect(()=>routeLabelsSvg([{number:3,text:'A',anchor:[160,400],color:[255,230,0]}],640,480)).toThrow(/printed label/u);
+    expect(svg).toContain("<title>Climb 3</title>");expect(svg).not.toContain('M22 4 L14 32');
+    expect(routeLabelsSvg([{number:3,text:'A',anchor:[160,400],color:[255,230,0]}],640,480).toString()).toContain('<title>Climb 3</title>');
   });
   it('renders distinct, readable numerals without fonts at normal thumbnail size',async()=>{
     const fingerprints=new Set<string>();

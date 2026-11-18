@@ -14,7 +14,7 @@ export async function photoSha256(bytes:Uint8Array):Promise<string>{
   return [...new Uint8Array(digest)].map(byte=>byte.toString(16).padStart(2,"0")).join("");
 }
 
-async function boundedPhotoBytes(response:Response):Promise<Uint8Array>{
+export async function boundedPhotoBytes(response:Response):Promise<Uint8Array>{
   const size=Number(response.headers.get("content-length"));
   if(Number.isFinite(size)&&size>MAX_PROTECTED_PHOTO_BYTES)throw new Error("Protected photo exceeds device download limit");
   if(!response.body)throw new Error("Protected photo response has no body");

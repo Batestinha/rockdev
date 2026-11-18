@@ -1,7 +1,7 @@
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingCommandBatch,canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 export type RopedDraft={record:ClimbingRecord;original:ClimbingRecord|null};
-const editable=(r:ClimbingRecord)=>({name:r.name,description:r.description,grade:r.gradeConversion?.source??r.grade,
+const editable=(r:ClimbingRecord)=>({name:r.name,description:r.description,grade:r.ratings?.grade.editableInRockDev?r.gradeConversion?.source??r.grade:r.grade,characteristics:r.characteristics,
  ...(r.roped?{roped:r.roped}:{}),...(r.route?{route:r.route}:{}),...(r.pitch?{pitch:r.pitch}:{}),...(r.cliff?{cliff:r.cliff}:{}),spatial:r.spatial,stage:r.stage});
 /** One optimistic transaction saves a route and its edited pitches. Shared
  * pitches stay references; editing a variant never clones or rewrites them. */
