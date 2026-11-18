@@ -286,7 +286,7 @@ body {
   overflow-wrap: anywhere;
 }
 
-.boulder-photo {
+.rockdev-saved-photo {
   width: 100%;
   max-height: min(52dvh, 440px);
   object-fit: contain;

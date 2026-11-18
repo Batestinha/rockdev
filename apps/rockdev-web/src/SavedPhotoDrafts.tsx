@@ -51,7 +51,7 @@ function Photo({operation,status,batchId}:{operation:PhotoDraft;status?:string|u
           {status==="APPLIED" ? t("Saved in Rockdev") : status==="REVOKED" ? t("Grant required") : status==="REJECTED" ? t("Needs review") : t("Saved on device")}
         </Tag></Space>
       <Typography.Text type="secondary">{t("{value1} MiB · {value2} × {value3} px", {value1: (operation.photo.byteSize/1048576).toFixed(1), value2: operation.photo.width, value3: operation.photo.height})}</Typography.Text>
-      {url?<Image src={url} alt={t("Device photo {value1}", {value1: operation.photo.fileName})} className="boulder-photo"/>:
+      {url?<Image src={url} alt={t("Device photo {value1}", {value1: operation.photo.fileName})} className="boulder-photo rockdev-saved-photo"/>:
         <Button onClick={()=>void open()}>{t("Open device photo")}</Button>}
       {error?<Alert type="warning" message={tm(error)}/>:null}
       {url&&operation.kind==="PHOTO_REPLACEMENT"?<>{[...operation.sourceProblems].sort((a,b)=>BigInt(a.stableCode.slice(1))<BigInt(b.stableCode.slice(1))?-1:1).map((problem,index)=><div key={problem.problemId}>

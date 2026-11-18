@@ -78,7 +78,7 @@ button,input,select,textarea { font:inherit; }
 .workflow-editor .ant-modal-body { max-height:calc(100dvh - 200px); overflow:auto; overscroll-behavior:contain; padding:2px; }
 .workflow-compact-dialog .ant-modal-body { max-height:calc(100dvh - 200px); overflow:auto; }
 .photo-card .ant-card-body { padding:12px; }
-.photo-card .boulder-photo { border-radius:8px; }
+.photo-card .rockdev-saved-photo { border-radius:8px; }
 .photo-card .ant-space { row-gap:12px!important; }
 .offline-panel { border:0; background:transparent; }
 .offline-panel > .ant-card-body { padding:0; }

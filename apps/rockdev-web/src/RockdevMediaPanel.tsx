@@ -71,7 +71,7 @@ function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boul
   return <Card size="small" aria-label={t("Saved photo for {name}",{name:boulderName})}>
     <Space direction="vertical" className="site-detail-stack">
       <Typography.Text>{t("{value1} · {value2} × {value3} px", {value1: new Date(photo.capturedAt).toLocaleDateString(dateLocale), value2: photo.width, value3: photo.height})}</Typography.Text>
-      {url?<Image src={url} alt={t("Saved photo for {name}",{name:boulderName})} className="boulder-photo"/>:
+      {url?<Image src={url} alt={t("Saved photo for {name}",{name:boulderName})} className="boulder-photo rockdev-saved-photo"/>:
         <Button loading={busy} onClick={()=>void open()}>{t("Open saved photo")}</Button>}
       {error?<Alert type="warning" message={tm(error)}/>:null}
       {url?<OfflinePhotoMarkup image={{sha256:photo.blobSha256,width:photo.width,height:photo.height}}
