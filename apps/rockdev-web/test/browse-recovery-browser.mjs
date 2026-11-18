@@ -6,6 +6,8 @@ import { mkdtemp, readFile, mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { build } from 'esbuild';
 import { firefox } from 'playwright-core';
+import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
+import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
 import { RockdevBrowsePageV2Schema, RockdevPlaceMediaResponseV5Schema, RockdevArchiveRequestSchema } from '@topomare/rockdev-contracts';
 import {isolatedBrowserHeaders,workspaceDrawpileBoundary} from '../../../scripts/tests/workspace-drawpile-boundary.mjs';
 
@@ -29,6 +31,13 @@ const time = '2026-09-22T00:00:00.000Z', counts = {}, requests = [], errors = []
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const drawingId='33333333-3333-4333-8333-333333333333',problemId='44444444-4444-4444-8444-444444444444';
 const secondProblemId='55555555-5555-4555-8555-555555555555';
+const browseClimbs=['PROBLEM','PROBLEM','ROUTE','PITCH'].map((kind,index)=>ClimbingRecordSchema.parse({
+  id:`44444444-1111-4111-8111-00000000000${index}`,kind,name:['Drawn problem','Undrawn problem','Browse route','Browse pitch'][index],
+  parentId:null,revision:1,description:'Shared published record',visibility:'PUBLIC',stage:'DEVELOPMENT_ADVANCED',generated:false,
+  spatial:{point:null,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+  sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
+}));
+const owner=new ClimbingExplorerIndex(browseClimbs.map(record=>({record,updatedAt:time})),new Map(),'browse-regression');
 const capabilities={canAddProblem:false,canEditProblem:true,canOpenEditor:true,canArchiveProblem:true,
   canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
 let problemName='Fixture problem', description='Start on the low holds', metadataRevision=1;
@@ -53,6 +62,10 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/platform-api/v1/auth/session') return send({user:{id:ids[0],displayName:'Synthetic browser fixture'}});
     if (!url.pathname.startsWith('/api/')) return send('', 404);
     if (url.pathname === '/api/health/live') return send({status:'ok'});
+    if (url.pathname === '/api/v1/rockdev/climbing/explorer/detail') {
+      const item=owner.item(url.searchParams.get('id'));
+      return item?send(item):send({},404);
+    }
     if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/events$/))return send('',204);
     if(url.pathname.match(/^\/api\/v11\/rockdev\/places\/[^/]+\/collaboration$/))return send({
       sequence:0,leases:[],presence:[],activity:[]});
@@ -124,12 +137,18 @@ const server = createServer(async (request, response) => {
       const entries=second?[{id:ids[1],name:'Root 2'}]:Array.from({length:100},(_,number)=>({
         id:`11111111-1111-4111-8111-${String(number+1).padStart(12,'0')}`,name:`Root ${String(number+1).padStart(3,'0')}`}));
       return send(RockdevBrowsePageV2Schema.parse({schemaVersion:2,contract:'topomare.rockdev.browse-page.v2',mode,
-        nextCursor:second?null:'page-two',filterCatalogVersion:1,nodes:entries.map(({id,name})=>({
+        nextCursor:second?null:'page-two',filterCatalogVersion:1,nodes:entries.map(({id,name},index)=>{
+          const climb=!second&&index>=96?browseClimbs[index-96]:undefined;
+          if(climb)return {nodeId:`${climb.kind.toLowerCase()}:${climb.id}`,parentNodeId:null,kind:climb.kind,name:climb.name,
+            path:[{nodeId:`${climb.kind.toLowerCase()}:${climb.id}`,kind:climb.kind,name:climb.name}],placeId:ids[0],candidateId:null,
+            photoId:index===96?drawingId:null,problemId:climb.id,mapPlaceId:ids[0],stage:climb.stage,archiveState:'ACTIVE',
+            lastEditedAt:time,grade:null,description:climb.description,characteristics:[],matched:true,hasChildren:false};
+          return {
           nodeId:`place:${id}`,parentNodeId:'branch:ungrouped',kind:'BOULDER',name,
           path:[{nodeId:'branch:ungrouped',name:'Ungrouped',kind:'BRANCH'},
             {nodeId:`place:${id}`,name,kind:'BOULDER'}],placeId:id,candidateId:null,photoId:null,problemId:null,
           mapPlaceId:id,stage:'DEVELOPMENT_ADVANCED',archiveState:'ACTIVE',lastEditedAt:time,
-          grade:null,description:null,characteristics:[],matched:true,hasChildren:true}))}));
+          grade:null,description:null,characteristics:[],matched:true,hasChildren:true};})}));
     }
     if (/^\/api\/v7\/rockdev\/places\/[^/]+\/media$/u.test(url.pathname)) return send(RockdevPlaceMediaResponseV5Schema.parse({
       schemaVersion: 5, contract: 'topomare.rockdev.place-media.v5', placeId: ids[1], scopeKind: 'BOULDER', acceptsNewBoulderMedia: true,
@@ -258,6 +277,15 @@ try {
   await click('Load more results'); await eventually(() => has('List unavailable'));
   await click('Retry'); await eventually(() => has('Root 2'));
   assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 101, 'Retry must preserve the cursor without duplicating rows');
+  for(const climb of browseClimbs){
+    await click(climb.name);
+    const selector=`[role="dialog"] .rockexplorer-record-details[data-record-id="${climb.id}"]`;
+    await eventually(()=>evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
+    await click('Topos');
+    await eventually(()=>evaluate(`document.querySelector(${JSON.stringify(selector)})?.dataset.section==='climbing'`));
+    assert.equal(await evaluate(`Boolean(document.querySelector('[role="dialog"] form'))`),false);
+    await evaluate(`document.querySelector('[role="dialog"] .ant-modal-close').click()`);
+  }
   await click('Tree'); await eventually(() => has('Ungrouped'));
   // A loading button ignores clicks; wait for the tree's first page to settle before paging.
   await eventually(() => evaluate(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Load more results' && b.getClientRects().length && !b.classList.contains('ant-btn-loading') && !b.disabled)`));

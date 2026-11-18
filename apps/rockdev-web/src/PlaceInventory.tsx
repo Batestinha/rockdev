@@ -1,8 +1,9 @@
 import {RopedEditor} from './RopedEditor.js';
 import {UndrawnProblemDetails} from './UndrawnProblemDetails.js';
+import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
-import {Alert,Button,Space,Typography} from "antd";
+import {Alert,Button,Modal,Space,Typography} from "antd";
 import {ExplorerProvider,ListView,useExplorerBrowse,explorerTree,type ExplorerDataSource,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
 import "@topomare/rockexplorer/styles.css";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
@@ -92,9 +93,23 @@ export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:Readonl
       ...(node.archiveState==='ARCHIVED'?[{label:'Archived'}]:[])]};
 }
 
+function BrowseClimbDetails({id,name,online,revision,onClose,onPlace,onEdit}:{
+  id:string;name:string;online:boolean;revision:number;onClose:()=>void;onPlace:(id:string)=>void;onEdit:()=>void;
+}){
+  const {t}=useLanguage();
+  const [section,setSection]=useState('overview');
+  const [shown,setShown]=useState<{host:string;title:string;isHost:boolean}>();
+  return <Modal open destroyOnClose title={shown?.title??name} onCancel={onClose}
+    footer={shown?.isHost===false?null:<Button onClick={onEdit}>{t('Media and editing')}</Button>}>
+    <CanonicalRecordPanel id={id} online={online} revision={revision} section={section} onSection={setSection}
+      onShow={setShown} onPlace={next=>{onClose();onPlace(next);}}/>
+  </Modal>;
+}
+
 export function PlaceInventory(props:Props){
   const {t,dateLocale,tm}=useLanguage();
   const offline=useRockdevOffline(),[problemId,setProblemId]=useState<string>(),[ropedId,setRopedId]=useState<string>();
+  const [climb,setClimb]=useState<RockdevBrowseNodeV2>();
   const {online,query,kind,stage,includeBusted=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
   const filtering=Boolean(query.trim()||kind||stage||characteristicFilters.length||archive!=="ACTIVE");
@@ -139,14 +154,23 @@ export function PlaceInventory(props:Props){
   const sharedRows=useMemo(()=>rows?.map(node=>explorerInventoryNode(node,props.draftIds)),[rows,props.draftIds]);
   const isSelected=(node:RockdevBrowseNodeV2)=>Boolean(props.selectedPlaceId&&node.mapPlaceId===props.selectedPlaceId||props.selectedCandidateId&&node.candidateId===props.selectedCandidateId);
   const open=(node:RockdevBrowseNodeV2)=>{
-    if(node.candidateId)props.onOpenCandidate(node.candidateId);
+    if(node.problemId&&['PROBLEM','ROUTE','PITCH'].includes(node.kind))setClimb(node);
+    else if(node.kind==='PHOTO'&&node.mapPlaceId)props.onShowMedia(node.mapPlaceId);
+    else if(node.candidateId)props.onOpenCandidate(node.candidateId);
     else if(node.mapPlaceId)props.onOpenPlace(node.mapPlaceId);
+  };
+  const editClimb=(node:RockdevBrowseNodeV2)=>{
+    if(!node.problemId)return;
+    setClimb(undefined);
+    if(node.kind!=='PROBLEM')setRopedId(node.problemId);
+    else if(node.photoId&&node.mapPlaceId)props.onShowMedia(node.mapPlaceId);
+    else setProblemId(node.problemId);
   };
   return <ExplorerProvider t={t} locale={dateLocale}><ListView nodes={sharedRows} active={props.active} mode={mode} sort={sort}
     loading={loading||candidates.loading} error={error?tm(error):undefined} filtering={filtering}
     onMode={props.onMode} onSort={props.onSort} onRetry={retry}
     isSelected={node=>Boolean(byId.get(node.id)&&isSelected(byId.get(node.id)!))}
-    onOpen={node=>{const record=byId.get(node.id);if(record){if(['ROUTE','PITCH'].includes(record.kind)&&record.problemId)setRopedId(record.problemId);else if(record.kind==='PROBLEM'&&!record.photoId&&record.problemId)setProblemId(record.problemId);else if(["PHOTO","PROBLEM"].includes(record.kind)&&record.mapPlaceId)props.onShowMedia(record.mapPlaceId);else open(record);}}}
+    onOpen={node=>{const record=byId.get(node.id);if(record)open(record);}}
     onShowMap={props.onShowMap} onShowMedia={props.onShowMedia} mediaLabel="Media and editing"
     {...(next?{onLoadMore:loadMore}:{})}
     {...(online?{expandedIds:places.expandedIds,onExpandedIds:places.setExpandedIds,onLoadChildren:places.loadChildren,childHasMore:places.childHasMore}:{})}
@@ -157,6 +181,8 @@ export function PlaceInventory(props:Props){
         action={<Button onClick={candidates.retry}>{t('Retry opportunities')}</Button>}/>:null}
       {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
       t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}</>}
-  />{ropedId?<RopedEditor id={ropedId} onClose={()=>setRopedId(undefined)} onSaved={()=>{setRopedId(undefined);retry();}}/>:null}
+  />{climb?.problemId?<BrowseClimbDetails key={climb.problemId} id={climb.problemId} name={climb.name} online={online}
+    revision={refreshVersion} onPlace={props.onOpenPlace} onClose={()=>setClimb(undefined)} onEdit={()=>editClimb(climb)}/>:null}
+    {ropedId?<RopedEditor id={ropedId} onClose={()=>setRopedId(undefined)} onSaved={()=>{setRopedId(undefined);retry();}}/>:null}
     {problemId?<UndrawnProblemDetails id={problemId} onClose={()=>setProblemId(undefined)}/>:null}</ExplorerProvider>;
 }
