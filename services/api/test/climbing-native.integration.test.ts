@@ -252,6 +252,14 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
         expect((await workflow.archiveProblem(actor,candidateLine.id,archive)).replayed).toBe(true);
         expect((await pool.query('SELECT bool_and(climbing_archived_at IS NOT NULL) archived FROM rockdev.topo_lines WHERE canonical_problem_id=$1',
           [source.canonical_problem_id])).rows[0].archived).toBe(true);
+        // An archived or withdrawn climb's line stays in the drawing but leaves the published render; the pass must not
+        // throw for the whole place (live 2026-11-19: 853 drawings held lines of withdrawn incomplete climbs).
+        await new ClimbingRenderSync(pool).poll();
+        const withoutArchived=(await pool.query('SELECT manifest FROM rockdev.climbing_render_states WHERE place_id=$1',[place])).rows[0].manifest;
+        const archivedLines=(await pool.query<{id:string}>('SELECT id FROM rockdev.topo_lines WHERE canonical_problem_id=$1',[source.canonical_problem_id])).rows.map(row=>row.id);
+        expect(archivedLines.length).toBeGreaterThan(0);
+        const rendered=withoutArchived.photos.flatMap((photo:{problemIds:string[]})=>photo.problemIds);
+        for(const line of archivedLines)expect(rendered).not.toContain(line);
         await workflow.restoreProblem(actor,candidateLine.id,{mutationId:randomUUID(),reason:'Synthetic owner restore',expectedLifecycleRevision:archived.lifecycleRevision});
         expect(records.get(source.canonical_problem_id)!.stage).toBe('DEVELOPMENT_STARTED');
         expect((await pool.query('SELECT bool_and(climbing_archived_at IS NULL) restored FROM rockdev.topo_lines WHERE canonical_problem_id=$1',

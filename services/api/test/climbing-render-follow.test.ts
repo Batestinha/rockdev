@@ -37,7 +37,7 @@ describe('a photo follows its problems to the boulder the owner keeps',()=>{
     expect(scans).toHaveLength(2);
   });
   it('renders a place again only when its inputs change, and every place after the recheck interval',async()=>{
-    const {ClimbingRenderSync,RENDER_RECHECK_MS,FOLLOW_INTERVAL_MS}=await import('../src/rockdev/climbing-render-sync.js');
+    const {ClimbingRenderSync,RENDER_RECHECK_MS,RENDER_FAILURE_RETRY_MS,FOLLOW_INTERVAL_MS}=await import('../src/rockdev/climbing-render-sync.js');
     let rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'1'}];
     const pool={query:async(sql:string)=>({rows:sql.includes('fingerprint')?rows:[]})};
     const sync=new ClimbingRenderSync(pool as never);
@@ -49,14 +49,21 @@ describe('a photo follows its problems to the boulder the owner keeps',()=>{
     rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'2'}];
     await sync.poll(at+2);expect(rendered).toEqual(['a','b','b']);
     rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'3'}];fail=true;
-    await expect(sync.poll(at+3)).rejects.toThrow('render failed');
-    fail=false;await sync.poll(at+4);expect(rendered.at(-1)).toBe('b');
+    await expect(sync.poll(at+3)).rejects.toMatchObject({message:'render failed',placeId:'b'});
+    // A failing place waits before it retries the same inputs, so it cannot hot-loop the 5 s pass.
+    fail=false;rendered.length=0;await sync.poll(at+4);expect(rendered).toEqual([]);
+    await sync.poll(at+3+RENDER_FAILURE_RETRY_MS);expect(rendered).toEqual(['b']);
+    // New inputs retry at once.
+    rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'4'}];fail=true;
+    await expect(sync.poll(at+5+RENDER_FAILURE_RETRY_MS)).rejects.toThrow('render failed');
+    rows=[{id:'a',fingerprint:'1'},{id:'b',fingerprint:'5'}];fail=false;
+    await sync.poll(at+6+RENDER_FAILURE_RETRY_MS);expect(rendered.at(-1)).toBe('b');
     // After the recheck interval every place is checked again. The check only reads; a place whose committed render
     // still matches its inputs is not rendered (that is, locked) again, and is next checked one interval later.
     const checked:string[]=[];let stale=new Set<string>();
     (sync as unknown as {unchanged:(id:string)=>Promise<boolean>}).unchanged=async id=>{checked.push(id);return !stale.has(id);};
     rendered.length=0;await sync.poll(at+RENDER_RECHECK_MS);expect(checked).toEqual(['a']);expect(rendered).toEqual([]);
     await sync.poll(at+RENDER_RECHECK_MS+1);expect(checked).toEqual(['a']);
-    stale=new Set(['b']);await sync.poll(at+4+RENDER_RECHECK_MS);expect(checked).toEqual(['a','b']);expect(rendered).toEqual(['b']);
+    stale=new Set(['b']);await sync.poll(at+6+RENDER_FAILURE_RETRY_MS+RENDER_RECHECK_MS);expect(checked).toEqual(['a','b']);expect(rendered).toEqual(['b']);
   });
 });

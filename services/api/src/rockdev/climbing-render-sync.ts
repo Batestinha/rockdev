@@ -10,6 +10,9 @@ export class ClimbingRenderSync{
   private followedAt=0;
   /** The render inputs each place was last rendered from, so an unchanged place costs nothing on the next pass. */
   private readonly rendered=new Map<string,{fingerprint:string;at:number}>();
+  /** A place whose render failed waits RENDER_FAILURE_RETRY_MS before retrying the same inputs, so one bad place
+   * cannot turn the 5 s pass into a hot loop; new inputs (a changed fingerprint) retry at once. */
+  private readonly failed=new Map<string,{fingerprint:string;at:number}>();
   constructor(private readonly pool:DatabasePool){}
   /** At most once a minute, one indexed query finds the boulders holding a photo whose problems the owner files
    * elsewhere (about 60 ms, usually none); only those take the per-photo follow step. */
@@ -32,13 +35,15 @@ export class ClimbingRenderSync{
     // Every place whose render inputs changed since its last committed render, oldest first; a full recheck
     // after RENDER_RECHECK_MS keeps anything the fingerprint does not see from staying stale for long.
     const rows=(await this.pool.query<{id:string;fingerprint:string}>(RENDER_FINGERPRINTS_SQL)).rows;
-    const due=rows.filter(row=>{const seen=this.rendered.get(row.id);return !seen||seen.fingerprint!==row.fingerprint||now-seen.at>=RENDER_RECHECK_MS;});
+    const due=rows.filter(row=>{const seen=this.rendered.get(row.id),failed=this.failed.get(row.id);
+      if(failed&&failed.fingerprint===row.fingerprint&&now-failed.at<RENDER_FAILURE_RETRY_MS)return false;
+      return !seen||seen.fingerprint!==row.fingerprint||now-seen.at>=RENDER_RECHECK_MS;});
     let failure:unknown;
     for(const row of due.slice(0,20)){
       // A recheck of an unchanged fingerprint usually finds nothing to do: it reads first and locks only to write.
       const recheck=this.rendered.get(row.id)?.fingerprint===row.fingerprint;
-      try{if((recheck&&await this.unchanged(row.id))||await this.place(row.id))this.rendered.set(row.id,{fingerprint:row.fingerprint,at:now});}
-      catch(error){failure??=error;}
+      try{if((recheck&&await this.unchanged(row.id))||await this.place(row.id)){this.rendered.set(row.id,{fingerprint:row.fingerprint,at:now});this.failed.delete(row.id);}}
+      catch(error){failure??=Object.assign(error instanceof Error?error:Error(String(error)),{placeId:row.id});this.failed.set(row.id,{fingerprint:row.fingerprint,at:now});}
     }
     if(failure)throw failure;
     return due.length>20;
@@ -100,12 +105,17 @@ async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean)
     AND (record->>'parentId'=$1 OR id=ANY($2::text[])) ORDER BY id LIMIT 4097`,
     [id,[...place.route?.pitchIds??[],...lines.map(line=>line.canonical_problem_id!)]])).rows.map(row=>ClimbingRecordSchema.parse(row.record));
   if(problems.length>4096)throw Error('Native render exceeds its climb bound');
+  // The owner withdraws an incomplete climb until it is complete (user rule 2026-11-18) and archives others; its
+  // replica then marks it unavailable. Its drawn line stays in the drawing but leaves the published render until the
+  // owner shows the climb again, which changes its revision and so this place's render fingerprint.
+  const shown=new Set(problems.map(problem=>problem.id));
   const inputs:NativeTopoPhoto[]=photos.map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
-    lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
+    lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id&&shown.has(line.canonical_problem_id!)).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
       stableCode:line.stable_code,revision:Number(line.metadata_revision)}))}));
   return topoNumberingPlan(place,inputs,problems);
 }
 export const RENDER_RECHECK_MS=30*60_000;
+export const RENDER_FAILURE_RETRY_MS=5*60_000;
 /** One row per place with a protected photo while the owner replica is fresh: a digest of everything its render
  * reads (the place's owner revision, its problems' revisions, its active photos with their drawing and latest
  * verified revision, and those drawings' active lines). About 40 ms for every place. */
@@ -121,7 +131,7 @@ export const RENDER_FINGERPRINTS_SQL=`WITH places AS (SELECT DISTINCT binding.ca
   photos AS (SELECT place,string_agg(photo||':'||coalesce(drawing::text,'')||':'||coalesce(verified::text,''),',' ORDER BY photo) f FROM photo GROUP BY place),
   lines AS (SELECT photo.place,string_agg(l.id||':'||l.stable_code||':'||l.metadata_revision||':'||coalesce(l.canonical_problem_id,''),',' ORDER BY l.id) f
     FROM photo JOIN rockdev.topo_lines l ON l.drawing_document_id=photo.drawing AND l.state='ACTIVE' AND l.archived_at IS NULL GROUP BY photo.place),
-  problems AS (SELECT (CASE WHEN c.record#>>'{climb,ownership}'='ROCK' THEN c.record#>>'{climb,rockId}' ELSE coalesce(c.record#>>'{climb,routeId}',c.record#>>'{climb,rockId}',c.record->>'parentId') END) place,string_agg(c.id||':'||c.revision,',' ORDER BY c.id) f FROM rockdev.climbing_cache c
+  problems AS (SELECT (CASE WHEN c.record#>>'{climb,ownership}'='ROCK' THEN c.record#>>'{climb,rockId}' ELSE coalesce(c.record#>>'{climb,routeId}',c.record#>>'{climb,rockId}',c.record->>'parentId') END) place,string_agg(c.id||':'||c.revision||':'||c.available,',' ORDER BY c.id) f FROM rockdev.climbing_cache c
     WHERE c.record->>'kind' IN('PROBLEM','ROUTE','PITCH') AND (CASE WHEN c.record#>>'{climb,ownership}'='ROCK' THEN c.record#>>'{climb,rockId}' ELSE coalesce(c.record#>>'{climb,routeId}',c.record#>>'{climb,rockId}',c.record->>'parentId') END) IN (SELECT place FROM places) GROUP BY 1)
 SELECT places.place id,md5(coalesce(photos.f,'')||'|'||coalesce(lines.f,'')||'|'||coalesce(problems.f,'')||'|'||coalesce(core.revision::text,'')) fingerprint
 FROM places LEFT JOIN photos USING(place) LEFT JOIN lines USING(place) LEFT JOIN problems USING(place)

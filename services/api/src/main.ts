@@ -169,7 +169,7 @@ const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>placeExtents
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(pool)}):async()=>{};
 const stopClimbingCache=climbingCache?startClimbingCache(climbingCache,error=>server.log.error({err:error},'Climbing specialist cache retained for retry')):async()=>{};
-const stopClimbingRenders=sharedClimbing?startClimbingRenderSync(new ClimbingRenderSync(pool),()=>server.log.error({event:'climbing-render-retained-for-retry'})):async()=>{};
+const stopClimbingRenders=sharedClimbing?startClimbingRenderSync(new ClimbingRenderSync(pool),error=>server.log.error({err:error,event:'climbing-render-retained-for-retry'})):async()=>{};
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
 const sourceTopoPhotos=mediaGateway?new RockdevPhotoService(pool,sourceImportAccess(access) as unknown as AccessService,mediaGateway,undefined,
   sharedClimbing?new ClimbingNative(pool,sharedClimbing,climbingCache,SOURCE_IMPORT_ACTOR):undefined):undefined;
