@@ -15,13 +15,13 @@ describe.skipIf(!file)('guidebook and field trail ownership',()=>{
     await discoveryDatabaseFixture(file!,async(db)=>{
       const sourceId=randomUUID(),evidence=()=>({sourceId,edition:randomUUID(),recordedAt:'2025-01-01T00:00:00Z',evidenceId:randomUUID()});
       const line=(x:number):[number,number][]=>[[x,38.3],[x-0.001,38.3],[x-0.002,38.3]];
-      const deliver=async(wrapper:string,sections:ReturnType<typeof guideSection>[])=>{
-        const record={...accessRecord(wrapper,'PATH_SEGMENT','Walk','PUBLIC'),sources:[{sourceId,subjectId:wrapper}],
+      const deliver=async(wrapper:string,sections:ReturnType<typeof guideSection>[],available=true)=>{
+        const record={...accessRecord(wrapper,'PATH_SEGMENT','Walk','PUBLIC'),...(available?{}:{stage:'ARCHIVED' as const}),sources:[{sourceId,subjectId:wrapper}],
           line:{type:'LineString' as const,coordinates:sections[0]?.coordinates??line(-9.5)},pathSections:sections,
           traceComparisons:sections.length?[{proofSha256:'a'.repeat(64),graphSha256:null,first:0,last:2,outcome:'GUIDEBOOK' as const}]:[]};
-        await db.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,true,$2,$3)
-          ON CONFLICT(id) DO UPDATE SET revision=rockdev.climbing_cache.revision+1,record=EXCLUDED.record`,[wrapper,[wrapper],JSON.stringify(record)]);
-        await bindGuideTrails(db,record as never,true);
+        await db.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,$4,$2,$3)
+          ON CONFLICT(id) DO UPDATE SET revision=rockdev.climbing_cache.revision+1,available=EXCLUDED.available,record=EXCLUDED.record`,[wrapper,[wrapper],JSON.stringify(record),available]);
+        await bindGuideTrails(db,record as never,available);
       };
       const trail=async(id:string)=>(await db.query<{revision:string;retired:boolean;updated_by:string}>(
         `SELECT revision::text,retired_at IS NOT NULL retired,payload->>'updatedBy' updated_by FROM rockdev.authored_trails WHERE id=$1`,[id])).rows[0];
@@ -46,6 +46,11 @@ describe.skipIf(!file)('guidebook and field trail ownership',()=>{
       await deliver(kept,[]);
       expect(await trail(personal)).toMatchObject({retired:false});
       expect((await retireUnboundGuideTrails(db,undefined,false)).map(t=>t.id)).not.toContain(personal);
+      // A walk withdrawn until its climb is complete keeps its trail: its record still holds the section.
+      const pending=randomUUID(),waiting=randomUUID(),section=guideSection(line(-9.4),waiting,evidence());
+      await deliver(pending,[section]);
+      await deliver(pending,[section],false);
+      expect(await trail(waiting)).toMatchObject({revision:'1',retired:false});
     });
   });
   it('a guide import reused by two owner walks shares one physical ID and one survey update',async()=>{

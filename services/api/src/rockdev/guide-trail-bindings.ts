@@ -71,7 +71,8 @@ export type UnboundGuideTrail={id:string;revision:number;name:string|null;metres
 /** A trail the guide import made, and no person has touched since, mirrors owner guide sections. Once no owner record
  * binds any of its sections, it shows a guide line the owner has replaced or withdrawn, so it is retired: a new
  * audited revision through the ordinary trail mutation, with every earlier revision and its sections kept, so it can be
- * restored. A person's trail, or an imported one a person has since edited, is never retired here.
+ * restored. A person's trail, or an imported one a person has since edited, is never retired here, nor one whose
+ * sections a withdrawn owner record still holds (it returns when its climb is complete).
  * Live 2026-11-19: 28 such trails, among them Azoia trails 3-6 drawn beside the Arribas Direitas approach.
  * segmentIds limits the check to trails using those sections (the bindings that just ended); apply=false previews. */
 export async function retireUnboundGuideTrails(db:PoolClient,segmentIds?:readonly string[],apply=true):Promise<UnboundGuideTrail[]>{
@@ -82,6 +83,11 @@ export async function retireUnboundGuideTrails(db:PoolClient,segmentIds?:readonl
       AND EXISTS(SELECT 1 FROM rockdev.path_segment_uses u WHERE u.owner_kind='TRAIL' AND u.owner_id=t.id AND u.owner_revision=t.revision
         AND ($2::uuid[] IS NULL OR u.segment_id=ANY($2::uuid[])))
       AND NOT EXISTS(SELECT 1 FROM rockdev.path_segment_uses u JOIN rockdev.climbing_trail_bindings b ON b.segment_id=u.segment_id
+        WHERE u.owner_kind='TRAIL' AND u.owner_id=t.id AND u.owner_revision=t.revision)
+      -- A withdrawn walk (a climb waiting to be complete) keeps its sections in its record and returns with them; only a
+      -- section no owner record holds at all, current or withdrawn, retires its trail.
+      AND NOT EXISTS(SELECT 1 FROM rockdev.path_segment_uses u JOIN rockdev.climbing_cache c ON c.record->>'kind'='PATH_SEGMENT'
+          AND position(u.segment_id::text IN c.record::text)>0
         WHERE u.owner_kind='TRAIL' AND u.owner_id=t.id AND u.owner_revision=t.revision)
     ORDER BY t.id FOR UPDATE OF t`,[importer,segmentIds?[...segmentIds]:null])).rows;
   const found=rows.map(row=>({id:row.id,revision:Number(row.revision),name:row.name,metres:Number(row.metres)}));
