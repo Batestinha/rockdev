@@ -18,7 +18,11 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
   const identity=canonicalJson({coordinates:path.coordinates,sections,catalog:catalog?.catalogVersion,online,retry});
   const [result,setResult]=useState<{identity:string;grades:ApproachGradeSummary;elevation?:ApproachElevationEstimate}>();
   const grades=result?.identity===identity?result.grades:approachGradeSummary(sections);
-  const elevation=result?.identity===identity?result.elevation:undefined;
+  // The owner's measurement of this walk on the pinned DTM (approach derivations, 2026-11-19) wins over the browser estimate;
+  // the browser estimates only a path the owner has not measured yet.
+  const owner=path.metrics,ownerElevation:ApproachElevationEstimate|undefined=owner?.elevation.status==='COMPLETE'?{...owner.elevation,sampleSpacingMetres:10,noiseThresholdMetres:3,
+    method:'MEDIAN3_DEADBAND_V1' as const}:undefined;
+  const elevation=ownerElevation??(result?.identity===identity?result.elevation:undefined);
   useEffect(()=>{if(!element.current)return;if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect();}},{rootMargin:'200px'});
     observer.observe(element.current);return()=>observer.disconnect();},[]);
@@ -26,25 +30,28 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
     pending=pending.catch(()=>undefined).then(async()=>{if(controller.signal.aborted)return;
       const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(60_000)]);
       const [edgeResult,elevationResult]=await Promise.allSettled([
-        loadApproachGradeEdges(sections,online,signal),loadApproachElevation(path.coordinates,catalog,online,signal)]);
+        loadApproachGradeEdges(sections,online,signal),path.metrics?Promise.resolve(undefined):loadApproachElevation(path.coordinates,catalog,online,signal)]);
       if(controller.signal.aborted)return;
       setResult({identity,grades:approachGradeSummary(sections,edgeResult.status==='fulfilled'?edgeResult.value:undefined),
-        ...(elevationResult.status==='fulfilled'?{elevation:elevationResult.value}:{})});
+        ...(elevationResult.status==='fulfilled'&&elevationResult.value?{elevation:elevationResult.value}:{})});
     });return()=>controller.abort();
   },[visible,identity,path.classification]);
   const [open,setOpen]=useState(false),[saving,setSaving]=useState(false),[error,setError]=useState<string>(),[form,setForm]=useState<ApproachRatingOverrides>();
   const exposure=path.exposure,reviewed=exposure?.geometryRevision===path.geometryRevision;
   const steepness=path.characteristics.find(v=>v.key==='APPROACH_STEEPNESS'&&v.status==='ACTIVE'&&v.geometryRevision===path.geometryRevision);
   const distance=path.distanceRating?.geometryRevision===path.geometryRevision?path.distanceRating:undefined;
-  const estimatedExposure=approachExposureStars(grades),estimatedSteepness=approachSteepnessStars(elevation);
+  const ownerExposure=owner?.safetyStars??undefined,ownerSteepness=owner?.steepnessStars??undefined;
+  const estimatedExposure=ownerExposure??approachExposureStars(grades),estimatedSteepness=ownerSteepness??approachSteepnessStars(elevation);
   const values:AccessRating[]=[
     {label:t('Distance'),stars:distance?.stars??approachDistanceCharacteristic(path.distanceMetres).stars,basis:distance?'manual':'calculated',detail:`${Math.round(path.distanceMetres)} m`},
-    {label:t('Exposure'),stars:exposure&&reviewed?exposure.rating==='LOW'?3:exposure.rating==='MODERATE'?2:1:estimatedExposure,basis:exposure&&reviewed?'manual':estimatedExposure?'estimated':'unknown',detail:[grades.highestKnownGrade,grades.ungradedMetres>0?`${Math.round(grades.ungradedMetres)} m ${t('ungraded')}`:''].filter(Boolean).join(' · ')},
-    {label:t('Steepness'),stars:steepness?.value.stars??estimatedSteepness,basis:steepness?'manual':estimatedSteepness?'estimated':'unknown'},
+    {label:t('Exposure'),stars:exposure&&reviewed?exposure.rating==='LOW'?3:exposure.rating==='MODERATE'?2:1:estimatedExposure,basis:exposure&&reviewed?'manual':ownerExposure?'calculated':estimatedExposure?'estimated':'unknown',detail:[grades.highestKnownGrade,grades.ungradedMetres>0?`${Math.round(grades.ungradedMetres)} m ${t('ungraded')}`:''].filter(Boolean).join(' · ')},
+    {label:t('Steepness'),stars:steepness?.value.stars??estimatedSteepness,basis:steepness?'manual':ownerSteepness?'calculated':estimatedSteepness?'estimated':'unknown'},
   ];
   const choices=[{value:0,label:t('Automatic')},{value:3,label:'★★★'},{value:2,label:'★★'},{value:1,label:'★'}];
   const show=()=>{setError(undefined);setForm({distance:distance?.stars??null,exposure:exposure&&reviewed?exposure.rating:null,steepness:steepness?.value.stars??null,geometryRevision:path.geometryRevision,revision:path.characteristicsRevision});setOpen(true);};
-  if(path.classification)return <div ref={element} className="approach-metrics"><IngestionDetails classification={path.classification}/>{afterSummary}{details}</div>;
+  if(path.classification)return <div ref={element} className="approach-metrics">
+    {owner?<AccessRatingTags values={values.map(value=>value.basis==='estimated'?{...value,stars:undefined,basis:'unknown' as const}:value)}/>:null}
+    <IngestionDetails classification={path.classification}/>{afterSummary}{details}</div>;
   return <div ref={element} className="approach-metrics">
     <Typography.Text className="approach-metrics__summary">{[`${Math.round(path.distanceMetres)} m`,
       elevation?.status==='COMPLETE'&&elevation.ascentMetres!==null?`↑ ${Math.round(elevation.ascentMetres)} m ↓ ${Math.round(elevation.descentMetres??0)} m`:'',
