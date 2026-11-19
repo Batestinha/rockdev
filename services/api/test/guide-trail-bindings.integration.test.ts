@@ -6,6 +6,7 @@ import {accessRecord} from '@topomare/rockexplorer/climbing/access-projection';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {bindGuideTrails,deliverGuideTrailUpdates,retireUnboundGuideTrails} from '../src/rockdev/guide-trail-bindings.js';
 import {retainPathSections} from '../src/rockdev/path-section-service.js';
+import {RockdevTrailService} from '../src/rockdev/trail-service.js';
 import {normalizePathTopology,pathNetworkHead} from '../src/rockdev/path-network-service.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 
@@ -44,7 +45,10 @@ describe.skipIf(!file)('guidebook and field trail ownership',()=>{
       // A trail a person has touched stays when its walk is withdrawn; the preview lists nothing to retire.
       const kept=randomUUID(),personal=randomUUID();
       await deliver(kept,[guideSection(line(-9.3),personal,evidence())]);
-      await db.query(`UPDATE rockdev.authored_trails SET payload=jsonb_set(payload,'{updatedBy}',to_jsonb($2::text)) WHERE id=$1`,[personal,randomUUID()]);
+      // A person renames it through the ordinary trail mutation.
+      const trails=new RockdevTrailService(undefined as never),current=await trails.get(personal,db,false);
+      await trails.update(randomUUID(),personal,{mutationId:randomUUID(),observedAt:new Date().toISOString(),expectedRevision:current.revision,
+        name:'Named by a person',notes:current.notes,difficulty:current.difficulty,geometry:current.geometry,...(current.sections?{sections:current.sections}:{})},db);
       await deliver(kept,[]);
       expect(await trail(personal)).toMatchObject({retired:false});
       expect((await retireUnboundGuideTrails(db,undefined,false)).map(t=>t.id)).not.toContain(personal);
