@@ -16,18 +16,9 @@ const SearchQuery=z.object({q:z.string().trim().max(240),limit:z.coerce.number()
   geographicCursor:z.string().min(1).max(2048).optional(),longitude:z.coerce.number().min(-180).max(180).optional(),latitude:z.coerce.number().min(-90).max(90).optional()}).strict();
 /** Public geographic context only. No working-place searches, editor or discovery commands. */
 export function registerExplorerToolProvider(input:{server:FastifyInstance;pool:DatabasePool;layers:MapLayerService;navigation?:Pick<NavigationService,'route'>;sharedGeography?:GeographyClient;authenticate:(request:FastifyRequest)=>Promise<void>}){
-  const base='/v1/providers/rockdb-explorer/tools',opts={onRequest:input.authenticate,preHandler:async(request:FastifyRequest,reply:FastifyReply)=>{const path=request.url.slice(base.length);if(input.sharedGeography&&!/^\/(trails|parkings)(?:\?|$)/u.test(path))return forwardGeography(input.sharedGeography,'/v1/tools'+path,request,reply);}},search=new GeographicSearchService(input.pool),land=new LandContextService(input.pool),cadastre=new CadastralContextService(input.pool);
+  const base='/v1/providers/rockdb-explorer/tools',opts={onRequest:input.authenticate,preHandler:async(request:FastifyRequest,reply:FastifyReply)=>{const path=request.url.slice(base.length);if(input.sharedGeography&&!/^\/trails(?:\?|$)/u.test(path))return forwardGeography(input.sharedGeography,'/v1/tools'+path,request,reply);}},search=new GeographicSearchService(input.pool),land=new LandContextService(input.pool),cadastre=new CadastralContextService(input.pool);
   input.server.get(base+'/capabilities',opts,async(_request,reply)=>reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-tools.v1',search:true,route:Boolean(input.navigation),inspect:true}));
   const trails=new RockdevTrailService(input.pool);
-  input.server.get(base+'/parkings',opts,async(request,reply)=>{
-    const q=TrailQuerySchema.parse(request.query),b=q.bbox;
-    const rows=await budgetMapRead(input.pool,()=>input.pool.query(`SELECT id,name,notes,capacity,aggregate_revision,ST_AsGeoJSON(location)::jsonb geometry
-      FROM rockdev.access_parkings WHERE tombstoned_at IS NULL AND ($1::uuid IS NULL OR id>$1)
-      AND ($2::float8 IS NULL OR location && ST_MakeEnvelope($2,$3,$4,$5,4326)) ORDER BY id LIMIT $6`,[q.cursor??null,...(b??[null,null,null,null]),q.limit+1]),AbortSignal.timeout(15000));
-    return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-parkings.v1',
-      records:rows.rows.slice(0,q.limit).map(p=>({id:p.id,name:p.name,notes:p.notes??'',capacity:p.capacity===null?null:Number(p.capacity),revision:Number(p.aggregate_revision),geometry:p.geometry})),
-      nextCursor:rows.rows.length>q.limit?rows.rows[q.limit-1]!.id:null});
-  });
   input.server.get(base+'/trails',opts,async(request,reply)=>{
     const result=await budgetMapRead(input.pool,()=>trails.list(TrailQuerySchema.parse(request.query)),AbortSignal.timeout(15000));
     return reply.header('cache-control','private, no-store').send({schemaVersion:1,contract:'topomare.explorer-trails.v1',nextCursor:result.nextCursor,
