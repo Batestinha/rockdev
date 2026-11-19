@@ -16,7 +16,7 @@ import { PlaceMap } from "./PlaceMap.js";
 import {buildMapNodesV1,isCountGroup,isGymGroup,mapNodeSelectionAncestors,mapPlaceOverlapV1} from '@topomare/rockexplorer/map/hierarchy';
 import {discoveryGroupImage,discoveryGroupImageId,groupImageFactory,groupImageId} from '@topomare/rockexplorer/map/group-artwork';
 import {disciplineMixes,placeIcon} from './map-icons.js';
-import {sectorOpeningViewport,OBJECT_SELECTION_ZOOM} from '@topomare/rockexplorer/map/selection-camera';
+import {sectorOpeningViewport,OBJECT_SELECTION_ZOOM,mapPanelRightInset} from '@topomare/rockexplorer/map/selection-camera';
 import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
 import {placeNameOnMap} from './map-overlay-policy.js';
 import { GoogleMapSession } from "./google-map-session.js";
@@ -186,7 +186,7 @@ export function GooglePlaceMap(input: Props) {
   const openingViewport=osmViewport&&sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing});
   const mapNodes=useMemo(()=>buildMapNodesV1(props.hierarchyPlaces,zoom,openingViewport,props.hierarchyExpansion,discovery.hierarchyOptions),[props.hierarchyPlaces,zoom,osmViewport,props.hierarchyExpansion,props.mapBottomInset,discovery]);
   const containerTarget=(node:Parameters<typeof containerCamera>[0],direction:'open'|'close'='open',maximumZoom=22,exact=false)=>containerCamera(node,
-    {width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},direction,maximumZoom,exact?undefined:camera.current.zoom);
+    {width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing,rightInset:mapPanelRightInset(container.current)},direction,maximumZoom,exact?undefined:camera.current.zoom);
   // A reloaded feed brings sectors the last camera report could not fit.
   useEffect(()=>{if(!props.active||!osmViewport)return;
     props.onViewportChange?.(sectorOpeningViewport(osmViewport,props.hierarchyPlaces,{width:container.current?.clientWidth||1000,height:container.current?.clientHeight||700,bottomInset:props.mapBottomInset,bearing:camera.current.bearing}));
@@ -572,9 +572,9 @@ export function GooglePlaceMap(input: Props) {
   },[props.active,props.highlightedHit,props.containerColors,revision]);
 
   useEffect(()=>{
-    const request=props.accessRequest;if(!props.active||!map.current||!request||request.placeId!==props.selectedPlaceId||!request.place||request.points===undefined||focused.current.accessRequest===request.key)return;
-    const selection=accessSelection(request.place,request.points);if(!selection)return;
-    const target=containerCamera(selection.node,{width:container.current?.clientWidth||1000,height:Math.max(1,(container.current?.clientHeight||700)-(props.mapBottomInset??0)),bearing:camera.current.bearing},'open',selection.maximumZoom);
+    const request=props.accessRequest;if(!props.active||!map.current||!request||request.placeId!==props.selectedPlaceId||!request.place||focused.current.accessRequest===request.key)return;
+    const selection=accessSelection(request.place);if(!selection)return;
+    const target=containerTarget(selection.node,'open',selection.maximumZoom,true);
     focused.current.accessRequest=request.key;if(target)moveCamera({...camera.current,...target});
   },[props.accessRequest,props.selectedPlaceId,props.active,revision]);
   useEffect(()=>{

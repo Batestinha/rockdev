@@ -1,6 +1,7 @@
 import {discoveryMapModel} from './discovery-map.js';
 import {moveSceneCamera,viewCamera} from './cesium-map-camera.js';
 import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
+import {mapPanelRightInset} from '@topomare/rockexplorer/map/selection-camera';
 import {authoredTrailHit} from './trail-map.js';
 import {accessLinePieces} from './access-line-pieces.js';
 import {CesiumRockPatternFills,isRockPatternFeature} from './cesium-rock-patterns.js';
@@ -233,8 +234,9 @@ export class CesiumSceneOverlays {
       const selected=mapNodeSelectionAncestors([...(props.selectedNodePlaceIds??[]),...(props.selectedPlaceId?[props.selectedPlaceId]:[])],props.hierarchyPlaces);
       const discovery=props.discoveryModel??discoveryMapModel(props);
       const nodes=buildMapNodesV1(props.hierarchyPlaces,view.zoom,view,props.hierarchyExpansion,discovery.hierarchyOptions);
-      const containerTarget=(node:Parameters<typeof containerCamera>[0])=>containerCamera(node,view.containerScreen??{
-        width:this.viewer.canvas.clientWidth,height:Math.max(1,this.viewer.canvas.clientHeight-(props.mapBottomInset??0)),bearing:viewCamera(this.viewer).bearing});
+      const containerTarget=(node:Parameters<typeof containerCamera>[0])=>containerCamera(node,{...view.containerScreen??{
+        width:this.viewer.canvas.clientWidth,height:Math.max(1,this.viewer.canvas.clientHeight-(props.mapBottomInset??0)),bearing:viewCamera(this.viewer).bearing},
+        rightInset:mapPanelRightInset(this.viewer.canvas)});
       // Groups and containers are ringed by the disciplines they hold, as on the 2D map (Rockexplorer 1.21.0).
       const mixes=disciplineMixes(props.hierarchyPlaces);
       for(const node of nodes){

@@ -1435,9 +1435,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       snapRadiusMetres:access.snapRadiusMetres,preferenceRevision:placeKind==='SECTOR'?access.sectorPreferences.find(value=>value.sectorId===sectorId)?.revision??1:null};
   },accessRevision);
   const selectedSectorAccess=mapAccess.values.find(access=>access.placeId===selectedPlace?.placeId);
-  const accessRequest=useMemo(()=>accessCameraRequest&&selectedPlace&&accessCameraRequest.placeId===selectedPlace.placeId?{...accessCameraRequest,place:selectedPlace,
-    points:selectedSectorAccess?.parkings.filter(parking=>!parking.tombstonedAt).map(parking=>parking.location.coordinates)}:undefined,
-    [accessCameraRequest,selectedPlace,selectedSectorAccess]);
+  // Rockexplorer frames the Approaches action with the sector's opening box; it needs no loaded access.
+  const accessRequest=useMemo(()=>accessCameraRequest&&selectedPlace&&accessCameraRequest.placeId===selectedPlace.placeId?{...accessCameraRequest,place:selectedPlace}:undefined,
+    [accessCameraRequest,selectedPlace]);
   const setSelectedSectorAccess=useCallback((access:RockdevAccessPlaceResponseV3)=>mapAccess.update(access.placeId,access),[mapAccess.update]);
   useEffect(()=>setAccessPathChoices([]),[selectedPlace?.placeId]);
   const openAccessCard=useCallback((id:string,sectorId?:string)=>{
@@ -1525,12 +1525,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       ??(selectedPlace?.placeId===pendingPlaceExploreId?selectedPlace:undefined);
     if(!place)return;
     setPendingPlaceExploreId(undefined);
-    const access=place.kind==='SECTOR'?selectedSectorAccess:undefined;
-    // The shared click policy uses the declared footprint. Optional access metadata must not delay opening it.
-    const selection=placeSelection(place,access?access.parkings.filter(p=>!p.tombstonedAt).map(p=>p.location.coordinates):[]);
+    // Rockexplorer frames the owner's opening box (outline, parkings, child containers); Rockdev adds nothing.
+    const selection=placeSelection(place);
     if(!selection){setActionStatus(t('Not positioned'));return;}
     setExploreNode({...selection,revision:Date.now(),fitBounds:true});
-  },[pendingPlaceExploreId,mapHierarchyPlaces,selectedPlace,selectedPlaceId,selectedSectorAccess]);
+  },[pendingPlaceExploreId,mapHierarchyPlaces,selectedPlace,selectedPlaceId]);
   const visibleDetectorCandidates=useMemo(()=>characteristicFilters.length?[]:
     filterMapCandidates(detectorCandidates,visibleVectorKinds,visibleVectorStages,{bustedOpportunities:showBustedOpportunities}).filter(candidate=>
       matchesOpportunitySource(candidateSourceKeys(candidate),opportunitySources)&&candidateMatchesRecordKind(candidate.candidateKind,inventoryKind)&&

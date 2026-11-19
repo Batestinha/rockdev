@@ -12,7 +12,7 @@ import type {WorkspaceMapProps} from './workspace-map-types.js';
 import {DEFAULT_MAP_CAMERA,type MapCamera,type MapViewport} from './map-view-policy.js';
 import {sectorOpeningViewport} from '@topomare/rockexplorer/map/selection-camera';
 import {containerCamera} from '@topomare/rockexplorer/map/container-zoom';
-import {OBJECT_SELECTION_ZOOM} from '@topomare/rockexplorer/map/selection-camera';
+import {OBJECT_SELECTION_ZOOM,mapPanelRightInset} from '@topomare/rockexplorer/map/selection-camera';
 import {moveSceneCamera,viewCamera,sceneViewport,pickSceneCoordinateAfterRender,fitSceneCoordinates,zoomSceneCamera,type SceneRayPicker} from './cesium-map-camera.js';
 import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
 import {CompositeRasterProvider,compositeRasterStack} from './cesium-raster-provider.js';
@@ -398,7 +398,7 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
     const v=viewer.current,node=props.exploreNode?.node;if(!v||!props.active||!node)return;
     if(focused.current.explore===props.exploreNode?.revision)return;focused.current.explore=props.exploreNode?.revision;
     if(node.kind==='PLACE'||node.area||props.exploreNode?.fitBounds){const target=containerCamera(node,
-      {width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing},props.exploreNode?.direction,props.exploreNode?.maximumZoom,props.exploreNode?.intent==='access'?undefined:camera.current.zoom);
+      {width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing,rightInset:mapPanelRightInset(v.canvas)},props.exploreNode?.direction,props.exploreNode?.maximumZoom,props.exploreNode?.intent==='access'?undefined:camera.current.zoom);
       if(target){moveCamera({...camera.current,...target});return;}}
     if(props.exploreNode?.fitBounds){const [[w,s],[e,n]]=node.bounds;fitCamera([[w,s],[e,s],[e,n],[w,n]],props.exploreNode.maximumZoom??node.nextExpansionZoom??18);}
     else if(node.nextExpansionZoom!==null)moveCamera({...camera.current,center:node.point,zoom:Math.max(camera.current.zoom,node.nextExpansionZoom)});
@@ -438,9 +438,9 @@ export function CesiumPlaceMap(input:CesiumPlaceMapProps){
     fitCamera(geometryCoordinates(props.selectedFootprint.footprint));
   },[props.footprintFocusRevision,props.active,revision]);
   useEffect(()=>{
-    const v=viewer.current,request=props.accessRequest;if(!v||!props.active||!request||request.placeId!==props.selectedPlaceId||!request.place||request.points===undefined||focused.current.accessRequest===request.key)return;
-    const selection=accessSelection(request.place,request.points);if(!selection)return;
-    const target=containerCamera(selection.node,{width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing},'open',selection.maximumZoom);
+    const v=viewer.current,request=props.accessRequest;if(!v||!props.active||!request||request.placeId!==props.selectedPlaceId||!request.place||focused.current.accessRequest===request.key)return;
+    const selection=accessSelection(request.place);if(!selection)return;
+    const target=containerCamera(selection.node,{width:v.canvas.clientWidth,height:Math.max(1,v.canvas.clientHeight-(props.mapBottomInset??0)),bearing:camera.current.bearing,rightInset:mapPanelRightInset(v.canvas)},'open',selection.maximumZoom);
     focused.current.accessRequest=request.key;if(target)moveCamera({...camera.current,...target});
   },[props.accessRequest,props.selectedPlaceId,props.active,revision]);
   useEffect(()=>{
