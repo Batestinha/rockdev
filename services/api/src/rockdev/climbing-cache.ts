@@ -50,8 +50,19 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
   if(updated.rowCount!==1)throw Error('Climbing cache cursor changed');
 }
 
+export const DELIVERY_LOG_INTERVAL_MS=10*60_000;
+const logDelivery=(error:unknown,failures:number)=>console.error(JSON.stringify({level:50,time:Date.now(),
+  event:'climbing-owner-delivery-retained-for-retry',failures,err:error instanceof Error?{message:error.message,code:(error as {code?:unknown}).code}:String(error)}));
 export class ClimbingCache{
-  constructor(private readonly pool:DatabasePool,private readonly client:ClimbingClient){}
+  private deliveryFailures=0;private deliveryLoggedAt=-Infinity;
+  constructor(private readonly pool:DatabasePool,private readonly client:ClimbingClient,
+    private readonly onDeliveryError:(error:unknown,failures:number)=>void=logDelivery){}
+  /** Owner deliveries never hold the replica cursor, the start-up bootstrap or each other: a rejected delivery stays
+   * queued and is retried on the next pass (live 2026-11-19: a rejected trail update stopped rockdev-api starting). */
+  private async deliver(work:()=>Promise<void>,now=Date.now()){
+    try{await work();}catch(error){this.deliveryFailures++;
+      if(now-this.deliveryLoggedAt>=DELIVERY_LOG_INTERVAL_MS){this.deliveryLoggedAt=now;this.onDeliveryError(error,this.deliveryFailures);}}
+  }
   async poll(){const c=await this.pool.connect();try{
     await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
     if(!(await c.query("SELECT pg_try_advisory_xact_lock(hashtextextended('rockdev:climbing-cache',0)) locked")).rows[0].locked){await c.query('ROLLBACK');return false;}
@@ -59,8 +70,8 @@ export class ClimbingCache{
     await c.query('UPDATE rockdev.climbing_cache_state SET configured=true WHERE singleton');
     const page=await this.client.replica('rockdev-cache',{after:state.through,limit:100});
     await applyClimbingReplica(c,state.through,page);await c.query('COMMIT');
-    await deliverGuideTrailUpdates(c,this.client);
-    await deliverOpportunityProvenance(c,this.client);return page.hasMore;
+    await this.deliver(()=>deliverGuideTrailUpdates(c,this.client));
+    await this.deliver(()=>deliverOpportunityProvenance(c,this.client));return page.hasMore;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
 }
 export function startClimbingCache(service:ClimbingCache,onError:(error:unknown)=>void){
