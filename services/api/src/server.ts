@@ -14,6 +14,7 @@ import {sharedAppearance,sharedNavigation,sharedNationalTiles} from './rockdev/s
 import {geographyProfile} from './rockdev/geography-profile.js';
 import {publicGeography} from '@topomare/rockdev-contracts';
 import {CatalogImportConflictError,type CatalogSourceImporter} from './rockdev/catalog-source-importer.js';
+import {sourceTopoImportStatus} from './rockdev/source-topo-importer.js';
 import {ownerUndrawnProblems,undrawnProblems} from './rockdev/undrawn-problems.js';
 import {osmPublicPayload} from './rockdev/osm-public-payload.js';
 import {registerExplorerProvider} from './rockdev/explorer-provider.js';
@@ -2345,6 +2346,8 @@ export function createServer(input: {
   server.post('/v3/rockdev/trails/:trailId/split',{bodyLimit:65536},async(request,reply)=>authorized(request,reply,'rockdev.curate',async actor=>{
     const {trailId}=z.object({trailId:UuidSchema}).strict().parse(request.params);
     try{return await authoredTrails.split(actor.topomareUserId,trailId,request.body);}catch(error){return domainError(error,reply);}}));
+  server.get('/v1/rockdev/source-topo-imports/status',async(request,reply)=>authorized(request,reply,'rockdev.admin',async()=>{
+    reply.header('cache-control','private, no-store');return sourceTopoImportStatus(input.pool);}));
   server.get('/v1/rockdev/catalog-import/status',async(request,reply)=>authorized(request,reply,'rockdev.admin',async()=>({
     state:(await input.pool.query('SELECT * FROM rockdev.catalog_import_state WHERE singleton')).rows[0],
     pending:Number((await input.pool.query('SELECT count(*) n FROM rockdev.catalog_import_queue')).rows[0].n),
