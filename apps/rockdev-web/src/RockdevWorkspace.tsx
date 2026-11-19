@@ -20,7 +20,7 @@ import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-no
 import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
 import type {RockdevPlaceKind as CreatablePlaceKind,RockdevPlaceLifecycle as NativeLifecycle} from '@topomare/rockdev-contracts';
-import {placeSelection} from '@topomare/rockexplorer/map/selection-camera';
+import {placeSelection,mapSheetInset} from '@topomare/rockexplorer/map/selection-camera';
 const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
@@ -83,7 +83,7 @@ import {loadSharedPlaceAccess} from './shared-access-api.js';
 import {approachJournalDraftsV3} from './offline-approach-drafts-v3.js';
 import {PanelBackContext,PlaceDetailContent,WorkspacePanel} from './WorkspacePanel.js';
 import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
-import {nextSheetDetent,sheetHeight,type SheetDetent} from './mobile-sheet.js';
+import {nextSheetDetent,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft,type DraftTaskKind} from './workspace-draft-registry.js';
 import {approachPreferenceKey,useAutomaticApproachPreference} from './approach-preference.js';
@@ -2050,7 +2050,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
       t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
     action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null;
-  const mapBottomInset=compactLayout&&panelOpen?sheetHeight(sheetDetent,window.innerHeight):0;
+  // Rockexplorer's one rule for the sheet's share of the map; its MapView reads the same detent from the panel host.
+  const mapBottomInset=mapSheetInset(panelOpen,sheetDetent,window.innerHeight,compactLayout);
   // Switching Map and List keeps an open place, candidate or editor; tools, modes and map-only surfaces close.
   const changeMainView=(next:MainView)=>{
     setMainView(next);if(compactLayout)setLegendOpen(false);setCanvasTool("BROWSE");setMobileSearchOpen(false);
