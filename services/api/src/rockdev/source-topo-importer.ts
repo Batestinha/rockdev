@@ -217,6 +217,11 @@ export class SourceTopoImporter{
       await this.pool.query('UPDATE rockdev.source_topo_import_lines SET line_id=$2 WHERE operation_id=$1',[line.operation_id,created.lineId]);
       line.line_id=created.lineId;
     }
+    if(!restyled&&lines.some(line=>!line.contribution_id)){
+      const linked=await this.linkRedeliveries(row.id);
+      if(linked==="wait")return;
+      if(linked==="linked")return;
+    }
     if(lines.some(line=>!line.contribution_id)){
       await this.drawLines(row,photoId,lines);
       return;
@@ -326,6 +331,51 @@ export class SourceTopoImporter{
     const completed=await this.photos.completeUpload(SOURCE_IMPORT_ACTOR,uploadId,{});
     await this.pool.query('UPDATE rockdev.source_topo_imports SET photo_id=$2 WHERE id=$1',[row.id,completed.photoId]);
     return completed.photoId;
+  }
+
+  /** A repeated delivery of a page binds to the line an earlier import of it drew (planning does so while that line has
+   * no ink yet). The line's recording belongs to the earlier operation, and the recording guard requires exactly that,
+   * so the repeat never records again: it links the earlier contribution. A changed source line never overwrites the
+   * drawn one (a person's work always stands, and the same image has no restyle): the drawn line is kept and the
+   * difference is audited for review. Returns "linked" after linking (the next pass finishes the import), "wait" while
+   * the earlier import is still drawing, "none" when no line is a repeat. Live 2026-11-19: two repeats failed the
+   * guard on every pass (lines cf677ac4, b9f8d173). */
+  private async linkRedeliveries(importId:string):Promise<"linked"|"wait"|"none">{
+    const client:PoolClient=await this.pool.connect();
+    try{
+      await client.query("BEGIN");
+      const rows=(await client.query<{operation_id:string;line_id:string;earlier_operation:string|null;earlier_line:boolean;
+        earlier_contribution:string|null;earlier_state:string|null;same:boolean|null;person:boolean}>(`
+        SELECT n.operation_id,n.line_id,line.mutation_id::text earlier_operation,o.operation_id IS NOT NULL earlier_line,
+          o.contribution_id::text earlier_contribution,c.state::text earlier_state,o.markup=n.markup same,
+          EXISTS(SELECT 1 FROM rockdev.topo_line_contributions h WHERE h.line_id=line.id AND NOT h.source_import) person
+        FROM rockdev.source_topo_import_lines n JOIN rockdev.topo_lines line ON line.id=n.line_id
+        LEFT JOIN LATERAL (SELECT e.operation_id,e.contribution_id,e.markup FROM rockdev.source_topo_import_lines e WHERE e.operation_id=line.mutation_id
+          UNION ALL SELECT e.operation_id,e.contribution_id,e.markup FROM rockdev.source_topo_restyle_lines e WHERE e.operation_id=line.mutation_id LIMIT 1) o ON true
+        LEFT JOIN rockdev.topo_line_contributions c ON c.id=o.contribution_id
+        WHERE n.import_id=$1 AND n.contribution_id IS NULL AND line.mutation_id IS DISTINCT FROM n.operation_id
+        ORDER BY n.operation_id FOR UPDATE OF n`,[importId])).rows;
+      if(!rows.length){await client.query("ROLLBACK");return "none";}
+      if(rows.some(r=>r.earlier_line&&!r.earlier_contribution)){await client.query("ROLLBACK");return "wait";}
+      const foreign=rows.find(r=>!r.earlier_line);
+      if(foreign){
+        // The line was not drawn by an import: it is someone's own line. Keep it; nothing is recorded over it.
+        await client.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code='existing_line_kept',completed_at=clock_timestamp() WHERE id=$1 AND state='PENDING'`,[importId]);
+        await client.query(`INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail) VALUES('source-topo-importer','source_topo_import.line_kept',
+          'source_topo_import',$1,jsonb_build_object('operationId',$2::text,'lineId',$3::text,'lineOperationId',$4::text,'reason','LINE_NOT_IMPORTED'))`,
+          [importId,foreign.operation_id,foreign.line_id,foreign.earlier_operation]);
+        await client.query("COMMIT");return "wait";
+      }
+      for(const r of rows){
+        await client.query('UPDATE rockdev.source_topo_import_lines SET contribution_id=$2::uuid WHERE operation_id=$1 AND contribution_id IS NULL',[r.operation_id,r.earlier_contribution]);
+        await client.query(`INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail) VALUES('source-topo-importer',$2,'source_topo_import',$1,
+          jsonb_build_object('operationId',$3::text,'lineId',$4::text,'earlierOperationId',$5::text,'contributionId',$6::text,'contributionState',$7::text,
+            'reason',CASE WHEN $8::boolean THEN 'SAME_MARKUP' WHEN $9::boolean THEN 'PERSON_EDITED' ELSE 'SOURCE_CHANGED' END))`,
+          [importId,r.same?'source_topo_import.redelivery_linked':'source_topo_import.line_kept',r.operation_id,r.line_id,r.earlier_operation,r.earlier_contribution,r.earlier_state,Boolean(r.same),r.person]);
+      }
+      await client.query("COMMIT");return "linked";
+    }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
+    finally{client.release();}
   }
 
   /** The drawing session opens asynchronously after the first problem is attached.
@@ -641,4 +691,24 @@ export function startSourceTopoImports(importer:SourceTopoImporter,feed:SourceTo
     await importer.tick();})().catch(onError).finally(()=>{pending=undefined;});};
   const timer=setInterval(run,15_000);timer.unref();run();
   return async()=>{stopped=true;clearInterval(timer);await pending;};
+}
+
+/** What the source topo importer is doing, for operators: a pending import whose boulder the owner currently hides is
+ * parked by design (it resumes when a delivery shows the boulder again), never stuck. */
+export async function sourceTopoImportStatus(pool:Pick<DatabasePool,'query'>){
+  const states=(await pool.query<{state:string;n:string}>('SELECT state::text,count(*) n FROM rockdev.source_topo_imports GROUP BY 1')).rows;
+  const pending=(await pool.query<{reason:string;detail:string|null;n:string;oldest:Date;sample:string}>(`
+    SELECT CASE WHEN c.id IS NULL THEN 'BOULDER_NOT_IN_OWNER_REPLICA' WHEN NOT c.available OR c.record->>'stage'='ARCHIVED' THEN 'PARKED_BOULDER_HIDDEN_ON_OWNER'
+        WHEN i.photo_id IS NULL THEN 'WAITING_FOR_PHOTO' ELSE 'DRAWING' END reason,
+      CASE WHEN c.id IS NOT NULL AND (NOT c.available OR c.record->>'stage'='ARCHIVED')
+        THEN 'boulder '||CASE WHEN c.record->>'stage'='ARCHIVED' THEN 'archived' ELSE 'not readable' END||' on the owner'||coalesce('; last owner change by '||(c.owner_provenance->>'actor'),'') END detail,
+      count(*)::text n,min(i.created_at) oldest,min(i.id::text) sample
+    FROM rockdev.source_topo_imports i
+    LEFT JOIN LATERAL (SELECT * FROM rockdev.climbing_cache c WHERE c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases) LIMIT 1) c ON true
+    WHERE i.state='PENDING' GROUP BY 1,2 ORDER BY 3 DESC`)).rows;
+  const decisions=(await pool.query<{action:string;reason:string;n:string}>(`SELECT action,detail->>'reason' reason,count(*)::text n FROM rockdev.audit_events
+    WHERE target_type='source_topo_import' AND action IN ('source_topo_import.redelivery_linked','source_topo_import.line_kept') GROUP BY 1,2`)).rows;
+  return {schemaVersion:1 as const,states:Object.fromEntries(states.map(r=>[r.state,Number(r.n)])),
+    pending:pending.map(r=>({reason:r.reason,detail:r.detail,count:Number(r.n),oldest:r.oldest.toISOString(),sampleImportId:r.sample})),
+    redeliveries:decisions.map(r=>({action:r.action,reason:r.reason,count:Number(r.n)}))};
 }
