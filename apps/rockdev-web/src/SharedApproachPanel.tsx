@@ -184,6 +184,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {onRoute?<Button size="small" icon={<Navigation size={14}/>} onClick={()=>onRoute(parking.location.coordinates)}>{t('Route to parking')}</Button>:null}
       {actions.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...action})=>({...action,onClick:onSelect}))}}><Button size="small" type="text" aria-label={t('Actions for {name}',{name:parking.name})} icon={<EllipsisVertical size={16}/>}/></Dropdown>:null}</div>;};
   const renderApproach=(item:Alternative)=>{const presented=sectorPresentedPath(item.path,place.placeId,sectorOutline,item.approach);return <AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name||t('Unnamed approach')}
+    obsolete={item.path.obsolete}
     actions={[
       {key:'gpx',label:t('Export GPX'),disabled:!presented,icon:<ArrowDownToLine size={14}/>,onSelect:()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(String(cause));}}},
       {key:'share',label:t('Share walking path'),disabled:!presented,icon:<Share2 size={14}/>,onSelect:()=>attempt(async()=>shareApproachFile(fileFor(item)))},
@@ -244,7 +245,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {!loading&&!alternatives.length&&!unmapped.approaches.length?<Typography.Text type="secondary">{t('No approaches saved for this Sector.')}</Typography.Text>:null}
       {alternatives.length&&!visible.length?<Empty description={t('No Sector path matches these characteristics.')}/>:null}
       {otherParkings.length?<details className="approach-other-parking"><summary>{t('Other parking ({count})',{count:otherParkings.length})}</summary>
-        {otherParkings.map(parking=><AccessCard id={`access-parking-${parking.parkingId}`} key={parking.parkingId} name={parking.name} kind="parking"
+        {otherParkings.map(parking=><AccessCard id={`access-parking-${parking.parkingId}`} key={parking.parkingId} name={parking.name} kind="parking" obsolete={parking.obsolete}
           {...(onRoute?{onRoute:()=>onRoute(parking.location.coordinates)}:{})} actions={parkingActions(parking)}>{parkingInfo(parking)}</AccessCard>)}</details>:null}
       {alternatives.length>1?<details><summary>{t('Filter routes')}</summary><div className="approach-filter-grid">{(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).map(key=><label key={key}>
         <span>{key==='APPROACH_DISTANCE'?t('Distance'):key==='APPROACH_SAFETY'?t('Safety'):t('Steepness')}</span><Select mode="multiple" style={{width:'100%'}} placeholder={t('Any')} allowClear value={pathFilters[key]??[]} options={characteristicStarOptions(key)} onChange={value=>setPathFilters(current=>({...current,[key]:value}))}/></label>)}</div></details>:null}

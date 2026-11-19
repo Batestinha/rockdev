@@ -1456,20 +1456,21 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>(),parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
       for(const parking of access.parkings)if(!parking.tombstonedAt&&(placeTab==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
-        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,estimated:parking.estimated,coordinate:parking.location.coordinates});
+        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,estimated:parking.estimated,obsolete:Boolean(parking.obsolete),coordinate:parking.location.coordinates});
         parkingOwners.set(parking.parkingId,parking.placeIds.find(id=>mapContainerContext.accessSectorIds.includes(id))??
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
       for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>value.sectorId===sectorId&&!value.retiredAt)){
         const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
-        const preferred=owner.preferred||automaticPreference.has(approachPreferenceKey(sectorId,approach.approachId,path.pathId));
+        // An obsolete path (awaiting an update from its producer) is never drawn preferred, by the owner or by this ranking.
+        const obsolete=Boolean(path.obsolete),preferred=!obsolete&&(owner.preferred||automaticPreference.has(approachPreferenceKey(sectorId,approach.approachId,path.pathId)));
         const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred,preferenceTier:owner.preferenceTier};
         // The shared owner resolver handles start, cut and adopted joins once. Presentation only slices
         // its exact result at retained part boundaries, keeping shared-route selection and dash semantics.
         approachOverlayPieces(approach,path).forEach((piece,index)=>{
           const signature=approachOverlaySignature(piece),retained=lines.get(signature);
-          if(retained){retained.preferred||=preferred;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
-          else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,choices:[choice]});
+          if(retained){retained.preferred||=preferred;retained.obsolete&&=obsolete;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
+          else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,obsolete,choices:[choice]});
         });
       }
     }
