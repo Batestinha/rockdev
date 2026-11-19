@@ -6,6 +6,7 @@ import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {isGuideSection} from '@topomare/rockexplorer/climbing/guide-access';
 import {lockPathNetwork,normalizePathTopology,pathNetworkHead,resolveNetworkSections} from './path-network-service.js';
 import {retainPathSections} from './path-section-service.js';
+import {RockdevTrailService} from './trail-service.js';
 
 // UUID for the machine author of a source import in the existing immutable Trails ledger.
 const importer='7a81c649-68ca-5b1a-a273-10c62b73a4ca';
@@ -20,10 +21,15 @@ export async function bindGuideTrails(db:PoolClient,record:ClimbingRecord,availa
     !isGuideSection(s)||s.path.classification!=='UNVERIFIED'||record.traceComparisons?.length));
   // A guide trace awaiting comparison remains visible in the owner record.
   // Materialize it once the comparison has selected the actual physical section.
-  if(!free.length||!record.traceComparisons?.length&&!free.some(isGuideSection)){await db.query('DELETE FROM rockdev.climbing_trail_bindings WHERE record_id=$1',[record.id]);return;}
+  if(!free.length||!record.traceComparisons?.length&&!free.some(isGuideSection)){
+    const ended=(await db.query<{segment_id:string}>('DELETE FROM rockdev.climbing_trail_bindings WHERE record_id=$1 RETURNING segment_id::text',[record.id])).rows;
+    if(ended.length){await lockPathNetwork(db);await retireUnboundGuideTrails(db,ended.map(row=>row.segment_id));}
+    return;
+  }
   await lockPathNetwork(db);
   const ids=[...new Set(free.map(s=>s.path!.segmentId))];
-  await db.query('DELETE FROM rockdev.climbing_trail_bindings WHERE record_id=$1 AND NOT(segment_id=ANY($2::uuid[]))',[record.id,ids]);
+  const ended=(await db.query<{segment_id:string}>('DELETE FROM rockdev.climbing_trail_bindings WHERE record_id=$1 AND NOT(segment_id=ANY($2::uuid[])) RETURNING segment_id::text',[record.id,ids])).rows;
+  if(ended.length)await retireUnboundGuideTrails(db,ended.map(row=>row.segment_id));
   let behind=false;
   for(const section of free){
     const path=section.path!,head=await pathNetworkHead(db,path.segmentId);
@@ -59,4 +65,33 @@ export async function deliverGuideTrailUpdates(db:PoolClient,owner:ClimbingClien
     }
     await db.query('DELETE FROM rockdev.climbing_trail_updates WHERE record_id=$1 AND generation=$2',[row.record_id,row.generation]);
   }
+}
+
+export type UnboundGuideTrail={id:string;revision:number;name:string|null;metres:number};
+/** A trail the guide import made, and no person has touched since, mirrors owner guide sections. Once no owner record
+ * binds any of its sections, it shows a guide line the owner has replaced or withdrawn, so it is retired: a new
+ * audited revision through the ordinary trail mutation, with every earlier revision and its sections kept, so it can be
+ * restored. A person's trail, or an imported one a person has since edited, is never retired here.
+ * Live 2026-11-19: 28 such trails, among them Azoia trails 3-6 drawn beside the Arribas Direitas approach.
+ * segmentIds limits the check to trails using those sections (the bindings that just ended); apply=false previews. */
+export async function retireUnboundGuideTrails(db:PoolClient,segmentIds?:readonly string[],apply=true):Promise<UnboundGuideTrail[]>{
+  const rows=(await db.query<{id:string;revision:string;name:string|null;metres:number}>(`SELECT t.id::text,t.revision::text,t.payload->>'name' name,
+      round(ST_Length(t.geometry::geography))::int metres FROM rockdev.authored_trails t
+    WHERE t.retired_at IS NULL AND t.payload->>'createdBy'=$1 AND t.payload->>'updatedBy'=$1
+      AND NOT EXISTS(SELECT 1 FROM rockdev.authored_trail_revisions r WHERE r.trail_id=t.id AND r.actor_user_id<>$1::uuid)
+      AND EXISTS(SELECT 1 FROM rockdev.path_segment_uses u WHERE u.owner_kind='TRAIL' AND u.owner_id=t.id AND u.owner_revision=t.revision
+        AND ($2::uuid[] IS NULL OR u.segment_id=ANY($2::uuid[])))
+      AND NOT EXISTS(SELECT 1 FROM rockdev.path_segment_uses u JOIN rockdev.climbing_trail_bindings b ON b.segment_id=u.segment_id
+        WHERE u.owner_kind='TRAIL' AND u.owner_id=t.id AND u.owner_revision=t.revision)
+    ORDER BY t.id FOR UPDATE OF t`,[importer,segmentIds?[...segmentIds]:null])).rows;
+  const found=rows.map(row=>({id:row.id,revision:Number(row.revision),name:row.name,metres:Number(row.metres)}));
+  if(!apply||!found.length)return found;
+  // The trail mutation sets its own statement timeout; keep the caller's for the rest of its transaction.
+  const timeout=(await db.query<{statement_timeout:string}>('SHOW statement_timeout')).rows[0]!.statement_timeout;
+  try{
+    const trails=new RockdevTrailService(undefined as never);
+    for(const trail of found)await trails.retire(importer,trail.id,{mutationId:mutationId(['retire-unbound-guide-trail',trail.id,trail.revision]),
+      observedAt:new Date().toISOString(),expectedRevision:trail.revision},db);
+  }finally{await db.query(`SELECT set_config('statement_timeout',$1,true)`,[timeout]);}
+  return found;
 }
