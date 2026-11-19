@@ -23,13 +23,13 @@ export async function bindGuideTrails(db:PoolClient,record:ClimbingRecord,availa
   // Materialize it once the comparison has selected the actual physical section.
   if(!free.length||!record.traceComparisons?.length&&!free.some(isGuideSection)){
     const ended=(await db.query<{segment_id:string}>('DELETE FROM rockdev.climbing_trail_bindings WHERE record_id=$1 RETURNING segment_id::text',[record.id])).rows;
-    if(ended.length){await lockPathNetwork(db);await retireUnboundGuideTrails(db,ended.map(row=>row.segment_id));}
+    if(ended.length){await lockPathNetwork(db);await retireEnded(db,ended.map(row=>row.segment_id));}
     return;
   }
   await lockPathNetwork(db);
   const ids=[...new Set(free.map(s=>s.path!.segmentId))];
   const ended=(await db.query<{segment_id:string}>('DELETE FROM rockdev.climbing_trail_bindings WHERE record_id=$1 AND NOT(segment_id=ANY($2::uuid[])) RETURNING segment_id::text',[record.id,ids])).rows;
-  if(ended.length)await retireUnboundGuideTrails(db,ended.map(row=>row.segment_id));
+  if(ended.length)await retireEnded(db,ended.map(row=>row.segment_id));
   let behind=false;
   for(const section of free){
     const path=section.path!,head=await pathNetworkHead(db,path.segmentId);
@@ -67,6 +67,15 @@ export async function deliverGuideTrailUpdates(db:PoolClient,owner:ClimbingClien
   }
 }
 
+/** The replica pass (also start-up's first pass) must never fail on a retirement: a failed one is rolled back on its
+ * own, logged, and left for the next binding change or the operator step; the binding change itself still applies. */
+async function retireEnded(db:PoolClient,segmentIds:readonly string[]){
+  await db.query('SAVEPOINT retire_unbound_guide_trails');
+  try{await retireUnboundGuideTrails(db,segmentIds);await db.query('RELEASE SAVEPOINT retire_unbound_guide_trails');}
+  catch(error){await db.query('ROLLBACK TO SAVEPOINT retire_unbound_guide_trails');
+    console.error(JSON.stringify({level:40,time:Date.now(),event:'guide-trail-retirement-retained-for-retry',segments:segmentIds.length,
+      err:error instanceof Error?error.message.slice(0,300):String(error)}));}
+}
 export type UnboundGuideTrail={id:string;revision:number;name:string|null;metres:number};
 /** A trail the guide import made, and no person has touched since, mirrors owner guide sections. Once no owner record
  * binds any of its sections, it shows a guide line the owner has replaced or withdrawn, so it is retired: a new
