@@ -15,12 +15,14 @@ describe.skipIf(!file)('guidebook and field trail ownership',()=>{
     await discoveryDatabaseFixture(file!,async(db)=>{
       const sourceId=randomUUID(),evidence=()=>({sourceId,edition:randomUUID(),recordedAt:'2025-01-01T00:00:00Z',evidenceId:randomUUID()});
       const line=(x:number):[number,number][]=>[[x,38.3],[x-0.001,38.3],[x-0.002,38.3]];
+      const revisions=new Map<string,number>();
       const deliver=async(wrapper:string,sections:ReturnType<typeof guideSection>[],available=true)=>{
-        const record={...accessRecord(wrapper,'PATH_SEGMENT','Walk','PUBLIC'),...(available?{}:{stage:'ARCHIVED' as const}),sources:[{sourceId,subjectId:wrapper}],
+        const revision=(revisions.get(wrapper)??0)+1;revisions.set(wrapper,revision);
+        const record={...accessRecord(wrapper,'PATH_SEGMENT','Walk','PUBLIC'),revision,...(available?{}:{stage:'ARCHIVED' as const}),sources:[{sourceId,subjectId:wrapper}],
           line:{type:'LineString' as const,coordinates:sections[0]?.coordinates??line(-9.5)},pathSections:sections,
           traceComparisons:sections.length?[{proofSha256:'a'.repeat(64),graphSha256:null,first:0,last:2,outcome:'GUIDEBOOK' as const}]:[]};
-        await db.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,1,$4,$2,$3)
-          ON CONFLICT(id) DO UPDATE SET revision=rockdev.climbing_cache.revision+1,available=EXCLUDED.available,record=EXCLUDED.record`,[wrapper,[wrapper],JSON.stringify(record),available]);
+        await db.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,$5,$4,$2,$3)
+          ON CONFLICT(id) DO UPDATE SET revision=EXCLUDED.revision,available=EXCLUDED.available,record=EXCLUDED.record`,[wrapper,[wrapper],JSON.stringify(record),available,revision]);
         await bindGuideTrails(db,record as never,available);
       };
       const trail=async(id:string)=>(await db.query<{revision:string;retired:boolean;updated_by:string}>(
