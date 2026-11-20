@@ -35,6 +35,12 @@ type PointEdit={id:string;name:string;coordinate?:ApproachCoordinate;notes:strin
 const associationKey=(value:{approachId:string;pathId:string})=>`${value.approachId}:${value.pathId}`;
 const ownerKey=(value:{sectorId:string;pathId:string})=>`${value.sectorId}:${value.pathId}`;
 
+/** The owner's stored end when it is not on the sector border (core 2.5.1): the shared card says so. */
+function approachBorder(path:ApproachPathRecordV3):{outcome:'UNREACHED';gapMetres:number|null}|{outcome:'STARTS_INSIDE'}|undefined{
+  const terminal=path.terminal;
+  return terminal?.outcome==='UNREACHED'?{outcome:'UNREACHED',gapMetres:terminal.gapMetres??null}:terminal?.outcome==='STARTS_INSIDE'?{outcome:'STARTS_INSIDE'}:undefined;
+}
+
 export function SharedApproachPanel({place,online,canEdit,onChanged,initialAccess,onAccess,onShowAllAccess,onRoute}:{
   place:RockdevPlaceV5;online:boolean;canEdit:boolean;onChanged:()=>void;initialAccess?:RockdevAccessPlaceResponseV3;
   onAccess?:(access:RockdevAccessPlaceResponseV3)=>void;onShowAllAccess?:()=>void;onRoute?:(coordinate:ApproachCoordinate)=>void;
@@ -182,7 +188,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {onRoute?<Button size="small" icon={<Navigation size={14}/>} onClick={()=>onRoute(parking.location.coordinates)}>{t('Route to parking')}</Button>:null}
       {actions.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...action})=>({...action,onClick:onSelect}))}}><Button size="small" type="text" aria-label={t('Actions for {name}',{name:parking.name})} icon={<EllipsisVertical size={16}/>}/></Dropdown>:null}</div>;};
   const renderApproach=(item:Alternative)=>{const presented=sectorPresentedPath(item.path,place.placeId,sectorOutline,item.approach);return <AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name||t('Unnamed approach')}
-    obsolete={item.path.obsolete} preferred={isPreferred(item)}
+    obsolete={item.path.obsolete} preferred={isPreferred(item)} border={approachBorder(item.path)}
     actions={[
       {key:'gpx',label:t('Export GPX'),disabled:!presented,icon:<ArrowDownToLine size={14}/>,onSelect:()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(String(cause));}}},
       {key:'share',label:t('Share walking path'),disabled:!presented,icon:<Share2 size={14}/>,onSelect:()=>attempt(async()=>shareApproachFile(fileFor(item)))},
@@ -213,7 +219,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
           characteristics:{expectedRevision:values.revision,expectedGeometryRevision:values.geometryRevision,value:[
             ...item.path.characteristics.filter(c=>c.key==='APPROACH_SAFETY').map(({key,valueSchemaVersion,value})=>({key,valueSchemaVersion,value})),
             ...(values.steepness?[{key:'APPROACH_STEEPNESS' as const,valueSchemaVersion:1 as const,value:{stars:values.steepness}}]:[])]}});}}:{})}/>:<>
-        <Alert type="info" message={t('This approach cannot be displayed from its saved sections. Refresh access or edit its geometry.')}/>
+        {item.path.terminal?.outcome==='STARTS_INSIDE'?null:<Alert type="info" message={t('This approach cannot be displayed from its saved sections. Refresh access or edit its geometry.')}/>}
         {parkingLine(item)}{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}</>}
       {item.path.sectorBindings?.some(binding=>binding.sectorId===place.placeId&&binding.status==='NEEDS_REVIEW')?<Alert type="warning" message={t('This approach needs to be connected to the sector boundary. Edit its final section and choose Finish on sector boundary.')}/>:null}
       </AccessCard>;};

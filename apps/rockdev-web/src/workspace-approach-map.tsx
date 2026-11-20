@@ -26,7 +26,8 @@ export type WorkspaceAccessOverlay={
   sectorId:string;
   parkings:{parkingId:string;name:string;estimated?:boolean|undefined;obsolete?:boolean|undefined;coordinate:ApproachCoordinate}[];
   /** obsolete: awaiting an update from its producer; a shared piece is obsolete only while every path drawing it is. */
-  lines:{lineId:string;coordinates:ApproachCoordinate[];connectorRanges?:[number,number][];preferred:boolean;obsolete?:boolean|undefined;choices:WorkspaceAccessPathChoice[]}[];
+  /** endsShortMetres: the walk's owner terminal stops short of its sector (UNREACHED, 2.5.1); only its last piece carries it. */
+  lines:{lineId:string;coordinates:ApproachCoordinate[];connectorRanges?:[number,number][];preferred:boolean;obsolete?:boolean|undefined;endsShortMetres?:number|undefined;choices:WorkspaceAccessPathChoice[]}[];
   onParking:(parkingId:string)=>void;onPaths:(choices:WorkspaceAccessPathChoice[])=>void;
 };
 export const WorkspaceApproachMapContext=createContext<((value:WorkspaceMapEditing|undefined)=>void)|undefined>(undefined);

@@ -526,7 +526,7 @@ export function PlaceMap({
     [geographicSelection,geographicLocateRevision]);
   const access=useMemo(()=>({
     parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,estimated:p.estimated,obsolete:p.obsolete,coordinate:p.coordinate})),
-    lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,routeIds:line.choices.map(choice=>`${choice.approachId}:${choice.pathId}`),coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,obsolete:line.obsolete,name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
+    lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,routeIds:line.choices.map(choice=>`${choice.approachId}:${choice.pathId}`),coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,obsolete:line.obsolete,...(line.endsShortMetres!==undefined?{endsShortMetres:line.endsShortMetres}:{}),name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
   }),[accessOverlay]);
   const footprints=useMemo(()=>containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),[containerFootprints,selectedFootprint]);
   const label=markerPlacementEnabled?t("Place a draft marker on the map"):coordinatePicking?t("Choose coordinates for the new location"):terrainTool==="PROFILE"?t("Choose two points for a LiDAR elevation profile"):terrainTool==="ELEVATION"?t("Choose a point to sample LiDAR elevation"):t("RockDev locations map");
