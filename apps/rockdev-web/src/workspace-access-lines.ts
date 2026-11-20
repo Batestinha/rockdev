@@ -19,10 +19,15 @@ export function workspaceAccessLines(values:readonly RockdevAccessPlaceResponseV
       const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??unnamed,preferred,preferenceTier:owner.preferenceTier};
       // The shared owner resolver handles start, cut and adopted joins once. Presentation only slices
       // its exact result at retained part boundaries, keeping shared-route selection and dash semantics.
-      approachOverlayPieces(approach,path).forEach((piece,index)=>{
-        const signature=approachOverlaySignature(piece),retained=lines.get(signature);
-        if(retained){retained.preferred||=preferred;retained.obsolete&&=obsolete;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
-        else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,obsolete,choices:[choice]});
+      // A walk whose owner terminal stops short of the sector (2.5.1) is labelled on its last piece only.
+      const short=path.terminal?.outcome==='UNREACHED'&&typeof path.terminal.gapMetres==='number'?path.terminal.gapMetres:undefined;
+      const pieces=approachOverlayPieces(approach,path);
+      pieces.forEach((piece,index)=>{
+        const signature=approachOverlaySignature(piece),retained=lines.get(signature),endsShort=index===pieces.length-1?short:undefined;
+        if(retained){retained.preferred||=preferred;retained.obsolete&&=obsolete;if(endsShort!==undefined)retained.endsShortMetres=endsShort;
+          if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
+        else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,obsolete,
+          ...(endsShort!==undefined?{endsShortMetres:endsShort}:{}),choices:[choice]});
       });
     }
   }

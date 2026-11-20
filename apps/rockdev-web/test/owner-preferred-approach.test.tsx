@@ -62,3 +62,18 @@ describe('the owner alone decides the preferred approach (11-20)',()=>{
     expect(panel(value)).not.toContain('data-preferred');
   });
 });
+
+describe('walks whose owner terminal does not reach the sector (core 2.5.1)',()=>{
+  const terminal=(outcome:'UNREACHED'|'STARTS_INSIDE',gapMetres:number|null)=>({outcome,cut:null,extensionId:null,route:null,gapMetres,outlineSha256:'b'.repeat(64)});
+  const ended=(record:ApproachRecordV3,end:ReturnType<typeof terminal>)=>({...record,paths:record.paths.map(path=>({...path,terminal:end}))} as ApproachRecordV3);
+  it('labels a walk that stops short on its last piece only, and draws a walk that starts inside its sector not at all',()=>{
+    const value=access([ended(owned(approach(10,'Short of the sector',38),false),terminal('UNREACHED',170.4)),
+      ended(owned(approach(20,'Starts inside',38.01),false),terminal('STARTS_INSIDE',null))]);
+    const lines=workspaceAccessLines([value],'Unnamed approach');
+    expect(lines.every(line=>line.choices[0]!.name==='Short of the sector')).toBe(true);
+    expect(lines.map(line=>line.endsShortMetres)).toEqual([...lines.slice(0,-1).map(()=>undefined),170.4]);
+    const html=panel(value);
+    expect(html).toContain('Starts inside the sector: not drawn on the map');expect(html).toContain('Ends 170 m short of the sector');
+    expect(html).not.toContain('This approach cannot be displayed from its saved sections');
+  });
+});

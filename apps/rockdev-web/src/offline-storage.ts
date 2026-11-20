@@ -44,6 +44,7 @@ import {
   type RockdevOfflinePermitEnrollmentResponseV1,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
+import {openSnapshotOffThread,sealSnapshotOffThread} from './offline-vault-client.js';
 import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
 import {prepareOfflineApproachRecoveryV3} from './offline-approach-recovery-v3.js';
 import {OFFLINE_PIN_PATTERN,derivePinKey as deriveSharedPinKey,deviceWrappingKey as sharedDeviceWrappingKey,unwrapOfflineKey,wrapOfflineKey,type DeviceKeyStore,type WrappedOfflineKey} from '@topomare/rockexplorer/map/offline-key';
@@ -77,12 +78,26 @@ interface QueueIndex {
 }
 
 export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string; permit?:RockdevOfflinePermitEnrollmentResponseV1|undefined; deviceRevokedAt?:string|undefined; approachSnapRadiusMetres?:number|undefined};
+// One schema per saved version, chosen by its schemaVersion. A z.union of the ten versions tried them in order and parsed
+// the whole national workspace (~18 MB, 11-20) against every older one before reaching V16, on each vault load, save and
+// update. Only the schema with the matching schemaVersion literal can accept a workspace, so the result is the same.
+const SavedWorkspaceSchemas:Readonly<Record<number,z.ZodType<RockdevOfflineWorkspace,z.ZodTypeDef,unknown>>>={
+  6:RockdevOfflineWorkspaceManifestV6Schema,7:RockdevOfflineWorkspaceManifestV7Schema,8:RockdevOfflineWorkspaceManifestV8Schema,
+  9:RockdevOfflineWorkspaceManifestV9Schema,11:RockdevOfflineWorkspaceManifestV11Schema,12:RockdevOfflineWorkspaceManifestV12Schema,
+  13:RockdevOfflineWorkspaceManifestV13Schema,14:RockdevOfflineWorkspaceManifestV14Schema,15:RockdevOfflineWorkspaceManifestV15Schema,
+  16:RockdevOfflineWorkspaceManifestV16Schema,
+};
+const SavedWorkspaceSchema=z.unknown().transform((raw,ctx):RockdevOfflineWorkspace=>{
+  const version=raw&&typeof raw==='object'?(raw as {schemaVersion?:unknown}).schemaVersion:undefined;
+  const schema=typeof version==='number'?SavedWorkspaceSchemas[version]:undefined;
+  if(!schema){ctx.addIssue({code:'custom',path:['schemaVersion'],message:'Unsupported saved workspace version'});return z.NEVER;}
+  const parsed=schema.safeParse(raw);
+  if(!parsed.success){for(const issue of parsed.error.issues)ctx.addIssue(issue);return z.NEVER;}
+  return parsed.data;
+});
 const SnapshotShapeSchema = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
-  workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
-    RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
-    RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
-    RockdevOfflineWorkspaceManifestV14Schema,RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineWorkspaceManifestV16Schema]),
+  workspace: SavedWorkspaceSchema,
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
   permit:RockdevOfflinePermitEnrollmentResponseV1Schema.optional(),
@@ -232,6 +247,15 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
     cachedAt: candidate.cachedAt,
   });
   return { snapshot, migrated: true, archiveKey: "snapshot:v5" };
+}
+
+/** The saved snapshot record's plaintext (UTF-8 JSON) after validation, and back. offline-vault-worker.ts runs these
+ * off the page's main thread (11-20: the national workspace is ~18 MB); the store falls back to them on the page. */
+export function encodeSavedSnapshot(snapshot:unknown):Uint8Array<ArrayBuffer>{
+  return new TextEncoder().encode(JSON.stringify(SnapshotSchema.parse(snapshot)));
+}
+export function decodeSavedSnapshot(plaintext:ArrayBuffer):ReturnType<typeof upgradeRockdevOfflineSnapshot>{
+  return upgradeRockdevOfflineSnapshot(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plaintext)));
 }
 
 const SavedRopedClimbsSchema=z.object({accountId:UuidSchema,savedAt:IsoDateTimeSchema}).passthrough();
@@ -443,7 +467,7 @@ export class RockdevEncryptedOfflineStore {
         ...await wrapOfflineKey(workspaceKey, pin === undefined ? { device: await deviceWrappingKey(database) } : { pin }) };
       const store = new RockdevEncryptedOfflineStore(database, workspaceKey);
       const initialRecord = initialSnapshot
-        ? await store.encryptRecord("snapshot", SnapshotSchema.parse(initialSnapshot)) : undefined;
+        ? await store.encryptSnapshot(initialSnapshot) : undefined;
       const transaction = database.transaction(["keys", "settings", "records"], "readwrite");
       const done = transactionPromise(transaction);
       try {
@@ -569,7 +593,10 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async saveSnapshot(snapshot: RockdevOfflineSnapshot): Promise<void> {
-    await this.putEncrypted("snapshot", SnapshotSchema.parse(snapshot));
+    const record = await this.encryptSnapshot(snapshot);
+    const transaction = this.database.transaction("records", "readwrite");
+    transaction.objectStore("records").put(record);
+    await transactionPromise(transaction);
   }
 
   async updateSnapshot(update:(current:RockdevOfflineSnapshot)=>RockdevOfflineSnapshot):Promise<RockdevOfflineSnapshot>{
@@ -578,11 +605,11 @@ export class RockdevEncryptedOfflineStore {
     for(let retry=0;retry<5;retry++){
       const source=await this.getRecord("snapshot");
       if(!source)throw new Error("The encrypted offline workspace is missing");
-      const upgraded=upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
+      const upgraded=await this.decryptSnapshot(source);
       if(upgraded.migrated){await this.loadSnapshot();continue;}
       const current=upgraded.snapshot;
-      const next=SnapshotSchema.parse(update(current));
-      const replacement=await this.encryptRecord("snapshot",next);
+      const next=update(current);
+      const replacement=await this.encryptSnapshot(next);
       const transaction=this.database.transaction("records","readwrite");
       const done=transactionPromise(transaction),records=transaction.objectStore("records");
       const persisted=await requestPromise(records.get("snapshot")) as EncryptedRecord|undefined;
@@ -597,11 +624,11 @@ export class RockdevEncryptedOfflineStore {
   async loadSnapshot(): Promise<RockdevOfflineSnapshot | undefined> {
     const source = await this.getRecord("snapshot");
     if (!source) return undefined;
-    const { snapshot, migrated, archiveKey } = upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
+    const { snapshot, migrated, archiveKey } = await this.decryptSnapshot(source);
     // Retired sync formats fail before migration; neither queue nor snapshot is destroyed.
     await this.queueEntries();
     if (migrated) {
-      const replacement = await this.encryptRecord("snapshot", snapshot);
+      const replacement = await this.encryptSnapshot(snapshot);
       const transaction = this.database.transaction("records", "readwrite");
       const done = transactionPromise(transaction);
       const records = transaction.objectStore("records");
@@ -1065,6 +1092,23 @@ export class RockdevEncryptedOfflineStore {
       if (error instanceof DOMException && error.name === "NotFoundError") return undefined;
       throw error;
     }
+  }
+
+  /** Encrypt the snapshot record: validated, serialized and encrypted in the vault worker when it runs, else on the page. */
+  private async encryptSnapshot(snapshot: unknown): Promise<EncryptedRecord> {
+    const sealed = await sealSnapshotOffThread(this.encryptionKey, snapshot);
+    if (sealed) return { id: "snapshot", iv: sealed.iv, ciphertext: sealed.ciphertext, updatedAt: new Date().toISOString() };
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, this.encryptionKey, encodeSavedSnapshot(snapshot));
+    return { id: "snapshot", iv: iv.buffer, ciphertext, updatedAt: new Date().toISOString() };
+  }
+
+  /** Decrypt, parse and upgrade the snapshot record, in the vault worker when it runs, else on the page. */
+  private async decryptSnapshot(record: EncryptedRecord): Promise<ReturnType<typeof upgradeRockdevOfflineSnapshot>> {
+    const opened = await openSnapshotOffThread(this.encryptionKey, record);
+    if (opened) return opened;
+    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: record.iv }, this.encryptionKey, record.ciphertext);
+    return decodeSavedSnapshot(plaintext);
   }
 
   private async encryptRecord(id: string, value: unknown): Promise<EncryptedRecord> {

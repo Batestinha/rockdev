@@ -1,3 +1,4 @@
+import {afterFirstMapIdle,whenBrowserIdle} from './first-map-idle.js';
 import {saveRecordMedia} from './record-view-media-cache.js';
 import {loadClimbingAttribution} from './climbing-record-api.js';
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
@@ -299,7 +300,7 @@ export function RockdevOfflineProvider({
   // Nothing to unlock: a device-protected workspace opens by itself, and a signed-in device gets one.
   useEffect(() => {
     if (checkingSupport || !supported || storeRef.current) { if (initialStore) void rockdevOfflineKeyMode().then(setKeyMode).catch(() => undefined); return; }
-    let active = true; let timer: ReturnType<typeof setTimeout> | undefined;
+    let active = true;
     void (async () => {
       const mode = await rockdevOfflineKeyMode(); if (!active) return;
       setKeyMode(mode);
@@ -309,11 +310,14 @@ export function RockdevOfflineProvider({
         if (!active || !cached || cached.identity.id !== session.user.id) { store.close(); if (active) setStatus("This offline workspace belongs to another Topomare account"); return; }
         storeRef.current = store; setSnapshot(cached); setConfigured(true); setUnlocked(true);
       } else if (mode === "NONE" && navigator.onLine) {
-        // Wait out the first map load: this downloads the workspace.
-        timer = setTimeout(() => { if (active) void setup().catch(() => setStatus("Offline storage could not be prepared. Retry in Offline & Sync.")); }, 5000);
+        // This downloads the national workspace (~18 MB): start only once the first map load has drawn (at most 60 s),
+        // and then when the browser is idle, so it never competes with what the person opened Rockdev for (11-20).
+        await afterFirstMapIdle(60_000); if (!active) return;
+        await whenBrowserIdle(10_000); if (!active) return;
+        void setup().catch(() => setStatus("Offline storage could not be prepared. Retry in Offline & Sync."));
       }
     })().catch(error => { if (active) setStatus(error instanceof Error ? error.message : "Offline storage is unavailable"); });
-    return () => { active = false; clearTimeout(timer); };
+    return () => { active = false; };
   }, [checkingSupport, supported, session.user.id, setup, initialStore]);
 
   const lock = useCallback(() => {

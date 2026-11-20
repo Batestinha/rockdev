@@ -1,4 +1,3 @@
-import {RockdevOfflineWorkspaceManifestV16Schema} from '@topomare/rockdev-contracts';
 import {RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineSyncBatchV12Schema,RockdevOfflineSyncReceiptV12Schema,type RockdevOfflineSyncBatchV12} from '@topomare/rockdev-contracts';
 import {
   RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
@@ -15,6 +14,8 @@ import {
 import { apiRequest } from "@topomare/rockdev-web-ui";
 import {IncrementalSha256} from "./sha256-incremental.js";
 import { parseServerContract } from "./server-contract.js";
+import {OFFLINE_WORKSPACE_INTEGRITY_MESSAGE,verifyOfflineWorkspaceV16,type OfflineWorkspaceV16} from './offline-workspace-verify.js';
+import {verifyWorkspaceOffThread} from './offline-vault-client.js';
 
 async function responseError(response: Response): Promise<Error> {
   try {
@@ -27,15 +28,26 @@ async function responseError(response: Response): Promise<Error> {
   }
 }
 
+/** The national V16 workspace is parsed, contract-checked and digest-verified in the vault worker, so a first visit's
+ * automatic vault download never blocks the page (11-20). If the worker cannot do it, the page does; a refused digest is
+ * refused the same way on both paths, and contract errors keep their typed form (the page re-runs the check). */
+async function verifiedWorkspaceV16(text:string):Promise<OfflineWorkspaceV16>{
+  const result=await verifyWorkspaceOffThread(text);
+  if(result&&'workspace' in result)return result.workspace;
+  if(result)throw new Error(OFFLINE_WORKSPACE_INTEGRITY_MESSAGE);
+  return verifyOfflineWorkspaceV16(JSON.parse(text));
+}
+
 export async function loadOfflineWorkspace(projectId?: string,current:boolean|13|14|15|16=false,trailIds:readonly string[]=[]) {
   const query = new URLSearchParams();
   if (projectId !== undefined) query.set("projectId", projectId);
   const suffix = query.size === 0 ? "" : `?${query.toString()}`;
   const response = await apiRequest(`/${current===16?'v18':current===15?'v17':current===14?'v14':current===13?'v13':current?"v12":"v8"}/rockdev/offline/workspace${suffix}`,...((current===15||current===16)?[{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({trailIds})}]:[]));
   if (!response.ok) throw await responseError(response);
+  if(current===16)return verifiedWorkspaceV16(await response.text());
   const body=await response.json();
   if(!current)return parseServerContract(RockdevOfflineWorkspaceManifestV11Schema,body,"offline workspace");
-  const workspace=current===16?parseServerContract(RockdevOfflineWorkspaceManifestV16Schema,body,'offline workspace v16'):current===15?parseServerContract(RockdevOfflineWorkspaceManifestV15Schema,body,'offline workspace v15'):current===14?parseServerContract(RockdevOfflineWorkspaceManifestV14Schema,body,'offline workspace v14'):
+  const workspace=current===15?parseServerContract(RockdevOfflineWorkspaceManifestV15Schema,body,'offline workspace v15'):current===14?parseServerContract(RockdevOfflineWorkspaceManifestV14Schema,body,'offline workspace v14'):
     current===13?parseServerContract(RockdevOfflineWorkspaceManifestV13Schema,body,'offline workspace v13'):
     parseServerContract(RockdevOfflineWorkspaceManifestV12Schema,body,"offline workspace v12");
   const {snapshot,...state}=workspace;

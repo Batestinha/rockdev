@@ -30,6 +30,7 @@ import maplibregl,{type ExpressionSpecification,type GeoJSONSource,type Map as M
 import "maplibre-gl/dist/maplibre-gl.css";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
+import {markFirstMapIdle} from './first-map-idle.js';
 import {installPersistentPmtilesProtocol} from "./offline-pmtiles.js";
 import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,SEARCH_AREA_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,terrainConfigurationNeedsApply} from "./site-map-policy.js";
 import {candidatesFromMapHits,detectorAreaFootprintsGeoJson,candidateCameraSelection} from "./detector-map-policy.js";
@@ -301,6 +302,7 @@ export function PlaceMap({
   };
   const attach=(instance:MapLibreMap)=>{
     map.current=instance;
+    instance.once('idle',markFirstMapIdle);
     const releaseClusterImages=installDiscoveryGroupImages(instance);
     return()=>{hitDispatch.cancel();releaseClusterImages();nativeThematic.current?.dispose();nativeThematic.current=undefined;loaded.current=false;if(map.current===instance)map.current=null;};
   };
@@ -524,7 +526,7 @@ export function PlaceMap({
     [geographicSelection,geographicLocateRevision]);
   const access=useMemo(()=>({
     parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,estimated:p.estimated,obsolete:p.obsolete,coordinate:p.coordinate})),
-    lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,routeIds:line.choices.map(choice=>`${choice.approachId}:${choice.pathId}`),coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,obsolete:line.obsolete,name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
+    lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,routeIds:line.choices.map(choice=>`${choice.approachId}:${choice.pathId}`),coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,obsolete:line.obsolete,...(line.endsShortMetres!==undefined?{endsShortMetres:line.endsShortMetres}:{}),name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
   }),[accessOverlay]);
   const footprints=useMemo(()=>containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),[containerFootprints,selectedFootprint]);
   const label=markerPlacementEnabled?t("Place a draft marker on the map"):coordinatePicking?t("Choose coordinates for the new location"):terrainTool==="PROFILE"?t("Choose two points for a LiDAR elevation profile"):terrainTool==="ELEVATION"?t("Choose a point to sample LiDAR elevation"):t("RockDev locations map");
