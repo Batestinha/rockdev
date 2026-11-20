@@ -24,10 +24,11 @@ export type WorkspaceApproachDraft=import('./map-line-draft.js').MapLineDraft;
 export type WorkspaceAccessPathChoice={sectorId?:string;approachId:string;pathId:string;name:string;preferred:boolean;preferenceTier:number|null};
 export type WorkspaceAccessOverlay={
   sectorId:string;
-  parkings:{parkingId:string;name:string;estimated?:boolean|undefined;obsolete?:boolean|undefined;coordinate:ApproachCoordinate}[];
+  /** unverifiedName: the owner marks the name an unverified reading (core 2.6.2): "<name> · Não verificado" on the map. */
+  parkings:{parkingId:string;name:string;estimated?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;coordinate:ApproachCoordinate}[];
   /** obsolete: awaiting an update from its producer; a shared piece is obsolete only while every path drawing it is. */
   /** endsShortMetres: the walk's owner terminal stops short of its sector (UNREACHED, 2.5.1); only its last piece carries it. */
-  lines:{lineId:string;coordinates:ApproachCoordinate[];connectorRanges?:[number,number][];preferred:boolean;obsolete?:boolean|undefined;endsShortMetres?:number|undefined;choices:WorkspaceAccessPathChoice[]}[];
+  lines:{lineId:string;coordinates:ApproachCoordinate[];connectorRanges?:[number,number][];preferred:boolean;obsolete?:boolean|undefined;endsShortMetres?:number|undefined;unverifiedName?:boolean|undefined;choices:WorkspaceAccessPathChoice[]}[];
   onParking:(parkingId:string)=>void;onPaths:(choices:WorkspaceAccessPathChoice[])=>void;
 };
 export const WorkspaceApproachMapContext=createContext<((value:WorkspaceMapEditing|undefined)=>void)|undefined>(undefined);
