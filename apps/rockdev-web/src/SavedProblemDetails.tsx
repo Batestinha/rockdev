@@ -1,5 +1,5 @@
 import {ImportedClimbDetails} from './ImportedClimbDetails.js';
-import {GradeChip,ProblemDescription} from '@topomare/rockexplorer';
+import {GradeChip,ProblemDescription,UnverifiedTag,fieldVerification} from '@topomare/rockexplorer';
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import {useLanguage} from './language.js';
 import {Alert,Button,Card,Form,Input,Modal,Select,Space,Switch,Tag,Typography} from "antd";
@@ -24,6 +24,12 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
   const [form]=Form.useForm<Fields>(),[archiveForm]=Form.useForm<{reason:string}>();
   const name=problem.name??`Problem ${problem.number??Number(problem.stableCode.slice(1))}`;
+  // The owner's unverified marks (core 2.6.0), shown while the value is still the owner's reading; an edit on this
+  // device replaces it (and clears the mark through the correction when it syncs).
+  const record=baseline.record,mark=(field:'name'|'grade'|'description',shown:unknown,owner:unknown)=>
+    record&&shown===owner?fieldVerification(record,field):undefined;
+  const nameMark=mark('name',problem.name,record?.name),gradeMark=mark('grade',problem.gradeValue,record?.grade?.value??null),
+    descriptionMark=mark('description',problem.description,record?.description);
   const saved=offline.snapshot?.workspace;
   const references=saved&&'fieldProblems' in saved?saved.fieldProblems.filter(p=>p.boulderId===problem.boulderId&&p.archiveState==='ACTIVE').map(p=>{
     const draft=offlineProblemDraft(p,offline.queue,offline.actorId);
@@ -73,11 +79,11 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
     }catch(caught){setError(caught instanceof Error?caught.message:"Could not save archive change");}
     finally{setBusy(false);}
   };
-  return <Card size="small" title={name} aria-label={t("Saved problem {value1}", {value1: name})}>
+  return <Card size="small" title={nameMark?<Space size={6}>{name}<UnverifiedTag entry={nameMark}/></Space>:name} aria-label={t("Saved problem {value1}", {value1: name})}>
     <Space direction="vertical" style={{width:"100%"}}>
       <ImportedClimbDetails id={problem.problemId} record={problem.record} online={offline.online}>
-      <Space wrap>{problem.gradeValue?<GradeChip grade={problem.gradeValue}/>:null}<Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
-      <div style={{whiteSpace:"pre-wrap"}}><ProblemDescription value={problem.description} references={references}/></div>
+      <Space wrap>{problem.gradeValue?<GradeChip grade={problem.gradeValue}/>:null}<UnverifiedTag entry={gradeMark}/><Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
+      <div style={{whiteSpace:"pre-wrap"}}><ProblemDescription value={problem.description} references={references}/> <UnverifiedTag entry={descriptionMark}/></div>
       <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
         <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
           {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>

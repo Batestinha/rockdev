@@ -77,3 +77,20 @@ describe('walks whose owner terminal does not reach the sector (core 2.5.1)',()=
     expect(html).not.toContain('This approach cannot be displayed from its saved sections');
   });
 });
+
+describe('unverified approach readings in Rockdev (core 2.6.2)',()=>{
+  const mark=(field:'name'|'description')=>({unverified:[{field,reason:'DOUBTFUL' as const,sourceIds:['10000000-0000-4000-8000-000000000001'],since:'2026-11-20T13:00:00Z'}]});
+  const marked=(record:ApproachRecordV3,field:'name'|'description')=>({...record,...(field==='name'?{unverifiedName:true}:{}),
+    paths:record.paths.map(path=>({...path,notes:field==='description'?'Follow the wall':path.notes,verification:mark(field)}))} as ApproachRecordV3);
+  it('labels a walk whose name is marked; a stretch shared with an unmarked walk is not',()=>{
+    const lines=workspaceAccessLines([access([marked(owned(approach(10,'Marked walk',38),false),'name'),owned(approach(20,'Plain walk',38.01),false)])],'Unnamed approach');
+    expect(lines.map(line=>[line.choices[0]!.name,line.unverifiedName])).toEqual([['Marked walk',true],['Plain walk',false]]);
+    const shared=workspaceAccessLines([access([marked(owned(approach(30,'Marked',38.02),false),'name'),owned(approach(40,'Same stretch',38.02),false)])],'Unnamed approach');
+    expect(shared.every(line=>line.choices.length===2)&&shared.every(line=>line.unverifiedName===false)).toBe(true);
+  });
+  it('tags a marked approach name on the panel card (notes are tagged inside the metrics details)',()=>{
+    const html=panel(access([marked(owned(approach(20,'Named walk',38.01),false),'name')]));
+    expect(html.match(/rockexplorer-unverified-tag/gu)).toHaveLength(1);
+    expect(panel(access([owned(approach(30,'Plain walk',38.02),false)]))).not.toContain('rockexplorer-unverified-tag');
+  });
+});

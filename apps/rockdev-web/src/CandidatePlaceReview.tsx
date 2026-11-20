@@ -33,7 +33,7 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
     <Alert type="success" message={t("Place stage: {value1}", {value1: lifecyclePresentation[(savedPlace?.lifecycle??candidate.status) as RockdevPlaceLifecycle]?.label??'Saved'})}
       description={t("This candidate is now a development place. Add photos and topos here or return later.")}
       action={<Button onClick={()=>onOpen?.(savedId)}>{t("Open place")}</Button>}/>
-    {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<RockdevMediaPanel placeId={savedId} compact
+    {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<RockdevMediaPanel placeId={savedId} {...(candidate.candidateKind==='POTENTIAL_CLIFF'?{placeKind:'CLIFF'}:{})} compact
       {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>:null}
   </section>;
   if(candidate.superseded)return null;

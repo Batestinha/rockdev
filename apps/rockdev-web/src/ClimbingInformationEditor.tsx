@@ -1,7 +1,8 @@
 import {useEffect,useState} from 'react';
 import {Alert,Button,Dropdown,Form,Input,InputNumber,Modal,Select,Space} from 'antd';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {ApproachWalkSummary,ClimbingInformation,approachDisplayCharacteristics,characteristicLabels,ACCESS_CHARACTERISTICS,CLIMBING_CHARACTERISTICS} from '@topomare/rockexplorer';
+import {ApproachWalkSummary,ClimbingInformation,UnverifiedSummary,UnverifiedTag,approachDisplayCharacteristics,characteristicLabels,ACCESS_CHARACTERISTICS,CLIMBING_CHARACTERISTICS,type VerificationEntry} from '@topomare/rockexplorer';
+import {ClimbingCommandBatchSchema} from '@topomare/rockexplorer/climbing/record-state';
 import {ClimbingRecordSchema,type ClimbingRecord,type RecordPatch} from '@topomare/rockexplorer/climbing/model';
 import {FieldEditSchema,fieldPatch,type FieldTarget} from '@topomare/rockexplorer/climbing/fields';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -83,6 +84,26 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
    setTarget(undefined);onChanged();
   }catch(caught){setError(caught instanceof Error?caught.message:String(caught));}finally{setBusy(false);}
  };
+ // Unverified readings (core 2.6.0): the values this section shows that the owner marks. A person who checked one confirms
+ // it as shown (CONFIRM, bound to the shown value, never freezing it); editing it clears the mark through the correction.
+ // Online only: CONFIRM needs the record's current revision.
+ const sectionKeys=new Set<string>(section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:[]);
+ const sectionInformation=new Set<string>(section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:[]);
+ const marked=(record:ClimbingRecord):VerificationEntry[]=>(record.verification?.unverified??[]).filter(entry=>
+  entry.field==='characteristics'?sectionKeys.has(entry.key??''):entry.field==='information'?sectionInformation.has(entry.key??''):section==='climbing');
+ const confirm=async()=>{
+  setBusy(true);setError(undefined);
+  try{const fresh=await loadClimbingRecord(current.id),paths=marked(fresh);
+   if(paths.length){
+    const batch=ClimbingCommandBatchSchema.parse({mutationId:crypto.randomUUID(),commands:[{operation:'CONFIRM',id:fresh.id,expectedRevision:fresh.revision,
+     paths:paths.map(entry=>entry.key===undefined?{field:entry.field}:{field:entry.field,key:entry.key})}]});
+    const response=await apiRequest('/v1/rockdev/climbing/commands',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(batch)});
+    if(!response.ok)throw Error(response.status===409?t('This record changed. Refresh before saving.'):response.status===403?t('You cannot confirm this record.'):t('Could not save changes'));
+   }
+   setCurrent(await loadClimbingRecord(fresh.id));onChanged();
+  }catch(caught){setError(caught instanceof Error?caught.message:String(caught));}finally{setBusy(false);}
+ };
+ const shownMarks=marked(current);
  const key=target?.key??'',isInfo=target?.field==='INFORMATION',label=target?(isInfo?headings[key as RecordInformationField]:characteristicLabels[key as keyof typeof characteristicLabels]):'';
  const options=(items:readonly string[])=>items.map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}));
  const text=(index:number,name:string,label:string)=> <Form.Item name={[index,name]} label={t(label)}><Input maxLength={2000}/></Form.Item>;
@@ -98,9 +119,14 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
   {(online||onDraftChange)&&available.length?<Dropdown menu={{items:available.map(value=>({key:value.key,label:t(value.field==='INFORMATION'?headings[value.key]:characteristicLabels[value.key]),onClick:()=>void begin(value)}))}} trigger={['click']}>
    <Button disabled={busy}>{t('Add information')}</Button>
   </Dropdown>:null}
+  {shownMarks.length?<div className="unverified-confirm" data-unverified-section={section}>
+   <UnverifiedSummary record={{verification:{unverified:shownMarks as [VerificationEntry,...VerificationEntry[]]}}}/>
+   <Space wrap>{shownMarks.map(entry=><UnverifiedTag key={entry.field+':'+(entry.key??'')} entry={entry}/>)}
+    {!onDraftChange?<Button size="small" disabled={busy||!online} title={online?undefined:t('Confirming needs a connection')} onClick={()=>void confirm()}>{t('Confirm shown values')}</Button>:null}</Space>
+  </div>:null}
   {shown?.walk&&section==='access'?<ApproachWalkSummary walk={shown.walk}/>:null}
   <ClimbingInformation kind={current.kind} characteristics={(shown?.characteristics??current.characteristics).filter(value=>!omitCharacteristics.includes(value.key))}
-   {...(shown?{computed:shown.computed}:{})} information={current.information} section={section} sources={current.sources}
+   {...(shown?{computed:shown.computed}:{})} {...(current.verification?{verification:current.verification}:{})} information={current.information} section={section} sources={current.sources}
    characteristicAction={(online||onDraftChange)&&section!=='sources'?key=>key==='ROCK_TYPE'||AdditionalCharacteristicKeySchema.safeParse(key).success?<Button size="small" disabled={busy} onClick={()=>void begin({field:'CHARACTERISTIC',key:key as Exclude<typeof key,'APPROACH_DISTANCE'>})}>{t('Edit')}</Button>:null:undefined}
    informationAction={(online||onDraftChange)&&section!=='sources'?key=><Button size="small" disabled={busy} onClick={()=>void begin({field:'INFORMATION',key})}>{t('Edit')}</Button>:undefined}/>
   {!target&&error?<Alert type="error" message={tm(error)}/>:null}

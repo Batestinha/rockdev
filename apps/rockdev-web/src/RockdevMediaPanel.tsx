@@ -475,7 +475,8 @@ export function RockdevMediaPanel({
                   {photo.canAddProblem && kindsReady && groupKind(boulder.id)!=='ROUTE' ?
                     <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add problem")} title={t("Add problem")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => void addProblem(photo.id, photo.drawing)}/> : null}
-                  {photo.canAddProblem && kindsReady && groupKind(boulder.id)!=='ROUTE' ?
+                  {/* Routes belong on cliffs: the owner refuses a route or pitch on a boulder (409, owner 2.6.4 persistGraph). */}
+                  {photo.canAddProblem && kindsReady && !['ROUTE','BOULDER'].includes(groupKind(boulder.id)) ?
                     <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add route")} title={t("Add route")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
                       onClick={() => void addRopedLine('ROUTE',boulder.id,photo.id)}/> : null}
                   {photo.canAddProblem && kindsReady && groupKind(boulder.id)==='ROUTE' ?

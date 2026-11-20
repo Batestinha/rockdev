@@ -85,6 +85,27 @@ describe.skipIf(!file)('independent approximate locations in point-cloud learnin
     expect((await c.query('SELECT invalidated FROM rockdev.discovery_point_rank_active WHERE kind=$1',['BOULDER'])).rows[0].invalidated).toBe(true);
     expect(await ranked()).toBe(.5);expect((await corePointInputs(c,'BOULDER',pointFeedbackPartition)).examples).toEqual([]);
   }));
+  it('takes an owner correction from boulder to cliff under the same id: one row, no boulder learning (11-20)',async()=>discoveryDatabaseFixture(file!,async c=>{
+    // Rockingest corrects misread rocks (Ponta Atlântica: Boulder Azul, Blocos de Gulliver, Gaivota) BOULDER→CLIFF as the same id with a new revision.
+    const f=await setup(c),s=await scan(c,f.point),id='canonical-object:'+randomUUID();
+    const boulder=ClimbingRecordSchema.parse({id,revision:1,kind:'BOULDER',parentId:'retained-sector',name:'Misread rock',description:'',visibility:'PUBLIC',
+      stage:'DEVELOPMENT_ADVANCED',generated:false,spatial:{point:f.point,footprint:null,precision:'PRECISE',horizontalUncertaintyMetres:1,evidenceIds:['precise-source']},
+      sources:[],characteristics:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null,
+      establishment:[{id:'precise-source',revision:1,origin:'SOURCE',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,
+        presence:'PRESENT',position:f.point,horizontalUncertaintyMetres:1,citationId:'guidebook:survey:1'}]});
+    const page={consumer:'rockdev-cache' as const,through:'1',hasMore:false,entries:[{id,revision:1,available:true,aliases:[id,f.placeId],record:boulder}]};
+    await c.query('UPDATE rockdev.climbing_cache_state SET configured=true');
+    await c.query('SET LOCAL ROLE rockdev_api');await applyClimbingReplica(c,'0',page);
+    expect((await corePointInputs(c,'BOULDER',pointFeedbackPartition)).examples.map(e=>e.physical_place_id)).toEqual([id]);
+    expect(s.candidate).toBeTruthy();
+    const cliff=ClimbingRecordSchema.parse({...boulder,revision:2,kind:'CLIFF'});
+    await applyClimbingReplica(c,'1',{...page,through:'2',entries:[{...page.entries[0]!,revision:2,record:cliff}]});
+    const rows=(await c.query("SELECT revision,record->>'kind' kind FROM rockdev.climbing_cache WHERE id=$1",[id])).rows;
+    expect(rows).toEqual([{revision:2,kind:'CLIFF'}]);
+    expect((await corePointInputs(c,'BOULDER',pointFeedbackPartition)).examples).toEqual([]);
+    expect((await c.query('SELECT active,kind FROM rockdev.discovery_core_learning_evidence WHERE place_id=$1',[id])).rows.every(r=>r.active===false)).toBe(true);
+    expect(Number((await c.query('SELECT count(*) FROM rockdev.discovery_area_learning_evidence WHERE place_id::text=$1 AND active',[id])).rows[0].count)).toBe(0);
+  }));
   it('uses canonical area evidence without inventing a boulder and retires it with its owner',async()=>discoveryDatabaseFixture(file!,async c=>{
     const f=await setup(c),s=await scan(c,f.point);
     const polygon=(await c.query('SELECT ST_AsGeoJSON(ST_Buffer(ST_GeomFromGeoJSON($1)::geography,100)::geometry,15)::jsonb polygon',[JSON.stringify(f.point)])).rows[0].polygon;

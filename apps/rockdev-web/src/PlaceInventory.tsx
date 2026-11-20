@@ -86,6 +86,8 @@ export function browseTreeFromMatches(nodes:readonly RockdevBrowseNodeV2[]):Tree
 
 export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:ReadonlySet<string>):ExplorerNode {
   return {id:node.nodeId,parentId:node.parentNodeId,name:node.name,kind:node.kind,
+    // The owner's unverified marks (core 2.6.1): the shared list tags the row's name and grade.
+    ...(node.verification?{verification:node.verification}:{}),
     path:node.path.map(part=>({id:part.nodeId,name:part.name,kind:part.kind})),updatedAt:node.lastEditedAt,
     facility:node.facility,grade:node.grade,description:node.description??undefined,mapTargetId:node.mapPlaceId,
     mediaTargetId:['BOULDER','PHOTO','PROBLEM'].includes(node.kind)?node.mapPlaceId:null,hasChildren:node.hasChildren,matched:node.matched,

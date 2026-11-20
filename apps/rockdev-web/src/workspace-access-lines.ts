@@ -15,7 +15,7 @@ export function workspaceAccessLines(values:readonly RockdevAccessPlaceResponseV
   for(const access of values){const sectorId=access.placeId;
     for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>value.sectorId===sectorId&&!value.retiredAt)){
       const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
-      const obsolete=Boolean(path.obsolete),preferred=!obsolete&&owner.preferred;
+      const obsolete=Boolean(path.obsolete),preferred=!obsolete&&owner.preferred,unverifiedName=approach.unverifiedName===true;
       const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??unnamed,preferred,preferenceTier:owner.preferenceTier};
       // The shared owner resolver handles start, cut and adopted joins once. Presentation only slices
       // its exact result at retained part boundaries, keeping shared-route selection and dash semantics.
@@ -24,9 +24,9 @@ export function workspaceAccessLines(values:readonly RockdevAccessPlaceResponseV
       const pieces=approachOverlayPieces(approach,path);
       pieces.forEach((piece,index)=>{
         const signature=approachOverlaySignature(piece),retained=lines.get(signature),endsShort=index===pieces.length-1?short:undefined;
-        if(retained){retained.preferred||=preferred;retained.obsolete&&=obsolete;if(endsShort!==undefined)retained.endsShortMetres=endsShort;
+        if(retained){retained.preferred||=preferred;retained.obsolete&&=obsolete;retained.unverifiedName&&=unverifiedName;if(endsShort!==undefined)retained.endsShortMetres=endsShort;
           if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
-        else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,obsolete,
+        else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,obsolete,unverifiedName,
           ...(endsShort!==undefined?{endsShortMetres:endsShort}:{}),choices:[choice]});
       });
     }

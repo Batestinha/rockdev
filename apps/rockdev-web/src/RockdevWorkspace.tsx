@@ -1,6 +1,6 @@
 import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
-import {ClimbingInformation,normalizePlaceSection,DiscoveryProvenance} from '@topomare/rockexplorer';
+import {ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
 import {allowedPlaceStages} from '@topomare/rockexplorer/climbing/place-domain';
 import {discoverySummaryRetry,discoverySummaryTimer} from './discovery-summary-refresh.js';
 import {discoveryCandidateArtworks,discoverySummaryFilterKey} from './discovery-summary-filters.js';
@@ -1448,7 +1448,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
       for(const parking of access.parkings)if(!parking.tombstonedAt&&(placeTab==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
-        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,estimated:parking.estimated,obsolete:Boolean(parking.obsolete),coordinate:parking.location.coordinates});
+        parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,estimated:parking.estimated,obsolete:Boolean(parking.obsolete),
+          unverifiedName:Boolean(fieldVerification(parking,'name')),coordinate:parking.location.coordinates});
         parkingOwners.set(parking.parkingId,parking.placeIds.find(id=>mapContainerContext.accessSectorIds.includes(id))??
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
@@ -2563,7 +2564,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               <Alert type="success" message={t(createdInline.kind==='CLIFF'?"Cliff saved":"Boulder saved")} description={t(createdInline.kind==='CLIFF'?"Add photos and draw its routes now or return later.":"Add photos and topos now or return later.")} action={<Button onClick={()=>{
                 setCreateOpen(false);setCanvasTool('BROWSE');setPlaceTab('climbing');selectMapPlace(createdInline.placeId);
               }}>{t("Open place")}</Button>}/>
-              <RockdevMediaPanel placeId={createdInline.placeId} compact active={createOpen&&!offlinePanelOpen}
+              <RockdevMediaPanel placeId={createdInline.placeId} placeKind={createdInline.kind} compact active={createOpen&&!offlinePanelOpen}
                 {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>
             </>:queuedInline?<>
               <Alert type="success" message={t("Geotagged Boulder queued for sync")} description={t("Your coordinates and notes are saved in the encrypted queue. Open Offline & Sync to review its receipt.")}/>

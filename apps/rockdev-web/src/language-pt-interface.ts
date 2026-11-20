@@ -1536,4 +1536,8 @@ export const portugueseInterface: Record<string,string> = {
   "Climbs on this photo": "Vias e blocos nesta fotografia",
   "Edit facts and drawings": "Editar factos e desenhos",
   " · scale unknown": " · escala desconhecida",
+  "Confirm shown values": "Confirmar valores mostrados",
+  "Confirming needs a connection": "Confirmar precisa de ligação",
+  "You cannot confirm this record.": "Não pode confirmar este registo.",
+  "This saved workspace needs a newer RockDev. Update RockDev, then download it again.": "Este espaço de trabalho guardado precisa de uma versão mais recente do RockDev. Atualize o RockDev e volte a descarregá-lo.",
 };
