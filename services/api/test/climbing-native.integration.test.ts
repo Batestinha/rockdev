@@ -220,6 +220,17 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
         expect(latest.fieldProblems.find(problem=>problem.problemId===candidateLine.id)).toMatchObject({name:'Edited once in Rockexplorer',metadataRevision:2});
         const {snapshot,...state}=latest;
         expect(snapshot.stateSha256).toBe(createHash('sha256').update(canonicalJson(state)).digest('hex'));
+        // 11-20: the state is hashed once, by the version returned; no inner version leaves a snapshot in it.
+        expect(JSON.stringify(state)).not.toContain('"stateSha256"');
+        for(const version of [await offline.nationalWorkspaceManifestV15(actor,approaches as never,trails,[]),await offline.nationalWorkspaceManifestV14(actor,approaches as never),
+          await offline.nationalWorkspaceManifestV12(actor)]){const {snapshot:inner,...innerState}=version;
+          expect(inner.stateSha256).toBe(createHash('sha256').update(canonicalJson(innerState)).digest('hex'));
+          expect(JSON.stringify(innerState)).not.toContain('"stateSha256"');}
+        // Concurrent requests for one account and selection share one build.
+        const [first,second]=await Promise.all([offline.nationalWorkspaceManifestV16(actor,approaches as never,trails,[]),
+          offline.nationalWorkspaceManifestV16(actor,approaches as never,trails,[])]);
+        expect(second).toBe(first);
+        expect((await offline.nationalWorkspaceManifestV16(actor,approaches as never,trails,[])).snapshot.snapshotId).not.toBe(first.snapshot.snapshotId);
         await expect(offline.nationalWorkspaceManifestV16(actor,{offlineContext:async()=>({...accessContext,
           currentNetwork:{releaseId:'missing-network',manifestSha256:'a'.repeat(64)}})} as never,trails,[]))
           .rejects.toThrow(/retained immutable manifest/u);
