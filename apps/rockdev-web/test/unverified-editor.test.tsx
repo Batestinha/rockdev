@@ -5,6 +5,8 @@ import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
 import {ClimbingInformationEditor} from '../src/ClimbingInformationEditor.js';
 import {LanguageProvider} from '../src/language.js';
 import {getPreferences,publishPreferences} from '../src/workspace-preferences.js';
+import {explorerInventoryNode} from '../src/PlaceInventory.js';
+import type {RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
 
 const source='10000000-0000-4000-8000-000000000001';
 const marked=ClimbingRecordSchema.parse({...accessRecord('cliff-1','CLIFF','Parede das Tormentas','PUBLIC'),
@@ -26,6 +28,13 @@ describe('unverified readings in the Rockdev editor (core 2.6.0)',()=>{
     expect(render({online:false})).toMatch(/<button[^>]*disabled[^>]*title="Confirming needs a connection"/u);
     const draft=render({online:false,draft:true});
     expect(draft).toContain('rockexplorer-unverified-summary');expect(draft).not.toContain('Confirm shown values');
+  });
+  it('passes a browse row\'s marks to the shared list (core 2.6.1)',()=>{
+    const verification={unverified:[{field:'grade' as const,reason:'DOUBTFUL' as const,sourceIds:[source],since:'2026-11-20T13:00:00Z'}]};
+    const row={nodeId:'n1',parentNodeId:null,name:'Problem',kind:'PROBLEM',path:[],lastEditedAt:'2026-11-20T13:00:00Z',grade:'6A',hasChildren:false,matched:true,
+      mapPlaceId:null,archiveState:'ACTIVE'} as unknown as RockdevBrowseNodeV2;
+    expect(explorerInventoryNode({...row,verification} as RockdevBrowseNodeV2).verification).toEqual(verification);
+    expect(explorerInventoryNode(row)).not.toHaveProperty('verification');
   });
   it('shows nothing for a record with no marks',()=>{
     const html=renderToStaticMarkup(<LanguageProvider><ClimbingInformationEditor record={ClimbingRecordSchema.parse(accessRecord('cliff-2','CLIFF','Plain','PUBLIC'))}
