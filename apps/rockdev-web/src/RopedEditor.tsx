@@ -2,7 +2,7 @@ import {developmentStageLabel} from './presentation-registry.js';
 import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
-import {RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
+import {GradeChip,RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -204,6 +204,8 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
   {!online?<Typography.Paragraph type="secondary">{t('Offline: changes are saved on this device and sent when you reconnect.')}</Typography.Paragraph>:null}
   {items.filter(i=>i.kind==='ROUTE').map(i=>{const point=pointOf(i);return <div key={i.id}><Space wrap>
    <Button type="link" onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
+   {/* The route's shown grade (a project reads "Proj"; a2, 2026-11-20), as on every row that lists a climb. */}
+   {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<GradeChip grade={i.details.gradeValue}/>:null}
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
    <Select size="small" aria-label={t('Stage of {value1}',{value1:i.name})} value={i.lifecycle} disabled={!canRoute||busy!==undefined||status.get(i.id)!==undefined&&status.get(i.id)!=='SAVED'} style={{minWidth:170}}
     options={[...STAGES,...(STAGES.includes(i.lifecycle as typeof STAGES[number])?[]:[i.lifecycle])].map(value=>({value,label:t(developmentStageLabel(value))}))}
