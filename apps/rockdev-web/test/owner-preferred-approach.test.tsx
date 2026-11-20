@@ -1,0 +1,64 @@
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
+import {createElement} from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {ApproachCreateRequestV3Schema,createApproachRecordV3,ROCKDEV_ACCESS_V3_CONTRACT,type ApproachRecordV3,type RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
+import {SharedApproachPanel} from '../src/SharedApproachPanel.js';
+import {LanguageProvider} from '../src/language.js';
+import {getPreferences,publishPreferences} from '../src/workspace-preferences.js';
+import {workspaceAccessLines} from '../src/workspace-access-lines.js';
+import type {RockdevPlaceV5} from '../src/current-places.js';
+
+vi.mock('../src/RockdevOfflineContext.js',()=>({useRockdevOffline:()=>({queue:[],unlocked:false,canCapture:()=>false})}));
+vi.mock('../src/ApproachMetrics.js',()=>({ApproachMetrics:({path}:{path:{pathId:string}})=>createElement('div',{'data-current-path':path.pathId})}));
+
+const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
+const sectorId=id(1);
+const approach=(n:number,name:string,latitude:number):ApproachRecordV3=>{
+  const coordinates:[number,number][]=[[-9,latitude],[-8.999,latitude],[-8.998,latitude]];
+  return createApproachRecordV3(id(2),ApproachCreateRequestV3Schema.parse({
+    approachId:id(n),mutationId:id(n+1),observedAt:'2026-11-20T00:00:00Z',name,parkingId:null,
+    segments:[{segmentId:id(n+2),sections:[{mode:'FOLLOW',coordinates,anchors:[coordinates[0],coordinates.at(-1)],
+      network:{releaseId:'retained-fixture',manifestSha256:'a'.repeat(64)},radiusMetres:10,steps:[],connectors:[]}]}],
+    paths:[{pathId:id(n+3),segmentIds:[id(n+2)],notes:''}],owners:[{sectorId,pathId:id(n+3)}]}));
+};
+/** What the owner's V3 access says: `preferred` is Rockexplorer's shownPreferred of approachPreference. */
+const owned=(record:ApproachRecordV3,preferred:boolean,tier:number|null=preferred?1:null,obsolete=false):ApproachRecordV3=>({...record,
+  owners:record.owners.map(owner=>({...owner,preferred,preferenceTier:tier})),
+  paths:record.paths.map(path=>obsolete?{...path,obsolete:{reason:'LEGACY_PIPELINE',since:'2026-11-20T01:08:17Z',sourceIds:['fixture-source']}}:path)} as ApproachRecordV3);
+const access=(approaches:ApproachRecordV3[]):RockdevAccessPlaceResponseV3=>({schemaVersion:3,contract:ROCKDEV_ACCESS_V3_CONTRACT,placeId:sectorId,placeKind:'SECTOR',
+  parkings:[],approaches,ownerContext:[],network:null,snapRadiusMetres:10,preferenceRevision:1} as RockdevAccessPlaceResponseV3);
+const panel=(value:RockdevAccessPlaceResponseV3)=>renderToStaticMarkup(<LanguageProvider><SharedApproachPanel
+  place={{placeId:sectorId,kind:'SECTOR',name:'Fixture sector'} as RockdevPlaceV5} online canEdit={false} onChanged={()=>{}} initialAccess={value}/></LanguageProvider>);
+
+let priorLanguage=getPreferences().language;
+beforeEach(()=>{priorLanguage=getPreferences().language;publishPreferences({language:'en'});});
+afterEach(()=>publishPreferences({language:priorLanguage}));
+
+describe('the owner alone decides the preferred approach (11-20)',()=>{
+  it('a sector with two approaches and no owner tier draws no preferred line and tags none',()=>{
+    const value=access([owned(approach(10,'Short walk',38),false),owned(approach(20,'Long walk',38.01),false)]);
+    const lines=workspaceAccessLines([value],'Unnamed approach');
+    expect(lines).toHaveLength(2);expect(lines.some(line=>line.preferred)).toBe(false);
+    const html=panel(value);
+    expect(html).toContain('Short walk');expect(html).toContain('Long walk');
+    expect(html).not.toContain('data-preferred');expect(html).not.toContain('Preferred approach');
+    expect(html).not.toMatch(/calculated/iu);expect(html).not.toContain('Recommended');
+  });
+  it('draws and tags exactly the owner\'s preferred walk, on top of the others',()=>{
+    const preferred=owned(approach(10,'Owner preferred',38),true),other=owned(approach(20,'Other walk',38.01),false,2);
+    const value=access([preferred,other]);
+    const lines=workspaceAccessLines([value],'Unnamed approach');
+    expect(lines.map(line=>[line.choices[0]!.name,line.preferred])).toEqual([['Other walk',false],['Owner preferred',true]]);
+    const html=panel(value);
+    // Core's AccessCard tag ("Aproximação preferida"), once, on the owner's preferred walk.
+    expect(html.match(/data-preferred="true"/gu)).toHaveLength(1);expect(html.match(/>Preferred approach</gu)).toHaveLength(1);expect(html).toContain('Recommended');
+    expect(html.indexOf('Owner preferred')).toBeLessThan(html.indexOf('Other walk'));
+  });
+  it('an obsolete path is never preferred, even if the owner says so',()=>{
+    const value=access([owned(approach(10,'Obsolete walk',38),true,1,true),owned(approach(20,'Current walk',38.01),false)]);
+    const lines=workspaceAccessLines([value],'Unnamed approach');
+    expect(lines.some(line=>line.preferred)).toBe(false);
+    expect(lines.map(line=>line.choices[0]!.name)).toEqual(['Obsolete walk','Current walk']);
+    expect(panel(value)).not.toContain('data-preferred');
+  });
+});

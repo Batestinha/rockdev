@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
 import {Alert,Button,Dropdown,Form,Input,InputNumber,Modal,Select,Space} from 'antd';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {ClimbingInformation,characteristicLabels,ACCESS_CHARACTERISTICS,CLIMBING_CHARACTERISTICS} from '@topomare/rockexplorer';
+import {ApproachWalkSummary,ClimbingInformation,approachDisplayCharacteristics,characteristicLabels,ACCESS_CHARACTERISTICS,CLIMBING_CHARACTERISTICS} from '@topomare/rockexplorer';
 import {ClimbingRecordSchema,type ClimbingRecord,type RecordPatch} from '@topomare/rockexplorer/climbing/model';
 import {FieldEditSchema,fieldPatch,type FieldTarget} from '@topomare/rockexplorer/climbing/fields';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -91,11 +91,16 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
   .map(key=>({field:'CHARACTERISTIC' as const,key:key as Exclude<typeof key,'APPROACH_DISTANCE'>})),
   ...(section==='climbing'?['equipment','descents'] as const:section==='access'?['accessRules'] as const:section==='history'?['history'] as const:[])
   .filter(key=>informationAppliesTo(key,current.kind)).map(key=>({field:'INFORMATION' as const,key}))];
+ // An approach shows the owner's derived distance, steepness and safety beside its own values, labelled "Computed" only
+ // where the owner measured them from the walk and the terrain (core approachDisplayCharacteristics, as on RockDB).
+ const shown=current.kind==='APPROACH'?approachDisplayCharacteristics(current):undefined;
  return <>
   {(online||onDraftChange)&&available.length?<Dropdown menu={{items:available.map(value=>({key:value.key,label:t(value.field==='INFORMATION'?headings[value.key]:characteristicLabels[value.key]),onClick:()=>void begin(value)}))}} trigger={['click']}>
    <Button disabled={busy}>{t('Add information')}</Button>
   </Dropdown>:null}
-  <ClimbingInformation kind={current.kind} characteristics={current.characteristics.filter(value=>!omitCharacteristics.includes(value.key))} information={current.information} section={section} sources={current.sources}
+  {shown?.walk&&section==='access'?<ApproachWalkSummary walk={shown.walk}/>:null}
+  <ClimbingInformation kind={current.kind} characteristics={(shown?.characteristics??current.characteristics).filter(value=>!omitCharacteristics.includes(value.key))}
+   {...(shown?{computed:shown.computed}:{})} information={current.information} section={section} sources={current.sources}
    characteristicAction={(online||onDraftChange)&&section!=='sources'?key=>key==='ROCK_TYPE'||AdditionalCharacteristicKeySchema.safeParse(key).success?<Button size="small" disabled={busy} onClick={()=>void begin({field:'CHARACTERISTIC',key:key as Exclude<typeof key,'APPROACH_DISTANCE'>})}>{t('Edit')}</Button>:null:undefined}
    informationAction={(online||onDraftChange)&&section!=='sources'?key=><Button size="small" disabled={busy} onClick={()=>void begin({field:'INFORMATION',key})}>{t('Edit')}</Button>:undefined}/>
   {!target&&error?<Alert type="error" message={tm(error)}/>:null}

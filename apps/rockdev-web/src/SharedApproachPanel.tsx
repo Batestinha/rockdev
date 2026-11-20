@@ -25,7 +25,6 @@ import {downloadApproachFile,exportApproachGpx,parkingDrivingLinks,shareApproach
 import {generatedEnd,sectorPresentedPath} from './approach-sector-clip.js';
 import {characteristicStarOptions} from './TopoProblemDetails.js';
 import {ApproachMetrics} from './ApproachMetrics.js';
-import {approachPreferenceKey,useAutomaticApproachPreference} from './approach-preference.js';
 import {themedConfirm} from './antd-feedback.js';
 
 type Owner=z.infer<typeof SectorApproachV3Schema>;
@@ -94,9 +93,6 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     .map(owner=>({approach,owner,path:approach.paths.find(path=>path.pathId===owner.pathId)!})));
   // The outline the map draws: approaches are presented ending on it, and measured that way.
   const sectorOutline=place.kind==='SECTOR'?place.footprint:undefined;
-  const preferenceInputs=useMemo(()=>alternatives.flatMap(({approach,owner,path})=>{const presented=sectorPresentedPath(path,place.placeId,sectorOutline,approach);
-    return presented?[{sectorId:place.placeId,approach,path:presented,ranked:owner.preferenceTier!==null}]:[];}),[alternatives,place.placeId,sectorOutline]);
-  const automaticPreference=useAutomaticApproachPreference(preferenceInputs,catalog??saved?.mapCatalog??undefined,online);
   const filters=(['APPROACH_DISTANCE','APPROACH_STEEPNESS','APPROACH_SAFETY'] as const).flatMap(key=>
     pathFilters[key]?.length?[{key,acceptedStars:pathFilters[key]!}]:[]);
   const visible=alternatives.filter(item=>matchesApproachPathFiltersV3(item.path,filters));
@@ -166,7 +162,9 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
   const fileFor=(item:Alternative)=>{const parking=parkings.find(value=>value.parkingId===item.approach.parkingId);
     return exportApproachGpx(item.approach,place.placeId,item.path.pathId,parking,sectorOutline);};
   const attempt=(action:()=>Promise<unknown>)=>void action().catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));
-  const isPreferred=(item:Alternative)=>item.owner.preferred||automaticPreference.has(approachPreferenceKey(place.placeId,item.approach.approachId,item.path.pathId));
+  // The owner alone decides the preferred walk (owner.preferred is Rockexplorer's shownPreferred); a sector it left
+  // without one shows none. Rockdev ranks nothing itself (11-20), and an obsolete path is never preferred.
+  const isPreferred=(item:Alternative)=>item.owner.preferred&&!item.path.obsolete;
   const ranked=[...visible].sort((a,b)=>Number(isPreferred(b))-Number(isPreferred(a))||(a.owner.preferenceTier??Infinity)-(b.owner.preferenceTier??Infinity)||a.path.distanceMetres-b.path.distanceMetres);
   const preferredRoutes=ranked.filter(isPreferred),otherRoutes=ranked.filter(item=>!isPreferred(item));
   const usedParkings=new Set(ranked.map(item=>item.approach.parkingId)),otherParkings=parkings.filter(parking=>!usedParkings.has(parking.parkingId));
@@ -184,7 +182,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       {onRoute?<Button size="small" icon={<Navigation size={14}/>} onClick={()=>onRoute(parking.location.coordinates)}>{t('Route to parking')}</Button>:null}
       {actions.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...action})=>({...action,onClick:onSelect}))}}><Button size="small" type="text" aria-label={t('Actions for {name}',{name:parking.name})} icon={<EllipsisVertical size={16}/>}/></Dropdown>:null}</div>;};
   const renderApproach=(item:Alternative)=>{const presented=sectorPresentedPath(item.path,place.placeId,sectorOutline,item.approach);return <AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name||t('Unnamed approach')}
-    obsolete={item.path.obsolete}
+    obsolete={item.path.obsolete} preferred={isPreferred(item)}
     actions={[
       {key:'gpx',label:t('Export GPX'),disabled:!presented,icon:<ArrowDownToLine size={14}/>,onSelect:()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(String(cause));}}},
       {key:'share',label:t('Share walking path'),disabled:!presented,icon:<Share2 size={14}/>,onSelect:()=>attempt(async()=>shareApproachFile(fileFor(item)))},
@@ -198,7 +196,6 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         {key:'remove',label:t('Remove from Sector'),danger:true,onSelect:()=>themedConfirm({title:t('Stop using this approach for this sector? Other sectors keep it.'),okText:t('Remove from Sector'),okButtonProps:{danger:true},onOk:()=>removeAssociation(item)})},
       ]:[])
     ]}>
-    {item.owner.preferred?<Tag color="green">{t('Preferred')}</Tag>:automaticPreference.has(approachPreferenceKey(place.placeId,item.approach.approachId,item.path.pathId))?<Tag color="green" title={t('Calculated from distance, climb, steepness and exposure. Order preferences to choose another.')}>{t('Preferred · calculated')}</Tag>:null}
       {generatedEnd(item.path,item.approach.segments)?<Tag title={t('The last part of this approach was drawn by Rockexplorer to reach the sector border. Edit it to make it yours.')}>{t('Generated end')}</Tag>:null}
       {presented?<ApproachMetrics approach={item.approach} path={presented} catalog={mapCatalog} online={online}
         afterSummary={parkingLine(item)} details={<>{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes}</Typography.Paragraph>:null}
@@ -294,7 +291,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
       if(!preferenceRevision)throw Error('Refresh this Sector preference revision before saving.');await submit({...common(),kind:'APPROACH_PREFERENCES',sectorId:place.placeId,
         expectedRevision:preferenceRevision,preferences:alternatives.map(item=>({approachId:item.approach.approachId,pathId:item.path.pathId,
           tier:tiers[associationKey(item.owner)]??null}))});setRankOpen(false);})}>
-      <Typography.Paragraph>{t('Lowest assigned tier is preferred. Ties are allowed. Leave every approach blank to have the preferred one calculated from distance, climb, steepness and exposure.')}</Typography.Paragraph>
+      <Typography.Paragraph>{t('Lowest assigned tier is preferred. Ties are allowed. Leave every approach blank to let Rockexplorer choose the preferred one from the walk and the terrain.')}</Typography.Paragraph>
       {alternatives.map(item=><label key={associationKey(item.owner)} className="approach-preference-row">{item.approach.name||t('Unnamed approach')} · {item.path.pathId.slice(0,8)}
         <InputNumber min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={tiers[associationKey(item.owner)]??null} placeholder={t('Unranked')}
           onChange={tier=>setTiers(current=>({...current,[associationKey(item.owner)]:tier}))}/></label>)}

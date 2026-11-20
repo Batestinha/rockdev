@@ -86,8 +86,7 @@ import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft,type DraftTaskKind} from './workspace-draft-registry.js';
-import {approachPreferenceKey,useAutomaticApproachPreference} from './approach-preference.js';
-import {sectorPresentedPath,approachOverlayPieces,approachOverlaySignature} from './approach-sector-clip.js';
+import {workspaceAccessLines} from './workspace-access-lines.js';
 import {useMapLocation} from './use-map-location.js';
 import {useThematicLayers} from './use-thematic-layers.js';
 
@@ -1382,9 +1381,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     [offline.online,placeFeed?.places,connectedDrafts,inventoryLifecycle,inventoryKind]);
   const contextPlaces=useMemo(()=>[...new Map([...filteredPlaces,...hierarchy.places,...(selectedPlace?[selectedPlace]:[])]
     .map(place=>[place.placeId,place])).values()],[filteredPlaces,hierarchy.places,selectedPlace]);
-  // The outline the map draws for a sector: approaches end on it, wherever it now runs.
-  const sectorOutline=useCallback((sectorId:string)=>{const place=contextPlaces.find(value=>value.placeId===sectorId);
-    return place?.kind==='SECTOR'?place.footprint??undefined:undefined;},[contextPlaces]);
   const hierarchyExpansion=useMemo(()=>hierarchyContext(contextPlaces,hierarchyContextOpen?selectedPlaceId:undefined,new Set()).expansion,
     [contextPlaces,hierarchyContextOpen,selectedPlaceId]);
   const savedOpportunitySources=useSavedOpportunitySources(contextPlaces,offline.online,reloadVersion);
@@ -1445,40 +1441,23 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(sector?.kind==='SECTOR')openSectorPaths.current(sector,id);
     else if(sector){selectMapPlace(sector.placeId);setPlaceTab('access');}
   },[contextPlaces,selectedPlace?.placeId,selectMapPlace]);
-  const preferenceInputs=useMemo(()=>mapAccess.values.flatMap(access=>access.approaches.filter(approach=>!approach.retiredAt).flatMap(approach=>approach.owners.filter(owner=>owner.sectorId===access.placeId&&!owner.retiredAt).flatMap(owner=>{
-    const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt),presented=path&&sectorPresentedPath(path,access.placeId,sectorOutline(access.placeId),approach);
-    return presented?[{sectorId:access.placeId,approach,path:presented,ranked:owner.preferenceTier!==null}]:[];}))),[mapAccess.values,sectorOutline]);
-  const automaticPreference=useAutomaticApproachPreference(preferenceInputs,mapCatalog,offline.online);
   const [parkingVisible,setParkingVisible]=useState(()=>{try{return localStorage.getItem('rockdev-parking-visible')!=='false';}catch{return true;}});
   const changeParkingVisible=useCallback((visible:boolean)=>{setParkingVisible(visible);try{localStorage.setItem('rockdev-parking-visible',String(visible));}catch{/* Storage may be disabled. */}},[]);
   const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>{
     if(!mapAccess.values.length)return;
-    const lines=new Map<string,WorkspaceAccessOverlay['lines'][number]>(),parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
+    const parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
       for(const parking of access.parkings)if(!parking.tombstonedAt&&(placeTab==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
         parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,estimated:parking.estimated,obsolete:Boolean(parking.obsolete),coordinate:parking.location.coordinates});
         parkingOwners.set(parking.parkingId,parking.placeIds.find(id=>mapContainerContext.accessSectorIds.includes(id))??
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
-      for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>value.sectorId===sectorId&&!value.retiredAt)){
-        const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
-        // An obsolete path (awaiting an update from its producer) is never drawn preferred, by the owner or by this ranking.
-        const obsolete=Boolean(path.obsolete),preferred=!obsolete&&(owner.preferred||automaticPreference.has(approachPreferenceKey(sectorId,approach.approachId,path.pathId)));
-        const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??t('Unnamed approach'),preferred,preferenceTier:owner.preferenceTier};
-        // The shared owner resolver handles start, cut and adopted joins once. Presentation only slices
-        // its exact result at retained part boundaries, keeping shared-route selection and dash semantics.
-        approachOverlayPieces(approach,path).forEach((piece,index)=>{
-          const signature=approachOverlaySignature(piece),retained=lines.get(signature);
-          if(retained){retained.preferred||=preferred;retained.obsolete&&=obsolete;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
-          else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,obsolete,choices:[choice]});
-        });
-      }
     }
-    return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:[...lines.values()],
+    return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,t('Unnamed approach')),
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
-  },[placeTab,selectedPlace?.placeId,parkingVisible,automaticPreference,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,sectorOutline,t]);
+  },[placeTab,selectedPlace?.placeId,parkingVisible,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,t]);
   const googleFeatureFallback=useMemo(()=>googleUnsupportedReason({
     ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{}),
     ...(accessOverlay?{accessOverlay}:{}),selectingScanCells}),[editorMap,accessOverlay,selectingScanCells]);
