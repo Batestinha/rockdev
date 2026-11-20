@@ -1,8 +1,7 @@
 import {useRecordMediaUrls} from './record-view-media.js';
 import {useEffect,useState,type ReactNode} from 'react';
-import {climbingRecordName} from '@topomare/rockexplorer/climbing/model';
 import {Alert,Button} from 'antd';
-import {RecordDetails,RecordNavigation,normalizeRecordSection,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
+import {recordDisplayName,useExplorerLanguage,RecordDetails,RecordNavigation,normalizeRecordSection,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import {loadClimbingAttribution} from './climbing-record-api.js';
 import {useLanguage} from './language.js';
@@ -21,7 +20,9 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
   actions?:ReactNode;content?:RecordSectionContent|undefined}){
   const {t}=useLanguage(),offline=useRockdevOffline(),[loaded,setLoaded]=useState<{id:string;view:RecordViewV2}>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const view=loaded?.id===id?loaded.view:undefined;
-  useEffect(()=>{if(view)onShow({host:id,title:climbingRecordName(view.record),isHost:true});},[id,view,onShow]);
+  // An approach without a name of its own is titled "Aproximação desde <parking>", as in RockDB (core 2.8.2).
+  const explorerT=useExplorerLanguage().t,title=view?recordDisplayName(view,explorerT):undefined;
+  useEffect(()=>{if(title)onShow({host:id,title,isHost:true});},[id,title,onShow]);
   useEffect(()=>{let stopped=false;if(online)return;
     void offline.readRecordView(id).then(saved=>{if(!stopped)setLoaded(current=>{
       if(current?.id===id&&current.view.record.visibility==='PUBLIC'&&(!saved||saved.record.revision===current.view.record.revision))return current;

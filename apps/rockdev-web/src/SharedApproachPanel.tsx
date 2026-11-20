@@ -1,5 +1,5 @@
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
-import {UnmappedAccessCards,AccessCard,UnverifiedTag,fieldVerification,ApproachPassageBadges,ApproachPassageList,readApproachPassages} from '@topomare/rockexplorer';
+import {approachDisplayName,useExplorerLanguage,UnmappedAccessCards,AccessCard,UnverifiedTag,fieldVerification,ApproachPassageBadges,ApproachPassageList,readApproachPassages} from '@topomare/rockexplorer';
 import {requestWorkspaceOpen} from './workspace-open.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
@@ -45,7 +45,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
   place:RockdevPlaceV5;online:boolean;canEdit:boolean;onChanged:()=>void;initialAccess?:RockdevAccessPlaceResponseV3;
   onAccess?:(access:RockdevAccessPlaceResponseV3)=>void;onShowAllAccess?:()=>void;onRoute?:(coordinate:ApproachCoordinate)=>void;
 }){
-  const {t,tm}=useLanguage(),offline=useRockdevOffline();
+  const {t,tm}=useLanguage(),offline=useRockdevOffline(),explorerT=useExplorerLanguage().t;
   const [server,setServer]=useState<RockdevAccessPlaceResponseV3|undefined>(initialAccess),[catalog,setCatalog]=useState<RockdevMapCatalog>();
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>(),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
   const [newPath,setNewPath]=useState<NewPath>(),[editing,setEditing]=useState<EditPath>(),[point,setPoint]=useState<PointEdit>();
@@ -187,7 +187,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     return <div className="approach-route-parking" {...(first?{id:`access-parking-${parking.parkingId}`}:{})}><ParkingCircle size={15} aria-hidden="true"/><span>{parking.name}</span><UnverifiedTag entry={fieldVerification(parking,'name')}/>
       {onRoute?<Button size="small" icon={<Navigation size={14}/>} onClick={()=>onRoute(parking.location.coordinates)}>{t('Route to parking')}</Button>:null}
       {actions.length?<Dropdown trigger={['click']} menu={{items:actions.map(({onSelect,...action})=>({...action,onClick:onSelect}))}}><Button size="small" type="text" aria-label={t('Actions for {name}',{name:parking.name})} icon={<EllipsisVertical size={16}/>}/></Dropdown>:null}</div>;};
-  const renderApproach=(item:Alternative)=>{const presented=sectorPresentedPath(item.path,place.placeId,sectorOutline,item.approach);return <AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name||t('Unnamed approach')}
+  const renderApproach=(item:Alternative)=>{const presented=sectorPresentedPath(item.path,place.placeId,sectorOutline,item.approach);return <AccessCard id={`access-path-${item.approach.approachId}-${item.path.pathId}`} key={associationKey(item.owner)} kind="approach" name={item.approach.name??''}
+    parkingName={parkings.find(value=>value.parkingId===item.approach.parkingId)?.name}
     obsolete={item.path.obsolete} preferred={isPreferred(item)} border={approachBorder(item.path)}
     actions={[
       {key:'gpx',label:t('Export GPX'),disabled:!presented,icon:<ArrowDownToLine size={14}/>,onSelect:()=>{try{downloadApproachFile(fileFor(item));}catch(cause){setError(String(cause));}}},
@@ -304,7 +305,7 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
         expectedRevision:preferenceRevision,preferences:alternatives.map(item=>({approachId:item.approach.approachId,pathId:item.path.pathId,
           tier:tiers[associationKey(item.owner)]??null}))});setRankOpen(false);})}>
       <Typography.Paragraph>{t('Lowest assigned tier is preferred. Ties are allowed. Leave every approach blank to let Rockexplorer choose the preferred one from the walk and the terrain.')}</Typography.Paragraph>
-      {alternatives.map(item=><label key={associationKey(item.owner)} className="approach-preference-row">{item.approach.name||t('Unnamed approach')} · {item.path.pathId.slice(0,8)}
+      {alternatives.map(item=><label key={associationKey(item.owner)} className="approach-preference-row">{approachDisplayName(item.approach.name,parkings.find(value=>value.parkingId===item.approach.parkingId)?.name,explorerT)} · {item.path.pathId.slice(0,8)}
         <InputNumber min={1} max={Number.MAX_SAFE_INTEGER} precision={0} value={tiers[associationKey(item.owner)]??null} placeholder={t('Unranked')}
           onChange={tier=>setTiers(current=>({...current,[associationKey(item.owner)]:tier}))}/></label>)}
     </Modal>

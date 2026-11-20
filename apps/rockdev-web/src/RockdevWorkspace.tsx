@@ -1,6 +1,6 @@
 import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
-import {ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
+import {approachDisplayName,useExplorerLanguage,ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
 import {allowedPlaceStages} from '@topomare/rockexplorer/climbing/place-domain';
 import {discoverySummaryRetry,discoverySummaryTimer} from './discovery-summary-refresh.js';
 import {discoveryCandidateArtworks,discoverySummaryFilterKey} from './discovery-summary-filters.js';
@@ -371,7 +371,7 @@ export function RockdevWorkspace(props: RockdevWorkspaceProps) {
   return <PhotoUploadsProvider><RockdevWorkspaceBody {...props}/></PhotoUploadsProvider>;
 }
 function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigurationError,catalogReviewUrlTemplate,catalogReviewConfigurationError,onBootstrap}:RockdevWorkspaceProps) {
-  const {t,dateLocale,tm,language}=useLanguage();
+  const {t,dateLocale,tm,language}=useLanguage(),explorerT=useExplorerLanguage().t;
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
   const discoveryNavigation=useDiscoveryNavigation();
   const [opportunitySources,setOpportunitySources]=useState<string[]>(()=>new URL(window.location.href).searchParams.get('discoverySources')?.split(',').filter(Boolean)??[]);
@@ -1462,7 +1462,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
     }
-    return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,t('Unnamed approach')),
+    return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,(name,parking)=>approachDisplayName(name,parking,explorerT)),
       passages:workspacePassageMarkers(mapAccess.values),
       passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),obsoleteLabel:t('Obsolete'),
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
