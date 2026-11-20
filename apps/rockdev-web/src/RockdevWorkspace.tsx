@@ -86,7 +86,7 @@ import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft,type DraftTaskKind} from './workspace-draft-registry.js';
-import {workspaceAccessLines} from './workspace-access-lines.js';
+import {workspaceAccessLines,workspacePassageMarkers} from './workspace-access-lines.js';
 import {useMapLocation} from './use-map-location.js';
 import {useThematicLayers} from './use-thematic-layers.js';
 
@@ -1463,6 +1463,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       }
     }
     return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,t('Unnamed approach')),
+      passages:workspacePassageMarkers(mapAccess.values),
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};

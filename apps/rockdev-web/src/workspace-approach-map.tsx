@@ -24,6 +24,8 @@ export type WorkspaceApproachDraft=import('./map-line-draft.js').MapLineDraft;
 export type WorkspaceAccessPathChoice={sectorId?:string;approachId:string;pathId:string;name:string;preferred:boolean;preferenceTier:number|null};
 export type WorkspaceAccessOverlay={
   sectorId:string;
+  /** The walks' technical passages (core 2.8.1), marked on the map. */
+  passages?:import('@topomare/rockexplorer').ExplorerPassageMarker[]|undefined;
   /** unverifiedName: the owner marks the name an unverified reading (core 2.6.2): "<name> · Não verificado" on the map. */
   parkings:{parkingId:string;name:string;estimated?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;coordinate:ApproachCoordinate}[];
   /** obsolete: awaiting an update from its producer; a shared piece is obsolete only while every path drawing it is. */

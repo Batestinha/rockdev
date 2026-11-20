@@ -1,5 +1,5 @@
 import type {RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
-import {orderedAccessLines} from '@topomare/rockexplorer';
+import {orderedAccessLines,accessPassageMarkers,readApproachPassages,type ExplorerPassageMarker} from '@topomare/rockexplorer';
 import {approachOverlayPieces,approachOverlaySignature} from './approach-sector-clip.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 
@@ -32,4 +32,15 @@ export function workspaceAccessLines(values:readonly RockdevAccessPlaceResponseV
     }
   }
   return orderedAccessLines([...lines.values()]);
+}
+
+/** The technical passages of the loaded sectors' walks (core 2.8.1): a marker at each, with a dashed drop to its bottom,
+ * hidden with an obsolete walk. A passage shared by two sectors' views is marked once. */
+export function workspacePassageMarkers(values:readonly RockdevAccessPlaceResponseV3[]):ExplorerPassageMarker[]{
+  const markers=new Map<string,ExplorerPassageMarker>();
+  for(const access of values)for(const approach of access.approaches.filter(value=>!value.retiredAt))
+    for(const path of approach.paths.filter(value=>!value.retiredAt))
+      for(const marker of accessPassageMarkers(readApproachPassages(path.passages),{obsolete:Boolean(path.obsolete)}))
+        if(!markers.has(marker.id))markers.set(marker.id,marker);
+  return [...markers.values()];
 }

@@ -1,5 +1,5 @@
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
-import {UnmappedAccessCards,AccessCard,UnverifiedTag,fieldVerification} from '@topomare/rockexplorer';
+import {UnmappedAccessCards,AccessCard,UnverifiedTag,fieldVerification,ApproachPassageBadges,ApproachPassageList,readApproachPassages} from '@topomare/rockexplorer';
 import {requestWorkspaceOpen} from './workspace-open.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import {ApproachEditorDraftSchema,type ApproachEditorDraft} from './approach-editor-draft.js';
@@ -204,9 +204,12 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
     ]}>
       {/* The owner marks this approach's name an unverified reading (core 2.6.2). */}
       <UnverifiedTag entry={fieldVerification(item.path,'name')} subject={t('Name')}/>
+      {/* Its technical passages at a glance (core 2.8.1): a committing one says so on the card. */}
+      <ApproachPassageBadges passages={readApproachPassages(item.path.passages)}/>
       {generatedEnd(item.path,item.approach.segments)?<Tag title={t('The last part of this approach was drawn by Rockexplorer to reach the sector border. Edit it to make it yours.')}>{t('Generated end')}</Tag>:null}
       {presented?<ApproachMetrics approach={item.approach} path={presented} catalog={mapCatalog} online={online}
         afterSummary={parkingLine(item)} details={<>{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes} <UnverifiedTag entry={fieldVerification(item.path,'description')}/></Typography.Paragraph>:null}
+        <ApproachPassageList passages={readApproachPassages(item.path.passages)}/>
           {(()=>{const parking=parkings.find(value=>value.parkingId===item.approach.parkingId);return parking?parkingInfo(parking):null;})()}
           {editable?<label>{t('Parking attachment (optional)')}<Select allowClear disabled={busy} style={{width:'100%'}} aria-label={t('Saved approach parking attachment')} value={item.approach.parkingId} placeholder={t('No parking attachment')}
         options={parkings.map(parking=>({value:parking.parkingId,label:parking.name}))} onChange={parkingId=>attempt(()=>submit({...common(),kind:'APPROACH_IDENTITY',approachId:item.approach.approachId,expectedIdentityRevision:item.approach.identityRevision,parkingId:parkingId??null,ownerContext:contexts.filter(context=>context.approachId===item.approach.approachId)}))}/></label>:null}
@@ -222,7 +225,8 @@ export function SharedApproachPanel({place,online,canEdit,onChanged,initialAcces
             ...item.path.characteristics.filter(c=>c.key==='APPROACH_SAFETY').map(({key,valueSchemaVersion,value})=>({key,valueSchemaVersion,value})),
             ...(values.steepness?[{key:'APPROACH_STEEPNESS' as const,valueSchemaVersion:1 as const,value:{stars:values.steepness}}]:[])]}});}}:{})}/>:<>
         {item.path.terminal?.outcome==='STARTS_INSIDE'?null:<Alert type="info" message={t('This approach cannot be displayed from its saved sections. Refresh access or edit its geometry.')}/>}
-        {parkingLine(item)}{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes} <UnverifiedTag entry={fieldVerification(item.path,'description')}/></Typography.Paragraph>:null}</>}
+        {parkingLine(item)}{item.path.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{item.path.notes} <UnverifiedTag entry={fieldVerification(item.path,'description')}/></Typography.Paragraph>:null}
+        <ApproachPassageList passages={readApproachPassages(item.path.passages)}/></>}
       {item.path.sectorBindings?.some(binding=>binding.sectorId===place.placeId&&binding.status==='NEEDS_REVIEW')?<Alert type="warning" message={t('This approach needs to be connected to the sector boundary. Edit its final section and choose Finish on sector boundary.')}/>:null}
       </AccessCard>;};
   return <Space direction="vertical" className="shared-approach-panel" style={{width:'100%'}}>

@@ -526,6 +526,7 @@ export function PlaceMap({
     [geographicSelection,geographicLocateRevision]);
   const access=useMemo(()=>({
     parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,estimated:p.estimated,obsolete:p.obsolete,...(p.unverifiedName?{unverifiedName:true}:{}),coordinate:p.coordinate})),
+    ...(accessOverlay?.passages?.length?{passages:accessOverlay.passages}:{}),
     lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,routeIds:line.choices.map(choice=>`${choice.approachId}:${choice.pathId}`),coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,obsolete:line.obsolete,...(line.endsShortMetres!==undefined?{endsShortMetres:line.endsShortMetres}:{}),...(line.unverifiedName?{unverifiedName:true}:{}),name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
   }),[accessOverlay]);
   const footprints=useMemo(()=>containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),[containerFootprints,selectedFootprint]);
