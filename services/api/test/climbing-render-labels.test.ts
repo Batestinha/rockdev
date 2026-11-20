@@ -7,14 +7,10 @@ const plan=(labels?:Record<string,string>)=>({placeId:a,undrawn:[c],photos:[{pho
   ...(labels?{labels}:{})}) as never;
 
 describe('printed labels in the render plan',()=>{
-  it('gives each photo its lines\' printed labels, as the renderer draws them',()=>{
-    const result=withPrintedLabels(plan({[a]:'1',[b]:'2’',[c]:'3'}));
-    expect(result.photos[0]).toMatchObject({labels:{[lineA]:'1',[lineB]:"2'"}});
-    expect(result).toMatchObject({labels:{[c]:'3'}});
-  });
-  it('keeps the whole boulder counted when a label cannot be drawn, and changes nothing without labels',()=>{
-    expect(withPrintedLabels(plan({[a]:'1',[b]:'Sit start',[c]:'3'}))).not.toHaveProperty('labels');
-    expect(withPrintedLabels(plan({[a]:'1',[b]:'2',[c]:'3'})).photos[0]).toHaveProperty('labels');
+  // 9fcd9a0a (2026-11-18): a guide's printed labels are evidence only and no longer drawn; the entry point stays for
+  // compatibility and returns the owner's plan unchanged. (These two tests still asserted the 11-08 behaviour.)
+  it('returns the render plan unchanged: printed labels are evidence only',()=>{
+    expect(withPrintedLabels(plan({[a]:'1',[b]:'2’',[c]:'3'}))).toEqual(plan({[a]:'1',[b]:'2’',[c]:'3'}));
     expect(withPrintedLabels(plan())).toEqual(plan());
   });
   it('signs a drawing\'s numbering with labels only when the photo has them',()=>{

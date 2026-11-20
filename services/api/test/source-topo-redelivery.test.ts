@@ -6,7 +6,8 @@ const importer=(rows:Row[])=>{
   const writes:{sql:string;values:unknown[]}[]=[];
   const client={query:async(sql:string,values:unknown[]=[])=>{
     if(sql.includes('FROM rockdev.source_topo_import_lines n'))return {rows};
-    if(/^(UPDATE|INSERT)/u.test(sql.trim()))writes.push({sql:sql.trim().split(/\s+/).slice(0,3).join(' '),values});
+    // Record each write as its statement and table only ("UPDATE rockdev.x", "INSERT INTO rockdev.y").
+    const head=/^(UPDATE|INSERT INTO)\s+[\w.]+/u.exec(sql.trim());if(head)writes.push({sql:head[0],values});
     return {rows:[],rowCount:1};
   },release:()=>undefined};
   const value=new SourceTopoImporter({connect:async()=>client} as never,{} as never,{} as never) as unknown as {linkRedeliveries:(id:string)=>Promise<string>};
@@ -27,7 +28,8 @@ describe('a repeated delivery of a page the importer already drew',()=>{
       const t=importer([repeat({same:false,person})]);
       expect(await t.link()).toBe('linked');
       expect(t.writes[1]!.values.slice(1,2)).toEqual(['source_topo_import.line_kept']);
-      expect(t.writes[1]!.values[8]).toBe(false);expect(t.writes[1]!.values[9]).toBe(person);
+      // detail values: importId, action, operation, line, earlier operation, contribution, state, same, person.
+      expect(t.writes[1]!.values[7]).toBe(false);expect(t.writes[1]!.values[8]).toBe(person);
       expect(reason).toBeTruthy();
     }
   });

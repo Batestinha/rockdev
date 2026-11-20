@@ -108,10 +108,10 @@ describe('full opportunity map summaries',()=>{
       return read(sql,params);
     });
     await expect(f.index.summary(raw)).rejects.toThrow('database timeout');
-    for(let i=0;i<10;i++)await expect(f.index.summary(raw)).rejects.toMatchObject({statusCode:503});
+    for(let i=0;i<10;i++)await expect(f.index.summary(raw)).rejects.toMatchObject({code:'opportunity_counts_unavailable'});
     expect(attempts).toBe(1);f.advance(RETRY_BASE_MS);
     await expect(f.index.summary(raw)).rejects.toThrow('database timeout');
-    f.advance(RETRY_BASE_MS);await expect(f.index.summary(raw)).rejects.toMatchObject({statusCode:503});
+    f.advance(RETRY_BASE_MS);await expect(f.index.summary(raw)).rejects.toMatchObject({code:'opportunity_counts_unavailable'});
     expect(attempts).toBe(2);f.advance(RETRY_BASE_MS);fail=false;
     expect((await f.index.summary(raw)).total).toBe(1);expect(attempts).toBe(3);
     await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
