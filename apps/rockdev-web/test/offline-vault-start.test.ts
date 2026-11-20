@@ -18,7 +18,7 @@ const manifest=(places:string[],digestOf=places)=>({schemaVersion:16,places,snap
 
 describe('saved workspace verification (runs in offline-workspace-worker.ts, 11-20)',()=>{
   it('accepts a workspace whose state matches its snapshot digest',()=>{
-    expect(verifyOfflineWorkspaceV16(manifest(['b','a'])).places).toEqual(['b','a']);
+    expect((verifyOfflineWorkspaceV16(manifest(['b','a'])) as unknown as {places:string[]}).places).toEqual(['b','a']);
   });
   it('refuses a workspace whose state does not match its digest',()=>{
     expect(()=>verifyOfflineWorkspaceV16(manifest(['a'],['changed']))).toThrow(OFFLINE_WORKSPACE_INTEGRITY_MESSAGE);

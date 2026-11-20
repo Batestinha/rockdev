@@ -1,7 +1,8 @@
 import {decodeSavedSnapshot,encodeSavedSnapshot} from './offline-storage.js';
 
 /** One vault worker request: open (decrypt + parse + upgrade) or seal (validate + serialize + encrypt) the saved snapshot. */
-export type VaultRequest={id:number;op:'open';key:CryptoKey;iv:ArrayBuffer;ciphertext:ArrayBuffer}|{id:number;op:'seal';key:CryptoKey;snapshot:unknown};
+export type VaultRequestBody={op:'open';key:CryptoKey;iv:ArrayBuffer;ciphertext:ArrayBuffer}|{op:'seal';key:CryptoKey;snapshot:unknown};
+export type VaultRequest=VaultRequestBody&{id:number};
 export type VaultResponse={id:number;ok:true;opened?:ReturnType<typeof decodeSavedSnapshot>;sealed?:{iv:ArrayBuffer;ciphertext:ArrayBuffer}}|{id:number;ok:false;message:string};
 
 export async function handleVaultRequest(request:VaultRequest):Promise<{response:VaultResponse;transfer:Transferable[]}>{

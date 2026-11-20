@@ -1,4 +1,4 @@
-import type {VaultRequest,VaultResponse} from './offline-vault-worker-core.js';
+import type {VaultRequestBody,VaultResponse} from './offline-vault-worker-core.js';
 
 /** The page's side of the vault worker. Every function resolves undefined when the worker cannot do the work (no Worker,
  * it failed to start, or it refused): the store then does the same work on the page, which also reports any real error
@@ -16,7 +16,7 @@ function vaultWorker():Worker|null{
     return worker=created;
   }catch{return worker=null;}
 }
-function ask(request:Omit<VaultRequest,'id'>,transfer:Transferable[]=[]):Promise<VaultResponse|undefined>{
+function ask(request:VaultRequestBody,transfer:Transferable[]=[]):Promise<VaultResponse|undefined>{
   const target=vaultWorker();if(!target)return Promise.resolve(undefined);
   const id=next++;
   return new Promise(resolve=>{

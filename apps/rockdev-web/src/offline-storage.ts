@@ -251,7 +251,7 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
 
 /** The saved snapshot record's plaintext (UTF-8 JSON) after validation, and back. offline-vault-worker.ts runs these
  * off the page's main thread (11-20: the national workspace is ~18 MB); the store falls back to them on the page. */
-export function encodeSavedSnapshot(snapshot:unknown):Uint8Array{
+export function encodeSavedSnapshot(snapshot:unknown):Uint8Array<ArrayBuffer>{
   return new TextEncoder().encode(JSON.stringify(SnapshotSchema.parse(snapshot)));
 }
 export function decodeSavedSnapshot(plaintext:ArrayBuffer):ReturnType<typeof upgradeRockdevOfflineSnapshot>{
@@ -593,7 +593,10 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async saveSnapshot(snapshot: RockdevOfflineSnapshot): Promise<void> {
-    await this.putEncrypted("snapshot", snapshot);
+    const record = await this.encryptSnapshot(snapshot);
+    const transaction = this.database.transaction("records", "readwrite");
+    transaction.objectStore("records").put(record);
+    await transactionPromise(transaction);
   }
 
   async updateSnapshot(update:(current:RockdevOfflineSnapshot)=>RockdevOfflineSnapshot):Promise<RockdevOfflineSnapshot>{
@@ -1118,7 +1121,7 @@ export class RockdevEncryptedOfflineStore {
   }
 
   private async putEncrypted(id: string, value: unknown): Promise<void> {
-    const record = id === "snapshot" ? await this.encryptSnapshot(value) : await this.encryptRecord(id, value);
+    const record = await this.encryptRecord(id, value);
     const transaction = this.database.transaction("records", "readwrite");
     transaction.objectStore("records").put(record);
     await transactionPromise(transaction);
