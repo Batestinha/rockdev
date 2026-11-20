@@ -77,12 +77,26 @@ interface QueueIndex {
 }
 
 export type RockdevOfflineSnapshot = {identity:{id:string;displayName:string}; workspace:RockdevOfflineWorkspace; mediaByPlace:Record<string,RockdevPlaceMediaResponse>; cachedAt:string; permit?:RockdevOfflinePermitEnrollmentResponseV1|undefined; deviceRevokedAt?:string|undefined; approachSnapRadiusMetres?:number|undefined};
+// One schema per saved version, chosen by its schemaVersion. A z.union of the ten versions tried them in order and parsed
+// the whole national workspace (~18 MB, 11-20) against every older one before reaching V16, on each vault load, save and
+// update. Only the schema with the matching schemaVersion literal can accept a workspace, so the result is the same.
+const SavedWorkspaceSchemas:Readonly<Record<number,z.ZodType<RockdevOfflineWorkspace,z.ZodTypeDef,unknown>>>={
+  6:RockdevOfflineWorkspaceManifestV6Schema,7:RockdevOfflineWorkspaceManifestV7Schema,8:RockdevOfflineWorkspaceManifestV8Schema,
+  9:RockdevOfflineWorkspaceManifestV9Schema,11:RockdevOfflineWorkspaceManifestV11Schema,12:RockdevOfflineWorkspaceManifestV12Schema,
+  13:RockdevOfflineWorkspaceManifestV13Schema,14:RockdevOfflineWorkspaceManifestV14Schema,15:RockdevOfflineWorkspaceManifestV15Schema,
+  16:RockdevOfflineWorkspaceManifestV16Schema,
+};
+const SavedWorkspaceSchema=z.unknown().transform((raw,ctx):RockdevOfflineWorkspace=>{
+  const version=raw&&typeof raw==='object'?(raw as {schemaVersion?:unknown}).schemaVersion:undefined;
+  const schema=typeof version==='number'?SavedWorkspaceSchemas[version]:undefined;
+  if(!schema){ctx.addIssue({code:'custom',path:['schemaVersion'],message:'Unsupported saved workspace version'});return z.NEVER;}
+  const parsed=schema.safeParse(raw);
+  if(!parsed.success){for(const issue of parsed.error.issues)ctx.addIssue(issue);return z.NEVER;}
+  return parsed.data;
+});
 const SnapshotShapeSchema = z.object({
   identity: z.object({ id: UuidSchema, displayName: z.string().min(1).max(1_000) }).strict(),
-  workspace: z.union([RockdevOfflineWorkspaceManifestV6Schema, RockdevOfflineWorkspaceManifestV7Schema,
-    RockdevOfflineWorkspaceManifestV8Schema,RockdevOfflineWorkspaceManifestV9Schema,
-    RockdevOfflineWorkspaceManifestV11Schema,RockdevOfflineWorkspaceManifestV12Schema,RockdevOfflineWorkspaceManifestV13Schema,
-    RockdevOfflineWorkspaceManifestV14Schema,RockdevOfflineWorkspaceManifestV15Schema,RockdevOfflineWorkspaceManifestV16Schema]),
+  workspace: SavedWorkspaceSchema,
   mediaByPlace: z.record(UuidSchema, RockdevPlaceMediaResponseSchema),
   cachedAt: IsoDateTimeSchema,
   permit:RockdevOfflinePermitEnrollmentResponseV1Schema.optional(),
