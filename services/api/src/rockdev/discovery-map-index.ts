@@ -3,7 +3,18 @@ import {candidateArtwork} from '@topomare/rockexplorer/map/place-artwork';
 import {locateAdministrativeAreas} from '@topomare/rockexplorer/map/administrative-areas';
 import {DiscoveryMapSummaryQuerySchema,DiscoveryMapSummarySchema,type DiscoveryMapSummary,type DiscoveryMapMarker} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
-import {discoveryTransaction} from './discovery-support.js';
+import {discoveryTransaction,DiscoveryError} from './discovery-support.js';
+
+/** A summary that cannot be served yet (the index's first snapshot is still loading, or failed under database contention)
+ * is a retryable 503, never a 500 (11-20: after a restart under CPU starvation the cold snapshot read hit the statement
+ * timeout and five map requests got HTTP 500; the backoff's own "temporarily unavailable" error also surfaced as 500). */
+const COUNTS_UNAVAILABLE='Opportunity counts are temporarily unavailable. Please retry shortly.';
+const TRANSIENT_DATABASE=new Set(['57014','55P03','53300','57P01','40001','40P01']);
+function countsUnavailable(error:unknown):unknown{
+  if(error instanceof DiscoveryError)return error;
+  const code=error&&typeof error==='object'&&'code' in error?String((error as {code:unknown}).code):'';
+  return TRANSIENT_DATABASE.has(code)?new DiscoveryError('opportunity_counts_unavailable',COUNTS_UNAVAILABLE):error;
+}
 import {budgetMapRead,tryBudgetBackgroundMapRead} from './map-read-budget.js';
 import {VISIBLE_MAP_CANDIDATES,markerSourceKeys} from './discovery-service.js';
 import {importCountryAllowed} from './import-country-scope.js';
@@ -151,7 +162,7 @@ export class DiscoveryMapIndex {
       if(now>=this.identityRetry.notBefore){
         this.identities??=this.loadIdentities().then(loaded=>{if(loaded)succeeded(this.identityRetry);}).catch(error=>{failed(this.identityRetry,this.now());throw error;}).finally(()=>{this.identities=undefined;});
         if(!this.hasSnapshot||consumptionChanged)await this.identities;else void this.identities.catch(()=>undefined);
-      }else if(!this.hasSnapshot)throw Object.assign(new Error('Opportunity counts are temporarily unavailable. Please retry shortly.'),{statusCode:503});
+      }else if(!this.hasSnapshot)throw new DiscoveryError('opportunity_counts_unavailable',COUNTS_UNAVAILABLE);
     }
     if(this.queue.size&&now>=this.refineRetry.notBefore)void this.refine();
   }
@@ -177,7 +188,7 @@ export class DiscoveryMapIndex {
 
   async summary(raw:unknown,details?:(ids:readonly string[],includeExcluded:boolean,footprints:boolean,signal?:AbortSignal)=>Promise<DiscoveryMapMarker[]>,signal?:AbortSignal):Promise<DiscoveryMapSummary>{
     const q=DiscoveryMapSummaryQuerySchema.parse(raw);
-    await this.ready();
+    try{await this.ready();}catch(error){throw countsUnavailable(error);}
     const artworks=q.artworks?new Set(q.artworks):undefined,kinds=q.candidateKinds?new Set(q.candidateKinds):undefined,sources=q.sources;
     const matches:MapIndexEntry[]=[];
     for(const entry of this.entries.values()){

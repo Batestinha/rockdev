@@ -139,3 +139,26 @@ describe('full opportunity map summaries',()=>{
     expect(cells).toHaveLength(2);expect(cells.every(c=>c.count===1)).toBe(true);
   });
 });
+
+describe('opportunity counts while the index cannot load (11-20: HTTP 500 after a restart under load)',()=>{
+  it('answers a cold-start statement timeout and the retry backoff as retryable unavailability, never a raw error',async()=>{
+    const {DiscoveryError}=await import('../src/rockdev/discovery-support.js');
+    const timeout=Object.assign(new Error('canceling statement due to statement timeout'),{code:'57014'});
+    const client={release:vi.fn(),query:vi.fn(async(sql:string)=>{if(sql.includes('FROM rockdev.discovery_candidates WHERE'))throw timeout;
+      if(sql.includes('discovery_current_scanner_revision'))return {rows:[{revision:null}]};return {rows:[]};})};
+    const pool={connect:async()=>client,query:(sql:string)=>client.query(sql)} as unknown as DatabasePool;
+    const index=new DiscoveryMapIndex(pool,async()=>new Map(),()=>100,async()=>{});
+    const first=await index.summary(raw).catch(e=>e);
+    expect(first).toBeInstanceOf(DiscoveryError);expect(first.code).toBe('opportunity_counts_unavailable');
+    // Within the retry backoff the index refuses without querying: the same retryable error, not a plain 500.
+    const second=await index.summary(raw).catch(e=>e);
+    expect(second).toBeInstanceOf(DiscoveryError);expect(second.code).toBe('opportunity_counts_unavailable');
+  });
+  it('still surfaces a genuine bug as an error',async()=>{
+    const client={release:vi.fn(),query:vi.fn(async(sql:string)=>{if(sql.includes('FROM rockdev.discovery_candidates WHERE'))throw new TypeError('bug');
+      if(sql.includes('discovery_current_scanner_revision'))return {rows:[{revision:null}]};return {rows:[]};})};
+    const pool={connect:async()=>client,query:(sql:string)=>client.query(sql)} as unknown as DatabasePool;
+    const index=new DiscoveryMapIndex(pool,async()=>new Map(),()=>100,async()=>{});
+    await expect(index.summary(raw)).rejects.toBeInstanceOf(TypeError);
+  });
+});
