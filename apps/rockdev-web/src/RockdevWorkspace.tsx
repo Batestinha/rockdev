@@ -25,7 +25,7 @@ const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailP
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
 import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
-import {ListSurface,isCoordinateEntry,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
+import {ListSurface,isCoordinateEntry,PASSAGE_KIND_LABELS,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
 import {useContainerAccess} from '@topomare/rockexplorer/map/use-container-access';
 import {ExplorerWorkspace,ExplorerProvider,MapControls,ExplorerPanelHost} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
@@ -1464,6 +1464,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,t('Unnamed approach')),
       passages:workspacePassageMarkers(mapAccess.values),
+      passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),obsoleteLabel:t('Obsolete'),
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};

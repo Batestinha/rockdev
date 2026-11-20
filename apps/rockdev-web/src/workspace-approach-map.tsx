@@ -26,6 +26,10 @@ export type WorkspaceAccessOverlay={
   sectorId:string;
   /** The walks' technical passages (core 2.8.1), marked on the map. */
   passages?:import('@topomare/rockexplorer').ExplorerPassageMarker[]|undefined;
+  /** Each passage kind's translated name, for the 3D labels (the 2D map translates its own). */
+  passageLabels?:Readonly<Record<string,string>>|undefined;
+  /** "Obsoleto", for the 3D labels of obsolete walks, passages and parkings. */
+  obsoleteLabel?:string|undefined;
   /** unverifiedName: the owner marks the name an unverified reading (core 2.6.2): "<name> · Não verificado" on the map. */
   parkings:{parkingId:string;name:string;estimated?:boolean|undefined;obsolete?:boolean|undefined;unverifiedName?:boolean|undefined;coordinate:ApproachCoordinate}[];
   /** obsolete: awaiting an update from its producer; a shared piece is obsolete only while every path drawing it is. */

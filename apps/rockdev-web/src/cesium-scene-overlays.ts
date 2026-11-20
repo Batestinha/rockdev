@@ -13,6 +13,7 @@ import {retainOsmLabelCollisions} from './cesium-osm-label-collisions.js';
 import {osmLabelText,osmLabelStyle} from '@topomare/rockdev-contracts';
 import {outdoorWayFacts,outdoorDashMask,OUTDOOR_OFFICIAL_ROUTE,OUTDOOR_AUTHORED_DASH,OUTDOOR_LINE_HALO,OUTDOOR_WATER} from '@topomare/rockexplorer/map/vocabulary';
 import {APPROACH_COLOR,PREFERRED_APPROACH_COLOR} from '@topomare/rockexplorer/map/access-presentation';
+import {obsoletePresentation} from '@topomare/rockexplorer/map/obsolete-presentation';
 import {ArcType,JulianDate,Cartesian2,Cartesian3,ClassificationType,Color,Credit,CustomDataSource,HeightReference,HorizontalOrigin,
   LabelStyle,PropertyBag,PolygonHierarchy,PolylineDashMaterialProperty,PolylineOutlineMaterialProperty,VerticalOrigin,
   Cartographic,ConstantProperty,type ConstantPositionProperty,type Entity,type Viewer} from 'cesium';
@@ -347,23 +348,36 @@ export class CesiumSceneOverlays {
         for(const line of overlay.lines){
           const key='access:'+line.lineId,pieces=accessLinePieces(line);
           const action={priority:150,hits:()=>hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),run:()=>overlay.onPaths(line.choices)};
+          // An obsolete walk (awaiting an update from its producer) stays visible but reads as obsolete, as on the 2D map: grey,
+          // labelled "Obsoleto", never preferred, under the current walks (the user's rule; e7 2026-11-20 for 3D).
+          const obsolete=line.obsolete===true,preferred=line.preferred&&!obsolete;
           pieces.forEach((piece,index)=>{const pieceKey=key+':'+index;
             // A preferred walk sits above every other approach line (halo, stroke and centre), as on the 2D map.
-            const width=line.preferred?5:4,dash=piece.connector?[1,2]:false,z=line.preferred?33:30;
-            this.line(source,pieceKey+':halo',piece.coordinates,OUTDOOR_LINE_HALO,width+4,dash,false,z,undefined,1,width);
-            this.line(source,pieceKey,piece.coordinates,line.preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR,width,dash,false,z+1);
-            if(line.preferred)this.line(source,pieceKey+':centre',piece.coordinates,OUTDOOR_LINE_HALO,1.2,dash,false,z+2,undefined,1,width);
+            const width=preferred?5:4,dash=piece.connector?[1,2]:false,z=obsolete?28:preferred?33:30;
+            this.line(source,pieceKey+':halo',piece.coordinates,OUTDOOR_LINE_HALO,width+4,dash,false,z,undefined,obsolete?obsoletePresentation.lineOpacity:1,width);
+            this.line(source,pieceKey,piece.coordinates,obsolete?obsoletePresentation.color:preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR,width,dash,false,z+1,undefined,obsolete?obsoletePresentation.lineOpacity:1);
+            if(preferred)this.line(source,pieceKey+':centre',piece.coordinates,OUTDOOR_LINE_HALO,1.2,dash,false,z+2,undefined,1,width);
             if(!props.approachDraft){this.actions.set(pieceKey+':halo',action);if(line.preferred)this.actions.set(pieceKey+':centre',action);}
             if(!props.approachDraft)this.actions.set(pieceKey,action);
           });
+          const names=[...new Set(line.choices.map(choice=>choice.name))].join(' / ');
           const labelKey=key+':label';this.marker(source,labelKey,line.coordinates[Math.floor(line.coordinates.length/2)]!,
-            [...new Set(line.choices.map(choice=>choice.name))].join(' / '),this.glyph('·',line.preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR),8,true);
+            obsolete?`${names} · ${overlay.obsoleteLabel??'Obsolete'}`:names,this.glyph('·',obsolete?obsoletePresentation.color:preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR),8,true);
           if(!props.approachDraft)this.actions.set(labelKey,action);
         }
         for(const parking of overlay.parkings){
           // The shared parking pin, the artwork the legend shows; it stands on its tip.
-          const key='parking:'+parking.parkingId;this.marker(source,key,parking.coordinate,parking.name,this.image('parking:'+artworkRevision(),()=>markerImage('PARKING','DEVELOPMENT_STARTED')),36,true,parking.name,VerticalOrigin.BOTTOM);
+          const key='parking:'+parking.parkingId,caption=parking.obsolete?`${parking.name} · ${overlay.obsoleteLabel??'Obsolete'}`:parking.name;this.marker(source,key,parking.coordinate,caption,this.image('parking:'+artworkRevision(),()=>markerImage('PARKING','DEVELOPMENT_STARTED')),36,true,caption,VerticalOrigin.BOTTOM);
           if(!props.approachDraft)this.actions.set(key,{priority:160,hits:()=>hits.filter(hit=>hit.key==='parking:'+parking.parkingId),run:()=>overlay.onParking(parking.parkingId)});
+        }
+        // Technical passages (core 2.8.1), as on the 2D map: red for a high one (rappel, via ferrata, climbing), amber
+        // otherwise, labelled with its kind, with a dashed drop to its bottom; they follow their walk, above it.
+        for(const passage of overlay.passages??[]){
+          // An obsolete walk's passage is grey and labelled "Obsoleto": never read as part of today's walk.
+          const kind=overlay.passageLabels?.[passage.kind]??passage.kind,key='passage:'+passage.id;
+          const color=passage.obsolete?obsoletePresentation.color:passage.high?'#b42318':'#b7791f',label=passage.obsolete?`${kind} · ${overlay.obsoleteLabel??'Obsolete'}`:kind;
+          if(passage.bottom)this.line(source,key+':drop',[passage.point,passage.bottom],color,2.5,[1,1],false,36);
+          this.marker(source,key,passage.point,label,this.glyph(passage.high?'!':'•',color,false,'#ffffff'),22,true,label);
         }
       }
     }finally{
