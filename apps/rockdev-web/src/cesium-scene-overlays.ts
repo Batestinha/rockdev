@@ -348,10 +348,11 @@ export class CesiumSceneOverlays {
           const key='access:'+line.lineId,pieces=accessLinePieces(line);
           const action={priority:150,hits:()=>hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),run:()=>overlay.onPaths(line.choices)};
           pieces.forEach((piece,index)=>{const pieceKey=key+':'+index;
-            const width=line.preferred?5:4,dash=piece.connector?[1,2]:false;
-            this.line(source,pieceKey+':halo',piece.coordinates,OUTDOOR_LINE_HALO,width+4,dash,false,30,undefined,1,width);
-            this.line(source,pieceKey,piece.coordinates,line.preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR,width,dash,false,31);
-            if(line.preferred)this.line(source,pieceKey+':centre',piece.coordinates,OUTDOOR_LINE_HALO,1.2,dash,false,32,undefined,1,width);
+            // A preferred walk sits above every other approach line (halo, stroke and centre), as on the 2D map.
+            const width=line.preferred?5:4,dash=piece.connector?[1,2]:false,z=line.preferred?33:30;
+            this.line(source,pieceKey+':halo',piece.coordinates,OUTDOOR_LINE_HALO,width+4,dash,false,z,undefined,1,width);
+            this.line(source,pieceKey,piece.coordinates,line.preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR,width,dash,false,z+1);
+            if(line.preferred)this.line(source,pieceKey+':centre',piece.coordinates,OUTDOOR_LINE_HALO,1.2,dash,false,z+2,undefined,1,width);
             if(!props.approachDraft){this.actions.set(pieceKey+':halo',action);if(line.preferred)this.actions.set(pieceKey+':centre',action);}
             if(!props.approachDraft)this.actions.set(pieceKey,action);
           });

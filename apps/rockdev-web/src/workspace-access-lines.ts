@@ -1,0 +1,30 @@
+import type {RockdevAccessPlaceResponseV3} from '@topomare/rockdev-contracts';
+import {orderedAccessLines} from '@topomare/rockexplorer';
+import {approachOverlayPieces,approachOverlaySignature} from './approach-sector-clip.js';
+import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
+
+type AccessLine=WorkspaceAccessOverlay['lines'][number];
+
+/** The approach lines of the loaded sectors' access. Whether a walk is preferred is the owner's decision alone: `owner.preferred`
+ * is Rockexplorer's shownPreferred of the owner's approachPreference. A sector the owner left without a preferred walk draws
+ * none; Rockdev ranks nothing itself (11-20). An obsolete path (awaiting an update from its producer) is never preferred.
+ * Draw order is core's (orderedAccessLines: obsolete first, preferred last), so every renderer here (2D, Cesium, Google)
+ * paints the preferred walk on top where walks share a stretch. */
+export function workspaceAccessLines(values:readonly RockdevAccessPlaceResponseV3[],unnamed:string):AccessLine[]{
+  const lines=new Map<string,AccessLine>();
+  for(const access of values){const sectorId=access.placeId;
+    for(const approach of access.approaches.filter(value=>!value.retiredAt))for(const owner of approach.owners.filter(value=>value.sectorId===sectorId&&!value.retiredAt)){
+      const path=approach.paths.find(value=>value.pathId===owner.pathId&&!value.retiredAt);if(!path)continue;
+      const obsolete=Boolean(path.obsolete),preferred=!obsolete&&owner.preferred;
+      const choice={sectorId,approachId:approach.approachId,pathId:path.pathId,name:approach.name??unnamed,preferred,preferenceTier:owner.preferenceTier};
+      // The shared owner resolver handles start, cut and adopted joins once. Presentation only slices
+      // its exact result at retained part boundaries, keeping shared-route selection and dash semantics.
+      approachOverlayPieces(approach,path).forEach((piece,index)=>{
+        const signature=approachOverlaySignature(piece),retained=lines.get(signature);
+        if(retained){retained.preferred||=preferred;retained.obsolete&&=obsolete;if(!retained.choices.some(value=>value.approachId===choice.approachId&&value.pathId===choice.pathId&&value.sectorId===choice.sectorId))retained.choices.push(choice);}
+        else lines.set(signature,{lineId:`access-line-${approach.approachId}-${path.pathId}-${sectorId}-${index}`,...piece,preferred,obsolete,choices:[choice]});
+      });
+    }
+  }
+  return orderedAccessLines([...lines.values()]);
+}

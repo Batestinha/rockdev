@@ -32,6 +32,22 @@ describe('incremental OSM entities',()=>{
       overlays.action([{id:connector}])?.run();expect(onPaths).toHaveBeenCalledExactlyOnceWith(choices);
     }finally{overlays.destroy();}
   });
+  it('draws a preferred walk above every other approach line where walks share a stretch',()=>{
+    const {overlays}=setup(),time=JulianDate.now();
+    vi.spyOn(overlays as unknown as {glyph:()=>HTMLCanvasElement},'glyph').mockReturnValue({} as HTMLCanvasElement);
+    const coordinates:[number,number][]=[[-9,38],[-8.9999,38],[-8.9998,38]];
+    const choice=(approachId:string,preferred:boolean)=>[{approachId,pathId:approachId+'-path',name:approachId,preferred,preferenceTier:preferred?1:null}];
+    // Overlay order would otherwise decide: the preferred line comes first here, the other one is drawn after it.
+    const accessOverlay={sectorId:'s',parkings:[],onParking:vi.fn(),onPaths:vi.fn(),lines:[
+      {lineId:'preferred',coordinates,preferred:true,choices:choice('preferred',true)},{lineId:'other',coordinates,preferred:false,choices:choice('other',false)}]};
+    try{
+      overlays.sync({hierarchyPlaces:[],accessOverlay} as never,{west:-10,east:-8,south:37,north:39,zoom:18});
+      const z=(id:string)=>overlays.data.entities.getById(id)!.polyline!.zIndex!.getValue(time) as number;
+      const preferred=['access:preferred:0:halo','access:preferred:0','access:preferred:0:centre'].map(z),other=['access:other:0:halo','access:other:0'].map(z);
+      expect(Math.min(...preferred)).toBeGreaterThan(Math.max(...other));
+      expect(preferred).toEqual([...preferred].sort((a,b)=>a-b));
+    }finally{overlays.destroy();}
+  });
   it('shows only the selected candidate polygon, preserving holes and clustered markers',()=>{
     const {overlays}=setup(),onDetectorCandidateSelect=vi.fn();
     // Artwork rasterization needs a browser canvas; exercise real Cesium entities and clustering here.

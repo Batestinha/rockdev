@@ -631,9 +631,7 @@ export const portugueseInterface: Record<string,string> = {
   "Locate on map": "Localizar no mapa",
   "Locate path": "Localizar percurso",
   "Locate this LiDAR detection": "Localizar esta deteção LiDAR",
-  "Lowest assigned tier is preferred. Ties are allowed. Leave every approach blank to have the preferred one calculated from distance, climb, steepness and exposure.": "O nível mais baixo atribuído é o preferido. São permitidos empates. Deixe todas as abordagens em branco para calcular a preferida a partir da distância, subida, inclinação e exposição.",
-  "Preferred · calculated": "Preferida · calculada",
-  "Calculated from distance, climb, steepness and exposure. Order preferences to choose another.": "Calculada a partir da distância, subida, inclinação e exposição. Ordene as preferências para escolher outra.",
+  "Lowest assigned tier is preferred. Ties are allowed. Leave every approach blank to let Rockexplorer choose the preferred one from the walk and the terrain.": "O nível mais baixo atribuído é o preferido. São permitidos empates. Deixe todas as abordagens em branco para que o Rockexplorer escolha a preferida a partir do percurso e do terreno.",
   "Mainland acquisition: {value1} of {value2} areas registered for discovery · {value3} acquiring · {value4} without provider coverage{value5}.": "Aquisição continental: {value1} de {value2} áreas registadas para descoberta · {value3} em aquisição · {value4} sem cobertura do fornecedor{value5}.",
   "Mainland discovery expands in stages as DGT LiDAR elevation data is acquired and scanned. Areas awaiting scans may have no candidates yet.": "A descoberta continental expande-se por fases à medida que os dados de elevação LiDAR da DGT são adquiridos e analisados. As áreas à espera de análise podem ainda não ter candidatos.",
   "Mainland discovery progress": "Progresso da descoberta continental",
@@ -1532,5 +1530,10 @@ export const portugueseInterface: Record<string,string> = {
   "Revision": "Revisão",
   "covers point": "cobre o ponto",
   "Original guide topo": "Topo original do guia",
-  "Shown as printed until its cleaned photo is ready. Its lines can be edited then.": "Mostrado como impresso até a fotografia limpa estar pronta. As linhas podem ser editadas a partir daí."
+  "Shown as printed until its cleaned photo is ready. Its lines can be edited then.": "Mostrado como impresso até a fotografia limpa estar pronta. As linhas podem ser editadas a partir daí.",
+  "Details are not available offline on this device.": "Os detalhes não estão disponíveis offline neste dispositivo.",
+  "Grade is resolved from source evidence and community votes.": "O grau resulta das fontes e dos votos da comunidade.",
+  "Climbs on this photo": "Vias e blocos nesta fotografia",
+  "Edit facts and drawings": "Editar factos e desenhos",
+  " · scale unknown": " · escala desconhecida",
 };

@@ -7,17 +7,11 @@ import {LanguageProvider} from '../src/language.js';
 import {getPreferences,publishPreferences} from '../src/workspace-preferences.js';
 import type {RockdevPlaceV5} from '../src/current-places.js';
 
-const observed=vi.hoisted(()=>({cards:[] as {id?:string;actions?:readonly {key:string;disabled?:boolean}[]}[],metrics:[] as string[],preferences:[] as string[]}));
+const observed=vi.hoisted(()=>({cards:[] as {id?:string;actions?:readonly {key:string;disabled?:boolean}[]}[],metrics:[] as string[]}));
 vi.mock('../src/RockdevOfflineContext.js',()=>({useRockdevOffline:()=>({queue:[],unlocked:false,canCapture:()=>false})}));
 vi.mock('../src/ApproachMetrics.js',()=>({ApproachMetrics:({path}:{path:{pathId:string}})=>{
   observed.metrics.push(path.pathId);return createElement('div',{'data-current-path':path.pathId});
 }}));
-vi.mock('../src/approach-preference.js',async original=>{
-  const actual=await original<typeof import('../src/approach-preference.js')>();
-  return {...actual,useAutomaticApproachPreference:(inputs:{path:{pathId:string}}[])=>{
-    observed.preferences.push(...inputs.map(input=>input.path.pathId));return new Set<string>();
-  }};
-});
 vi.mock('@topomare/rockexplorer',async original=>{
   const actual=await original<typeof import('@topomare/rockexplorer')>();
   return {...actual,AccessCard:(props:ComponentProps<typeof actual.AccessCard>)=>{
@@ -27,7 +21,7 @@ vi.mock('@topomare/rockexplorer',async original=>{
 
 const id=(n:number)=>`00000000-0000-4000-8000-${String(n).padStart(12,'0')}`;
 let priorLanguage=getPreferences().language;
-beforeEach(()=>{observed.cards.length=observed.metrics.length=observed.preferences.length=0;priorLanguage=getPreferences().language;publishPreferences({language:'en'});});
+beforeEach(()=>{observed.cards.length=observed.metrics.length=0;priorLanguage=getPreferences().language;publishPreferences({language:'en'});});
 afterEach(()=>publishPreferences({language:priorLanguage}));
 
 describe('unavailable saved approach presentation',()=>{
@@ -48,7 +42,7 @@ describe('unavailable saved approach presentation',()=>{
     const html=renderToStaticMarkup(<LanguageProvider><SharedApproachPanel place={place} online canEdit onChanged={()=>{}} initialAccess={access}/></LanguageProvider>);
     expect(html).toContain('Mapped route');expect(html).toContain('Unresolved route');
     expect(html).toContain('This approach cannot be displayed from its saved sections.');
-    expect(observed.metrics).toEqual([good.paths[0]!.pathId]);expect(observed.preferences).toEqual([good.paths[0]!.pathId]);
+    expect(observed.metrics).toEqual([good.paths[0]!.pathId]);
     const broken=observed.cards.find(card=>card.id===`access-path-${bad.approachId}-${bad.paths[0]!.pathId}`)!;
     expect(broken.actions!.find(action=>action.key==='gpx')!.disabled).toBe(true);
     expect(broken.actions!.find(action=>action.key==='share')!.disabled).toBe(true);
