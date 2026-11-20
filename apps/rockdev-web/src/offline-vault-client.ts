@@ -33,5 +33,12 @@ export async function sealSnapshotOffThread(key:CryptoKey,snapshot:unknown):Prom
   const response=await ask({op:'seal',key,snapshot});
   return response?.ok?response.sealed:undefined;
 }
+/** A downloaded national workspace, verified off the page: the workspace, `integrity` when its digest is refused (the page
+ * refuses it the same way), or undefined when the worker could not do it (the page then verifies it itself). */
+export async function verifyWorkspaceOffThread(text:string):Promise<{workspace:NonNullable<Extract<VaultResponse,{ok:true}>['verified']>}|{integrity:true}|undefined>{
+  const response=await ask({op:'verify',text});
+  if(response?.ok&&response.verified)return {workspace:response.verified};
+  return response&&!response.ok&&response.integrity?{integrity:true}:undefined;
+}
 /** For tests only. */
 export function resetVaultWorker(){worker=undefined;pending.clear();}

@@ -15,6 +15,7 @@ import { apiRequest } from "@topomare/rockdev-web-ui";
 import {IncrementalSha256} from "./sha256-incremental.js";
 import { parseServerContract } from "./server-contract.js";
 import {OFFLINE_WORKSPACE_INTEGRITY_MESSAGE,verifyOfflineWorkspaceV16,type OfflineWorkspaceV16} from './offline-workspace-verify.js';
+import {verifyWorkspaceOffThread} from './offline-vault-client.js';
 
 async function responseError(response: Response): Promise<Error> {
   try {
@@ -27,26 +28,14 @@ async function responseError(response: Response): Promise<Error> {
   }
 }
 
-/** The national V16 workspace is parsed, contract-checked and digest-verified in a short-lived worker, so a first visit's
- * automatic vault download never blocks the page (11-20). A worker that cannot start or answer falls back to the page;
- * a refused workspace is refused the same way on both paths. */
-function verifiedWorkspaceV16(text:string):Promise<OfflineWorkspaceV16>{
-  if(typeof Worker==='undefined')return Promise.resolve(verifyOfflineWorkspaceV16(JSON.parse(text)));
-  return new Promise<OfflineWorkspaceV16>((resolve,reject)=>{
-    let worker:Worker;
-    try{worker=new Worker(new URL('./offline-workspace-worker.ts',import.meta.url),{type:'module'});}
-    catch{resolve(verifyOfflineWorkspaceV16(JSON.parse(text)));return;}
-    const fallback=()=>{worker.terminate();try{resolve(verifyOfflineWorkspaceV16(JSON.parse(text)));}catch(error){reject(error);}};
-    worker.onerror=event=>{event.preventDefault();fallback();};
-    worker.onmessage=(event:MessageEvent<{ok:true;workspace:OfflineWorkspaceV16}|{ok:false;integrity:boolean;message:string}>)=>{
-      const result=event.data;
-      if(result.ok){worker.terminate();resolve(result.workspace);return;}
-      // Contract errors keep their typed form (ServerContractError): the page re-runs the check that throws it.
-      if(result.integrity){worker.terminate();reject(new Error(OFFLINE_WORKSPACE_INTEGRITY_MESSAGE));return;}
-      fallback();
-    };
-    worker.postMessage(text);
-  });
+/** The national V16 workspace is parsed, contract-checked and digest-verified in the vault worker, so a first visit's
+ * automatic vault download never blocks the page (11-20). If the worker cannot do it, the page does; a refused digest is
+ * refused the same way on both paths, and contract errors keep their typed form (the page re-runs the check). */
+async function verifiedWorkspaceV16(text:string):Promise<OfflineWorkspaceV16>{
+  const result=await verifyWorkspaceOffThread(text);
+  if(result&&'workspace' in result)return result.workspace;
+  if(result)throw new Error(OFFLINE_WORKSPACE_INTEGRITY_MESSAGE);
+  return verifyOfflineWorkspaceV16(JSON.parse(text));
 }
 
 export async function loadOfflineWorkspace(projectId?: string,current:boolean|13|14|15|16=false,trailIds:readonly string[]=[]) {

@@ -16,7 +16,7 @@ const {afterFirstMapIdle,markFirstMapIdle,resetFirstMapIdle}=await import('../sr
 const manifest=(places:string[],digestOf=places)=>({schemaVersion:16,places,snapshot:{snapshotId:'s',accountId:'a',
   stateSha256:createHash('sha256').update(canonicalJson({schemaVersion:16,places:digestOf})).digest('hex')}});
 
-describe('saved workspace verification (runs in offline-workspace-worker.ts, 11-20)',()=>{
+describe('saved workspace verification (runs in the vault worker, 11-20)',()=>{
   it('accepts a workspace whose state matches its snapshot digest',()=>{
     expect((verifyOfflineWorkspaceV16(manifest(['b','a'])) as unknown as {places:string[]}).places).toEqual(['b','a']);
   });
