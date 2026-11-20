@@ -146,6 +146,16 @@ describe("encrypted current offline workspace", () => {
     expect(()=>upgradeRockdevOfflineSnapshot(tampered)).toThrow(/integrity/);
   });
 
+  it('a saved vault keeps the owner\'s unverified marks on its records (core 2.6.0 strict reader)',async()=>{
+    const {accessRecord}=await import('@topomare/rockexplorer/climbing/access-projection');
+    const {ClimbingRecordSchema}=await import('@topomare/rockexplorer/climbing/model');
+    const verification={unverified:[{field:'name',reason:'DOUBTFUL',sourceIds:[id],since:timestamp,note:'name read from a blurred page'}]};
+    const cliff=ClimbingRecordSchema.parse({...accessRecord('cliff-1','CLIFF','Parede das Tormentas','PUBLIC'),verification});
+    const climbs={schemaVersion:1 as const,contract:'rockdev.offline-roped-climbs.v1' as const,revision:'r1',records:[{record:cliff,updatedAt:timestamp}],segments:[]};
+    const store=await createStore();await store.saveRopedClimbs(id,climbs);
+    const read=await store.readRopedClimbs(id);
+    expect(read?.records[0]?.record.verification).toEqual(verification);
+  });
   it('the vault worker seals and opens a saved snapshot exactly as the page does (11-20)',async()=>{
     const {handleVaultRequest}=await import('../src/offline-vault-worker-core.js');
     const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt','decrypt']);

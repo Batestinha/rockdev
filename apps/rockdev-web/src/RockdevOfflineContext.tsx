@@ -1,3 +1,4 @@
+import {OfflineWorkspaceUpdateError} from './offline-workspace-verify.js';
 import {afterFirstMapIdle,whenBrowserIdle} from './first-map-idle.js';
 import {saveRecordMedia} from './record-view-media-cache.js';
 import {loadClimbingAttribution} from './climbing-record-api.js';
@@ -314,7 +315,8 @@ export function RockdevOfflineProvider({
         // and then when the browser is idle, so it never competes with what the person opened Rockdev for (11-20).
         await afterFirstMapIdle(60_000); if (!active) return;
         await whenBrowserIdle(10_000); if (!active) return;
-        void setup().catch(() => setStatus("Offline storage could not be prepared. Retry in Offline & Sync."));
+        // A workspace this page cannot read (a newer contract, e.g. unverified readings) says to update RockDev.
+        void setup().catch((error:unknown) => setStatus(error instanceof OfflineWorkspaceUpdateError ? error.message : "Offline storage could not be prepared. Retry in Offline & Sync."));
       }
     })().catch(error => { if (active) setStatus(error instanceof Error ? error.message : "Offline storage is unavailable"); });
     return () => { active = false; };
