@@ -1530,5 +1530,10 @@ export const portugueseInterface: Record<string,string> = {
   "Revision": "Revisão",
   "covers point": "cobre o ponto",
   "Original guide topo": "Topo original do guia",
-  "Shown as printed until its cleaned photo is ready. Its lines can be edited then.": "Mostrado como impresso até a fotografia limpa estar pronta. As linhas podem ser editadas a partir daí."
+  "Shown as printed until its cleaned photo is ready. Its lines can be edited then.": "Mostrado como impresso até a fotografia limpa estar pronta. As linhas podem ser editadas a partir daí.",
+  "Details are not available offline on this device.": "Os detalhes não estão disponíveis offline neste dispositivo.",
+  "Grade is resolved from source evidence and community votes.": "O grau resulta das fontes e dos votos da comunidade.",
+  "Climbs on this photo": "Vias e blocos nesta fotografia",
+  "Edit facts and drawings": "Editar factos e desenhos",
+  " · scale unknown": " · escala desconhecida",
 };
