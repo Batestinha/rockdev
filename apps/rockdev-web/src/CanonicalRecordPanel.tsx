@@ -11,7 +11,9 @@ import {useRockdevOffline} from './RockdevOfflineContext.js';
  * sections and layout belong to RockExplorer (2.7.0): the record shows its own sections; Rockdev's editors go into the
  * section slots (`content`) and its record actions into the heading (`actions`). A related record (a climb on this rock,
  * the rock's sector) opens through the workspace's normal selection, so Back returns here. */
-export function CanonicalRecordPanel({id,online,revision,section,onSection,onPlace,onRoute,onShow,onShownSection,actions,content}:{id:string;online:boolean;revision:number;
+export function CanonicalRecordPanel({id,online,revision,section,onSection,onPlace,onRoute,onShow,onShownSection,onView,actions,content}:{id:string;online:boolean;revision:number;
+  /** The loaded record view (2.8.2): the workspace frames a climb on its rock and stops asking its place API for climb ids. */
+  onView?:((view:RecordViewV2)=>void)|undefined;
   onRoute?:((coordinate:[number,number])=>void)|undefined;onShow:(shown:{host:string;title:string;isHost:boolean})=>void;
   /** The requested section (undefined: the record's first). */
   section:string|undefined;onSection:(section:string,kind?:RecordViewV2['record']['kind'])=>void;onPlace:(id:string)=>void;
@@ -23,6 +25,7 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
   // An approach without a name of its own is titled "Aproximação desde <parking>", as in RockDB (core 2.8.2).
   const explorerT=useExplorerLanguage().t,title=view?recordDisplayName(view,explorerT):undefined;
   useEffect(()=>{if(title)onShow({host:id,title,isHost:true});},[id,title,onShow]);
+  useEffect(()=>{if(view)onView?.(view);},[view,onView]);
   useEffect(()=>{let stopped=false;if(online)return;
     void offline.readRecordView(id).then(saved=>{if(!stopped)setLoaded(current=>{
       if(current?.id===id&&current.view.record.visibility==='PUBLIC'&&(!saved||saved.record.revision===current.view.record.revision))return current;

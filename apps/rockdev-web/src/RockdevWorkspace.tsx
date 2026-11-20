@@ -156,6 +156,7 @@ import {
   X,
 } from "lucide-react";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
@@ -412,6 +413,15 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [characteristicFilters,setCharacteristicFilters]=useState<CharacteristicFilterQueryV2>(()=>initialLocation().characteristics??[]);
   const unavailableOfflineFilter=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||browseArchive!=='ACTIVE';
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV5>();
+  // A climb opens framed on its rock (2.8.2): its record view names the rock; the rock's place carries the point.
+  const climbIds=useRef(new Set<string>()),[climbRock,setClimbRock]=useState<{climbId:string;location:GeoJSON.Geometry}>();
+  const onCanonicalView=useCallback((view:RecordViewV2)=>{
+    const record=view.record;if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind))return;
+    climbIds.current.add(record.id);
+    const rockId=[...view.ancestors].reverse().find(ancestor=>ancestor.kind==='BOULDER'||ancestor.kind==='CLIFF')?.id;if(!rockId)return;
+    void loadPlaceDetail(rockId).then(({place})=>{const location='location' in place?place.location:null;
+      if(location)setClimbRock(current=>current?.climbId===record.id?current:{climbId:record.id,location:location as GeoJSON.Geometry});}).catch(()=>undefined);
+  },[]);
   const [selectedAncestorChain,setSelectedAncestorChain]=useState<{placeId:string;name:string;kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle}[]>([]);
   const [placeCollaborators,setPlaceCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
   const [collaboratorLabels,setCollaboratorLabels]=useState<Map<string,string>>(new Map());
@@ -1219,7 +1229,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
 
   // A place picked from far out opens at its neighbourhood zoom (core 2.8.2): the camera needs its point before the viewport loads it.
-  const selectedLocation=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&'location' in selectedPlace&&selectedPlace.location?selectedPlace.location:undefined;
+  const selectedLocation=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&'location' in selectedPlace&&selectedPlace.location?selectedPlace.location:
+    climbRock&&climbRock.climbId===selectedPlaceId?climbRock.location:undefined;
   const selectedFootprint=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&(!('record' in selectedPlace)||selectedPlace.record.searchArea?.consumption?.outcome!=='SUCCEEDED')&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
   const hierarchyContextOpen=detailsOpen||detectorDetailsOpen||scanDetailsOpen||!!mapHits||!!mapHitDetail;
@@ -1235,6 +1246,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setSelectedPlaceLoading(false);return;
     }
     if(!offline.online){setSelectedAncestorChain([]);setSelectedPlaceRecord(offlinePlaces.find(place=>place.placeId===selectedPlaceId));setSelectedPlaceLoading(false);return;}
+    // A climb is not a Rockdev place: once its record view has said so, its place API is not asked again (a 404 each time).
+    if(climbIds.current.has(selectedPlaceId)){setSelectedAncestorChain([]);setSelectedPlaceRecord(undefined);setSelectedPlaceLoading(false);return;}
     const controller=new AbortController();setSelectedPlaceLoading(true);
     void loadPlaceDetail(selectedPlaceId,controller.signal).then(detail=>{if(!controller.signal.aborted){
       setSelectedPlaceRecord(detail.place);setSelectedAncestorChain(detail.ancestorChain);
@@ -2849,7 +2862,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             ) : null}</>)}:{}),
                 };
               }
-              return <><CanonicalRecordPanel onRoute={navigationAvailable?route.routeTo:undefined} onShow={setShownPanel} id={selectedPlaceId} online={offline.online} revision={reloadVersion}
+              return <><CanonicalRecordPanel onRoute={navigationAvailable?route.routeTo:undefined} onShow={setShownPanel} onView={onCanonicalView} id={selectedPlaceId} online={offline.online} revision={reloadVersion}
               section={placeTab} onSection={(section,kind)=>{setPlaceTab(section as typeof placeTab);if(section==='access'&&kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlaceId,key:crypto.randomUUID()});}}} onPlace={selectMapPlace}
               content={content} actions={actions} onShownSection={setShownSection}/>
             {!selectedPlace&&(selectedPlaceLoading||selectedPlaceError)?<details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
