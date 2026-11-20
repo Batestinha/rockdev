@@ -1,4 +1,4 @@
-import {bindGuideTrails,deliverGuideTrailUpdates} from './guide-trail-bindings.js';
+import {bindGuideTrails,deliverGuideTrailUpdates,reconcileGuideTrailsSafely} from './guide-trail-bindings.js';
 import type {PoolClient} from 'pg';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingReplicaSchema,type ClimbingReplica} from '@topomare/rockexplorer/climbing/replica';
@@ -10,8 +10,10 @@ import {writeCorePointEvidence} from './discovery-core-learning.js';
 
 /** The cursor and every derived learning input commit together. A retry cannot
  * make an earlier record revision current, or retain an archived area's label. */
-export async function applyClimbingReplica(c:PoolClient,after:string,raw:ClimbingReplica){
+export async function applyClimbingReplica(c:PoolClient,after:string,raw:ClimbingReplica,reconcileAllGuideTrails=false){
   const page=ClimbingReplicaSchema.parse(raw);
+  // Guide trails follow the owner's shown walks: any changed approach or path segment re-evaluates all of them.
+  let accessChanged=reconcileAllGuideTrails;
   if(page.consumer!=='rockdev-cache'||BigInt(page.through)<BigInt(after)||page.hasMore&&page.through===after)
     throw Error('Invalid climbing cache page');
   for(const entry of page.entries){
@@ -28,7 +30,8 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
       if(entry.provenance)await c.query(`UPDATE rockdev.climbing_cache SET owner_provenance=$3
         WHERE id=$1 AND revision=$2 AND owner_provenance IS NULL`,[entry.id,entry.revision,JSON.stringify(entry.provenance)]);
     }
-    if(result.rowCount)await bindGuideTrails(c,entry.record,entry.available);
+    if(result.rowCount){await bindGuideTrails(c,entry.record,entry.available);
+      if(entry.record.kind==='APPROACH'||entry.record.kind==='PATH_SEGMENT')accessChanged=true;}
     await consumeAreaOpportunities(c,entry.record,!prior,entry.available,entry.createdAt);
     await writeCorePointEvidence(c,entry.record,entry.available);
     if(!['BOULDER','AREA','SECTOR'].includes(entry.record.kind)){
@@ -45,6 +48,7 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
       [entry.id,discoveryDigest({support,available:entry.available}),entry.record.kind,entry.available&&support.eligible,
         region?JSON.stringify(region):null,JSON.stringify(support)]);
   }
+  if(accessChanged)await reconcileGuideTrailsSafely(c);
   const updated=await c.query(`UPDATE rockdev.climbing_cache_state SET through=$2,ready=NOT $3,
     refreshed_at=CASE WHEN NOT $3 THEN clock_timestamp() ELSE refreshed_at END WHERE singleton AND through=$1`,[after,page.through,page.hasMore]);
   if(updated.rowCount!==1)throw Error('Climbing cache cursor changed');
@@ -54,7 +58,7 @@ export const DELIVERY_LOG_INTERVAL_MS=10*60_000;
 const logDelivery=(error:unknown,failures:number)=>console.error(JSON.stringify({level:50,time:Date.now(),
   event:'climbing-owner-delivery-retained-for-retry',failures,err:error instanceof Error?{message:error.message,code:(error as {code?:unknown}).code}:String(error)}));
 export class ClimbingCache{
-  private deliveryFailures=0;private deliveryLoggedAt=-Infinity;
+  private deliveryFailures=0;private deliveryLoggedAt=-Infinity;private guideTrailsReconciled=false;
   constructor(private readonly pool:DatabasePool,private readonly client:ClimbingClient,
     private readonly onDeliveryError:(error:unknown,failures:number)=>void=logDelivery){}
   /** Owner deliveries never hold the replica cursor, the start-up bootstrap or each other: a rejected delivery stays
@@ -69,7 +73,7 @@ export class ClimbingCache{
     const state=(await c.query('SELECT through::text FROM rockdev.climbing_cache_state WHERE singleton FOR UPDATE')).rows[0];
     await c.query('UPDATE rockdev.climbing_cache_state SET configured=true WHERE singleton');
     const page=await this.client.replica('rockdev-cache',{after:state.through,limit:100});
-    await applyClimbingReplica(c,state.through,page);await c.query('COMMIT');
+    await applyClimbingReplica(c,state.through,page,!this.guideTrailsReconciled);await c.query('COMMIT');this.guideTrailsReconciled=true;
     await this.deliver(()=>deliverGuideTrailUpdates(c,this.client));
     await this.deliver(()=>deliverOpportunityProvenance(c,this.client));return page.hasMore;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}

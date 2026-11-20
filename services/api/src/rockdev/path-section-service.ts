@@ -59,8 +59,9 @@ export async function retainPathSections(client:PoolClient,actor:string,mutation
   if(changed.length)await refreshPathOwners(client,actor,mutationId,changed,owner??undefined);
 }
 
-/** A run that touches an existing RockDev trail becomes a branch of it; otherwise it is one new trail. */
-async function attachTrailRun(client:PoolClient,actor:string,mutationId:string,run:C.ApproachSection[]){
+/** A run that touches an existing RockDev trail becomes a branch of it; otherwise it is one new trail, identified by its
+ * first section (or `trailId`, for a guide trail restored over a section whose earlier trail was retired). */
+export async function attachTrailRun(client:PoolClient,actor:string,mutationId:string,run:C.ApproachSection[],trailId?:string){
   const ends=[run[0]!.coordinates[0]!,run.at(-1)!.coordinates.at(-1)!],at=new Date().toISOString();
   const touching=(await client.query<{payload:C.TrailRecord}>(`SELECT payload FROM rockdev.authored_trails WHERE retired_at IS NULL
     AND payload ? 'sections' AND EXISTS(SELECT 1 FROM ST_DumpPoints(geometry) vertex WHERE ST_Equals(vertex.geom,ST_SetSRID(ST_MakePoint($1,$2),4326))
@@ -74,11 +75,11 @@ async function attachTrailRun(client:PoolClient,actor:string,mutationId:string,r
       [trail.trailId,trail.revision,JSON.stringify(trail.geometry),C.canonicalJson(trail)]);
   }else{
     // The first section's identity keeps retries and replays converging on the same trail.
-    const trailId=run[0]!.mode==='FREE'?run[0]!.path!.segmentId:crypto.randomUUID(),geometry=C.trailGeometryFromSections(run);
-    trail=C.createTrailRecord(actor,trailId,{name:await automaticPathName(client,'TRAIL',trailId,[],C.trailMidpoint(geometry)),
+    const id=trailId??(run[0]!.mode==='FREE'?run[0]!.path!.segmentId:crypto.randomUUID()),geometry=C.trailGeometryFromSections(run);
+    trail=C.createTrailRecord(actor,id,{name:await automaticPathName(client,'TRAIL',id,[],C.trailMidpoint(geometry)),
       notes:'',difficulty:C.pathDifficulty(run).difficulty,geometry,sections:run},at);
     await client.query(`INSERT INTO rockdev.authored_trails(id,revision,geometry,payload) VALUES($1,1,ST_SetSRID(ST_GeomFromGeoJSON($2),4326),$3::jsonb)`,
-      [trailId,JSON.stringify(trail.geometry),C.canonicalJson(trail)]);
+      [id,JSON.stringify(trail.geometry),C.canonicalJson(trail)]);
   }
   await client.query(`INSERT INTO rockdev.authored_trail_revisions(trail_id,revision,actor_user_id,mutation_id,payload,payload_sha256) VALUES($1,$2,$3,$4,$5::jsonb,$6)`,
     [trail.trailId,trail.revision,actor,mutationId,C.canonicalJson(trail),pathDigest(trail)]);
