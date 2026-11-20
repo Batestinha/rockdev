@@ -1538,9 +1538,12 @@ export const RockdevProjectedPlaceV1Schema = z.object({
 }).strict();
 export type RockdevProjectedPlaceV1 = z.infer<typeof RockdevProjectedPlaceV1Schema>;
 
+// A problem may have no description: Rockdev stores that as '' (topo_lines.description, the catalog importer's default),
+// and since 2026-11-03 most imported topo lines have none. Requiring one character rejected the whole national offline
+// workspace (400 invalid_request on every download, found 2026-11-20). No name is null; a blank name is projected as null.
 export const RockdevOfflineProblemV2Schema = RockdevOfflineProblemV1Schema.innerType().omit({ name: true }).extend({
   name: z.string().trim().min(1).max(240).nullable(),
-  description: z.string().trim().min(1).max(10_000),
+  description: z.string().trim().max(10_000),
 }).strict();
 
 export const RockdevOfflineWorkspaceManifestV10Schema = RockdevOfflineWorkspaceManifestV9Schema.innerType()

@@ -1500,7 +1500,7 @@ export class RockdevOfflineFieldService {
     if(result.rows.length>50_000)throw new RockdevOfflineFieldError("project_unavailable","projected problems exceed the bounded offline workspace export");
     return result.rows.map(row=>({problemId:row.problem_id,sourceFeatureId:row.problem_id,boulderId:row.boulder_id,
       sourceBoulderFeatureId:sourceById.get(row.boulder_id)!,projectId,projectionId:row.projection_id,stableCode:row.stable_code,
-      name:row.problem_name,description:row.description,metadataRevision:this.safeInteger(row.metadata_revision,"problem metadata revision"),
+      name:row.problem_name?.trim()?row.problem_name:null,description:row.description??'',metadataRevision:this.safeInteger(row.metadata_revision,"problem metadata revision"),
       characteristics:CharacteristicReadValueSchema.array().max(32).parse(row.characteristics)}));
   }
 
