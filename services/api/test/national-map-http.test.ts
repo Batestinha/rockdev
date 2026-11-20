@@ -7,6 +7,7 @@ import {RockdevMapCatalogV3Schema,RockdevMapCatalogV4Schema,rectangle,tileBounds
 import {nationalMapCatalog,nationalCoverageSeed} from '../../../scripts/tests/national-map-catalog-fixture.js';
 import {createServer} from '../src/server.js';
 import {DiscoveryService} from '../src/rockdev/discovery-service.js';
+import {DiscoveryError} from '../src/rockdev/discovery-support.js';
 import {NationalTileService} from '../src/rockdev/national-tile-service.js';
 const catalog=RockdevMapCatalogV4Schema.parse(JSON.parse(await readFile(new URL('../../../ops/production/test-fixtures/discovery-geospatial.json',import.meta.url),'utf8')).catalog);
 describe('national map HTTP boundaries',()=>{
@@ -90,6 +91,25 @@ describe('national map HTTP boundaries',()=>{
       expect(tile.mock.calls.at(-1)).toEqual(['ortofotos','fixture',9,243,196,'603']);
       tile.mockResolvedValue({bytes:Buffer.from('fixture-png'),complete:true});
       expect((await server.inject({url,headers})).headers['cache-control']).toBe('private, max-age=86400');
+    }finally{await server.close();}
+  });
+  it('answers opportunity counts that cannot load yet as a retryable 503 with Retry-After, never 500 (11-20)',async()=>{
+    const access={runAuthorized:vi.fn(async(_request,operation)=>operation({topomareUserId:'018fd3dd-7f55-7c33-b2c7-66c6f7f14d01'}))};
+    const page=vi.spyOn(DiscoveryService.prototype,'map').mockRejectedValue(
+      new DiscoveryError('opportunity_counts_unavailable','Opportunity counts are temporarily unavailable. Please retry shortly.'));
+    const server=createServer({pool:{query:vi.fn(async()=>({rows:[]}))} as never,access:access as never,
+      catalogProposals:{submit:vi.fn()} as never,catalogEvidenceToken:'catalog-evidence-service-token-000001',mapCatalog:catalog,
+      nationalMap:{cacheRoot:'/unused-cache',archiveRoot:'/unused-archives'},featureFlags:{spatialEpoch:true,dgtAcquisition:false,discovery:true}});
+    const headers={authorization:'Bearer isolated-map-http-fixture'},viewport='west=-9.3&south=38.4&east=-8.8&north=38.6';
+    try{
+      const response=await server.inject({url:'/v6/rockdev/detector/candidates/map?'+viewport,headers});
+      expect(page).toHaveBeenCalled();
+      expect(response.statusCode).toBe(503);expect(response.headers['retry-after']).toBe('10');
+      expect(response.json()).toMatchObject({error:'opportunity_counts_unavailable',retryable:true});
+      // A genuine bug stays a server error, without a retry promise.
+      page.mockRejectedValue(new Error('unexpected'));
+      const broken=await server.inject({url:'/v6/rockdev/detector/candidates/map?'+viewport,headers});
+      expect(broken.statusCode).toBe(500);expect(broken.headers['retry-after']).toBeUndefined();
     }finally{await server.close();}
   });
 });
