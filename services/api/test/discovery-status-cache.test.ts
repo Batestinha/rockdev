@@ -17,7 +17,7 @@ describe('detector status (11-20: a national read per Rockdev page load)',()=>{
     vi.setSystemTime(DISCOVERY_STATUS_FRESH_MS);
     expect(await detector.status()).toEqual({read:2});
   });
-  it('one read serves concurrent readers; a person\\'s change marks it stale, even mid-read',async()=>{
+  it("one read serves concurrent readers; a person's change marks it stale, even mid-read",async()=>{
     vi.useFakeTimers({now:0,toFake:['Date']});let calls=0;const pending:(()=>void)[]=[];
     const release=()=>{for(const done of pending.splice(0))done();};
     const detector=service(()=>new Promise(resolve=>{const n=++calls;pending.push(()=>resolve({read:n}));}));

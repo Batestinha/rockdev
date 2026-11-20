@@ -120,7 +120,7 @@ export async function reconcileGuideTrails(db:PoolClient,apply=true):Promise<{re
   const candidates=(await db.query<{segment_id:string;trail_id:string;revision:string}>(`SELECT DISTINCT ON (u.segment_id)
       u.segment_id::text,t.id::text trail_id,t.revision::text
     FROM rockdev.path_segment_uses u JOIN rockdev.authored_trails t ON t.id=u.owner_id AND t.revision=u.owner_revision
-    JOIN rockdev.authored_trail_revisions r ON r.trail_id=t.id AND r.revision=t.revision AND r.actor_user_id=$1::uuid
+    JOIN rockdev.authored_trail_revisions r ON r.trail_id=t.id AND r.revision=t.revision AND r.actor_user_id::text=$1
     WHERE u.owner_kind='TRAIL' AND u.segment_id=ANY($2::uuid[]) AND t.retired_at IS NOT NULL AND ${GUIDE_ONLY}
       AND NOT EXISTS(SELECT 1 FROM rockdev.path_segment_uses l JOIN rockdev.authored_trails lt ON lt.id=l.owner_id AND lt.revision=l.owner_revision
         AND lt.retired_at IS NULL WHERE l.owner_kind='TRAIL' AND l.segment_id=u.segment_id)
