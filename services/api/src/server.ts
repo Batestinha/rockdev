@@ -677,9 +677,12 @@ export function createServer(input: {
       error:"catalog_unavailable",message:"RockDB is unavailable; retry confirmation to finish the replacement"});
     if(error instanceof ManagedCatalogConflictError||error instanceof ManagedCatalogDisconnectedError)
       return reply.code(409).send({error:"catalog_conflict",message:error.message});
-    if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError)
+    if(error instanceof DiscoveryError||error instanceof DiscoveryEvidenceError||error instanceof GeographicSearchError){
+      // An unavailable read is retryable: say when (opportunity counts while the map index loads, 11-20).
+      if(error.code.endsWith("_unavailable"))reply.header("retry-after","10");
       return reply.code(error.code.endsWith("_withdrawn")?410:error.code.endsWith("_missing")||error.code.endsWith("_not_found")?404:error.code.endsWith("_unavailable")?503:409)
-        .send({error:error.code,message:error.message});
+        .send({error:error.code,message:error.message,...(error.code.endsWith("_unavailable")?{retryable:true}:{})});
+    }
     if (error instanceof RockdevPhotoPolicyError) {
       const status = error.code === "field_locked" ? 423
         : error.code === "permission_denied" || error.code === "not_photo_uploader" ||
