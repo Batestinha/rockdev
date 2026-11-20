@@ -30,6 +30,7 @@ import maplibregl,{type ExpressionSpecification,type GeoJSONSource,type Map as M
 import "maplibre-gl/dist/maplibre-gl.css";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
 import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
+import {markFirstMapIdle} from './first-map-idle.js';
 import {installPersistentPmtilesProtocol} from "./offline-pmtiles.js";
 import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,SEARCH_AREA_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,terrainConfigurationNeedsApply} from "./site-map-policy.js";
 import {candidatesFromMapHits,detectorAreaFootprintsGeoJson,candidateCameraSelection} from "./detector-map-policy.js";
@@ -301,6 +302,7 @@ export function PlaceMap({
   };
   const attach=(instance:MapLibreMap)=>{
     map.current=instance;
+    instance.once('idle',markFirstMapIdle);
     const releaseClusterImages=installDiscoveryGroupImages(instance);
     return()=>{hitDispatch.cancel();releaseClusterImages();nativeThematic.current?.dispose();nativeThematic.current=undefined;loaded.current=false;if(map.current===instance)map.current=null;};
   };
