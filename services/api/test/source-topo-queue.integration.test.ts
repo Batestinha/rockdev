@@ -12,7 +12,7 @@ describe.skipIf(!url)('source topo queue admission against PostgreSQL',()=>{
   // Only the queue's durable tables are needed. Photo and native drawing
   // services are replaced at the external-work boundary, never the SQL filter.
   await pool.query(`CREATE SCHEMA rockdev;
-   CREATE TABLE rockdev.source_topo_imports(id uuid PRIMARY KEY,boulder_id uuid,image_sha256 text,
+   CREATE TABLE rockdev.source_topo_imports(id uuid PRIMARY KEY,boulder_id uuid,source_id uuid,source_page int,image_sha256 text,
     image_mime_type text,image_width int,image_height int,image_bytes bytea,upload_mutation_id uuid,
     upload_id uuid,photo_id uuid,created_at timestamptz,state text,failure_code text,completed_at timestamptz);
    CREATE TABLE rockdev.climbing_cache(id text,aliases text[],available boolean,record jsonb);
@@ -47,6 +47,31 @@ describe.skipIf(!url)('source topo queue admission against PostgreSQL',()=>{
   await worker(advance).tick();
   expect(advance.mock.calls.map(([row])=>(row as {id:string}).id)).toEqual([current.id]);
   expect((await pool.query("SELECT count(*)::int n FROM rockdev.source_topo_imports WHERE state='PENDING'")).rows[0].n).toBe(6);
+ });
+ it('retires an import whose archived holder\'s source page another import applied, and polls it no more (11-20)',async()=>{
+  const source=randomUUID(),old=await queued(false,0),parked=await queued(false,1),applied=randomUUID();
+  await pool.query("UPDATE rockdev.source_topo_imports SET source_id=$1,source_page=7 WHERE id=ANY($2::uuid[])",[source,[old.id,parked.id]]);
+  await pool.query("UPDATE rockdev.source_topo_imports SET source_page=8 WHERE id=$1",[parked.id]);
+  await pool.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,state,created_at,completed_at)
+   VALUES($1,$2,$3,7,'APPLIED','2026-11-02','2026-11-02')`,[applied,randomUUID(),source]);
+  const advance=vi.fn(async(_row:{id:string})=>undefined);
+  await worker(advance).tick();
+  const rows=(await pool.query("SELECT id,state,failure_code FROM rockdev.source_topo_imports WHERE id=ANY($1::uuid[]) ORDER BY created_at",[[old.id,parked.id]])).rows;
+  expect(rows).toEqual([{id:old.id,state:'FAILED',failure_code:'superseded_by_redelivery'},{id:parked.id,state:'PENDING',failure_code:null}]);
+  const audit=(await pool.query("SELECT target_id,detail FROM rockdev.audit_events WHERE action='source_topo_import.superseded'")).rows;
+  expect(audit).toEqual([{target_id:old.id,detail:{reason:'holder_archived_source_page_applied_elsewhere',appliedImportId:applied}}]);
+  // A later tick neither advances nor re-audits it: it is no longer polled.
+  await worker(advance).tick();
+  expect(advance).not.toHaveBeenCalled();
+  expect((await pool.query("SELECT count(*)::int n FROM rockdev.audit_events WHERE action='source_topo_import.superseded'")).rows[0].n).toBe(1);
+ });
+ it('keeps a superseded-looking import parked through a cache gap',async()=>{
+  const source=randomUUID(),old=await queued(false,0);
+  await pool.query("UPDATE rockdev.source_topo_imports SET source_id=$1,source_page=3 WHERE id=$2",[source,old.id]);
+  await pool.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,state,created_at) VALUES($1,$2,$3,3,'APPLIED','2026-11-02')`,[randomUUID(),randomUUID(),source]);
+  await pool.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '2 minutes'");
+  await worker(vi.fn(async()=>undefined)).tick();
+  expect((await pool.query("SELECT state FROM rockdev.source_topo_imports WHERE id=$1",[old.id])).rows[0].state).toBe('PENDING');
  });
  it('waits for a fresh owner cache',async()=>{
   await queued(true,0);
