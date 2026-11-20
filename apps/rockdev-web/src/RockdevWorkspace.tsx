@@ -1218,6 +1218,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
 
+  // A place picked from far out opens at its neighbourhood zoom (core 2.8.2): the camera needs its point before the viewport loads it.
+  const selectedLocation=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&'location' in selectedPlace&&selectedPlace.location?selectedPlace.location:undefined;
   const selectedFootprint=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&(!('record' in selectedPlace)||selectedPlace.record.searchArea?.consumption?.outcome!=='SUCCEEDED')&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
   const hierarchyContextOpen=detailsOpen||detectorDetailsOpen||scanDetailsOpen||!!mapHits||!!mapHitDetail;
@@ -2281,7 +2283,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   hierarchyPlaces={mapHierarchyPlaces}
                   onMapHits={selectMapHits} {...(highlightedHit?{highlightedHit}:{})}
                   {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={mapContainerFootprints}
-                  {...(selectedFootprint?{selectedFootprint}:{})}
+                  {...(selectedFootprint?{selectedFootprint}:{})}{...(selectedLocation?{selectedGeometry:selectedLocation}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={mapDetectorCandidates}
                   discoverySummary={discoverySummaryState?.filters===discoverySummaryFilters?discoverySummaryState.summary:undefined}
