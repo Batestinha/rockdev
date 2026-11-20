@@ -22,7 +22,10 @@ FROM ${ROCKDEV_BUILD_IMAGE} AS build
 USER 0:0
 WORKDIR /src
 ENV NODE_ENV=development
-ENV NODE_OPTIONS=--max-old-space-size=4096
+# The bundler's heap cap. 4096 stays the default; a build on a host short of memory (11-20: swap full after a deploy)
+# passes a lower cap so the guarded build's watchdog floor holds. Build stage only; no runtime image carries it.
+ARG ROCKDEV_BUILD_HEAP_MB=4096
+ENV NODE_OPTIONS=--max-old-space-size=${ROCKDEV_BUILD_HEAP_MB}
 ARG VITE_ROCKDEV_OFFLINE_FIELD_ENABLED=false
 ARG VITE_ROCKDEV_SHARED_APPROACHES_ENABLED
 ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED
