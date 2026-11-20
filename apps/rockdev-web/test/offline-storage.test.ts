@@ -146,6 +146,17 @@ describe("encrypted current offline workspace", () => {
     expect(()=>upgradeRockdevOfflineSnapshot(tampered)).toThrow(/integrity/);
   });
 
+  it('the vault worker seals and opens a saved snapshot exactly as the page does (11-20)',async()=>{
+    const {handleVaultRequest}=await import('../src/offline-vault-worker-core.js');
+    const key=await crypto.subtle.generateKey({name:'AES-GCM',length:256},true,['encrypt','decrypt']);
+    const snapshot={identity:{id,displayName:'Field tester'},cachedAt:timestamp,mediaByPlace:{},workspace:workspaceV14()};
+    const sealed=await handleVaultRequest({id:1,op:'seal',key,snapshot});
+    if(!sealed.response.ok||!sealed.response.sealed)throw Error(JSON.stringify(sealed.response));
+    const opened=await handleVaultRequest({id:2,op:'open',key,...sealed.response.sealed});
+    if(!opened.response.ok||!opened.response.opened)throw Error(JSON.stringify(opened.response));
+    expect(opened.response.opened).toEqual(upgradeRockdevOfflineSnapshot(JSON.parse(JSON.stringify(snapshot))));
+    expect(opened.response.opened.snapshot.workspace).toEqual(snapshot.workspace);
+  });
   it('retains v14 state and v11 receipts without reinterpreting v10 journals',async()=>{
     const store=await createStore(),workspace=workspaceV14();await store.saveSnapshot({identity:{id,displayName:'Field tester'},
       cachedAt:timestamp,mediaByPlace:{},workspace});

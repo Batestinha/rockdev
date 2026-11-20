@@ -44,6 +44,7 @@ import {
   type RockdevOfflinePermitEnrollmentResponseV1,
 } from "@topomare/rockdev-contracts";
 import { IncrementalSha256 } from "./sha256-incremental.js";
+import {openSnapshotOffThread,sealSnapshotOffThread} from './offline-vault-client.js';
 import {prepareOfflineApproachRecovery} from './offline-approach-recovery.js';
 import {prepareOfflineApproachRecoveryV3} from './offline-approach-recovery-v3.js';
 import {OFFLINE_PIN_PATTERN,derivePinKey as deriveSharedPinKey,deviceWrappingKey as sharedDeviceWrappingKey,unwrapOfflineKey,wrapOfflineKey,type DeviceKeyStore,type WrappedOfflineKey} from '@topomare/rockexplorer/map/offline-key';
@@ -246,6 +247,15 @@ export function upgradeRockdevOfflineSnapshot(value: unknown): {
     cachedAt: candidate.cachedAt,
   });
   return { snapshot, migrated: true, archiveKey: "snapshot:v5" };
+}
+
+/** The saved snapshot record's plaintext (UTF-8 JSON) after validation, and back. offline-vault-worker.ts runs these
+ * off the page's main thread (11-20: the national workspace is ~18 MB); the store falls back to them on the page. */
+export function encodeSavedSnapshot(snapshot:unknown):Uint8Array{
+  return new TextEncoder().encode(JSON.stringify(SnapshotSchema.parse(snapshot)));
+}
+export function decodeSavedSnapshot(plaintext:ArrayBuffer):ReturnType<typeof upgradeRockdevOfflineSnapshot>{
+  return upgradeRockdevOfflineSnapshot(JSON.parse(new TextDecoder("utf-8",{fatal:true}).decode(plaintext)));
 }
 
 const SavedRopedClimbsSchema=z.object({accountId:UuidSchema,savedAt:IsoDateTimeSchema}).passthrough();
@@ -457,7 +467,7 @@ export class RockdevEncryptedOfflineStore {
         ...await wrapOfflineKey(workspaceKey, pin === undefined ? { device: await deviceWrappingKey(database) } : { pin }) };
       const store = new RockdevEncryptedOfflineStore(database, workspaceKey);
       const initialRecord = initialSnapshot
-        ? await store.encryptRecord("snapshot", SnapshotSchema.parse(initialSnapshot)) : undefined;
+        ? await store.encryptSnapshot(initialSnapshot) : undefined;
       const transaction = database.transaction(["keys", "settings", "records"], "readwrite");
       const done = transactionPromise(transaction);
       try {
@@ -583,7 +593,7 @@ export class RockdevEncryptedOfflineStore {
   }
 
   async saveSnapshot(snapshot: RockdevOfflineSnapshot): Promise<void> {
-    await this.putEncrypted("snapshot", SnapshotSchema.parse(snapshot));
+    await this.putEncrypted("snapshot", snapshot);
   }
 
   async updateSnapshot(update:(current:RockdevOfflineSnapshot)=>RockdevOfflineSnapshot):Promise<RockdevOfflineSnapshot>{
@@ -592,11 +602,11 @@ export class RockdevEncryptedOfflineStore {
     for(let retry=0;retry<5;retry++){
       const source=await this.getRecord("snapshot");
       if(!source)throw new Error("The encrypted offline workspace is missing");
-      const upgraded=upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
+      const upgraded=await this.decryptSnapshot(source);
       if(upgraded.migrated){await this.loadSnapshot();continue;}
       const current=upgraded.snapshot;
-      const next=SnapshotSchema.parse(update(current));
-      const replacement=await this.encryptRecord("snapshot",next);
+      const next=update(current);
+      const replacement=await this.encryptSnapshot(next);
       const transaction=this.database.transaction("records","readwrite");
       const done=transactionPromise(transaction),records=transaction.objectStore("records");
       const persisted=await requestPromise(records.get("snapshot")) as EncryptedRecord|undefined;
@@ -611,11 +621,11 @@ export class RockdevEncryptedOfflineStore {
   async loadSnapshot(): Promise<RockdevOfflineSnapshot | undefined> {
     const source = await this.getRecord("snapshot");
     if (!source) return undefined;
-    const { snapshot, migrated, archiveKey } = upgradeRockdevOfflineSnapshot(await this.decryptRecord(source));
+    const { snapshot, migrated, archiveKey } = await this.decryptSnapshot(source);
     // Retired sync formats fail before migration; neither queue nor snapshot is destroyed.
     await this.queueEntries();
     if (migrated) {
-      const replacement = await this.encryptRecord("snapshot", snapshot);
+      const replacement = await this.encryptSnapshot(snapshot);
       const transaction = this.database.transaction("records", "readwrite");
       const done = transactionPromise(transaction);
       const records = transaction.objectStore("records");
@@ -1081,6 +1091,23 @@ export class RockdevEncryptedOfflineStore {
     }
   }
 
+  /** Encrypt the snapshot record: validated, serialized and encrypted in the vault worker when it runs, else on the page. */
+  private async encryptSnapshot(snapshot: unknown): Promise<EncryptedRecord> {
+    const sealed = await sealSnapshotOffThread(this.encryptionKey, snapshot);
+    if (sealed) return { id: "snapshot", iv: sealed.iv, ciphertext: sealed.ciphertext, updatedAt: new Date().toISOString() };
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const ciphertext = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, this.encryptionKey, encodeSavedSnapshot(snapshot));
+    return { id: "snapshot", iv: iv.buffer, ciphertext, updatedAt: new Date().toISOString() };
+  }
+
+  /** Decrypt, parse and upgrade the snapshot record, in the vault worker when it runs, else on the page. */
+  private async decryptSnapshot(record: EncryptedRecord): Promise<ReturnType<typeof upgradeRockdevOfflineSnapshot>> {
+    const opened = await openSnapshotOffThread(this.encryptionKey, record);
+    if (opened) return opened;
+    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv: record.iv }, this.encryptionKey, record.ciphertext);
+    return decodeSavedSnapshot(plaintext);
+  }
+
   private async encryptRecord(id: string, value: unknown): Promise<EncryptedRecord> {
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const ciphertext = await crypto.subtle.encrypt(
@@ -1091,7 +1118,7 @@ export class RockdevEncryptedOfflineStore {
   }
 
   private async putEncrypted(id: string, value: unknown): Promise<void> {
-    const record = await this.encryptRecord(id, value);
+    const record = id === "snapshot" ? await this.encryptSnapshot(value) : await this.encryptRecord(id, value);
     const transaction = this.database.transaction("records", "readwrite");
     transaction.objectStore("records").put(record);
     await transactionPromise(transaction);
