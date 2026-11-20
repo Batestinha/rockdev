@@ -413,6 +413,8 @@ const portuguese: Record<string, string> = {
   "Actions": "Ações",
   "Open": "Abrir",
   "Review": "Rever",
+  "Evidence": "Evidência",
+  "Opportunity sections": "Secções da oportunidade",
   "Load more results": "Carregar mais resultados",
   "Not located": "Sem localização",
   "Geology unavailable": "Geologia indisponível",

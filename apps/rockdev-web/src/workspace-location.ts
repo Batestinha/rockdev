@@ -13,7 +13,8 @@ const recordKinds=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','CLIFF_TO_AP
 const recordStages=['BUSTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','UNREVIEWED','ARCHIVED'] as const;
 export type BrowseKind=typeof recordKinds[number];
 export type BrowseStage=typeof recordStages[number];
-export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;tab:PlaceSection|'sync'|'rockdb';
+export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;/** undefined: the record's own first section (Rockexplorer 2.7.0). */
+  tab:PlaceSection|'sync'|'rockdb'|undefined;
   browseMode?:BrowseMode;browseSort?:BrowseSort;browseArchive?:BrowseArchive;boulder?:string;photo?:string;problem?:string;
   query?:string;kind?:BrowseKind|undefined;stage?:BrowseStage|undefined;characteristics?:CharacteristicFilterQueryV2;
   pathView?:PathWorkspaceView;adminView?:AdministrationView}
@@ -58,7 +59,7 @@ export function writeWorkspaceLocation(url:URL,location:WorkspaceLocation):URL {
   if(location.panel)next.searchParams.set('panel',location.panel);else next.searchParams.delete('panel');
   if(location.pathView&&location.pathView!=='trails')next.searchParams.set('pathView',location.pathView);else next.searchParams.delete('pathView');
   if(location.adminView&&location.adminView!=='providers')next.searchParams.set('adminView',location.adminView);else next.searchParams.delete('adminView');
-  next.searchParams.set('tab',location.tab);
+  if(location.tab)next.searchParams.set('tab',location.tab);else next.searchParams.delete('tab');
   for(const key of ['place','candidate'] as const){
     const value=location[key];if(value)next.searchParams.set(key,value);else next.searchParams.delete(key);
   }

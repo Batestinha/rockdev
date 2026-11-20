@@ -97,7 +97,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
   {error?<Alert type="error" message={error} action={<Button onClick={()=>setRevision(v=>v+1)}>{t('Reload')}</Button>}/>:null}
   {r?<Form component="div" layout="vertical">
    <ImportedClimbDetails id={r.id} record={r} online={source.online} onDraftChange={patch=>update(ClimbingRecordSchema.parse({...r,...patch}))}>{section=><>
-   {section==='overview'?<>
+   {section==='details'?<>
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
    {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'].map(value=>({value,label:t(developmentStageLabel(value))}))} onChange={stage=>update({stage})}/>)}
@@ -159,7 +159,8 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
    </>:null}
   {draft?.original&&['CLIFF','ROUTE'].includes(r.kind)?<details onToggle={event=>setMediaOpen(event.currentTarget.open)}><summary>{t('Photos & Topos')}</summary>{mediaOpen?<RockdevMediaPanel placeId={r.id} roped placeKind={r.kind}/>:null}</details>:null}
   </>:null}
-  {section==='history'?<>
+  {/* The ascent history sits in Details (2.7.0). */}
+  {section==='details'?<>
     {r.roped?field('First ascent',<Input aria-label={t('First ascent')} value={r.roped.firstAscent} maxLength={2000} onChange={e=>update({roped:{...r.roped!,firstAscent:e.target.value}})}/>):null}
     {pitches.filter(p=>p.record.parentId===r.id&&p.record.roped).map(p=><div key={p.record.id}><strong>{p.record.name}</strong>{field('First ascent',<Input aria-label={t('First ascent')} value={p.record.roped!.firstAscent} onChange={e=>setPitches(items=>items.map(item=>item.record.id===p.record.id?{...item,record:{...item.record,roped:{...item.record.roped!,firstAscent:e.target.value}}}:item))}/>)}</div>)}
   </>:null}

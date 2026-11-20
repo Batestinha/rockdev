@@ -1,41 +1,43 @@
 import {useRecordMediaUrls} from './record-view-media.js';
-import {useEffect,useState} from 'react';
+import {useEffect,useState,type ReactNode} from 'react';
 import {climbingRecordName} from '@topomare/rockexplorer/climbing/model';
 import {Alert,Button} from 'antd';
-import {RecordDetails,RecordNavigation,normalizePlaceSection} from '@topomare/rockexplorer';
+import {RecordDetails,RecordNavigation,normalizeRecordSection,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import {loadClimbingAttribution} from './climbing-record-api.js';
 import {useLanguage} from './language.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 
-/** The adapter supplies authenticated transport and selection only. All common
- * record content, hierarchy, ratings, media and layout belong to RockExplorer. */
-export function CanonicalRecordPanel({id,online,revision,section,onSection,onPlace,onRoute,onShow}:{id:string;online:boolean;revision:number;
-  onRoute?:((coordinate:[number,number])=>void)|undefined;onShow:(shown:{host:string;title:string;isHost:boolean})=>void;section:string;onSection:(section:string,kind?:RecordViewV2['record']['kind'])=>void;onPlace:(id:string)=>void}){
-  const {t}=useLanguage(),offline=useRockdevOffline(),[selected,setSelected]=useState(id),[loaded,setLoaded]=useState<{id:string;view:RecordViewV2}>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
-  const view=loaded?.id===selected?loaded.view:undefined;
-  useEffect(()=>{setSelected(id);setLoaded(undefined);},[id]);
-  useEffect(()=>{if(view)onShow({host:id,title:climbingRecordName(view.record),isHost:selected===id});},[id,selected,view,onShow]);
+/** The adapter supplies authenticated transport and selection only. All common record content, hierarchy, ratings, media,
+ * sections and layout belong to RockExplorer (2.7.0): the record shows its own sections; Rockdev's editors go into the
+ * section slots (`content`) and its record actions into the heading (`actions`). A related record (a climb on this rock,
+ * the rock's sector) opens through the workspace's normal selection, so Back returns here. */
+export function CanonicalRecordPanel({id,online,revision,section,onSection,onPlace,onRoute,onShow,onShownSection,actions,content}:{id:string;online:boolean;revision:number;
+  onRoute?:((coordinate:[number,number])=>void)|undefined;onShow:(shown:{host:string;title:string;isHost:boolean})=>void;
+  /** The requested section (undefined: the record's first). */
+  section:string|undefined;onSection:(section:string,kind?:RecordViewV2['record']['kind'])=>void;onPlace:(id:string)=>void;
+  /** The section the record actually shows, so the workspace can react (map access layers). */
+  onShownSection?:((section:RecordSection|undefined)=>void)|undefined;
+  actions?:ReactNode;content?:RecordSectionContent|undefined}){
+  const {t}=useLanguage(),offline=useRockdevOffline(),[loaded,setLoaded]=useState<{id:string;view:RecordViewV2}>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
+  const view=loaded?.id===id?loaded.view:undefined;
+  useEffect(()=>{if(view)onShow({host:id,title:climbingRecordName(view.record),isHost:true});},[id,view,onShow]);
   useEffect(()=>{let stopped=false;if(online)return;
-    void offline.readRecordView(selected).then(saved=>{if(!stopped)setLoaded(current=>{
-      if(current?.id===selected&&current.view.record.visibility==='PUBLIC'&&(!saved||saved.record.revision===current.view.record.revision))return current;
-      return saved?{id:selected,view:saved}:undefined;
+    void offline.readRecordView(id).then(saved=>{if(!stopped)setLoaded(current=>{
+      if(current?.id===id&&current.view.record.visibility==='PUBLIC'&&(!saved||saved.record.revision===current.view.record.revision))return current;
+      return saved?{id,view:saved}:undefined;
     });}).catch(()=>undefined);
-    return()=>{stopped=true;};},[selected,online,offline.readRecordView,offline.unlocked]);
+    return()=>{stopped=true;};},[id,online,offline.readRecordView,offline.unlocked]);
   useEffect(()=>{if(!online)return;const abort=new AbortController();setError('');
-    void loadClimbingAttribution(selected,abort.signal).then(item=>{if(!item.view)throw Error('The shared record view is unavailable');
-      if(!abort.signal.aborted){setLoaded({id:selected,view:item.view});void offline.cacheRecordView(item.view).catch(()=>undefined);}}).catch(e=>{if(!abort.signal.aborted)setError(e instanceof Error?e.message:String(e));});
-    return()=>abort.abort();},[selected,online,revision,retry,offline.cacheRecordView]);
+    void loadClimbingAttribution(id,abort.signal).then(item=>{if(!item.view)throw Error('The shared record view is unavailable');
+      if(!abort.signal.aborted){setLoaded({id,view:item.view});void offline.cacheRecordView(item.view).catch(()=>undefined);}}).catch(e=>{if(!abort.signal.aborted)setError(e instanceof Error?e.message:String(e));});
+    return()=>abort.abort();},[id,online,revision,retry,offline.cacheRecordView]);
+  const filled=Object.entries(content??{}).flatMap(([key,node])=>node?[key as RecordSection]:[]);
+  const shown=view?normalizeRecordSection(section,view,{filled}):undefined;
+  useEffect(()=>{onShownSection?.(shown);},[shown,onShownSection]);
   const imageUrl=useRecordMediaUrls(view);
   if(error)return <Alert type="warning" message={error} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>}/>;
   if(!view)return <div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
-  const select=(next:string)=>{
-    onSection('overview');
-    const related=[...view.ancestors,...view.children,...view.access].find(record=>record.id===next);
-    if(related&&['REGION','AREA','SECTOR','BOULDER','CLIFF','CLIMBING_FACILITY','SEARCH_AREA'].includes(related.kind))onPlace(next);
-    else setSelected(next);
-  };
-  return <><RecordNavigation view={view} section={normalizePlaceSection(section)} onSection={key=>onSection(key,view.record.kind)} onSelect={select}/>
-    <RecordDetails onRoute={onRoute} view={view} section={normalizePlaceSection(section)} onSelect={select}
-      imageUrl={imageUrl}/></>;
+  return <><RecordNavigation view={view} section={section} onSection={key=>onSection(key,view.record.kind)} onSelect={onPlace} actions={actions} content={content}/>
+    <RecordDetails onRoute={onRoute} view={view} section={section} onSelect={onPlace} imageUrl={imageUrl} content={content}/></>;
 }
