@@ -20,8 +20,11 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
   const grades=result?.identity===identity?result.grades:approachGradeSummary(sections);
   // The owner's measurement of this walk on the pinned DTM (approach derivations, 2026-11-19) wins over the browser estimate;
   // the browser estimates only a path the owner has not measured yet.
-  const owner=path.metrics,ownerElevation:ApproachElevationEstimate|undefined=owner?.elevation.status==='COMPLETE'?{...owner.elevation,sampleSpacingMetres:10,noiseThresholdMetres:3,
-    method:'MEDIAN3_DEADBAND_V1' as const}:undefined;
+  // Field by field: the zod-inferred optionals are `number|undefined`, and exactOptionalPropertyTypes forbids spreading them.
+  const owner=path.metrics,profile=owner?.elevation;
+  const ownerElevation:ApproachElevationEstimate|undefined=profile?.status==='COMPLETE'?{status:'COMPLETE',ascentMetres:profile.ascentMetres,descentMetres:profile.descentMetres,
+    sampledFraction:profile.sampledFraction,...(profile.steepestGradePercent!==undefined?{steepestGradePercent:profile.steepestGradePercent}:{}),
+    ...(profile.gradeWindowMetres!==undefined?{gradeWindowMetres:profile.gradeWindowMetres}:{}),sampleSpacingMetres:10,noiseThresholdMetres:3,method:'MEDIAN3_DEADBAND_V1'}:undefined;
   const elevation=ownerElevation??(result?.identity===identity?result.elevation:undefined);
   useEffect(()=>{if(!element.current)return;if(typeof IntersectionObserver==='undefined'){setVisible(true);return;}
     const observer=new IntersectionObserver(entries=>{if(entries.some(entry=>entry.isIntersecting)){setVisible(true);observer.disconnect();}},{rootMargin:'200px'});
