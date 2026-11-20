@@ -143,10 +143,13 @@ export const FOLLOW_CANDIDATES_SQL=`SELECT DISTINCT binding.canonical_id id FROM
   JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
   JOIN rockdev.topo_lines l ON l.drawing_document_id=d.id AND l.state='ACTIVE' AND l.archived_at IS NULL
   JOIN rockdev.climbing_cache problem ON problem.id=l.canonical_problem_id AND problem.record->>'kind' IN('PROBLEM','ROUTE','PITCH')
+    AND problem.record->>'stage'<>'ARCHIVED'
   WHERE (CASE WHEN problem.record#>>'{climb,ownership}'='ROCK' THEN problem.record#>>'{climb,rockId}' ELSE coalesce(problem.record#>>'{climb,routeId}',problem.record#>>'{climb,rockId}',problem.record->>'parentId') END) IS NOT NULL AND (CASE WHEN problem.record#>>'{climb,ownership}'='ROCK' THEN problem.record#>>'{climb,rockId}' ELSE coalesce(problem.record#>>'{climb,routeId}',problem.record#>>'{climb,rockId}',problem.record->>'parentId') END) IS DISTINCT FROM binding.canonical_id LIMIT 200`;
 /** A photo is where the owner puts its problems. When every problem drawn on a photo now belongs to one other
  * boulder (two readings of a guide had made two copies of the boulder, and the owner kept one), the photo, its
- * drawing and its guide import move there. A photo with any problem the owner has not placed, or problems on
+ * drawing and its guide import move there. A problem the owner ARCHIVED has no say: Arco da Aroeira (11-20) kept its
+ * photo because four archived placeholder routes still named the retired cliff while every live route was on Arco,
+ * so the photo never moved and its render failed "Invalid topo owner" on every pass. A photo with any problem the owner has not placed, or problems on
  * several boulders, stays. A move the database refuses (a busted or blocked place) leaves the photo where it is. */
 export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])=>Promise<{rows:any[];rowCount?:number|null}>},placeId:string){
   // Runs on every render pass, so it must cost an index probe when nothing moved: problems are looked up by primary
@@ -157,7 +160,7 @@ export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])
         JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
         JOIN rockdev.topo_lines l ON l.drawing_document_id=d.id AND l.state='ACTIVE' AND l.archived_at IS NULL
         LEFT JOIN rockdev.climbing_cache problem ON problem.id=l.canonical_problem_id AND problem.record->>'kind' IN('PROBLEM','ROUTE','PITCH')
-        WHERE binding.canonical_id=$1),
+        WHERE binding.canonical_id=$1 AND (problem.id IS NULL OR problem.record->>'stage'<>'ARCHIVED')),
       photo AS (SELECT submission id,min(parent) parent FROM line GROUP BY submission
         HAVING bool_and(parent IS NOT NULL) AND count(DISTINCT parent)=1 AND min(parent)<>$1)
     SELECT photo.id submission,target.id target,owner.id owner FROM photo
