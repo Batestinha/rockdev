@@ -105,6 +105,7 @@ function mapMarkers(rows:readonly MapMarkerRow[],sourceLabels:ReadonlyMap<string
 export class DiscoveryService {
   readonly learning:DiscoveryLearningService;
   private statusRead:ReturnType<DiscoveryService['readStatus']>|undefined;
+  private statusCache:{at:number;value:Awaited<ReturnType<DiscoveryService['readStatus']>>}|undefined;
   constructor(private readonly pool:DatabasePool,private readonly worker:{imageDigest?:string}={}) { this.learning=new DiscoveryLearningService(pool); }
 
   async register(raw:unknown,actor:string|null,client?:PoolClient,humanFind?:HumanFindScanCause,incremental?:IncrementalSourceBinding) {
@@ -698,8 +699,16 @@ export class DiscoveryService {
       points:z.array(z.tuple([z.number().int(),z.number().int(),z.number().int(),z.number().int(),z.number().int(),z.number().int()])).max(16000),
     }).strict().refine(v=>v.points.length===v.retainedPoints).parse(value);
   }
+  /** The detector status is the same for every reader and costs a national read (17-26 s and ~1 GB per call on 11-20, one
+   * per Rockdev page load). A status younger than a minute is served as is; one up to ten minutes old is served at once while
+   * a single refresh runs; an older one, or none, waits for the refresh. A failed refresh keeps the last status. */
   async status() {
-    return this.statusRead??=this.readStatus().finally(()=>{this.statusRead=undefined;});
+    const cached=this.statusCache,age=cached?Date.now()-cached.at:Infinity;
+    if(cached&&age<DISCOVERY_STATUS_FRESH_MS)return cached.value;
+    const refresh=this.statusRead??=this.readStatus().then(value=>{this.statusCache={at:Date.now(),value};return value;})
+      .finally(()=>{this.statusRead=undefined;});
+    if(cached&&age<DISCOVERY_STATUS_STALE_MS){refresh.catch(()=>undefined);return cached.value;}
+    return refresh;
   }
   private async readStatus() {
     const [counts,sources,geology,learning]=await Promise.all([
@@ -719,4 +728,5 @@ export class DiscoveryService {
   }
 }
 
+export const DISCOVERY_STATUS_FRESH_MS=60_000,DISCOVERY_STATUS_STALE_MS=10*60_000;
 function coalesceCore(payload:DiscoveryScanPayload){return (payload.terrain??payload.imagery)?.cell.bounds;}
