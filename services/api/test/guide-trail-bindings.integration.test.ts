@@ -4,7 +4,7 @@ import {guideSection} from '@topomare/rockexplorer/climbing/guide-access';
 import {traversePath} from '@topomare/rockexplorer/climbing/approach-network';
 import {accessRecord} from '@topomare/rockexplorer/climbing/access-projection';
 import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
-import {bindGuideTrails,deliverGuideTrailUpdates,retireUnboundGuideTrails} from '../src/rockdev/guide-trail-bindings.js';
+import {bindGuideTrails,deliverGuideTrailUpdates,reconcileGuideTrails} from '../src/rockdev/guide-trail-bindings.js';
 import {retainPathSections} from '../src/rockdev/path-section-service.js';
 import {RockdevTrailService} from '../src/rockdev/trail-service.js';
 import {normalizePathTopology,pathNetworkHead} from '../src/rockdev/path-network-service.js';
@@ -12,7 +12,7 @@ import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 describe.skipIf(!file)('guidebook and field trail ownership',()=>{
-  it('retires the trail an owner record stops binding, keeps it restorable, and never retires one a person touched',async()=>{
+  it('keeps a guide trail only while a shown walk uses it, restores it when its walk returns, never touches a person\'s',async()=>{
     await discoveryDatabaseFixture(file!,async(db)=>{
       const sourceId=randomUUID(),evidence=()=>({sourceId,edition:randomUUID(),recordedAt:'2025-01-01T00:00:00Z',evidenceId:randomUUID()});
       const line=(x:number):[number,number][]=>[[x,38.3],[x-0.001,38.3],[x-0.002,38.3]];
@@ -26,37 +26,60 @@ describe.skipIf(!file)('guidebook and field trail ownership',()=>{
           ON CONFLICT(id) DO UPDATE SET revision=EXCLUDED.revision,available=EXCLUDED.available,record=EXCLUDED.record`,[wrapper,[wrapper],JSON.stringify(record),available,revision]);
         await bindGuideTrails(db,record as never,available);
       };
+      // The approach a sector shows over a walk (its terminal decides whether it is drawn; obsolete still is).
+      const show=async(approach:string,holder:string,outcome:'CROSSED'|'STARTS_INSIDE'='CROSSED',obsolete=false)=>{
+        const revision=(revisions.get(approach)??0)+1;revisions.set(approach,revision);
+        const record={...accessRecord(approach,'APPROACH','Approach','PUBLIC'),revision,segmentIds:[holder],
+          approachTerminal:{outcome,cut:null,extensionId:null,route:null,gapMetres:null,outlineSha256:'b'.repeat(64)},
+          ...(obsolete?{obsolete:{reason:'LEGACY_PIPELINE',since:'2026-11-20T00:00:00Z',sourceIds:[sourceId]}}:{})};
+        await db.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,$3,true,$4,$2)
+          ON CONFLICT(id) DO UPDATE SET revision=EXCLUDED.revision,record=EXCLUDED.record`,[approach,JSON.stringify(record),revision,[approach]]);
+      };
       const trail=async(id:string)=>(await db.query<{revision:string;retired:boolean;updated_by:string}>(
         `SELECT revision::text,retired_at IS NOT NULL retired,payload->>'updatedBy' updated_by FROM rockdev.authored_trails WHERE id=$1`,[id])).rows[0];
-      // A guide walk materializes its trail; a later delivery moves the walk onto another section.
-      const walk=randomUUID(),old=randomUUID(),moved=randomUUID();
-      await deliver(walk,[guideSection(line(-9.1),old,evidence())]);
+      const liveOn=async(segment:string)=>(await db.query<{id:string}>(`SELECT t.id::text FROM rockdev.path_segment_uses u JOIN rockdev.authored_trails t
+        ON t.id=u.owner_id AND t.revision=u.owner_revision AND t.retired_at IS NULL WHERE u.owner_kind='TRAIL' AND u.segment_id=$1`,[segment])).rows.map(r=>r.id);
+      // A guide walk shown by its sector materializes its trail and keeps it.
+      const walk=randomUUID(),approach=randomUUID(),old=randomUUID(),moved=randomUUID();
+      await deliver(walk,[guideSection(line(-9.1),old,evidence())]);await show(approach,walk);
       expect(await trail(old)).toMatchObject({revision:'1',retired:false});
-      expect(await retireUnboundGuideTrails(db,undefined,false)).toEqual([]);
+      expect(await reconcileGuideTrails(db,false)).toEqual({retire:[],restore:[]});
+      // The walk moves onto another section: the old trail serves nothing shown and is retired, audited and restorable.
       await deliver(walk,[guideSection(line(-9.2),moved,evidence())]);
+      const preview=await reconcileGuideTrails(db,false);
+      expect(preview.retire.map(t=>t.id)).toEqual([old]);
+      expect(await trail(old)).toMatchObject({revision:'1',retired:false});
+      await reconcileGuideTrails(db);
       expect(await trail(old)).toMatchObject({revision:'2',retired:true});
       expect(await trail(moved)).toMatchObject({revision:'1',retired:false});
-      // Restorable: the retired revision and the one before it stay in the trail's history, and the retirement is audited.
       expect((await db.query('SELECT revision::int FROM rockdev.authored_trail_revisions WHERE trail_id=$1 ORDER BY revision',[old])).rows.map(r=>r.revision)).toEqual([1,2]);
       expect((await db.query(`SELECT count(*)::int n FROM rockdev.audit_events WHERE target_id=$1 AND action='rockdev.trail.retire'`,[old])).rows[0].n).toBe(1);
-      // Replaying the same delivery changes nothing more.
-      await deliver(walk,[guideSection(line(-9.2),moved,evidence())]);
-      expect(await trail(old)).toMatchObject({revision:'2'});
-      // A trail a person has touched stays when its walk is withdrawn; the preview lists nothing to retire.
+      expect(await reconcileGuideTrails(db)).toEqual({retire:[],restore:[]});
+      // A walk that starts inside its sector is not drawn, so its trail goes; an obsolete walk is still drawn, so its trail stays.
+      const inside=randomUUID(),insideTrail=randomUUID(),stale=randomUUID(),staleTrail=randomUUID();
+      await deliver(inside,[guideSection(line(-9.6),insideTrail,evidence())]);await show(randomUUID(),inside,'STARTS_INSIDE');
+      await deliver(stale,[guideSection(line(-9.7),staleTrail,evidence())]);await show(randomUUID(),stale,'CROSSED',true);
+      expect((await reconcileGuideTrails(db,false)).retire.map(t=>t.id)).toEqual([insideTrail]);
+      // A trail a person has touched is never retired, even when nothing shows it.
       const kept=randomUUID(),personal=randomUUID();
       await deliver(kept,[guideSection(line(-9.3),personal,evidence())]);
-      // A person renames it through the ordinary trail mutation.
       const trails=new RockdevTrailService(undefined as never),current=await trails.get(personal,db,false);
       await trails.update(randomUUID(),personal,{mutationId:randomUUID(),observedAt:new Date().toISOString(),expectedRevision:current.revision,
         name:'Named by a person',notes:current.notes,difficulty:current.difficulty,geometry:current.geometry,...(current.sections?{sections:current.sections}:{})},db);
       await deliver(kept,[]);
+      expect((await reconcileGuideTrails(db,false)).retire.map(t=>t.id)).not.toContain(personal);
+      await reconcileGuideTrails(db);
       expect(await trail(personal)).toMatchObject({retired:false});
-      expect((await retireUnboundGuideTrails(db,undefined,false)).map(t=>t.id)).not.toContain(personal);
-      // A walk withdrawn until its climb is complete keeps its trail: its record still holds the section.
+      // A withdrawn walk no longer holds its trail; when it is delivered again its section gets a guide trail back.
       const pending=randomUUID(),waiting=randomUUID(),section=guideSection(line(-9.4),waiting,evidence());
+      await deliver(pending,[section]);await show(randomUUID(),pending);
+      await deliver(pending,[section],false);await reconcileGuideTrails(db);
+      expect(await trail(waiting)).toMatchObject({retired:true});
       await deliver(pending,[section]);
-      await deliver(pending,[section],false);
-      expect(await trail(waiting)).toMatchObject({revision:'1',retired:false});
+      const {restore}=await reconcileGuideTrails(db);
+      expect(restore.map(r=>[r.segmentId,r.replaces])).toEqual([[waiting,waiting]]);
+      expect(await liveOn(waiting)).toEqual([restore[0]!.trailId]);
+      expect(await reconcileGuideTrails(db)).toEqual({retire:[],restore:[]});
     });
   });
   it('a guide import reused by two owner walks shares one physical ID and one survey update',async()=>{

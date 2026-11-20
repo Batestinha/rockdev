@@ -111,6 +111,7 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
     server[method](path,{bodyLimit},async(request,reply)=>authorize(request,reply,permission,async actor=>{
       try{if(input.sharedGeography){const forwarded=geographyRoute(input.sharedGeography,path,request,reply,actor.topomareUserId);if(forwarded)return await forwarded;}const result=await handler(request,reply,actor);
         if(method==='post'&&reply.statusCode<400){
+          service.markStatusStale();
           if(path==='/v7/rockdev/detector/candidates/:id/review')mapIndex.invalidate([Id.parse(request.params).id]);
           if(path==='/v5/rockdev/detector/area-exclusions')mapIndex.invalidateAll();
           if(['/v1/rockdev/discovery/imports/:id/activate','/v1/rockdev/discovery/sources/:key/enabled','/v5/rockdev/detector/canaries'].includes(path))mapIndex.invalidateIdentities();
@@ -251,7 +252,11 @@ export function registerDiscoveryRoutes(input:{server:FastifyInstance;pool:Datab
   route("get","/v5/rockdev/detector/status","rockdev.view",async(request,reply)=>{
     const query=z.object({detail:z.enum(['learning-evidence','scanner-revisions']).optional()}).strict().parse(request.query);
     reply.header('cache-control','private, no-store');
-    return query.detail==='scanner-revisions'?service.scannerHistory():query.detail?service.learning.evidence():service.status();
+    if(query.detail==='scanner-revisions')return service.scannerHistory();
+    if(query.detail)return service.learning.evidence();
+    const status=await service.status(),observed=service.statusObservedAt();
+    if(observed)reply.header('x-rockdev-status-observed-at',observed);
+    return status;
   });
   route('get','/v5/rockdev/detector/lidar-health','rockdev.admin',async(_request,reply)=>{
     reply.header('cache-control','private, no-store');return lidarPipelineHealth(pool);
