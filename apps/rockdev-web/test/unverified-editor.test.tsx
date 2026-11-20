@@ -25,7 +25,8 @@ describe('unverified readings in the Rockdev editor (core 2.6.0)',()=>{
     expect(html).not.toMatch(/<button[^>]*disabled[^>]*>(?:(?!<\/button>).)*Confirm shown values/u);
   });
   it('shows Confirm unavailable offline, and not at all while drafting offline edits',()=>{
-    expect(render({online:false})).toMatch(/<button[^>]*disabled[^>]*title="Confirming needs a connection"/u);
+    // The disabled button explains why; attribute order is the renderer's, not part of the rule.
+    expect(render({online:false})).toMatch(/<button(?=[^>]*\sdisabled)(?=[^>]*title="Confirming needs a connection")[^>]*>/u);
     const draft=render({online:false,draft:true});
     expect(draft).toContain('rockexplorer-unverified-summary');expect(draft).not.toContain('Confirm shown values');
   });

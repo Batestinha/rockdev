@@ -152,7 +152,9 @@ describe("encrypted current offline workspace", () => {
     const verification={unverified:[{field:'name',reason:'DOUBTFUL',sourceIds:[id],since:timestamp,note:'name read from a blurred page'}]};
     const cliff=ClimbingRecordSchema.parse({...accessRecord('cliff-1','CLIFF','Parede das Tormentas','PUBLIC'),verification});
     const climbs={schemaVersion:1 as const,contract:'rockdev.offline-roped-climbs.v1' as const,revision:'r1',records:[{record:cliff,updatedAt:timestamp}],segments:[]};
-    const store=await createStore();await store.saveRopedClimbs(id,climbs);
+    // Roped climbs are saved beside the account's unlocked workspace, as the download does.
+    const store=await createStore();await store.saveSnapshot({identity:{id,displayName:'Field tester'},cachedAt:timestamp,mediaByPlace:{},workspace:workspaceV14()});
+    await store.saveRopedClimbs(id,climbs);
     const read=await store.readRopedClimbs(id);
     expect(read?.records[0]?.record.verification).toEqual(verification);
   });
