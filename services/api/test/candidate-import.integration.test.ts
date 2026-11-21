@@ -90,6 +90,24 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
     await f.enable('ESPELEO_PT',false);
     expect(await f.current()).toEqual([]);
   }));
+  // 11-21: nested in the map index's never-inlined function chain this read is planned without its argument, and the old
+  // "p_object_ids IS NULL OR object_id=ANY(p_object_ids)" could not use an index there, so every 300-object refinement chunk
+  // scanned the whole candidate table. The per-object reads (migration 420) must return exactly the national read's rows.
+  it('reads imported evidence per object with the national read\'s rows, without the unindexable optional filter',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    const f=await setup(c,pool);
+    await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',1,[await f.cave('101',30800,-24790),await f.cave('102',31800,-24790),await f.cave('103',32800,-24790)]),f.actor);
+    await f.enable('ESPELEO_PT');
+    const national=(await c.query<{id:string;object_id:string}>('SELECT id,object_id FROM rockdev.discovery_import_evidence_read(NULL) ORDER BY id')).rows;
+    expect(national).toHaveLength(3);
+    const nested=async(ids:string[]|null)=>(await c.query<{id:string}>(
+      'SELECT id FROM rockdev.discovery_current_evidence_read($1::uuid[]) WHERE pipeline<>$2 ORDER BY id',[ids,'LIDAR_SCANNER'])).rows.map(r=>r.id);
+    expect(await nested(null)).toEqual(national.map(r=>r.id));
+    expect(await nested(national.slice(0,2).map(r=>r.object_id))).toEqual(national.slice(0,2).map(r=>r.id));
+    expect(await nested([national[2]!.object_id])).toEqual([national[2]!.id]);
+    expect(await nested([])).toEqual([]);
+    const source=(await c.query<{src:string}>("SELECT prosrc src FROM pg_proc WHERE oid='rockdev.discovery_import_evidence_read(uuid[])'::regprocedure")).rows[0]!.src;
+    expect(source).not.toMatch(/p_object_ids IS NULL OR c\.object_id=ANY\(p_object_ids\)/u);
+  }));
 
   it('merges co-located leads from different pipelines into one physical object',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool);await f.enable('ESPELEO_PT');await f.enable('OSM_FEATURES');
