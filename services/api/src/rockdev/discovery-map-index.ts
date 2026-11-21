@@ -33,6 +33,17 @@ import {importCountryAllowed} from './import-country-scope.js';
  * - Every object is fused again after FULL_REFINE_MS, for changes that leave the identities alone (a recorded absence).
  */
 export const IDENTITY_TTL_MS=120_000,FULL_REFINE_MS=6*3600_000,REFINE_CHUNK=300,REFINE_PAUSE_MS=200;
+/** The identity read scans every candidate row (about 236 MB on 11-21 for 42,667 visible of 157,000 rows; shared_buffers
+ * 128 MB), so it re-read the whole table every IDENTITY_TTL_MS while anyone looked at the map. It now runs only when the
+ * tables it reads changed: their write counters plus the active scanner revision (IDENTITY_TABLES; a test keeps the list
+ * in step with VISIBLE_MAP_CANDIDATES). A change nobody counts (a TRUNCATE) is still read within IDENTITY_MAX_AGE_MS. */
+export const IDENTITY_MAX_AGE_MS=30*60_000;
+export const IDENTITY_TABLES=['discovery_candidates','candidate_import_activations','candidate_pipelines','discovery_boulder_links',
+  'discovery_canary_cells','discovery_candidate_removals','discovery_objects','discovery_scan_revision_bindings','opportunity_consumptions',
+  // rockdev.discovery_reviewed_objects reads these:
+  'cliff_candidate_reviews','discovery_place_match_retirements','discovery_place_matches','discovery_place_reviews'] as const;
+export const IDENTITY_TOKEN_SQL=`SELECT coalesce((SELECT sum(n_tup_ins+n_tup_upd+n_tup_del) FROM pg_stat_user_tables
+  WHERE schemaname='rockdev' AND relname=ANY($1::text[])),0)::text||':'||coalesce(rockdev.discovery_current_scanner_revision(),'') token`;
 /** A view holding at most this many opportunities loads them one by one, if the map read accepts its bounds (at most
  * 5° a side, as the web map asks); a larger one gets counts. */
 export const INDIVIDUAL_LIMIT=800,INDIVIDUAL_MAX_SPAN_DEGREES=5;
@@ -64,6 +75,7 @@ export class DiscoveryMapIndex {
   private entries=new Map<string,MapIndexEntry>();
   private rawSignatures=new Map<string,string>();
   private consumptionVersion='';
+  private identityToken:string|undefined;private identitiesReadAt=0;
   private identitiesAt=0;private hasSnapshot=false;private identitiesDirty=true;private refinedAt=0;private revision=0;private invalidation=0;
   private identityRetry=retryState();private refineRetry=retryState();
   private detailCache=new Map<string,{at:number;markers:DiscoveryMapMarker[]}>();
@@ -74,6 +86,8 @@ export class DiscoveryMapIndex {
   /** Which objects are on the map, by their own rows. Unchanged objects keep their fused state. */
   private async loadIdentities(){
     const invalidation=this.invalidation;
+    // Taken before the read: a write landing during it changes the next token, so it is read again, never missed.
+    const token=await this.changeToken();
     const query=()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
       (await client.query<IdentityRow>(`SELECT id,object_id,kind,pipeline,ST_X(location) x,ST_Y(location) y,score,excluded,
           jsonb_build_object('pipeline',payload->'pipeline','importPipelines',payload->'importPipelines','areaType',payload->'areaType','consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=discovery_candidates.object_id)) payload
@@ -106,9 +120,13 @@ export class DiscoveryMapIndex {
       next.set(objectId,entry);this.queue.add(objectId);
     }
     for(const id of this.rawSignatures.keys())if(!next.has(id))this.rawSignatures.delete(id);
-    this.entries=next;this.identitiesAt=this.now();this.hasSnapshot=true;this.identitiesDirty=false;
+    this.entries=next;this.identitiesAt=this.now();this.identitiesReadAt=this.identitiesAt;this.identityToken=token;this.hasSnapshot=true;this.identitiesDirty=false;
     if(changed)this.revision++;
     return true;
+  }
+  /** The write counters of the tables the identity read reads, and the active scanner revision; undefined if unreadable. */
+  private async changeToken():Promise<string|undefined>{
+    try{return (await this.pool.query<{token:string}>(IDENTITY_TOKEN_SQL,[IDENTITY_TABLES])).rows[0]?.token;}catch{return undefined;}
   }
   /** Fuse queued objects in small chunks, as the map read does, between other map reads. */
   private async refine(){
@@ -157,7 +175,12 @@ export class DiscoveryMapIndex {
     const consumptionChanged=consumption!==this.consumptionVersion;
     if(consumptionChanged){this.consumptionVersion=consumption;this.invalidateIdentities();this.identitiesAt=now-IDENTITY_TTL_MS-1;}
     if(this.refinedAt&&now-this.refinedAt>FULL_REFINE_MS){this.refinedAt=0;this.invalidateAll();}
-    const due=!this.hasSnapshot||now-this.identitiesAt>IDENTITY_TTL_MS||this.identitiesDirty&&now-this.identitiesAt>=INVALIDATION_COALESCE_MS;
+    let due=!this.hasSnapshot||now-this.identitiesAt>IDENTITY_TTL_MS||this.identitiesDirty&&now-this.identitiesAt>=INVALIDATION_COALESCE_MS;
+    // Only the periodic check is skipped when nothing it reads changed; a cold start, a write here and the max age always read.
+    if(due&&this.hasSnapshot&&!this.identitiesDirty&&!this.identities&&now-this.identitiesReadAt<IDENTITY_MAX_AGE_MS&&this.identityToken!==undefined){
+      const token=await this.changeToken();
+      if(token!==undefined&&token===this.identityToken){this.identitiesAt=now;due=false;}
+    }
     if(due){
       if(now>=this.identityRetry.notBefore){
         this.identities??=this.loadIdentities().then(loaded=>{if(loaded)succeeded(this.identityRetry);}).catch(error=>{failed(this.identityRetry,this.now());throw error;}).finally(()=>{this.identities=undefined;});
