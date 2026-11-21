@@ -17,6 +17,17 @@ async function point(c:PoolClient,x:number,y:number){return (await c.query('SELE
 async function polygon(c:PoolClient,b:number[]){return (await c.query('SELECT ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope($1,$2,$3,$4,3763),4326),8)::jsonb g',b)).rows[0].g;}
 const sha=(n:number)=>n.toString(16).padStart(64,'0');
 
+// Rockdev's own boulders are frozen since the climbing owner took over (production's last was created 11-04), and
+// createBoulder can no longer make one without a photo: 02f9be60 made Early its default, and a Boulder becomes Early only
+// with its first active photo. These fixtures store a photo-less boulder as production holds them (POTENTIAL_UNVISITED,
+// a stored value only); the boulder trigger queues its place match as createBoulder's insert did.
+async function legacyBoulder(c:PoolClient,actor:string,name:string,location:unknown){
+  return {placeId:(await c.query<{id:string}>(`INSERT INTO rockdev.boulders(id,name,created_by,source_kind,place_epoch,location,position_source,
+      aggregate_revision,geometry_revision,creation_origin,standalone_lifecycle,feature_kind,membership_mode)
+    VALUES(gen_random_uuid(),$1,$2,'DIRECT',2,ST_SetSRID(ST_GeomFromGeoJSON($3),4326)::geometry(Point,4326),'MANUAL',1,1,'DIRECT',
+      'POTENTIAL_UNVISITED','BOULDER','AUTOMATIC') RETURNING id`,[name,actor,JSON.stringify(location)])).rows[0]!.id};
+}
+
 async function setup(c:PoolClient,pool:ConstructorParameters<typeof DiscoveryService>[0]){
   const actor=randomUUID(),discovery=new DiscoveryService(pool);
   await c.query("SELECT rockdev.activate_hierarchy_epoch_v2($1,$1,$1,'isolated-candidate-import-test',$2) WHERE NOT EXISTS(SELECT 1 FROM rockdev.hierarchy_epoch_cutovers WHERE epoch=2)",['a'.repeat(64),actor]);
@@ -207,10 +218,8 @@ describe.skipIf(!file)('imported candidate pipelines',()=>{
 
   it('requeues covered places on activation and again when the pipeline is saved',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool);
-    const covered=(await f.places.createBoulder(f.actor,{mutationId:randomUUID(),name:'Covered boulder',parentPlaceId:null,expectedParentAggregateRevision:null,
-      featureKind:'BOULDER',location:await point(c,30800,-24790),positionSource:'MANUAL'})).place;
-    const outside=(await f.places.createBoulder(f.actor,{mutationId:randomUUID(),name:'Outside boulder',parentPlaceId:null,expectedParentAggregateRevision:null,
-      featureKind:'BOULDER',location:await point(c,40000,-24790),positionSource:'MANUAL'})).place;
+    const covered=await legacyBoulder(c,f.actor,'Covered boulder',await point(c,30800,-24790));
+    const outside=await legacyBoulder(c,f.actor,'Outside boulder',await point(c,40000,-24790));
     await c.query("UPDATE rockdev.discovery_place_match_queue SET state='MATCHED' WHERE boulder_id=ANY($1::uuid[])",[[covered.placeId,outside.placeId]]);
     await publishCandidateImport(pool,f.snapshot('ESPELEO_PT',8,[await f.cave('801',30800,-24790)]),f.actor);
     const state=async(id:string)=>(await c.query<{state:string}>('SELECT state FROM rockdev.discovery_place_match_queue WHERE boulder_id=$1',[id])).rows[0]!.state;
@@ -261,8 +270,7 @@ describe.skipIf(!file)('search-area find feedback',()=>{
     return {id:row!.id,object:row!.object_id};
   }
   const score=async(c:PoolClient,id:string)=>(await c.query<{score:number}>('SELECT score FROM rockdev.discovery_effective_candidate_read(NULL) WHERE id=$1',[id])).rows[0]!.score;
-  const boulder=async(f:Awaited<ReturnType<typeof setup>>,c:PoolClient,x:number,y:number)=>(await f.places.createBoulder(f.actor,{mutationId:randomUUID(),
-    name:'Found boulder',parentPlaceId:null,expectedParentAggregateRevision:null,featureKind:'BOULDER',location:await point(c,x,y),positionSource:'MANUAL'})).place;
+  const boulder=async(f:Awaited<ReturnType<typeof setup>>,c:PoolClient,x:number,y:number)=>legacyBoulder(c,f.actor,'Found boulder',await point(c,x,y));
 
   it('adds the configured increment for each boulder found inside the polygon, excluding holes and outside points, up to the cap',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
     const f=await setup(c,pool),a=await area(f,c,pool),baseline=await score(c,a.id);
