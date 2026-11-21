@@ -41,6 +41,7 @@ import {retainStaticCesiumSymbols} from './cesium-static-symbols.js';
 import {osmRoadStyle,OSM_ROAD_CASING} from './osm-roads.js';
 import {osmWaterStyle} from './osm-water.js';
 import {authorityRouteHit,collectMapHits,markerHit,placeMapHit,candidateMapHit,osmMapHit,scanMapHit,accessMapHits,type MapHit} from './map-hits.js';
+import {accessLabelPoint,labelledAccessLines} from './access-label-placement.js';
 import {containerFootprintStyle,orderedContainerFootprints,mapHitHighlightColor,CONTAINER_BOUNDARY_CASING} from './container-footprint-style.js';
 
 type Point=readonly number[];
@@ -345,6 +346,10 @@ export class CesiumSceneOverlays {
       if(props.accessOverlay){
         const overlay=props.accessOverlay;
         const hits=accessMapHits(overlay);
+        // One label per name within 250 m (11-21: two "Acesso Ponta Atlântica" labels overlapped): preferred, then current walks first.
+        const labelText=(line:typeof overlay.lines[number])=>{const names=[...new Set(line.choices.map(choice=>choice.name))].join(' / ');
+          return line.obsolete===true?`${names} · ${overlay.obsoleteLabel??'Obsolete'}`:names;};
+        const labelled=labelledAccessLines(overlay.lines,labelText,line=>line.obsolete===true?2:line.preferred?0:1);
         for(const line of overlay.lines){
           const key='access:'+line.lineId,pieces=accessLinePieces(line);
           const action={priority:150,hits:()=>hits.filter(hit=>line.choices.some(choice=>hit.key===`approach:${choice.approachId}:${choice.pathId}`)),run:()=>overlay.onPaths(line.choices)};
@@ -360,10 +365,9 @@ export class CesiumSceneOverlays {
             if(!props.approachDraft){this.actions.set(pieceKey+':halo',action);if(line.preferred)this.actions.set(pieceKey+':centre',action);}
             if(!props.approachDraft)this.actions.set(pieceKey,action);
           });
-          const names=[...new Set(line.choices.map(choice=>choice.name))].join(' / ');
-          const labelKey=key+':label';this.marker(source,labelKey,line.coordinates[Math.floor(line.coordinates.length/2)]!,
-            obsolete?`${names} · ${overlay.obsoleteLabel??'Obsolete'}`:names,this.glyph('·',obsolete?obsoletePresentation.color:preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR),8,true);
-          if(!props.approachDraft)this.actions.set(labelKey,action);
+          if(labelled.has(line.lineId)){const labelKey=key+':label';this.marker(source,labelKey,accessLabelPoint(line)!,
+            labelText(line),this.glyph('·',obsolete?obsoletePresentation.color:preferred?PREFERRED_APPROACH_COLOR:APPROACH_COLOR),8,true);
+            if(!props.approachDraft)this.actions.set(labelKey,action);}
         }
         for(const parking of overlay.parkings){
           // The shared parking pin, the artwork the legend shows; it stands on its tip.
