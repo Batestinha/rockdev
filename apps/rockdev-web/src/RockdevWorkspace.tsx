@@ -159,7 +159,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {loadClimbingAttribution} from './climbing-record-api.js';
-import {ownerFrameGeometry} from './record-frame.js';
+import {ownerFrameGeometry,selectedParkingMarker} from './record-frame.js';
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
@@ -420,9 +420,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // geometry of their own; the rock's owner record does, a cliff as well as a boulder), anything else on its own extent or
   // geometry: parkings, approaches and cliffs are not Rockdev places, so the place API has no point for them.
   const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location:GeoJSON.Geometry}>();
+  // A selected parking is marked on the map as RockDB marks it (e7, 11-21), even when no live sector's access lists it (its
+  // sectors archived): only the selected one, never added to the general parking layer.
+  const [selectedParking,setSelectedParking]=useState<WorkspaceAccessOverlay['parkings'][number]>();
   const onCanonicalView=useCallback((view:RecordViewV2,item?:ClimbingExplorerItem)=>{
     const record=view.record,frame=(location:GeoJSON.Geometry|undefined)=>{
       if(location)setRecordFrame(current=>current?.id===record.id?current:{id:record.id,location});};
+    if(record.kind==='PARKING')setSelectedParking(selectedParkingMarker(view,item));
     if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){frame(ownerFrameGeometry(item));return;}
     climbIds.current.add(record.id);
     const rockId=[...view.ancestors].reverse().find(ancestor=>ancestor.kind==='BOULDER'||ancestor.kind==='CLIFF')?.id;if(!rockId)return;
@@ -1475,7 +1479,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [parkingVisible,setParkingVisible]=useState(()=>{try{return localStorage.getItem('rockdev-parking-visible')!=='false';}catch{return true;}});
   const changeParkingVisible=useCallback((visible:boolean)=>{setParkingVisible(visible);try{localStorage.setItem('rockdev-parking-visible',String(visible));}catch{/* Storage may be disabled. */}},[]);
   const accessOverlay=useMemo<WorkspaceAccessOverlay|undefined>(()=>{
-    if(!mapAccess.values.length)return;
+    const shownParking=selectedParking&&selectedParking.parkingId===selectedPlaceId&&parkingVisible?selectedParking:undefined;
+    const labels={passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),obsoleteLabel:t('Obsolete')};
+    if(!mapAccess.values.length)return shownParking?{sectorId:'',parkings:[shownParking],lines:[],...labels,onParking:()=>undefined,onPaths:()=>undefined}:undefined;
     const parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
       for(const parking of access.parkings)if(!parking.tombstonedAt&&(shownSection==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
@@ -1485,13 +1491,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
     }
+    if(shownParking&&!parkings.has(shownParking.parkingId))parkings.set(shownParking.parkingId,shownParking);
     return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,(name,parking)=>approachDisplayName(name,parking,explorerT)),
-      passages:workspacePassageMarkers(mapAccess.values),
-      passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),obsoleteLabel:t('Obsolete'),
+      passages:workspacePassageMarkers(mapAccess.values),...labels,
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
-  },[shownSection,selectedPlace?.placeId,parkingVisible,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,t]);
+  },[shownSection,selectedPlace?.placeId,selectedPlaceId,selectedParking,parkingVisible,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,t]);
   const googleFeatureFallback=useMemo(()=>googleUnsupportedReason({
     ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{}),
     ...(accessOverlay?{accessOverlay}:{}),selectingScanCells}),[editorMap,accessOverlay,selectingScanCells]);
@@ -2917,7 +2923,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         }}/>:null}
 
       <WorkspacePanel
-        title={t(selectedDetectorCandidate ? candidateGroupPresentation[candidatePresentation[selectedDetectorCandidate.candidateKind].group].label : "Discovery candidate")}
+        title={t(selectedDetectorCandidate ? candidateGroupPresentation[candidatePresentation[selectedDetectorCandidate.candidateKind].group].item : "Discovery candidate")}
         open={!offlinePanelOpen&&detectorDetailsOpen && selectedDetectorCandidateId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen&&!scanDetailsOpen}
         compact={compactLayout&&sheetDetent==='peek'}
         {...selectionBack} onClose={closeMapSelection}
