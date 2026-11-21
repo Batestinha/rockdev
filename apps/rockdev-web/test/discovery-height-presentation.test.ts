@@ -28,8 +28,11 @@ function candidate(heightMetres:number|null,exclusionReasons:string[]=[],candida
 function renderLocalized(children:ReactNode) {
   return renderToStaticMarkup(createElement(LanguageProvider,{children}));
 }
+// The panel shows Review, Evidence and Sources one at a time (2026-11-20); these assertions read the whole opportunity, as the
+// single page did, so each section is rendered.
 function render(value:DiscoveryCandidate) {
-  return renderLocalized(createElement(PhotoUploadsProvider, {children: createElement(DetectorReviewPanel,{online:false,candidate:value})}));
+  return (['review','evidence','sources'] as const).map(initialSection=>renderLocalized(createElement(PhotoUploadsProvider,
+    {children: createElement(DetectorReviewPanel,{online:false,candidate:value,initialSection})}))).join('');
 }
 
 describe("discovery height review presentation",()=>{

@@ -8,7 +8,9 @@ import {RockdevOfflineWorkspaceManifestV12Schema} from './rockdev-offline-worksp
 import {RockdevOfflineFieldProblemV13Schema} from './rockdev-offline-workspace-v13.js';
 
 export const ROCKDEV_WORKSPACE_V14_CONTRACT='topomare.rockdev.offline.v14' as const;
-export const RockdevOfflineApproachContextV3Schema=z.object({
+// Declared by name below: core 2.8.x's access records (passages, v2 metrics) made the V14 manifest's inferred declaration
+// exceed what the compiler serializes (TS7056), as V15/V16 already found. The schema itself is unchanged.
+const ApproachContextV3=z.object({
   unmapped:UnmappedAccessSchema.optional(),
   approaches:z.array(ApproachRecordV3Schema).max(10_000),parkings:z.array(RockdevParkingRecordSchema).max(10_000),
   ownerContext:z.array(ApproachOwnerContextV3Schema).max(50_000),
@@ -45,7 +47,8 @@ export const RockdevOfflineApproachContextV3Schema=z.object({
       const release=releases.get(section.network.releaseId);if(!release||release.binding.manifestSha256!==section.network.manifestSha256)
         ctx.addIssue({code:'custom',message:'Saved Follow sections must retain their digest-bound network release'});}}
 });
-export type RockdevOfflineApproachContextV3=z.infer<typeof RockdevOfflineApproachContextV3Schema>;
+export type RockdevOfflineApproachContextV3=z.infer<typeof ApproachContextV3>;
+export const RockdevOfflineApproachContextV3Schema:z.ZodType<RockdevOfflineApproachContextV3,z.ZodTypeDef,unknown>=ApproachContextV3;
 export const RockdevOfflineWorkspaceManifestV14Schema=RockdevOfflineWorkspaceManifestV12Schema.innerType().extend({
   schemaVersion:z.literal(14),contract:z.literal(ROCKDEV_WORKSPACE_V14_CONTRACT),
   fieldProblems:z.array(RockdevOfflineFieldProblemV13Schema).max(50_000),access:RockdevOfflineApproachContextV3Schema,

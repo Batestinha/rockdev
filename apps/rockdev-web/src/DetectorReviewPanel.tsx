@@ -42,7 +42,8 @@ export function DiscoveryStatusSummary({status,evidence:suppliedEvidence}:{statu
     <Typography.Text type="secondary">{t("Geology rejects only a strongly evidenced unsuitable context. Missing or inconclusive geology adds no confidence.")}</Typography.Text>
   </Space>;
 }
-export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onPlaceSaved,onOpenPlace,onConsumed,canReview=false,canTransition=false,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,embedded=false}:{
+export function DetectorReviewPanel({online,status:supplied,candidate,onInspect,onPlaceSaved,onOpenPlace,onConsumed,canReview=false,canTransition=false,canAddPhoto=false,drawpileClientOrigin,drawpileConfigurationError,embedded=false,initialSection='review'}:{
+  /** The section a newly shown opportunity opens on (Review; tests render the others). */initialSection?:'review'|'evidence'|'sources'|undefined;
   online:boolean;status?:DiscoveryStatus;candidate?:DiscoveryCandidate;onInspect?:(coordinate:[number,number],sourceSha256?:string)=>void;
 onConsumed?:()=>void;onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id:string)=>void;canReview?:boolean;canTransition?:boolean;canAddPhoto?:boolean;drawpileClientOrigin?:string;drawpileConfigurationError?:string;embedded?:boolean;
 }) {
@@ -53,8 +54,8 @@ onConsumed?:()=>void;onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id
   const metric=(value:number|null,suffix:string)=>value===null?t("Unverified"):`${value.toFixed(1)}${suffix}`;
   const sources=candidate?candidateSources(candidate):[];
   // Review (what it is, the warnings and the decision) · Evidence · Sources; a new opportunity opens on Review (2026-11-20).
-  const [section,setSection]=useState<'review'|'evidence'|'sources'>('review');
-  useEffect(()=>setSection('review'),[candidate?.objectId]);
+  const [section,setSection]=useState<'review'|'evidence'|'sources'>(initialSection);
+  useEffect(()=>setSection(initialSection),[candidate?.objectId,initialSection]);
   return <Space direction="vertical" className="site-detail-stack" size="middle" style={{width:"100%"}}>
     {status&&(embedded||!candidate)?<DiscoveryStatusSummary status={status}/>:null}
     {error?<Alert type="warning" showIcon message={tm(error)}/>:null}
