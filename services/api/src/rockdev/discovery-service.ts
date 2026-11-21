@@ -105,7 +105,7 @@ function mapMarkers(rows:readonly MapMarkerRow[],sourceLabels:ReadonlyMap<string
 export class DiscoveryService {
   readonly learning:DiscoveryLearningService;
   private statusRead:ReturnType<DiscoveryService['readStatus']>|undefined;
-  private statusCache:{at:number;value:Awaited<ReturnType<DiscoveryService['readStatus']>>}|undefined;
+  private statusCache:{at:number;readAt:number;token:string|undefined;value:Awaited<ReturnType<DiscoveryService['readStatus']>>}|undefined;
   private statusGeneration=0;
   constructor(private readonly pool:DatabasePool,private readonly worker:{imageDigest?:string}={}) { this.learning=new DiscoveryLearningService(pool); }
 
@@ -703,16 +703,29 @@ export class DiscoveryService {
   /** The detector status is the same for every reader and costs a national read (17-26 s and ~1 GB per call on 11-20, one
    * per Rockdev page load). A status younger than a minute is shared; an older one, or none, waits for one shared refresh, so
    * nothing older than a minute is shown as current. Any Rockdev action that may change it (every successful detector POST,
-   * discovery-routes) marks it stale, so the person who acted sees their change on the next load. */
+   * discovery-routes) marks it stale, so the person who acted sees their change on the next load.
+   * 11-21: past the minute, the national read runs again only when what it reads changed (STATUS_TOKEN_SQL, ~4 ms), and at
+   * the latest every STATUS_MAX_AGE_MS. An unreadable token reads as before. */
   async status() {
     const cached=this.statusCache;
     if(cached&&Date.now()-cached.at<DISCOVERY_STATUS_FRESH_MS)return cached.value;
+    if(cached&&cached.token!==undefined&&Date.now()-cached.readAt<STATUS_MAX_AGE_MS&&!this.statusRead){
+      const generation=this.statusGeneration,token=await this.statusToken();
+      // Still current: nothing it reads was written since. The status is confirmed as of now.
+      if(token!==undefined&&token===cached.token&&generation===this.statusGeneration&&this.statusCache===cached){cached.at=Date.now();return cached.value;}
+    }
     const generation=this.statusGeneration;
-    const read:ReturnType<DiscoveryService['readStatus']>=this.statusRead??=this.readStatus().then(value=>{
+    const read:ReturnType<DiscoveryService['readStatus']>=this.statusRead??=(async()=>{
+      // Taken before the read: a write landing during it changes the next token, so it is read again, never missed.
+      const token=await this.statusToken(),value=await this.readStatus();
       // A read that began before a change is not kept as fresh after it.
-      if(generation===this.statusGeneration)this.statusCache={at:Date.now(),value};return value;
-    }).finally(()=>{if(this.statusRead===read)this.statusRead=undefined;});
+      if(generation===this.statusGeneration){const at=Date.now();this.statusCache={at,readAt:at,token,value};}return value;
+    })().finally(()=>{if(this.statusRead===read)this.statusRead=undefined;});
     return read;
+  }
+  /** The write counters of every table the status read depends on, and the active scanner revision; undefined if unreadable. */
+  private async statusToken():Promise<string|undefined>{
+    try{return (await this.pool.query<{token:string}>(STATUS_TOKEN_SQL,[STATUS_TABLE_FAMILIES,STATUS_EXTRA_TABLES])).rows[0]?.token;}catch{return undefined;}
   }
   /** When the shared status was read: the header the detector panel can show ("as of"). */
   statusObservedAt(){return this.statusCache?new Date(this.statusCache.at).toISOString():undefined;}
@@ -735,5 +748,18 @@ export class DiscoveryService {
   }
 }
 
-export const DISCOVERY_STATUS_FRESH_MS=60_000;
+export const DISCOVERY_STATUS_FRESH_MS=60_000,STATUS_MAX_AGE_MS=30*60_000;
+/** The tables the detector status depends on (11-21): every discovery family, and the seven outside them that its function
+ * chain reads. test/discovery-status-token.integration.test.ts derives the status read's dependency closure from the database
+ * (function bodies and view rules) and fails if a table it reaches is not covered here. Covering more only re-reads sooner.
+ * climbing_cache_state is the replica's heartbeat row (written every few seconds); the read depends only on whether the
+ * replica is configured and ready (core_learning_ready(): ready and refreshed within 60 s), so the token carries those
+ * values instead of its write counter. */
+export const STATUS_TABLE_FAMILIES='^(discovery_|candidate_|opportunity_|geology_|national_|scanning_)';
+export const STATUS_EXTRA_TABLES=['boulders','catalog_source_observation_withdrawals','cliff_candidate_reviews','climbing_cache',
+  'development_place_containers','product_place_quarantine','scanner_detector_activations'] as const;
+export const STATUS_STATE_TABLES=['climbing_cache_state'] as const;
+export const STATUS_TOKEN_SQL=`SELECT coalesce((SELECT sum(n_tup_ins+n_tup_upd+n_tup_del) FROM pg_stat_user_tables
+  WHERE schemaname='rockdev' AND (relname ~ $1 OR relname=ANY($2::text[]))),0)::text||':'||coalesce(rockdev.discovery_current_scanner_revision(),'')
+  ||':'||coalesce((SELECT configured::text FROM rockdev.climbing_cache_state WHERE singleton),'')||':'||coalesce(rockdev.core_learning_ready()::text,'') token`;
 function coalesceCore(payload:DiscoveryScanPayload){return (payload.terrain??payload.imagery)?.cell.bounds;}
