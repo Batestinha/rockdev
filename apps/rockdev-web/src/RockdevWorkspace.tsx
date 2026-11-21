@@ -157,6 +157,9 @@ import {
 } from "lucide-react";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
+import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
+import {loadClimbingAttribution} from './climbing-record-api.js';
+import {ownerFrameGeometry} from './record-frame.js';
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
@@ -413,14 +416,17 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [characteristicFilters,setCharacteristicFilters]=useState<CharacteristicFilterQueryV2>(()=>initialLocation().characteristics??[]);
   const unavailableOfflineFilter=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||browseArchive!=='ACTIVE';
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV5>();
-  // A climb opens framed on its rock (2.8.2): its record view names the rock; the rock's place carries the point.
-  const climbIds=useRef(new Set<string>()),[climbRock,setClimbRock]=useState<{climbId:string;location:GeoJSON.Geometry}>();
-  const onCanonicalView=useCallback((view:RecordViewV2)=>{
-    const record=view.record;if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind))return;
+  // A record opens framed where the owner places it (2.8.2, the rule RockDB uses): a climb on its rock (climbs carry no
+  // geometry of their own; the rock's owner record does, a cliff as well as a boulder), anything else on its own extent or
+  // geometry: parkings, approaches and cliffs are not Rockdev places, so the place API has no point for them.
+  const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location:GeoJSON.Geometry}>();
+  const onCanonicalView=useCallback((view:RecordViewV2,item?:ClimbingExplorerItem)=>{
+    const record=view.record,frame=(location:GeoJSON.Geometry|undefined)=>{
+      if(location)setRecordFrame(current=>current?.id===record.id?current:{id:record.id,location});};
+    if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){frame(ownerFrameGeometry(item));return;}
     climbIds.current.add(record.id);
     const rockId=[...view.ancestors].reverse().find(ancestor=>ancestor.kind==='BOULDER'||ancestor.kind==='CLIFF')?.id;if(!rockId)return;
-    void loadPlaceDetail(rockId).then(({place})=>{const location='location' in place?place.location:null;
-      if(location)setClimbRock(current=>current?.climbId===record.id?current:{climbId:record.id,location:location as GeoJSON.Geometry});}).catch(()=>undefined);
+    void loadClimbingAttribution(rockId).then(rock=>frame(ownerFrameGeometry(rock))).catch(()=>undefined);
   },[]);
   const [selectedAncestorChain,setSelectedAncestorChain]=useState<{placeId:string;name:string;kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle}[]>([]);
   const [placeCollaborators,setPlaceCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
@@ -1229,8 +1235,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
 
   // A place picked from far out opens at its neighbourhood zoom (core 2.8.2): the camera needs its point before the viewport loads it.
+  // Rockdev's own place point comes first; the owner's geometry once the place lookup has finished without one (the camera
+  // takes the first geometry a selection gets).
   const selectedLocation=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&'location' in selectedPlace&&selectedPlace.location?selectedPlace.location:
-    climbRock&&climbRock.climbId===selectedPlaceId?climbRock.location:undefined;
+    recordFrame&&recordFrame.id===selectedPlaceId&&!selectedPlaceLoading?recordFrame.location:undefined;
   const selectedFootprint=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&(!('record' in selectedPlace)||selectedPlace.record.searchArea?.consumption?.outcome!=='SUCCEEDED')&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
   const hierarchyContextOpen=detailsOpen||detectorDetailsOpen||scanDetailsOpen||!!mapHits||!!mapHitDetail;
