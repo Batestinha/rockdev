@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {ownerFrameGeometry,selectedParkingMarker} from '../src/record-frame.js';
+import {OWNER_FRAMED_KINDS,ownerFrameGeometry,selectedParkingMarker} from '../src/record-frame.js';
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 
 // 2026-11-21 browser check: Rockdev opened Telpark Praia da Califórnia and the route Diedrito at country zoom, RockDB at 16.
@@ -35,5 +35,12 @@ describe('the selected parking marker (as RockDB)',()=>{
     expect(selectedParkingMarker(parkingView({}),{kind:'PARKING',lifecycle:'ARCHIVED',geometry:point,extent:null})).toBeUndefined();
     expect(selectedParkingMarker(parkingView({spatial:{point:null,precision:'UNKNOWN'}}))).toBeUndefined();
     expect(selectedParkingMarker(parkingView({kind:'SECTOR'}))).toBeUndefined();
+  });
+});
+
+describe('which records take the owner geometry for framing',()=>{
+  it('parkings and approaches do; boulders, cliffs and containers keep the hierarchy framing (RockDB zooms: 15.25 sector, 18 cliff)',()=>{
+    for(const kind of ['PARKING','APPROACH'])expect(OWNER_FRAMED_KINDS.has(kind)).toBe(true);
+    for(const kind of ['BOULDER','CLIFF','SECTOR','AREA','REGION','PROBLEM','ROUTE'])expect(OWNER_FRAMED_KINDS.has(kind)).toBe(false);
   });
 });

@@ -159,7 +159,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {loadClimbingAttribution} from './climbing-record-api.js';
-import {ownerFrameGeometry,selectedParkingMarker} from './record-frame.js';
+import {OWNER_FRAMED_KINDS,ownerFrameGeometry,selectedParkingMarker} from './record-frame.js';
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
@@ -427,7 +427,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const record=view.record,frame=(location:GeoJSON.Geometry|undefined)=>{
       if(location)setRecordFrame(current=>current?.id===record.id?current:{id:record.id,location});};
     if(record.kind==='PARKING')setSelectedParking(selectedParkingMarker(view,item));
-    if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){frame(ownerFrameGeometry(item));return;}
+    if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){if(OWNER_FRAMED_KINDS.has(record.kind))frame(ownerFrameGeometry(item));return;}
     climbIds.current.add(record.id);
     const rockId=[...view.ancestors].reverse().find(ancestor=>ancestor.kind==='BOULDER'||ancestor.kind==='CLIFF')?.id;if(!rockId)return;
     void loadClimbingAttribution(rockId).then(rock=>frame(ownerFrameGeometry(rock))).catch(()=>undefined);

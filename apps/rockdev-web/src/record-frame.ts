@@ -2,6 +2,12 @@ import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explore
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import {fieldVerification} from '@topomare/rockexplorer';
 
+/** Records the workspace frames from the owner's geometry: those Rockdev's place hierarchy does not hold (a parking, an
+ * approach). Boulders, cliffs and containers keep the hierarchy's framing (a container opens fitted to its outline, a cliff to
+ * its footprint, as in RockDB): an owner geometry arriving first would take the camera with a leaf's zoom (11-21 check:
+ * Mastodonte 16 instead of 15.25, Placa Central 16 instead of 18). A climb frames its rock (see ownerFrameGeometry). */
+export const OWNER_FRAMED_KINDS:ReadonlySet<string>=new Set(['PARKING','APPROACH']);
+
 /** Where the map frames a record the owner places (2.8.2), by the rule RockDB uses: its extent, else its geometry. None for an
  * archived record, nor for a climb: a climb has no geometry of its own, so the workspace frames its rock instead. */
 export function ownerFrameGeometry(item:Pick<ClimbingExplorerItem,'kind'|'lifecycle'|'extent'|'geometry'>|null|undefined):GeoJSON.Geometry|undefined{
