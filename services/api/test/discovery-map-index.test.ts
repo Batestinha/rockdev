@@ -20,7 +20,7 @@ function fixture(count:number){
   const locate=async(points:ReadonlyMap<string,[number,number]>)=>new Map([...points.keys()].map(id=>[id,{country:'country:PT',region:'region:nuts:PT1A'}]));
   const index=new DiscoveryMapIndex(pool,locate,()=>now,async()=>{});
   return {index,fused,client,advance:(ms:number)=>{now+=ms;},failNext:()=>{fail=true;},setRows:(next:typeof rows)=>{rows=next;version++;now+=IDENTITY_TTL_MS+1;},
-    write:()=>{version++;},tokenUnreadable:()=>{tokenReadable=false;},
+    write:()=>{version++;},resetStats:()=>{version=-1;},tokenUnreadable:()=>{tokenReadable=false;},
     identityReads:()=>client.query.mock.calls.filter(([sql])=>String(sql).includes('FROM rockdev.discovery_candidates WHERE')&&!String(sql).includes('discovery_effective_candidate_read')).length};
 }
 
@@ -175,6 +175,12 @@ describe('the identity read runs only when what it reads changed',()=>{
     f.write();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
     await vi.waitFor(()=>expect(f.identityReads()).toBe(2));
     for(let at=0;at<IDENTITY_MAX_AGE_MS;at+=IDENTITY_TTL_MS+1){f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);}
+    await vi.waitFor(()=>expect(f.identityReads()).toBe(3));
+  });
+  it('reads after a stats reset, when the counters drop',async()=>{
+    const f=fixture(5);await f.index.summary(raw);f.write();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
+    await vi.waitFor(()=>expect(f.identityReads()).toBe(2));
+    f.resetStats();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
     await vi.waitFor(()=>expect(f.identityReads()).toBe(3));
   });
   it('reads as before when the token cannot be read',async()=>{

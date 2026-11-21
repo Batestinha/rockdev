@@ -36,7 +36,9 @@ export const IDENTITY_TTL_MS=120_000,FULL_REFINE_MS=6*3600_000,REFINE_CHUNK=300,
 /** The identity read scans every candidate row (about 236 MB on 11-21 for 42,667 visible of 157,000 rows; shared_buffers
  * 128 MB), so it re-read the whole table every IDENTITY_TTL_MS while anyone looked at the map. It now runs only when the
  * tables it reads changed: their write counters plus the active scanner revision (IDENTITY_TABLES; a test keeps the list
- * in step with VISIBLE_MAP_CANDIDATES). A change nobody counts (a TRUNCATE) is still read within IDENTITY_MAX_AGE_MS. */
+ * in step with VISIBLE_MAP_CANDIDATES). A change nobody counts (a TRUNCATE) is still read within IDENTITY_MAX_AGE_MS.
+ * Nothing assumes the token is instant: another process's counters flush after its commit (PG17 pending stats), so a
+ * write may show one period later; any difference, a drop after a stats reset included, means read (e7, 11-21). */
 export const IDENTITY_MAX_AGE_MS=30*60_000;
 export const IDENTITY_TABLES=['discovery_candidates','candidate_import_activations','candidate_pipelines','discovery_boulder_links',
   'discovery_canary_cells','discovery_candidate_removals','discovery_objects','discovery_scan_revision_bindings','opportunity_consumptions',
