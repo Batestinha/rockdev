@@ -749,11 +749,17 @@ export class DiscoveryService {
 }
 
 export const DISCOVERY_STATUS_FRESH_MS=60_000,STATUS_MAX_AGE_MS=30*60_000;
-/** The tables the detector status depends on (11-21): every discovery family, and the four outside them that its function
+/** The tables the detector status depends on (11-21): every discovery family, and the seven outside them that its function
  * chain reads. test/discovery-status-token.integration.test.ts derives the status read's dependency closure from the database
- * (function bodies and view rules) and fails if a table it reaches is not covered here. Covering more only re-reads sooner. */
+ * (function bodies and view rules) and fails if a table it reaches is not covered here. Covering more only re-reads sooner.
+ * climbing_cache_state is the replica's heartbeat row (written every few seconds); the read depends only on whether the
+ * replica is configured and ready (core_learning_ready(): ready and refreshed within 60 s), so the token carries those
+ * values instead of its write counter. */
 export const STATUS_TABLE_FAMILIES='^(discovery_|candidate_|opportunity_|geology_|national_|scanning_)';
-export const STATUS_EXTRA_TABLES=['boulders','catalog_source_observation_withdrawals','cliff_candidate_reviews','scanner_detector_activations'] as const;
+export const STATUS_EXTRA_TABLES=['boulders','catalog_source_observation_withdrawals','cliff_candidate_reviews','climbing_cache',
+  'development_place_containers','product_place_quarantine','scanner_detector_activations'] as const;
+export const STATUS_STATE_TABLES=['climbing_cache_state'] as const;
 export const STATUS_TOKEN_SQL=`SELECT coalesce((SELECT sum(n_tup_ins+n_tup_upd+n_tup_del) FROM pg_stat_user_tables
-  WHERE schemaname='rockdev' AND (relname ~ $1 OR relname=ANY($2::text[]))),0)::text||':'||coalesce(rockdev.discovery_current_scanner_revision(),'') token`;
+  WHERE schemaname='rockdev' AND (relname ~ $1 OR relname=ANY($2::text[]))),0)::text||':'||coalesce(rockdev.discovery_current_scanner_revision(),'')
+  ||':'||coalesce((SELECT configured::text FROM rockdev.climbing_cache_state WHERE singleton),'')||':'||coalesce(rockdev.core_learning_ready()::text,'') token`;
 function coalesceCore(payload:DiscoveryScanPayload){return (payload.terrain??payload.imagery)?.cell.bounds;}

@@ -1,7 +1,7 @@
 import {readFile} from 'node:fs/promises';
 import {describe,expect,it} from 'vitest';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
-import {STATUS_EXTRA_TABLES,STATUS_TABLE_FAMILIES} from '../src/rockdev/discovery-service.js';
+import {STATUS_EXTRA_TABLES,STATUS_STATE_TABLES,STATUS_TABLE_FAMILIES,STATUS_TOKEN_SQL} from '../src/rockdev/discovery-service.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 /** The text of one method (two-space indent) or top-level function, from its declaration to its closing brace. */
@@ -37,6 +37,12 @@ describe.skipIf(!file)('detector status change token',()=>{
     // The walk itself works: it reaches the candidates through the base read and the boulders through the reviewed objects.
     expect(reached).toEqual(expect.arrayContaining(['discovery_candidates','discovery_jobs','boulders']));
     const families=new RegExp(STATUS_TABLE_FAMILIES,'u');
-    expect(reached.filter(name=>!families.test(name)&&!(STATUS_EXTRA_TABLES as readonly string[]).includes(name))).toEqual([]);
+    const covered=[...STATUS_EXTRA_TABLES,...STATUS_STATE_TABLES] as readonly string[];
+    expect(reached.filter(name=>!families.test(name)&&!covered.includes(name))).toEqual([]);
+    // The replica's heartbeat row is covered by the values the read depends on, not by its write counter.
+    expect(STATUS_TOKEN_SQL).toContain('rockdev.climbing_cache_state');expect(STATUS_TOKEN_SQL).toContain('rockdev.core_learning_ready()');
+    // The token itself runs as the api role does.
+    await c.query('SET LOCAL ROLE rockdev_api');
+    expect((await c.query<{token:string}>(STATUS_TOKEN_SQL,[STATUS_TABLE_FAMILIES,STATUS_EXTRA_TABLES])).rows[0]!.token).toMatch(/^\d+:[^:]*:[^:]*:[^:]*$/u);
   }));
 });
