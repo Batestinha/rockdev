@@ -77,45 +77,48 @@ export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
   return artwork==="GUIDE_WHEREABOUTS"?"BOULDER_SEARCH_AREA":artwork ?? "BOULDER";
 }
 
-/** Busted places stay off the map unless their stage is selected. Search areas have no lifecycle stage of their own
+/** Whether a place can be on the map at all: never archived, never busted (a search area aside), never a searched-out lead. */
+export function liveMapPlace(place:RockdevPlaceV4):boolean{
+  if('record' in place&&place.record.searchArea?.consumption?.outcome==='SUCCEEDED')return false;
+  return !(place.lifecycle==='ARCHIVED'||place.lifecycle==='BUSTED'&&place.kind!=='SEARCH_AREA');
+}
+/** Whether the map's kind and stage controls show a place itself. Search areas have no lifecycle stage of their own
  * (user, 2026-11-12): an open one shows whenever its kind is selected, and a searched-out one (stored as Busted)
  * only when searched-out search areas are asked for. */
+export function mapControlsShow(kinds:readonly MapVectorKind[],stages:readonly MapVectorStage[],options?:{bustedSearchAreas?:boolean}){
+  const selectedKinds=new Set(kinds),selectedStages=new Set<RockdevPlaceLifecycle>(stages.filter(stage=>stage!=='UNREVIEWED') as RockdevPlaceLifecycle[]);
+  const bustedSearchAreas=options?.bustedSearchAreas===true;
+  return (place:RockdevPlaceV4)=>{
+    if(!selectedKinds.has(placeVectorKind(place)))return false;
+    if(place.kind==='CLIMBING_FACILITY')return true;
+    if(place.kind==='SEARCH_AREA')return place.lifecycle!=='BUSTED'||bustedSearchAreas;
+    return selectedStages.has(place.lifecycle);
+  };
+}
+/** Busted places stay off the map unless their stage is selected; the chain above every shown place stays (below). */
 export function filterMapPlaces<T extends RockdevPlaceV4>(
   places: readonly T[],
   kinds: readonly MapVectorKind[],
   stages: readonly MapVectorStage[],
   options?: { bustedSearchAreas?: boolean;bustedOpportunities?:boolean },
 ): T[] {
-  const selectedKinds = new Set(kinds);
-  const selectedStages = new Set<RockdevPlaceLifecycle>(
-    stages.filter((stage) => stage !== "UNREVIEWED") as RockdevPlaceLifecycle[],
-  );
-  const bustedSearchAreas = options?.bustedSearchAreas === true;
-  const live=places.filter((place) => {
-    if('record' in place&&place.record.searchArea?.consumption?.outcome==='SUCCEEDED')return false;
-    if(place.lifecycle==='ARCHIVED'||place.lifecycle==='BUSTED'&&place.kind!=='SEARCH_AREA')return false;
-    return selectedKinds.has(placeVectorKind(place));
-  });
-  const shown=live.filter((place) => {
-    if(place.kind==='CLIMBING_FACILITY')return true;
-    if(place.kind==='SEARCH_AREA')return place.lifecycle!=='BUSTED'||bustedSearchAreas;
-    return selectedStages.has(place.lifecycle);
-  });
-  return withShownContainers(places,live,shown);
+  const live=places.filter(liveMapPlace),shows=mapControlsShow(kinds,stages,options);
+  return withShownContainers(live,live.filter(shows));
 }
 
 const CONTAINER_KINDS=new Set<string>(['REGION','AREA','SECTOR','PLACE']);
+const NOT_MARKERS=new Set<string>(['PROBLEM','ROUTE','PITCH','PARKING','APPROACH']);
 /** A shown place is never containerless (user, 2026-11-21: Praia da Califórnia's advanced boulders lost their started
- * sector, area and region in RockDB, which had this same rule): every container above a shown place stays, whatever its
- * own stage, so a stage filter hides a container only when nothing under it is shown. `eligible` is what the other
- * controls allow; a container whose kind is turned off is passed over, and the one above it still shows. */
-export function withShownContainers<T extends RockdevPlaceV4>(all:readonly T[],eligible:readonly T[],shown:readonly T[]):T[]{
+ * sector, area and region in RockDB, which had this same rule; e7's ruling for every filter): every container above a shown
+ * place stays, whatever its own kind, stage or characteristics, so a filter hides a container only when nothing under it is
+ * shown. `eligible` is what may be on the map at all (live, and inside the open branch). */
+export function withShownContainers<T extends RockdevPlaceV4>(eligible:readonly T[],shown:readonly T[]):T[]{
   if(shown.length===eligible.length)return [...shown];
-  const containers=new Map(all.filter(place=>CONTAINER_KINDS.has(place.kind)).map(place=>[place.placeId,place]));
-  const allowed=new Set(eligible.map(place=>place.placeId)),keep=new Set(shown.map(place=>place.placeId));
-  for(const place of shown){
+  const containers=new Map(eligible.filter(place=>CONTAINER_KINDS.has(place.kind)).map(place=>[place.placeId,place]));
+  const keep=new Set(shown.map(place=>place.placeId));
+  for(const place of shown){if(NOT_MARKERS.has(place.kind))continue;
     const seen=new Set([place.placeId]);let parent=place.parentPlaceId?containers.get(place.parentPlaceId):undefined;
-    while(parent&&!seen.has(parent.placeId)){seen.add(parent.placeId);if(allowed.has(parent.placeId))keep.add(parent.placeId);
+    while(parent&&!seen.has(parent.placeId)){seen.add(parent.placeId);keep.add(parent.placeId);
       parent=parent.parentPlaceId?containers.get(parent.parentPlaceId):undefined;}
   }
   return eligible.filter(place=>keep.has(place.placeId));

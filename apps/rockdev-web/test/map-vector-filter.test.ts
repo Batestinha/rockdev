@@ -41,8 +41,10 @@ describe("map vector filters",()=>{
       place('Empty','SECTOR',early),child('archived','BOULDER','ARCHIVED','Empty')];
     const shown=(kinds:readonly string[],stages:readonly string[])=>filterMapPlaces(sesimbra,kinds as never,stages as never).map(p=>p.placeId);
     expect(shown(mapVectorKinds,[advanced])).toEqual(['Sesimbra','Praia da Califórnia e Cabo de Ares','Praia da Califórnia',...boulders]);
-    // A kind turned off stays off, and the chain above it still shows.
-    expect(shown(mapVectorKinds.filter(kind=>kind!=='AREA'),[advanced])).toEqual(['Sesimbra','Praia da Califórnia',...boulders]);
+    // A kind control never orphans what is shown either (e7's ruling, 11-21): the area above shown boulders stays,
+    // and the control hides its kind only where nothing under it is shown (the sector holding only an archived boulder).
+    expect(shown(mapVectorKinds.filter(kind=>kind!=='AREA'),[advanced])).toEqual(shown(mapVectorKinds,[advanced]));
+    expect(shown(mapVectorKinds.filter(kind=>kind!=='SECTOR'),mapVectorStages)).toEqual(shown(mapVectorKinds,mapVectorStages).filter(id=>id!=='Empty'));
     expect(shown(mapVectorKinds,[])).toEqual([]);
     expect(shown(mapVectorKinds,mapVectorStages)).toHaveLength(14);
   });

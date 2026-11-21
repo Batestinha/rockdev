@@ -27,13 +27,16 @@ describe('shared map navigation context',()=>{
     expect(features.at(-1)?.properties).toMatchObject({placeId:'s',opacity:.12,width:3});
     expect(features.find(f=>f.id==='a')?.properties).toMatchObject({opacity:.01,lineOpacity:.3,width:1,interactive:false});
   });
-  it('does not resurrect hidden siblings or their descendants after filtering out container kinds',()=>{
+  it('keeps the chain above what a kind filter shows, without resurrecting hidden siblings or their descendants',()=>{
     const expansion=hierarchyContext(tree,'b',new Set()).expansion!;
     const filtered=filterHierarchyPlaces(tree,{...options,kinds:['BOULDER'],expansion});
-    expect(filtered.map(p=>p.placeId)).toEqual(['b']);
+    // Never containerless (user, 11-21): b keeps its sector, area and region; the closed siblings stay hidden.
+    expect(filtered.map(p=>p.placeId)).toEqual(['r','a','s','b']);
     const context=hierarchyContext(tree,'b',new Set(filtered.map(p=>p.placeId)));
     expect(context.footprints.every(p=>!p.interactive)).toBe(true);
-    expect(buildMapNodesV1(filtered,22,undefined,expansion).map(n=>n.key)).toEqual(['place:b']);
+    const keys=buildMapNodesV1(filtered,22,undefined,expansion).map(n=>n.key);
+    expect(keys).toContain('place:b');
+    expect(keys.filter(key=>['place:rr','place:aa','place:ss','place:bb','place:ab'].includes(key))).toEqual([]);
   });
   it('switches sibling branches at every level, with no accumulated visited branch',()=>{
     for(const [id,expected] of [['ss',['a','aa','r','rr','s','ss','bb']],['aa',['a','aa','ab','r','rr']],['rr',['r','rr']]] as const){
@@ -49,6 +52,12 @@ describe('shared map navigation context',()=>{
     const staged=tree.map(p=>p.placeId==='b'?{...p,lifecycle:'DEVELOPMENT_ADVANCED'} as RockdevPlaceV4:p);
     expect(filterHierarchyPlaces(staged,{...options,stage:'DEVELOPMENT_ADVANCED'}).map(p=>p.placeId)).toEqual(['r','a','s','b']);
     expect(filterHierarchyPlaces(staged,{...options,stages:['DEVELOPMENT_ADVANCED']}).map(p=>p.placeId)).toEqual(['r','a','s','b']);
+    // The list's kind filter and a characteristic filter keep the chain too.
+    expect(filterHierarchyPlaces(tree,{...options,kind:'BOULDER'}).map(p=>p.placeId)).toEqual(tree.map(p=>p.placeId).filter(id=>id!=='rr'));
+    const tide=[{key:'TIDE_DEPENDENT',valueSchemaVersion:1,resolution:'DIRECT',sourceSubject:{kind:'PLACE',subjectId:'b'},
+      value:{maximumUsableHeightMetres:1.2,referenceStation:'Cascais',datum:'CHART_DATUM'}}];
+    const tidal=tree.map(p=>p.placeId==='b'?{...p,characteristics:tide} as unknown as RockdevPlaceV4:p);
+    expect(filterHierarchyPlaces(tidal,{...options,characteristics:[{key:'TIDE_DEPENDENT'}]}).map(p=>p.placeId)).toEqual(['r','a','s','b']);
   });
   it('closing the selection clears footprints and restores automatic zoom browsing',()=>{
     expect(hierarchyContext(tree,undefined,new Set())).toEqual({expansion:undefined,footprints:[],accessSectorIds:[],parkingPlaceIds:[]});
