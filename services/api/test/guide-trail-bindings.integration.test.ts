@@ -7,7 +7,7 @@ import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {GUIDE_IMPORTER,bindGuideTrails,deliverGuideTrailUpdates,importedGuideTrails,reconcileGuideTrails,retireImportedGuideTrails} from '../src/rockdev/guide-trail-bindings.js';
 import {attachTrailRun,retainPathSections} from '../src/rockdev/path-section-service.js';
 import {RockdevTrailService} from '../src/rockdev/trail-service.js';
-import {normalizePathTopology,pathNetworkHead} from '../src/rockdev/path-network-service.js';
+import {PathNetworkService,normalizePathTopology,pathNetworkHead} from '../src/rockdev/path-network-service.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -45,6 +45,10 @@ describe.skipIf(!file)('guidebook and field trail ownership',()=>{
       await deliver(walk,[oldSection]);await show(approach,walk);
       expect(await pathNetworkHead(db,old)).toBeTruthy();
       expect(await liveOn(old)).toEqual([]);expect(await trail(old)).toBeUndefined();
+      // Nor is it offered as network: not to drawing or joining, not to the owner's terminal routing (approach-trails).
+      const network=new PathNetworkService(db as never,undefined as never);
+      const offered=async()=>(await network.list({bbox:[-10,38,-9,39],limit:100})).sections.map(s=>s.metadata.segmentId);
+      expect(await offered()).not.toContain(old);
       // A trail an earlier import made (before 11-21) stays while a shown walk uses it.
       const legacy=async(section:ReturnType<typeof guideSection>)=>{await attachTrailRun(db,GUIDE_IMPORTER,randomUUID(),[section]);return section.path!.segmentId;};
       await legacy(oldSection);

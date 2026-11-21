@@ -8,9 +8,10 @@ import {lockPathNetwork,normalizePathTopology,pathNetworkHead,resolveNetworkSect
 import {retainPathSections} from './path-section-service.js';
 import {RockdevTrailService} from './trail-service.js';
 
-// UUID for the machine author of a source import in the existing immutable Trails ledger.
-const importer='7a81c649-68ca-5b1a-a273-10c62b73a4ca';
-export const GUIDE_IMPORTER=importer;
+import {GUIDE_IMPORTER} from './guide-importer.js';
+export {GUIDE_IMPORTER};
+// The machine author of a source import in the existing immutable Trails ledger.
+const importer=GUIDE_IMPORTER;
 function mutationId(value:unknown){
   const h=createHash('sha256').update(canonicalJson(value)).digest('hex');
   return h.slice(0,8)+'-'+h.slice(8,12)+'-5'+h.slice(13,16)+'-a'+h.slice(17,20)+'-'+h.slice(20,32);

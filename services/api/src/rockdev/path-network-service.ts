@@ -5,6 +5,7 @@ import type {DatabasePool} from '../database.js';
 import {OsmClient} from './osm-client.js';
 import {bindApproachSectors} from './approach-endpoint-service.js';
 import {assertNotOsmOwned} from './path-section-service.js';
+import {GUIDE_IMPORTER} from './guide-importer.js';
 import {ApproachTrailRequestSchema,ApproachTrailProofSchema,APPROACH_TRAIL_READ_METRES} from '@topomare/rockexplorer/climbing/approach-network';
 type Db=Pick<PoolClient,'query'>;
 const sha=(v:unknown)=>createHash('sha256').update(C.canonicalJson(v)).digest('hex');
@@ -181,10 +182,14 @@ export class PathNetworkService{
  async get(id:string){const record=await pathNetworkHead(this.pool,id);if(!record)throw Error('Shared path not found');
   return {...record.record,children:record.children,owners:(await pathNetworkOwners(this.pool,[id]))[id]??[]};}
  async list(raw:unknown={}){
-  // Keep unowned imports and sections with a current live owner available.
+  // Keep unowned sections and sections with a current live owner available.
   // Retired-only sections retain their history but leave nearby join choices.
+  // A section whose current revision a guide import wrote is never offered (user 11-21): it stays with its walk for survey
+  // updates, but no one draws, joins or routes on an import's reading. A person's edit of it (a survey) makes it theirs.
   const q=C.PathNetworkQuerySchema.parse(raw),b=q.bbox??[null,null,null,null];
   const rows=(await this.pool.query<{payload:unknown}>(`SELECT payload FROM rockdev.path_network_sections network WHERE superseded_by='{}'
+   AND NOT EXISTS(SELECT 1 FROM rockdev.path_segment_revisions written WHERE written.segment_id=network.segment_id
+    AND written.revision=network.revision AND written.actor_user_id=$8::uuid)
    AND (NOT EXISTS(SELECT 1 FROM rockdev.path_segment_uses used WHERE used.segment_id=network.segment_id)
     OR EXISTS(SELECT 1 FROM rockdev.path_segment_uses used
      LEFT JOIN rockdev.authored_trails trail ON used.owner_kind='TRAIL' AND trail.id=used.owner_id
@@ -193,7 +198,7 @@ export class PathNetworkService{
       AND approach.record_revision=used.owner_revision AND approach.retired_at IS NULL
      WHERE used.segment_id=network.segment_id AND (trail.id IS NOT NULL OR approach.id IS NOT NULL)))
    AND ($1::uuid IS NULL OR segment_id>$1) AND ($2::text IS NULL OR strpos(lower(coalesce(payload->'metadata'->'attributes'->>'realName',payload->'metadata'->'attributes'->'tags'->>'name','')),lower($2))>0)
-   AND ($3::float8 IS NULL OR ST_Intersects(geometry,ST_MakeEnvelope($3,$4,$5,$6,4326))) ORDER BY segment_id LIMIT $7`,[q.cursor??null,q.search??null,...b,q.limit+1])).rows;
+   AND ($3::float8 IS NULL OR ST_Intersects(geometry,ST_MakeEnvelope($3,$4,$5,$6,4326))) ORDER BY segment_id LIMIT $7`,[q.cursor??null,q.search??null,...b,q.limit+1,GUIDE_IMPORTER])).rows;
   const values=rows.map(r=>C.PathNetworkSectionSchema.parse(r.payload)),sections=values.slice(0,q.limit);
   return {sections,owners:await pathNetworkOwners(this.pool,sections.map(s=>s.metadata.segmentId)),nextCursor:values.length>q.limit?values[q.limit-1]!.metadata.segmentId:null};
  }
