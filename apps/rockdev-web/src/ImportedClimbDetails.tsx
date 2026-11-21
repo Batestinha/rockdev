@@ -47,8 +47,8 @@ export function ImportedClimbDetails({id,record,online=true,children,sources,onD
  if(!onDraftChange)return error?<Alert type="warning" message={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>}/>:<div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
  // Authoring drafts are deliberately separate from accepted owner records. A draft has the shared sections a climb or cliff
  // has: Details (the editable facts and statements), its topo structure, and Sources.
- const draftSections=[{key:'details',label:'Details'},...(typeof children==='function'||value?.climb?[{key:'climbing',label:value?.kind==='CLIFF'?'Topos':'Topo'}]:[]),
-  {key:'sources',label:'Sources'}] as const;
+ const draftSections:readonly {key:PlaceSection;label:string}[]=[{key:'details',label:'Details'},
+  ...(typeof children==='function'||value?.climb?[{key:'climbing',label:value?.kind==='CLIFF'?'Topos':'Topo'} as const]:[]),{key:'sources',label:'Sources'}];
  const active:PlaceSection=draftSections.find(item=>item.key===section)?.key??'details';
  return <ExplorerProvider t={t} locale={dateLocale}>
   <DraftSections kind={value?.kind??'PROBLEM'} items={draftSections} active={active} onChange={setSection}/>
