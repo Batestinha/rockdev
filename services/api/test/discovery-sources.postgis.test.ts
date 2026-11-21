@@ -83,7 +83,9 @@ describe.skipIf(!file)('managed discovery sources against isolated PostGIS',()=>
       expect(area!.footprint.coordinates).toHaveLength(2);
       expect((await c.query('SELECT ST_Contains(footprint,location) inside FROM rockdev.discovery_candidates WHERE id=$1',[staged[1]!.id])).rows[0].inside).toBe(true);
       const places=new RockdevPlaceService(pool,{currentActor:()=>({topomareUserId:actor}),check:async()=>({allowed:true})} as never);
-      await places.reviewDiscoveryCandidate(actor,staged[0]!.id,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'DEVELOPMENT_STARTED',name:'Reviewed point'});
+      // Any human review retains the evidence. Busted: an Early boulder needs its first active photo (the boulder rule), and
+      // this legacy review path stores no photo.
+      await places.reviewDiscoveryCandidate(actor,staged[0]!.id,{requestId:randomUUID(),expectedObservationRevision:0,lifecycle:'BUSTED',name:'Reviewed point'});
       const second=await requestDiscoveryImport(pool,actor,source.key,{...input,requestId:randomUUID(),document:document('Updated point')});
       await run();expect(await job(second.id)).toMatchObject({state:'PREVIEW',preview:{added:0,changed:1,unchanged:1,removed:0}});
       await commandDiscoveryImport(pool,actor,second.id,'activate',{requestId:randomUUID(),expectedRevision:1});await run();
