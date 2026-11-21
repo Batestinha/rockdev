@@ -3,13 +3,16 @@ import {readWorkspaceLocation,writeWorkspaceLocation,workspaceNavigationChanged,
 
 describe('workspace location',()=>{
   it('defaults a clean URL to Map with the compact launcher',()=>{
-    expect(readWorkspaceLocation(new URL('https://rockdev.example/'))).toEqual({view:'map',panel:null,place:undefined,candidate:undefined,tab:'overview'});
+    expect(readWorkspaceLocation(new URL('https://rockdev.example/'))).toEqual({view:'map',panel:null,place:undefined,candidate:undefined,tab:undefined});
   });
   it('keeps the selected panel independent from Browse',()=>{
     const url=new URL('https://rockdev.example/?view=browse&panel=discovery&place=place-id');
     expect(readWorkspaceLocation(url)).toMatchObject({view:'browse',panel:'discovery',place:'place-id'});
-    expect(writeWorkspaceLocation(url,{view:'browse',panel:'offline',place:undefined,candidate:undefined,tab:'overview'}).search)
-      .toBe('?view=browse&panel=offline&tab=overview');
+    // No section chosen: the record opens on its own first section (Rockexplorer 2.7.0), and the link carries no tab.
+    expect(writeWorkspaceLocation(url,{view:'browse',panel:'offline',place:undefined,candidate:undefined,tab:undefined}).search)
+      .toBe('?view=browse&panel=offline');
+    expect(readWorkspaceLocation(new URL('https://rockdev.example/?tab=overview')).tab).toBeUndefined();
+    expect(readWorkspaceLocation(new URL('https://rockdev.example/?tab=history')).tab).toBeUndefined();
   });
   it('maps older workspace links to the corresponding view and panel',()=>{
     expect(readWorkspaceLocation(new URL('https://rockdev.example/?workspace=places')).view).toBe('browse');

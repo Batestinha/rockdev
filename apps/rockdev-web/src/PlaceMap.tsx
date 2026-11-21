@@ -161,7 +161,7 @@ function updateProfileLine(instance:MapLibreMap,from:[number,number],to:[number,
 }
 
 export function PlaceMap({
-  hierarchyPlaces:rawHierarchyPlaces,hierarchyExpansion,containerFootprints,containerColors,onMapHits,highlightedHit,selectedPlaceId,selectedFootprint,thematicFeatures=EMPTY_MAP_ITEMS,
+  hierarchyPlaces:rawHierarchyPlaces,hierarchyExpansion,containerFootprints,containerColors,onMapHits,highlightedHit,selectedPlaceId,selectedFootprint,selectedGeometry,thematicFeatures=EMPTY_MAP_ITEMS,
   navigation,navigationMode,onNavigationPan,locationSource,mapCatalog,baseSourceId,overlaySourceIds,
   terrainEnabled,terrainTool,coordinatePicking,imageryArchiveRevision,geologyArchiveRevision,portablePackRevision,
   onSelect,onCoordinatePick,
@@ -526,6 +526,7 @@ export function PlaceMap({
     [geographicSelection,geographicLocateRevision]);
   const access=useMemo(()=>({
     parkings:(accessOverlay?.parkings??[]).map(p=>({id:p.parkingId,name:p.name,estimated:p.estimated,obsolete:p.obsolete,...(p.unverifiedName?{unverifiedName:true}:{}),coordinate:p.coordinate})),
+    ...(accessOverlay?.passages?.length?{passages:accessOverlay.passages}:{}),
     lines:(accessOverlay?.lines??[]).map(line=>({id:line.lineId,routeIds:line.choices.map(choice=>`${choice.approachId}:${choice.pathId}`),coordinates:line.coordinates,connectorRanges:line.connectorRanges,preferred:line.preferred,obsolete:line.obsolete,...(line.endsShortMetres!==undefined?{endsShortMetres:line.endsShortMetres}:{}),...(line.unverifiedName?{unverifiedName:true}:{}),name:[...new Set(line.choices.map(choice=>choice.name))].join(' / ')})),
   }),[accessOverlay]);
   const footprints=useMemo(()=>containerFootprints??(selectedFootprint?[{place:selectedFootprint,active:true,interactive:false}]:[]),[containerFootprints,selectedFootprint]);
@@ -533,7 +534,7 @@ export function PlaceMap({
 
   return <div ref={surface} className="site-map-surface">
     <MapView style={style} identity={styleIdentity} features={EMPTY_FEATURES} featuresAt={featuresAt} hierarchyPlaces={hierarchyPlaces} hierarchyExpansion={hierarchyExpansion} hierarchyOptions={discovery.hierarchyOptions}
-      accessRequest={selectedDetectorCandidateId?undefined:accessRequest} selectedId={selectedPlaceId} selectionRevision={cameraSelectionRevision} cameraSelectionKey={selectedDetectorCandidateId?`candidate:${selectedDetectorCandidateId}`:selectedPlaceId} selectionNode={candidateSelection} active={active} bottomInset={mapBottomInset}
+      accessRequest={selectedDetectorCandidateId?undefined:accessRequest} selectedId={selectedPlaceId} selectedGeometry={selectedDetectorCandidateId?undefined:selectedGeometry} selectionRevision={cameraSelectionRevision} cameraSelectionKey={selectedDetectorCandidateId?`candidate:${selectedDetectorCandidateId}`:selectedPlaceId} selectionNode={candidateSelection} active={active} bottomInset={mapBottomInset}
       {...(cameraRequest?{cameraRequest}:{})}
       onCameraReader={registerCameraReader}
       onViewport={(viewport,camera)=>{onCameraChange?.(camera);onViewportChange?.(viewport);}}

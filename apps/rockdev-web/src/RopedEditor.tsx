@@ -2,7 +2,7 @@ import {developmentStageLabel} from './presentation-registry.js';
 import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
-import {RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
+import {GradeChip,RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -97,7 +97,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
   {error?<Alert type="error" message={error} action={<Button onClick={()=>setRevision(v=>v+1)}>{t('Reload')}</Button>}/>:null}
   {r?<Form component="div" layout="vertical">
    <ImportedClimbDetails id={r.id} record={r} online={source.online} onDraftChange={patch=>update(ClimbingRecordSchema.parse({...r,...patch}))}>{section=><>
-   {section==='overview'?<>
+   {section==='details'?<>
    {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
    {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
    {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'].map(value=>({value,label:t(developmentStageLabel(value))}))} onChange={stage=>update({stage})}/>)}
@@ -159,7 +159,8 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
    </>:null}
   {draft?.original&&['CLIFF','ROUTE'].includes(r.kind)?<details onToggle={event=>setMediaOpen(event.currentTarget.open)}><summary>{t('Photos & Topos')}</summary>{mediaOpen?<RockdevMediaPanel placeId={r.id} roped placeKind={r.kind}/>:null}</details>:null}
   </>:null}
-  {section==='history'?<>
+  {/* The ascent history sits in Details (2.7.0). */}
+  {section==='details'?<>
     {r.roped?field('First ascent',<Input aria-label={t('First ascent')} value={r.roped.firstAscent} maxLength={2000} onChange={e=>update({roped:{...r.roped!,firstAscent:e.target.value}})}/>):null}
     {pitches.filter(p=>p.record.parentId===r.id&&p.record.roped).map(p=><div key={p.record.id}><strong>{p.record.name}</strong>{field('First ascent',<Input aria-label={t('First ascent')} value={p.record.roped!.firstAscent} onChange={e=>setPitches(items=>items.map(item=>item.record.id===p.record.id?{...item,record:{...item.record,roped:{...item.record.roped!,firstAscent:e.target.value}}}:item))}/>)}</div>)}
   </>:null}
@@ -203,6 +204,8 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
   {!online?<Typography.Paragraph type="secondary">{t('Offline: changes are saved on this device and sent when you reconnect.')}</Typography.Paragraph>:null}
   {items.filter(i=>i.kind==='ROUTE').map(i=>{const point=pointOf(i);return <div key={i.id}><Space wrap>
    <Button type="link" onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
+   {/* The route's shown grade (a project reads "Proj"; a2, 2026-11-20), as on every row that lists a climb. */}
+   {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<GradeChip grade={i.details.gradeValue}/>:null}
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
    <Select size="small" aria-label={t('Stage of {value1}',{value1:i.name})} value={i.lifecycle} disabled={!canRoute||busy!==undefined||status.get(i.id)!==undefined&&status.get(i.id)!=='SAVED'} style={{minWidth:170}}
     options={[...STAGES,...(STAGES.includes(i.lifecycle as typeof STAGES[number])?[]:[i.lifecycle])].map(value=>({value,label:t(developmentStageLabel(value))}))}

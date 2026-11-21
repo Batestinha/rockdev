@@ -105,6 +105,9 @@ export type WorkspaceMapProps = {
   exploreNode?:MapViewProps['exploreNode'];
   fanNode?:MapNodeV1;
   selectedFootprint?: ContainerPlace;
+  /** The selected place's own point (2.8.2): the 2D camera opens a place picked from far out (a link, the list, search) at its
+   * neighbourhood zoom even before the viewport has loaded it. */
+  selectedGeometry?: GeoJSON.Geometry|undefined;
   footprintFocusRevision?: number;
   imageryRefresh?:number;
   detectorCandidates?: DiscoveryMapMarker[];

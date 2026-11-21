@@ -94,3 +94,14 @@ describe('unverified approach readings in Rockdev (core 2.6.2)',()=>{
     expect(panel(access([owned(approach(30,'Plain walk',38.02),false)]))).not.toContain('rockexplorer-unverified-tag');
   });
 });
+
+describe('a walk without a name of its own (core 2.8.2)',()=>{
+  it('is named from its start parking through the core rule; a typed name is kept',async()=>{
+    const {approachDisplayName}=await import('@topomare/rockexplorer');
+    const english=(key:string,values?:Record<string,string|number>)=>key.replace(/\{(\w+)\}/gu,(_,k:string)=>String(values?.[k]??''));
+    const parkingId=id(90),unnamed={...owned(approach(30,'Approach',38),false),parkingId},typed={...owned(approach(40,'Trilho do Forte',38.01),false),parkingId};
+    const value={...access([unnamed,typed]),parkings:[{parkingId,name:'P2'}]} as unknown as RockdevAccessPlaceResponseV3;
+    const names=workspaceAccessLines([value],(name,parking)=>approachDisplayName(name,parking,english)).flatMap(line=>line.choices.map(choice=>choice.name));
+    expect(names).toContain('Approach from P2');expect(names).toContain('Trilho do Forte');expect(names).not.toContain('Approach');
+  });
+});

@@ -1,13 +1,14 @@
 import {useEffect,useState} from 'react';
 import {Alert,Button,Dropdown,Form,Input,InputNumber,Modal,Select,Space} from 'antd';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {ApproachWalkSummary,ClimbingInformation,UnverifiedSummary,UnverifiedTag,approachDisplayCharacteristics,characteristicLabels,ACCESS_CHARACTERISTICS,CLIMBING_CHARACTERISTICS,type VerificationEntry} from '@topomare/rockexplorer';
+import {ApproachWalkSummary,ClimbingInformation,UnverifiedSummary,UnverifiedTag,approachDisplayCharacteristics,characteristicLabels,ACCESS_CHARACTERISTICS,APPROACH_CHARACTERISTICS,CLIMBING_CHARACTERISTICS,type VerificationEntry} from '@topomare/rockexplorer';
 import {ClimbingCommandBatchSchema} from '@topomare/rockexplorer/climbing/record-state';
 import {ClimbingRecordSchema,type ClimbingRecord,type RecordPatch} from '@topomare/rockexplorer/climbing/model';
 import {FieldEditSchema,fieldPatch,type FieldTarget} from '@topomare/rockexplorer/climbing/fields';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import {AdditionalCharacteristicKeySchema} from '@topomare/rockexplorer/climbing/characteristic-details';
 import {informationAppliesTo,type RecordInformationField} from '@topomare/rockexplorer/climbing/record-information';
+import type {CharacteristicKey} from '@topomare/rockexplorer/climbing/characteristics';
 import {climbingCharacteristicAppliesTo} from '@topomare/rockexplorer/climbing/characteristic-registry';
 import {ROCK_TYPE_LEAVES} from '@topomare/rockexplorer/map/rock-types';
 import {loadClimbingRecord,loadRopedChildren} from './climbing-record-api.js';
@@ -36,7 +37,18 @@ function optionalValues(value:unknown):unknown{
 }
 /** The adapter submits the owner's field command. Saving one entry group never
  * overwrites an unrelated characteristic or changes retained source evidence. */
-export function ClimbingInformationEditor({record,section,online,onChanged,onDraftChange,omitCharacteristics=[]}:{record:ClimbingRecord;section:'climbing'|'access'|'history'|'sources';online:boolean;onChanged:()=>void;onDraftChange?:((patch:RecordPatch)=>void)|undefined;omitCharacteristics?:readonly string[]}){
+/** Rockexplorer 2.7.0 panel sections: "details" (everything but, for a sector, how it is reached), "approach" (a sector's
+ * approach statements and access rules), "sources". The earlier tab keys stay for the imported-climb and roped editors. */
+type EditorSection='details'|'approach'|'sources'|'climbing'|'access'|'history';
+const sectionCharacteristics=(section:EditorSection,approachElsewhere:boolean):readonly CharacteristicKey[]=>section==='details'?
+  [...CLIMBING_CHARACTERISTICS,...ACCESS_CHARACTERISTICS.filter(key=>!(approachElsewhere&&APPROACH_CHARACTERISTICS.includes(key)))]:
+  section==='approach'?APPROACH_CHARACTERISTICS:section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:[];
+const sectionFields=(section:EditorSection,approachElsewhere:boolean):readonly RecordInformationField[]=>section==='details'?
+  ['equipment','descents','history',...(approachElsewhere?[]:['accessRules' as const])]:section==='approach'?['accessRules']:
+  section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:[];
+export function ClimbingInformationEditor({record,section,online,onChanged,onDraftChange,omitCharacteristics=[],approachElsewhere=false}:{record:ClimbingRecord;section:EditorSection;
+ /** With "details": a sector edits how it is reached in its approach section. */
+ approachElsewhere?:boolean;online:boolean;onChanged:()=>void;onDraftChange?:((patch:RecordPatch)=>void)|undefined;omitCharacteristics?:readonly string[]}){
  const {t,tm,dateLocale}=useLanguage(),[current,setCurrent]=useState(record),[target,setTarget]=useState<Target>(),[basis,setBasis]=useState<ClimbingRecord>(),
   [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[form]=Form.useForm<{entries:Row[]}>();
  const [related,setRelated]=useState<{value:string;label:string}[]>([]),[belays,setBelays]=useState<{value:string;label:string}[]>([]);
@@ -87,10 +99,10 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
  // Unverified readings (core 2.6.0): the values this section shows that the owner marks. A person who checked one confirms
  // it as shown (CONFIRM, bound to the shown value, never freezing it); editing it clears the mark through the correction.
  // Online only: CONFIRM needs the record's current revision.
- const sectionKeys=new Set<string>(section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:[]);
- const sectionInformation=new Set<string>(section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:[]);
+ const sectionKeys=new Set<string>(sectionCharacteristics(section,approachElsewhere));
+ const sectionInformation=new Set<string>(sectionFields(section,approachElsewhere));
  const marked=(record:ClimbingRecord):VerificationEntry[]=>(record.verification?.unverified??[]).filter(entry=>
-  entry.field==='characteristics'?sectionKeys.has(entry.key??''):entry.field==='information'?sectionInformation.has(entry.key??''):section==='climbing');
+  entry.field==='characteristics'?sectionKeys.has(entry.key??''):entry.field==='information'?sectionInformation.has(entry.key??''):section==='climbing'||section==='details');
  const confirm=async()=>{
   setBusy(true);setError(undefined);
   try{const fresh=await loadClimbingRecord(current.id),paths=marked(fresh);
@@ -107,10 +119,10 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
  const key=target?.key??'',isInfo=target?.field==='INFORMATION',label=target?(isInfo?headings[key as RecordInformationField]:characteristicLabels[key as keyof typeof characteristicLabels]):'';
  const options=(items:readonly string[])=>items.map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}));
  const text=(index:number,name:string,label:string)=> <Form.Item name={[index,name]} label={t(label)}><Input maxLength={2000}/></Form.Item>;
- const available:Target[]=[...(section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:[])
+ const available:Target[]=[...sectionCharacteristics(section,approachElsewhere)
   .filter(key=>(key==='ROCK_TYPE'||AdditionalCharacteristicKeySchema.safeParse(key).success)&&climbingCharacteristicAppliesTo(key,current.kind))
   .map(key=>({field:'CHARACTERISTIC' as const,key:key as Exclude<typeof key,'APPROACH_DISTANCE'>})),
-  ...(section==='climbing'?['equipment','descents'] as const:section==='access'?['accessRules'] as const:section==='history'?['history'] as const:[])
+  ...sectionFields(section,approachElsewhere)
   .filter(key=>informationAppliesTo(key,current.kind)).map(key=>({field:'INFORMATION' as const,key}))];
  // An approach shows the owner's derived distance, steepness and safety beside its own values, labelled "Computed" only
  // where the owner measured them from the walk and the terrain (core approachDisplayCharacteristics, as on RockDB).
@@ -124,11 +136,15 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
    <Space wrap>{shownMarks.map(entry=><UnverifiedTag key={entry.field+':'+(entry.key??'')} entry={entry}/>)}
     {!onDraftChange?<Button size="small" disabled={busy||!online} title={online?undefined:t('Confirming needs a connection')} onClick={()=>void confirm()}>{t('Confirm shown values')}</Button>:null}</Space>
   </div>:null}
-  {shown?.walk&&section==='access'?<ApproachWalkSummary walk={shown.walk}/>:null}
+  {shown?.walk&&(section==='access'||section==='approach'||section==='details')?<ApproachWalkSummary walk={shown.walk}/>:null}
   <ClimbingInformation kind={current.kind} characteristics={(shown?.characteristics??current.characteristics).filter(value=>!omitCharacteristics.includes(value.key))}
-   {...(shown?{computed:shown.computed}:{})} {...(current.verification?{verification:current.verification}:{})} information={current.information} section={section} sources={current.sources}
+   {...(shown?{computed:shown.computed}:{})} {...(current.verification?{verification:current.verification}:{})} information={current.information} section={section} approachElsewhere={approachElsewhere} sources={current.sources}
    characteristicAction={(online||onDraftChange)&&section!=='sources'?key=>key==='ROCK_TYPE'||AdditionalCharacteristicKeySchema.safeParse(key).success?<Button size="small" disabled={busy} onClick={()=>void begin({field:'CHARACTERISTIC',key:key as Exclude<typeof key,'APPROACH_DISTANCE'>})}>{t('Edit')}</Button>:null:undefined}
    informationAction={(online||onDraftChange)&&section!=='sources'?key=><Button size="small" disabled={busy} onClick={()=>void begin({field:'INFORMATION',key})}>{t('Edit')}</Button>:undefined}/>
+  {/* The shared Details shows the ascent history as one line; the editor lists its entries so each can be edited. */}
+  {section==='details'&&current.information?.history?.length?<ClimbingInformation kind={current.kind} information={current.information} section="history"
+   {...(current.verification?{verification:current.verification}:{})}
+   informationAction={online||onDraftChange?key=><Button size="small" disabled={busy} onClick={()=>void begin({field:'INFORMATION',key})}>{t('Edit')}</Button>:undefined}/>:null}
   {!target&&error?<Alert type="error" message={tm(error)}/>:null}
   <Modal title={t(label)} open={Boolean(target)} onCancel={()=>{if(!busy)setTarget(undefined);}} onOk={()=>void save()} confirmLoading={busy} destroyOnHidden>
    <Form form={form} layout="vertical"><Form.List name="entries">{(fields,{add,remove})=><>

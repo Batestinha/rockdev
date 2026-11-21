@@ -1,6 +1,6 @@
 import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
-import {ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
+import {approachDisplayName,useExplorerLanguage,ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
 import {allowedPlaceStages} from '@topomare/rockexplorer/climbing/place-domain';
 import {discoverySummaryRetry,discoverySummaryTimer} from './discovery-summary-refresh.js';
 import {discoveryCandidateArtworks,discoverySummaryFilterKey} from './discovery-summary-filters.js';
@@ -25,7 +25,7 @@ const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailP
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
 const SectorPicker=deferredWorkflow(async()=>({default:(await import('./ApproachOwnersEditor.js')).SectorPicker}),workflowChunkUrl('ApproachOwnersEditor'),'SectorPicker');
 import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
-import {ListSurface,PlaceSections,isCoordinateEntry} from '@topomare/rockexplorer';
+import {ListSurface,isCoordinateEntry,PASSAGE_KIND_LABELS,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
 import {useContainerAccess} from '@topomare/rockexplorer/map/use-container-access';
 import {ExplorerWorkspace,ExplorerProvider,MapControls,ExplorerPanelHost} from '@topomare/rockexplorer';
 import {CatalogSourceDetails} from './CatalogSourceDetails.js';
@@ -86,7 +86,7 @@ import {MobilePanelResizeHandle} from './MobilePanelResizeHandle.js';
 import {nextSheetDetent,type SheetDetent} from './mobile-sheet.js';
 import {useMapLayers} from './useMapLayers.js';
 import {discardWorkspaceDraft,readWorkspaceDraft,saveWorkspaceDraft,type DraftTaskKind} from './workspace-draft-registry.js';
-import {workspaceAccessLines} from './workspace-access-lines.js';
+import {workspaceAccessLines,workspacePassageMarkers} from './workspace-access-lines.js';
 import {useMapLocation} from './use-map-location.js';
 import {useThematicLayers} from './use-thematic-layers.js';
 
@@ -155,7 +155,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
+import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
+import {loadClimbingAttribution} from './climbing-record-api.js';
+import {ownerFrameGeometry} from './record-frame.js';
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
@@ -371,7 +375,7 @@ export function RockdevWorkspace(props: RockdevWorkspaceProps) {
   return <PhotoUploadsProvider><RockdevWorkspaceBody {...props}/></PhotoUploadsProvider>;
 }
 function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigurationError,catalogReviewUrlTemplate,catalogReviewConfigurationError,onBootstrap}:RockdevWorkspaceProps) {
-  const {t,dateLocale,tm,language}=useLanguage();
+  const {t,dateLocale,tm,language}=useLanguage(),explorerT=useExplorerLanguage().t;
   const [workspace,setWorkspace]=useState<TaskWorkspace>(()=>initialLocation().workspace);
   const discoveryNavigation=useDiscoveryNavigation();
   const [opportunitySources,setOpportunitySources]=useState<string[]>(()=>new URL(window.location.href).searchParams.get('discoverySources')?.split(',').filter(Boolean)??[]);
@@ -389,8 +393,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{if(mainView==='browse')setBrowseVisited(true);},[mainView]);
   const explorationOrigin=useRef<{view:MainView;trigger:HTMLElement|null}>({view:workspaceReturnView(window.history.state,initialLocation().view),trigger:null});
   const [placeTab,setPlaceTab]=useState(()=>initialLocation().tab);
+  // The section the record shows (Rockexplorer 2.7.0: a requested one it has, else its first), for the map's access context.
+  const [shownSection,setShownSection]=useState<RecordSection>();
   const [placeAction,setPlaceAction]=useState<'sync'|'rockdb'>();
-  useEffect(()=>{if(placeTab==='sync'||placeTab==='rockdb'){setPlaceAction(placeTab);setPlaceTab('overview');}},[placeTab]);
+  useEffect(()=>{if(placeTab==='sync'||placeTab==='rockdb'){setPlaceAction(placeTab);setPlaceTab(undefined);}},[placeTab]);
   const [accessCameraRequest,setAccessCameraRequest]=useState<{placeId:string;key:string}>();
   const [legendOpen,setLegendOpen]=useState(()=>readMapControlPreferences(mapControlSessionStorage(),window.matchMedia(COMPACT_WORKSPACE_QUERY).matches).open);
   const [mapKeyOpen,setMapKeyOpen]=useState(false);
@@ -410,6 +416,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [characteristicFilters,setCharacteristicFilters]=useState<CharacteristicFilterQueryV2>(()=>initialLocation().characteristics??[]);
   const unavailableOfflineFilter=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||browseArchive!=='ACTIVE';
   const [selectedPlaceRecord,setSelectedPlaceRecord]=useState<RockdevPlaceV5>();
+  // A record opens framed where the owner places it (2.8.2, the rule RockDB uses): a climb on its rock (climbs carry no
+  // geometry of their own; the rock's owner record does, a cliff as well as a boulder), anything else on its own extent or
+  // geometry: parkings, approaches and cliffs are not Rockdev places, so the place API has no point for them.
+  const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location:GeoJSON.Geometry}>();
+  const onCanonicalView=useCallback((view:RecordViewV2,item?:ClimbingExplorerItem)=>{
+    const record=view.record,frame=(location:GeoJSON.Geometry|undefined)=>{
+      if(location)setRecordFrame(current=>current?.id===record.id?current:{id:record.id,location});};
+    if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){frame(ownerFrameGeometry(item));return;}
+    climbIds.current.add(record.id);
+    const rockId=[...view.ancestors].reverse().find(ancestor=>ancestor.kind==='BOULDER'||ancestor.kind==='CLIFF')?.id;if(!rockId)return;
+    void loadClimbingAttribution(rockId).then(rock=>frame(ownerFrameGeometry(rock))).catch(()=>undefined);
+  },[]);
   const [selectedAncestorChain,setSelectedAncestorChain]=useState<{placeId:string;name:string;kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle}[]>([]);
   const [placeCollaborators,setPlaceCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
   const [collaboratorLabels,setCollaboratorLabels]=useState<Map<string,string>>(new Map());
@@ -490,6 +508,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
   const [placeFeedError, setPlaceFeedError] = useState<string>();
   const [selectedPlaceId, setSelectedPlaceId] = useState<string|undefined>(()=>initialLocation().place);
+  const selectedPlaceIdRef=useRef(selectedPlaceId);selectedPlaceIdRef.current=selectedPlaceId;
   // What the side panel shows beneath its current surface: opening pushes, Back pops, Close clears.
   const [panelStack,setPanelStack]=useState<PanelSnapshot[]>(()=>panelStackFromLocation(initialLocation()));
   const panelStackRef=useRef(panelStack);
@@ -1215,6 +1234,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedPlace=selectedPlaceRecord?.placeId===selectedPlaceId?selectedPlaceRecord:undefined;
   const openSectorPaths=useRef<(sector:{placeId:string;name:string},cardId?:string)=>void>(()=>undefined);
 
+  // A place picked from far out opens at its neighbourhood zoom (core 2.8.2): the camera needs its point before the viewport loads it.
+  // Rockdev's own place point comes first; the owner's geometry once the place lookup has finished without one (the camera
+  // takes the first geometry a selection gets).
+  const selectedLocation=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&'location' in selectedPlace&&selectedPlace.location?selectedPlace.location:
+    recordFrame&&recordFrame.id===selectedPlaceId&&!selectedPlaceLoading?recordFrame.location:undefined;
   const selectedFootprint=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&(!('record' in selectedPlace)||selectedPlace.record.searchArea?.consumption?.outcome!=='SUCCEEDED')&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
   const hierarchyContextOpen=detailsOpen||detectorDetailsOpen||scanDetailsOpen||!!mapHits||!!mapHitDetail;
@@ -1230,6 +1254,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setSelectedPlaceLoading(false);return;
     }
     if(!offline.online){setSelectedAncestorChain([]);setSelectedPlaceRecord(offlinePlaces.find(place=>place.placeId===selectedPlaceId));setSelectedPlaceLoading(false);return;}
+    // A climb is not a Rockdev place: once its record view has said so, its place API is not asked again (a 404 each time).
+    if(climbIds.current.has(selectedPlaceId)){setSelectedAncestorChain([]);setSelectedPlaceRecord(undefined);setSelectedPlaceLoading(false);return;}
     const controller=new AbortController();setSelectedPlaceLoading(true);
     void loadPlaceDetail(selectedPlaceId,controller.signal).then(detail=>{if(!controller.signal.aborted){
       setSelectedPlaceRecord(detail.place);setSelectedAncestorChain(detail.ancestorChain);
@@ -1278,6 +1304,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }
     openSelectionCard();setMobileSearchOpen(false);if(compactLayout)setLegendOpen(false);setGeographicSelection(undefined);
     setMapHits(selection.kind==='HITS'?selection.collection:undefined);setMapHitDetail(selection.kind==='FEATURE'?selection.hit:undefined);setHighlightedHit(undefined);
+    // A newly selected record opens on its own first section (2.7.0); a caller choosing one sets it right after.
+    if(selection.kind==='PLACE'&&selection.placeId!==selectedPlaceIdRef.current)setPlaceTab(undefined);
     setSelectedPlaceId(selection.kind==='PLACE'?selection.placeId:selection.kind==='HITS'?selection.collection.contextPlaceId:selection.contextPlaceId);setDetailsOpen(selection.kind==='PLACE');
     if(selection.kind==='PLACE')setSelectedPlaceError(undefined);
     setSelectedDetectorCandidate(undefined);setSelectedDetectorCandidateId(selection.kind==='CANDIDATE'?selection.candidateId:undefined);
@@ -1291,7 +1319,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const backMapSelection=useCallback(()=>panelNavigation.current.backPanel(),[]);
   const panelBeneath=panelStack.at(-1),panelBack=panelBeneath?panelBackLabel(panelBeneath):undefined;
   const panelBackText=panelBack?t(panelBack.key,panelBack.name?{name:panelBack.name}:undefined):undefined;
-  const selectionBackLabel=panelBackText??t(explorationOrigin.current.view==='browse'?'Back to list':'Back to map');
+  // The shared Back rule (Rockexplorer 2.7.0, as in RockDB): only somewhere to go back to gets a Back button — the panel
+  // beneath, or the list this was opened from. Opened from the map with nothing beneath, Close returns to the map.
+  const selectionBack=panelBackText?{backLabel:panelBackText,onBack:backMapSelection}:
+    explorationOrigin.current.view==='browse'?{backLabel:t('Back to list'),onBack:backMapSelection}:{};
   const selectMapPlace=useCallback((placeId:string)=>{
     setAccessCameraRequest(undefined);
     setSelectionRevision(n=>n+1);
@@ -1401,7 +1432,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       (place.kind!=='SEARCH_AREA'||visible.has(place.placeId)||place.placeId===selectedPlaceId));
     return hierarchyContext(source,hierarchyContextOpen?selectedPlaceId:undefined,visible,viewport?.zoom??0,viewport);
   },[contextPlaces,hierarchyContextOpen,selectedPlaceId,mapHierarchyPlaces,viewport]);
-  const containerFootprints=placeTab==='access'&&selectedPlace?.kind==='SECTOR'&&selectedPlace.lifecycle!=='ARCHIVED'&&!mapContainerContext.footprints.some(entry=>entry.place.placeId===selectedPlace.placeId)
+  const containerFootprints=shownSection==='access'&&selectedPlace?.kind==='SECTOR'&&selectedPlace.lifecycle!=='ARCHIVED'&&!mapContainerContext.footprints.some(entry=>entry.place.placeId===selectedPlace.placeId)
     ?[...mapContainerContext.footprints,{place:selectedPlace,active:true,interactive:false}]:mapContainerContext.footprints;
   const [accessPathChoices,setAccessPathChoices]=useState<WorkspaceAccessPathChoice[]>([]);
   const [accessFitRevision,setAccessFitRevision]=useState(0);
@@ -1415,7 +1446,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const selectedAccessOwner=selectedPlace&&['REGION','AREA','SECTOR'].includes(selectedPlace.kind)?selectedPlace:
     selectedAncestry.filter(place=>['REGION','AREA','SECTOR'].includes(place.kind)).at(-1);
   const accessPlaceIds=[...(mainView==='map'?mapContainerContext.parkingPlaceIds:[]),
-    ...(placeTab==='access'&&selectedAccessOwner?[selectedAccessOwner.placeId]:[])];
+    ...(shownSection==='access'&&selectedAccessOwner?[selectedAccessOwner.placeId]:[])];
   const mapAccess=useContainerAccess(accessPlaceIds,async(sectorId,signal):Promise<RockdevAccessPlaceResponseV3>=>{
     if(offline.online)return loadSharedPlaceAccess(sectorId,signal);
     const workspace=offline.snapshot?.workspace;
@@ -1447,18 +1478,20 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(!mapAccess.values.length)return;
     const parkings=new Map<string,WorkspaceAccessOverlay['parkings'][number]>(),parkingOwners=new Map<string,string>();
     for(const access of mapAccess.values){const sectorId=access.placeId;
-      for(const parking of access.parkings)if(!parking.tombstonedAt&&(placeTab==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
+      for(const parking of access.parkings)if(!parking.tombstonedAt&&(shownSection==='access'&&sectorId===selectedPlace?.placeId||parking.placeIds.some(id=>mapContainerContext.parkingPlaceIds.includes(id)))){
         parkings.set(parking.parkingId,{parkingId:parking.parkingId,name:parking.name,estimated:parking.estimated,obsolete:Boolean(parking.obsolete),
           unverifiedName:Boolean(fieldVerification(parking,'name')),coordinate:parking.location.coordinates});
         parkingOwners.set(parking.parkingId,parking.placeIds.find(id=>mapContainerContext.accessSectorIds.includes(id))??
           parking.placeIds.find(id=>mapContainerContext.parkingPlaceIds.includes(id))??sectorId);
       }
     }
-    return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,t('Unnamed approach')),
+    return {sectorId:mapAccess.values[0]!.placeId,parkings:parkingVisible?[...parkings.values()]:[],lines:workspaceAccessLines(mapAccess.values,(name,parking)=>approachDisplayName(name,parking,explorerT)),
+      passages:workspacePassageMarkers(mapAccess.values),
+      passageLabels:Object.fromEntries(Object.entries(PASSAGE_KIND_LABELS).map(([kind,label])=>[kind,t(label)])),obsoleteLabel:t('Obsolete'),
       onParking:parkingId=>openAccessCard(`access-parking-${parkingId}`,parkingOwners.get(parkingId)),onPaths:choices=>{
         if(choices.length===1)openAccessCard(`access-path-${choices[0]!.approachId}-${choices[0]!.pathId}`,choices[0]!.sectorId);else setAccessPathChoices(choices);
       }};
-  },[placeTab,selectedPlace?.placeId,parkingVisible,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,t]);
+  },[shownSection,selectedPlace?.placeId,parkingVisible,mapAccess.values,mapContainerContext.parkingPlaceIds,mapContainerContext.accessSectorIds,openAccessCard,t]);
   const googleFeatureFallback=useMemo(()=>googleUnsupportedReason({
     ...(editorMap?.geometryDraft?{geometryDraft:editorMap.geometryDraft}:{}),...(editorMap?.approachDraft?{approachDraft:editorMap.approachDraft}:{}),...(editorMap?.trailDraft?{trailDraft:editorMap.trailDraft}:{}),...(editorMap?.sketchDraft?{sketchDraft:editorMap.sketchDraft}:{}),
     ...(accessOverlay?{accessOverlay}:{}),selectingScanCells}),[editorMap,accessOverlay,selectingScanCells]);
@@ -2271,7 +2304,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   hierarchyPlaces={mapHierarchyPlaces}
                   onMapHits={selectMapHits} {...(highlightedHit?{highlightedHit}:{})}
                   {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={mapContainerFootprints}
-                  {...(selectedFootprint?{selectedFootprint}:{})}
+                  {...(selectedFootprint?{selectedFootprint}:{})}{...(selectedLocation?{selectedGeometry:selectedLocation}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={mapDetectorCandidates}
                   discoverySummary={discoverySummaryState?.filters===discoverySummaryFilters?discoverySummaryState.summary:undefined}
@@ -2731,11 +2764,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         onOpenOffline={()=>openTaskPanel('offline')}/>
       </PathAuthoringContext.Provider>
       <WorkspacePanel title={t('Choose an object')} open={!offlinePanelOpen&&!!mapHits&&mainView==='map'}
-        compact={compactLayout&&sheetDetent==='peek'} backLabel={selectionBackLabel} onBack={backMapSelection} onClose={closeMapSelection}>
+        compact={compactLayout&&sheetDetent==='peek'} {...selectionBack} onClose={closeMapSelection}>
         {mapHits?<MapHitChooser collection={mapHits} onSelect={selectMapHit} onHighlight={setHighlightedHit} onZoom={zoomToMapHits}/>:null}
       </WorkspacePanel>
       <WorkspacePanel title={mapHitDetail?.name??t('Object details')} open={!offlinePanelOpen&&!!mapHitDetail&&mainView==='map'}
-        compact={compactLayout&&sheetDetent==='peek'} backLabel={selectionBackLabel} onBack={backMapSelection} onClose={closeMapSelection}>
+        compact={compactLayout&&sheetDetent==='peek'} {...selectionBack} onClose={closeMapSelection}>
         {mapHitDetail?<Space direction="vertical"><Typography.Text>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</Typography.Text>
           {mapHitDetail.context?<Typography.Text type="secondary">{mapHitDetail.context}</Typography.Text>:null}
           {mapHitDetail.kind==='AUTHORITY_ROUTE'?<AuthorityRouteDetails value={mapHitDetail.properties?.authorityRoute}/>:mapHitDetail.kind==='TRAIL'||mapHitDetail.kind==='ROAD'?<Typography.Text>{t('Authority status: unverified')}</Typography.Text>:null}
@@ -2750,24 +2783,45 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </WorkspacePanel>
       <WorkspacePanel
         title={shownPanel&&shownPanel.host===selectedPlaceId?shownPanel.title:selectedPlace?.name??t("Location details")}
-        scrollKey={selectedPlace?selectedPlace.placeId+':'+placeTab:undefined}
+        scrollKey={selectedPlace?selectedPlace.placeId+':'+(shownSection??''):undefined}
         open={!authoredTrails.open&&!offlinePanelOpen&&detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
         compact={compactLayout&&sheetDetent==='peek'}
         summary={selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?<Space wrap><Tag>{t(selectedPlace.kind==='CLIMBING_FACILITY'?'Climbing Gym':selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>{selectedPlace.kind!=='CLIMBING_FACILITY'?<AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>:null}</Space>:undefined}
-        backLabel={selectionBackLabel} onBack={backMapSelection} onClose={closeMapSelection}
+        {...selectionBack} onClose={closeMapSelection}
       >
         {selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?
           <Alert type="info" showIcon message={t("Saved on this device")}
             description={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")}/>:null}
         {selectedPlaceId&&!offlineBoulderDraftIds.has(selectedPlaceId) ? (
           <PlaceDetailContent>
-            <CanonicalRecordPanel onRoute={navigationAvailable?route.routeTo:undefined} onShow={setShownPanel} id={selectedPlaceId} online={offline.online} revision={reloadVersion}
-              section={placeTab} onSection={(section,kind)=>{setPlaceTab(section as typeof placeTab);if(section==='access'&&kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlaceId,key:crypto.randomUUID()});}}} onPlace={selectMapPlace}/>
-            {!selectedPlace&&(selectedPlaceLoading||selectedPlaceError)?<details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
-              {selectedPlaceError?<Alert type="warning" message={t('Could not refresh the selected place')} description={selectedPlaceError}/>:<Skeleton active/>}</details>:null}
-            {selectedPlace&&(!shownPanel||shownPanel.host!==selectedPlace.placeId||shownPanel.isHost)?<details className="rockdev-record-authoring" open={authoringOpen} onToggle={event=>setAuthoringOpen(event.currentTarget.open)}><summary>{t('Edit facts and drawings')}</summary>{authoringOpen?<>
-            {selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)} consumption={'record' in selectedPlace?selectedPlace.record.searchArea?.consumption:undefined}/>:null}
-            <Space wrap><Dropdown trigger={['click']} menu={{items:[
+            {(()=>{
+              // Rockdev's editors in the shared panel's sections, its record actions in the heading (Rockexplorer 2.7.0).
+              const edit=(body:ReactNode)=><details className="rockdev-record-authoring" open={authoringOpen} onToggle={event=>setAuthoringOpen(event.currentTarget.open)}><summary>{t('Edit facts and drawings')}</summary>{authoringOpen?body:null}</details>;
+              let content:RecordSectionContent|undefined,actions:ReactNode;
+              if(selectedPlace){
+                const kind=selectedPlace.kind,rock=kind==='BOULDER'||kind==='CLIFF',container=kind==='REGION'||kind==='AREA'||kind==='SECTOR';
+                // Tide is edited on its card; the shared panel already shows the record's sources and discovery provenance.
+                const information=(section:'details'|'approach')=>'record' in selectedPlace?<ClimbingInformationEditor key={selectedPlace.placeId+':'+section} record={selectedPlace.record} section={section}
+                  omitCharacteristics={['TIDE_DEPENDENT']} approachElsewhere={kind==='SECTOR'} online={offline.online} onChanged={refreshPlaces}/>:null;
+                const roped=<>{['SECTOR','CLIFF','BOULDER'].includes(selectedPlace.kind)?<RopedMapPickContext.Provider value={ropedMapPick}>
+              <RopedRoutesPanel placeId={selectedPlace.placeId} kind={selectedPlace.kind} online={offline.online} onChanged={refreshPlaces}
+                onPosition={request=>setRopedPlace({mode:'EDIT',kind:request.kind,id:request.id,name:request.name})}
+                onAddCliff={()=>{const label='labelPoint' in selectedPlace?selectedPlace.labelPoint:undefined;
+                  openCreate('CLIFF',selectedPlace,label?[label.coordinates[0],label.coordinates[1]]:undefined);}}
+                onOsm={route=>requestWorkspaceOpen({panel:'osm',osmPoint:{coordinate:route.coordinate,name:route.name,preset:'CLIMBING_ROUTE_BOTTOM'}})}
+                editId={ropedEditId} onEditId={setRopedEditId}/></RopedMapPickContext.Provider>:null}</>,media=<>{['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(selectedPlace.kind) ? (
+              <RockdevMediaPanel
+                key={selectedPlace.placeId}
+                active={detailsOpen&&!offlinePanelOpen}
+                refreshVersion={reloadVersion}
+                placeId={selectedPlace.placeId}
+                placeKind={selectedPlace.kind}
+                includeArchived={includeArchived}
+                {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
+                {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
+              />
+            ) : null}</>,tide=<PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={{...selectedPlace,characteristics:selectedPlace.characteristics.filter(value=>value.key==='TIDE_DEPENDENT')}} online={offline.online} onChanged={refreshPlaces}/>;
+                actions=<Space wrap><Dropdown trigger={['click']} menu={{items:[
               ...(selectedPlace.kind==='CLIMBING_FACILITY'?[{key:'facility',label:t('Edit climbing gym'),icon:<Pencil size={15}/>,disabled:!offline.online||!bootstrap?.capabilities.canCurate}]:[]),
               {key:'rename',label:t('Rename'),icon:<Pencil size={15}/>,disabled:!canRenamePlace(selectedPlace)},
               ...((selectedPlace.kind==='BOULDER'||selectedPlace.kind==='SEARCH_AREA')?[{key:'stage',label:t('Change stage'),icon:<Replace size={15}/>,
@@ -2798,32 +2852,30 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'||selectedPlace.kind==='CLIFF'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
             }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>
               <Button onClick={()=>setPlaceAction('sync')}>{t('Sync')}</Button><Button onClick={()=>setPlaceAction('rockdb')}>{t('Open in RockDB')}</Button>
-            </Space>
-            {placeTab==='overview'&&selectedPlace.kind==='SEARCH_AREA'?<SearchAreaRadiusField place={selectedPlace} online={offline.online}
+            </Space>;
+                content={
+                  ...(rock?{climbing:edit(<>{roped}{media}</>)}:{}),
+                  ...(container?{places:edit(<>{roped}{media}</>)}:{}),
+                  ...(kind==='SECTOR'?{access:edit(<>{tide}{information('approach')}{selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open approaches in Paths')}</Button>:null}</>)}:{}),
+                  details:edit(<>{selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)} consumption={'record' in selectedPlace?selectedPlace.record.searchArea?.consumption:undefined}/>:null}{selectedPlace.kind==='SEARCH_AREA'?<SearchAreaRadiusField place={selectedPlace} online={offline.online}
               canEdit={bootstrap?.capabilities.canCreate===true} onPreview={setSearchRadiusPreview}
               onSaved={place=>{setSelectedPlaceRecord(place);setSearchRadiusPreview(undefined);
-                setActionStatus("Search area radius updated.");refreshPlaces();}}/>:null}
-            {placeTab==='climbing'&&['SECTOR','CLIFF','BOULDER'].includes(selectedPlace.kind)?<RopedMapPickContext.Provider value={ropedMapPick}>
-              <RopedRoutesPanel placeId={selectedPlace.placeId} kind={selectedPlace.kind} online={offline.online} onChanged={refreshPlaces}
-                onPosition={request=>setRopedPlace({mode:'EDIT',kind:request.kind,id:request.id,name:request.name})}
-                onAddCliff={()=>{const label='labelPoint' in selectedPlace?selectedPlace.labelPoint:undefined;
-                  openCreate('CLIFF',selectedPlace,label?[label.coordinates[0],label.coordinates[1]]:undefined);}}
-                onOsm={route=>requestWorkspaceOpen({panel:'osm',osmPoint:{coordinate:route.coordinate,name:route.name,preset:'CLIMBING_ROUTE_BOTTOM'}})}
-                editId={ropedEditId} onEditId={setRopedEditId}/></RopedMapPickContext.Provider>:null}
-            {placeTab==='access'?<PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={{...selectedPlace,characteristics:selectedPlace.characteristics.filter(value=>value.key==='TIDE_DEPENDENT')}} online={offline.online} onChanged={refreshPlaces}/>:null}
-            {placeTab==='sources'&&selectedPlace.kind!=='CLIMBING_FACILITY'?<PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={selectDetectorCandidate}/>:null}
-            {placeTab==='overview' && selectedPlace.kind === "BOULDER" && !selectedPlace.location ? (
+                setActionStatus("Search area radius updated.");refreshPlaces();}}/>:null}{selectedPlace.kind === "BOULDER" && !selectedPlace.location ? (
               <Alert type="info" showIcon message={t("This Boulder has not been positioned yet. It can still receive protected photos.")} />
-            ) : null}
-            {placeTab==='sources' && selectedPlace.management.deletion.status === "BLOCKED" ? (
+            ) : null}{kind!=='SECTOR'?tide:null}{information('details')}</>),
+                  ...(kind!=='CLIMBING_FACILITY'||selectedPlace.management.deletion.status==='BLOCKED'?{sources:edit(<>{selectedPlace.kind!=='CLIMBING_FACILITY'?<PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={selectDetectorCandidate}/>:null}{selectedPlace.management.deletion.status === "BLOCKED" ? (
               <details className="workspace-management"><summary>{t("Deletion restrictions")}</summary><Alert type="warning" showIcon message={t("Deletion is blocked")}
                 description={selectedPlace.management.deletion.blockers
                   .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained with the archived place.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} /></details>
-            ) : null}
-            {placeTab==='sources'&&'record' in selectedPlace?<DiscoveryProvenance origins={selectedPlace.record.discoveryOrigins}/>:null}
-            {'record' in selectedPlace&&['climbing','access','history','sources'].includes(placeTab)?<ClimbingInformationEditor key={selectedPlace.placeId+':'+placeTab} record={selectedPlace.record} section={normalizePlaceSection(placeTab) as 'climbing'|'access'|'history'|'sources'} omitCharacteristics={placeTab==='access'?['TIDE_DEPENDENT']:[]} online={offline.online} onChanged={refreshPlaces}/>:null}
-            {placeTab==='access'&&selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open approaches in Paths')}</Button>:null}
-            {placeAction==='sync'?<Modal open title={t('Sync')} footer={null} onCancel={()=>setPlaceAction(undefined)}>
+            ) : null}</>)}:{}),
+                };
+              }
+              return <><CanonicalRecordPanel onRoute={navigationAvailable?route.routeTo:undefined} onShow={setShownPanel} onView={onCanonicalView} id={selectedPlaceId} online={offline.online} revision={reloadVersion}
+              section={placeTab} onSection={(section,kind)=>{setPlaceTab(section as typeof placeTab);if(section==='access'&&kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlaceId,key:crypto.randomUUID()});}}} onPlace={selectMapPlace}
+              content={content} actions={actions} onShownSection={setShownSection}/>
+            {!selectedPlace&&(selectedPlaceLoading||selectedPlaceError)?<details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
+              {selectedPlaceError?<Alert type="warning" message={t('Could not refresh the selected place')} description={selectedPlaceError}/>:<Skeleton active/>}</details>:null}
+              {selectedPlace?<>{placeAction==='sync'?<Modal open title={t('Sync')} footer={null} onCancel={()=>setPlaceAction(undefined)}>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
               placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion} onSettled={refreshPlaces} /> : null}
@@ -2834,20 +2886,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               {placeActivity.length?<Typography.Text type="secondary" aria-label={t('Recent collaboration activity')}>{placeActivity.join(' · ')}</Typography.Text>:null}
             </Space>}]}/>
             </Modal>:null}
-            {placeAction==="rockdb"?<Modal open title="RockDB" footer={null} onCancel={()=>setPlaceAction(undefined)}><PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion}/></Modal>:null}
-            {placeTab==="climbing" && ['REGION','AREA','SECTOR','BOULDER','CLIFF'].includes(selectedPlace.kind) ? (
-              <RockdevMediaPanel
-                key={selectedPlace.placeId}
-                active={detailsOpen&&!offlinePanelOpen}
-                refreshVersion={reloadVersion}
-                placeId={selectedPlace.placeId}
-                placeKind={selectedPlace.kind}
-                includeArchived={includeArchived}
-                {...(drawpileClientOrigin ? { drawpileClientOrigin } : {})}
-                {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
-              />
-            ) : null}
-            </>:null}</details>:null}
+              {placeAction==="rockdb"?<Modal open title="RockDB" footer={null} onCancel={()=>setPlaceAction(undefined)}><PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion}/></Modal>:null}</>:null}</>;
+            })()}
           </PlaceDetailContent>
         ) : null}
       </WorkspacePanel>
@@ -2880,7 +2920,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         title={t(selectedDetectorCandidate ? candidateGroupPresentation[candidatePresentation[selectedDetectorCandidate.candidateKind].group].label : "Discovery candidate")}
         open={!offlinePanelOpen&&detectorDetailsOpen && selectedDetectorCandidateId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen&&!scanDetailsOpen}
         compact={compactLayout&&sheetDetent==='peek'}
-        backLabel={selectionBackLabel} onBack={backMapSelection} onClose={closeMapSelection}
+        {...selectionBack} onClose={closeMapSelection}
       >
         {detectorDetailsError?<Alert type="warning" message={detectorDetailsError}/>:null}
         {!selectedDetectorCandidate&&!detectorDetailsError?<Skeleton active/>:null}
@@ -2900,7 +2940,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             canTransition={bootstrap?.capabilities.canTransition===true}
             canAddPhoto={bootstrap?.capabilities.canAddPhoto===true}
             {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}
-            onOpenPlace={id=>{setPlaceTab('climbing');selectMapPlace(id);}}
+            // The saved place opens on its own first section (2.7.0), not always on its topos.
+            onOpenPlace={selectMapPlace}
             onConsumed={()=>{setDetectorReloadVersion(n=>n+1);setDetectorCandidates(current=>current.filter(c=>c.objectId!==selectedDetectorCandidate.objectId));setSelectedDetectorCandidate(current=>current?{...current,status:'BUSTED'}:current);}}
             onPlaceSaved={place=>{
               const objectId=selectedDetectorCandidate.objectId;

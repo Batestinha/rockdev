@@ -16,6 +16,16 @@ import {receiveCanonicalTopo} from './canonical-topo-import.js';
 export const SOURCE_IMPORT_ACTOR="5f1c6a10-2b7e-4c3a-9d41-7a0e3c5b1f01";
 export const SOURCE_IMPORT_DEVICE="5f1c6a10-2b7e-4c3a-9d41-7a0e3c5b1f02";
 
+/** A fresh owner replica shows the holder, by its id or as a merged alias, visible and not archived (2026-11-20). Two
+ * lookups the indexes answer (the primary key and the GIN index on aliases), never one scan of the whole cache per import:
+ * `c.id=x OR x=ANY(c.aliases)` defeated both and read the 25 MB cache once per pending row on every tick. */
+export function liveHolderSql(column:string,kinds?:readonly string[]){
+  const kind=kinds?` AND c.record->>'kind' IN (${kinds.map(value=>`'${value}'`).join(',')})`:'';
+  const visible=`c.available AND c.record->>'stage'<>'ARCHIVED'${kind}`;
+  return `(EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE c.id=${column}::text AND ${visible})
+    OR EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE c.aliases @> ARRAY[${column}::text] AND ${visible}))`;
+}
+
 /** The system actor holds exactly the rights an import needs; everyone else
  * still goes through Platform. */
 export const sourceImportAccess=(delegate:{check(input:{userId:string;applicationKey:string;permissionKey:string}):Promise<{allowed:boolean;reason?:unknown}>})=>({
@@ -24,7 +34,7 @@ export const sourceImportAccess=(delegate:{check(input:{userId:string;applicatio
 });
 
 interface ImportRow{id:string;boulder_id:string;image_sha256:string;image_mime_type:string;image_width:number;image_height:number;
-  image_bytes:Buffer;upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
+  upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
 interface RestyleRow{import_id:string;source_photo_id:string;image_sha256:string;image_width:number;image_height:number;image_bytes:Buffer;upload_mutation_id:string;
   replacement_mutation_id:string;replacement_id:string|null;upload_id:string|null;created_at:Date;owner_moved?:boolean}
 interface RestyledPhoto{photo_id:string;drawing_id:string;image_sha256:string;image_width:number;image_height:number}
@@ -60,8 +70,7 @@ export class SourceTopoImporter{
             WHERE l.import_id=i.id AND c.state='REJECTED')))
         AND EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
           AND refreshed_at>clock_timestamp()-interval '60 seconds')
-        AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE (c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases))
-          AND c.available AND c.record->>'kind' IN ('BOULDER','CLIFF','SECTOR','AREA','REGION','ROUTE') AND c.record->>'stage'<>'ARCHIVED')
+        AND ${liveHolderSql('i.boulder_id',['BOULDER','CLIFF','SECTOR','AREA','REGION','ROUTE'])}
       ORDER BY i.completed_at,i.id LIMIT 5 FOR UPDATE OF i SKIP LOCKED
     ), audit AS (
       INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)
@@ -70,14 +79,34 @@ export class SourceTopoImporter{
       FROM retry RETURNING target_id
     ) UPDATE rockdev.source_topo_imports i SET state='PENDING',failure_code=NULL,completed_at=NULL
       FROM audit WHERE i.id::text=audit.target_id`);
-    const pending=(await this.pool.query<ImportRow>(`SELECT id,boulder_id,image_sha256,image_mime_type,image_width,image_height,image_bytes,
+    // An import whose holder the owner archived, and whose source page another import has since applied (Rockingest
+    // re-delivered it onto the current boulder, cliff or sector), can never complete: it is retired, audited, never polled
+    // again (2026-11-20: "never let something fail repeatedly"). Only on a fresh replica that still lists the archived holder,
+    // so a cache gap retires nothing. An archived holder with no applied successor stays parked: a delivery may restore it.
+    if(this.photos.climbing)await this.pool.query(`WITH superseded AS MATERIALIZED (
+      SELECT i.id,(SELECT a.id FROM rockdev.source_topo_imports a WHERE a.state='APPLIED' AND a.id<>i.id AND a.source_id=i.source_id
+          AND a.source_page=i.source_page ORDER BY a.completed_at DESC NULLS LAST,a.id LIMIT 1) applied_id
+      FROM rockdev.source_topo_imports i
+      WHERE i.state='PENDING' AND i.photo_id IS NULL
+        AND EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready AND refreshed_at>clock_timestamp()-interval '60 seconds')
+        AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c WHERE c.id=i.boulder_id::text AND (NOT c.available OR c.record->>'stage'='ARCHIVED'))
+        AND NOT ${liveHolderSql('i.boulder_id')}
+        AND EXISTS(SELECT 1 FROM rockdev.source_topo_imports a WHERE a.state='APPLIED' AND a.id<>i.id AND a.source_id=i.source_id AND a.source_page=i.source_page)
+      FOR UPDATE OF i SKIP LOCKED
+    ), audit AS (
+      INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)
+      SELECT 'source-topo-importer','source_topo_import.superseded','source_topo_import',id::text,
+        jsonb_build_object('reason','holder_archived_source_page_applied_elsewhere','appliedImportId',applied_id)
+      FROM superseded RETURNING target_id
+    ) UPDATE rockdev.source_topo_imports i SET state='FAILED',failure_code='superseded_by_redelivery',completed_at=clock_timestamp()
+      FROM audit WHERE i.id::text=audit.target_id`);
+    // The image is read only for the upload that needs it (uploadPhoto): an import waiting on its drawing reads no bytes.
+    const pending=(await this.pool.query<ImportRow>(`SELECT id,boulder_id,image_sha256,image_mime_type,image_width,image_height,
       upload_mutation_id,upload_id,photo_id,created_at FROM rockdev.source_topo_imports
       WHERE state='PENDING' AND (NOT $1::boolean OR (
         EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND ready
           AND refreshed_at>clock_timestamp()-interval '60 seconds')
-        AND EXISTS(SELECT 1 FROM rockdev.climbing_cache c
-          WHERE (c.id=source_topo_imports.boulder_id::text OR source_topo_imports.boulder_id::text=ANY(c.aliases))
-          AND c.available AND c.record->>'stage'<>'ARCHIVED')))
+        AND ${liveHolderSql('source_topo_imports.boulder_id')}))
       ORDER BY (SELECT count(*) FROM rockdev.audit_events e WHERE e.target_type='source_topo_import'
         AND e.target_id=source_topo_imports.id::text AND e.action='source_topo_import.retry'),created_at LIMIT 5`,[Boolean(this.photos.climbing)])).rows;
     let failure:unknown;
@@ -319,12 +348,14 @@ export class SourceTopoImporter{
     ) UPDATE rockdev.source_topo_imports i SET upload_id=NULL,upload_mutation_id=$4::uuid
       FROM audit WHERE i.id::text=audit.target_id RETURNING i.id`,[row.id,row.upload_mutation_id,SOURCE_IMPORT_ACTOR,nextMutation]);
     if(renewed.rowCount)return undefined;
-    const request={mutationId:row.upload_mutation_id,fileName:`source-topo-${row.id}.jpg`,byteSize:row.image_bytes.length,
+    const bytes=(await this.pool.query<{image_bytes:Buffer}>('SELECT image_bytes FROM rockdev.source_topo_imports WHERE id=$1',[row.id])).rows[0]?.image_bytes;
+    if(!bytes)return undefined;
+    const request={mutationId:row.upload_mutation_id,fileName:`source-topo-${row.id}.jpg`,byteSize:bytes.length,
       mimeType:row.image_mime_type as "image/jpeg",sha256:row.image_sha256,width:row.image_width,height:row.image_height,capturedAt:row.created_at.toISOString()};
     let uploadId=row.upload_id;
     if(!uploadId){
       const intent=await this.photos.createUploadIntent(SOURCE_IMPORT_ACTOR,row.boulder_id,request);
-      await this.send(intent,row.image_bytes);
+      await this.send(intent,bytes);
       uploadId=intent.uploadId;
       await this.pool.query('UPDATE rockdev.source_topo_imports SET upload_id=$2 WHERE id=$1',[row.id,uploadId]);
     }
@@ -394,7 +425,16 @@ export class SourceTopoImporter{
         WHERE line.id=ANY($1::uuid[]) FOR UPDATE OF line`,[lines.map(line=>line.line_id)])).rows;
       const first=states[0];
       if(states.length!==lines.length||!first||states.some(state=>state.document_state!=="ACTIVE"||state.export_state!=="EDITABLE"||!state.layer||!state.session)){
-        await client.query("ROLLBACK");return;
+        await client.query("ROLLBACK");
+        // A drawing that failed or was archived never becomes drawable: the import stops waiting on it (it was polled every
+        // 15 s since 11-18) and the retry above reopens it, with its backoff, once the photo has a provisioned drawing again.
+        if(table==="source_topo_import_lines"&&states.length===lines.length&&states.some(state=>state.document_state==="FAILED"||state.document_state==="ARCHIVED"))
+          await this.pool.query(`WITH failed AS (UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code='drawing_unavailable',completed_at=clock_timestamp()
+              WHERE id=$1 AND state='PENDING' RETURNING id)
+            INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail)
+            SELECT 'source-topo-importer','source_topo_import.drawing_unavailable','source_topo_import',id::text,
+              jsonb_build_object('documentStates',$2::jsonb) FROM failed`,[row.id,JSON.stringify([...new Set(states.map(state=>state.document_state))])]);
+        return;
       }
       if(!first.revision_id||first.cut_session!==first.session){
         const key=`drawing-revision:source-import-base:${row.id}:${first.session}`;
@@ -704,7 +744,8 @@ export async function sourceTopoImportStatus(pool:Pick<DatabasePool,'query'>){
         THEN 'boulder '||CASE WHEN c.record->>'stage'='ARCHIVED' THEN 'archived' ELSE 'not readable' END||' on the owner'||coalesce('; last owner change by '||(c.owner_provenance->>'actor'),'') END detail,
       count(*)::text n,min(i.created_at) oldest,min(i.id::text) sample
     FROM rockdev.source_topo_imports i
-    LEFT JOIN LATERAL (SELECT * FROM rockdev.climbing_cache c WHERE c.id=i.boulder_id::text OR i.boulder_id::text=ANY(c.aliases) LIMIT 1) c ON true
+    LEFT JOIN LATERAL (SELECT * FROM (SELECT * FROM rockdev.climbing_cache c WHERE c.id=i.boulder_id::text
+      UNION ALL SELECT * FROM rockdev.climbing_cache c WHERE c.aliases @> ARRAY[i.boulder_id::text]) c LIMIT 1) c ON true
     WHERE i.state='PENDING' GROUP BY 1,2 ORDER BY 3 DESC`)).rows;
   const decisions=(await pool.query<{action:string;reason:string;n:string}>(`SELECT action,detail->>'reason' reason,count(*)::text n FROM rockdev.audit_events
     WHERE target_type='source_topo_import' AND action IN ('source_topo_import.redelivery_linked','source_topo_import.line_kept') GROUP BY 1,2`)).rows;
