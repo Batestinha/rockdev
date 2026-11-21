@@ -55,7 +55,11 @@ describe('Rockdev uses the owner approach presentation',()=>{
   });
   it('matches the canonical stale-trim policy and rejects unavailable or disconnected parts',()=>{
     const p:ApproachCoordinate=[-9,38],a:ApproachCoordinate=[-8.999,38],b:ApproachCoordinate=[-8.998,38],f=fixture([[follow([p,a])],[follow([a,b])]]);
+    // A stored cut that is not on the drawn walk is not answered with the whole walk (core 2.5.1, c0fd2f8): it would run past
+    // the border, so nothing is drawn and the owner's border audit reports it. A cut on the walk is kept.
     f.path.terminal={...terminal,cut:{segment:1,at:[-7,40]}};
+    expect(approachPathPresentation(f.approach,f.path)).toBeUndefined();expect(approachOverlayPieces(f.approach,f.path)).toEqual([]);
+    f.path.terminal={...terminal,cut:{segment:1,at:b}};
     expect(approachPathPresentation(f.approach,f.path)!.coordinates).toEqual([p,a,b]);
     f.approach.segments[1]!.sections=[follow([[-8.999,38.1],b])];
     expect(approachPathPresentation(f.approach,f.path)).toBeUndefined();expect(approachOverlayPieces(f.approach,f.path)).toEqual([]);
