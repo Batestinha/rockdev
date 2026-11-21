@@ -732,7 +732,7 @@ export function GooglePlaceMap(input: Props) {
       const selected=candidate.candidateId===props.selectedDetectorCandidateId;
       items.push({id:`candidate:${candidate.candidateId}`,coordinate:candidate.location.coordinates,selected,
         hits:()=>[markerHit(candidateMapHit(candidate))],
-        title:`${candidateDisplay(candidate).label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label} · ${candidateStageLabel(candidate.status)}`,
+        title:`${candidateDisplay(candidate).label} · ${candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].item} · ${candidateStageLabel(candidate.status)}`,
         icon:`${candidateMarkerImageId(candidate)}:${artworkRevision()}`,image:()=>discoveryMarkerImage(candidateDisplay(candidate).artwork,candidate.status),
         size:markerDisplaySize(zoom,selected),sizePreserved:true,
         collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:selected?100:1,

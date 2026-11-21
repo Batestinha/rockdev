@@ -81,7 +81,8 @@ describe("discovery height review presentation",()=>{
   });
   it.each(["BOULDER"] as const)("keeps unreviewed %s detections clearly provisional",kind=>{
     const html=render({...candidate(3,[],kind),status:"UNREVIEWED"});
-    expect(html).toContain("Boulder opportunities");
+    // One opportunity is named in the singular (core 2.8.6 item label); the plural names the legend group.
+    expect(html).toContain("Boulder opportunity");expect(html).not.toContain("Boulder opportunities");
     expect(html).toContain("A possible boulder or climbing feature");
     expect(html).toContain("Opportunity");expect(html).not.toContain("Potential · Machine");
     expect(html).not.toContain("Rockfall setting is present");
@@ -94,7 +95,7 @@ describe("discovery height review presentation",()=>{
   });
   it("reviews even a confirmed rockfall setting without asserting an individual boulder is present",()=>{
     const html=render(candidate(22.8,[],"CLIFF_TO_APRON"));
-    expect(html).toContain("Terrain opportunities");
+    expect(html).toContain("Terrain opportunity");expect(html).not.toContain("Terrain opportunities");
     expect(html).toContain("Rockfall receiving area");
     expect(html).toContain("Individual boulders still need field review");
     expect(html).toContain("Source cliff height</th><td>22.8 m");

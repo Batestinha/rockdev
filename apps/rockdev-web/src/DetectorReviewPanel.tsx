@@ -64,7 +64,7 @@ onConsumed?:()=>void;onPlaceSaved?:(place:RockdevPlaceV4)=>void;onOpenPlace?:(id
       <SectionNavigation label={t('Opportunity sections')} active={section} onChange={key=>setSection(key as typeof section)}
         items={[{key:'review',label:t('Review')},{key:'evidence',label:t('Evidence')},...(sources.length||(!candidate.detectionEvidence&&!candidate.origin)?[{key:'sources',label:t('Sources')}]:[])]}/>
       {section==='review'?<>
-      <Typography.Text strong>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].label)}</Typography.Text>
+      <Typography.Text strong>{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].item)}</Typography.Text>
       <Typography.Text type="secondary">{t(candidateGroupPresentation[candidatePresentation[candidate.candidateKind].group].description)}</Typography.Text>
       <Space wrap><AccessibleTag color={candidateDisplay(candidate).color}>{t(candidateDisplay(candidate).label)}</AccessibleTag>
         <AccessibleTag color={candidateStatusPresentation[candidate.status].color}>{t(candidateStageLabel(candidate.status))}</AccessibleTag>

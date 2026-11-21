@@ -16,7 +16,7 @@
     "@topomare/rockdev-map-delivery": "0.1.0",
     "@topomare/rockdev-mergin-attachment-worker": "0.1.0",
     "@topomare/rockdev-pixel-decoder": "0.1.0",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.8.2-d7bcb727528de9c6.tgz",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.8.6-80b5a821e6ef8c9f.tgz",
     "@xmldom/xmldom": "0.9.12",
     "fastify": "^5.8.5",
     "pg": "^8.22.0",
