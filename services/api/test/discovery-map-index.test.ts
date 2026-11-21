@@ -132,7 +132,8 @@ describe('full opportunity map summaries',()=>{
       if(sql.includes('FROM rockdev.discovery_candidates WHERE')&&!sql.includes('discovery_effective_candidate_read')){attempts++;throw Error('refresh timeout');}
       return read(sql,params);
     });
-    f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
+    // A refresh runs only when what it reads changed (11-21), so a write precedes the failing one.
+    f.write();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
     await vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(false));
     for(let i=0;i<10;i++)expect((await f.index.summary(raw)).total).toBe(2);
     expect(attempts).toBe(1);
@@ -168,23 +169,28 @@ describe('opportunity counts while the index cannot load (11-20: HTTP 500 after 
 });
 
 // 11-21: the identity read scanned ~236 MB (the whole candidate table) every two minutes while the map was open, changed or not.
+// A background read is not admitted while the first refinement holds the map read slot, so each case waits for it first;
+// settle() lets a finished read store its token before the clock moves on.
+const settle=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
+const refined=(f:ReturnType<typeof fixture>)=>vi.waitFor(async()=>expect((await f.index.summary(raw)).exact).toBe(true));
 describe('the identity read runs only when what it reads changed',()=>{
   it('skips the periodic read while the change token holds, reads on a write and at the max age',async()=>{
-    const f=fixture(20);await f.index.summary(raw);expect(f.identityReads()).toBe(1);
+    const f=fixture(20);await f.index.summary(raw);expect(f.identityReads()).toBe(1);await refined(f);
     f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);expect(f.identityReads()).toBe(1);
     f.write();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
-    await vi.waitFor(()=>expect(f.identityReads()).toBe(2));
+    await vi.waitFor(()=>expect(f.identityReads()).toBe(2));await settle();
     for(let at=0;at<IDENTITY_MAX_AGE_MS;at+=IDENTITY_TTL_MS+1){f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);}
     await vi.waitFor(()=>expect(f.identityReads()).toBe(3));
   });
   it('reads after a stats reset, when the counters drop',async()=>{
-    const f=fixture(5);await f.index.summary(raw);f.write();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
-    await vi.waitFor(()=>expect(f.identityReads()).toBe(2));
+    const f=fixture(5);await f.index.summary(raw);await refined(f);
+    f.write();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
+    await vi.waitFor(()=>expect(f.identityReads()).toBe(2));await settle();
     f.resetStats();f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
     await vi.waitFor(()=>expect(f.identityReads()).toBe(3));
   });
   it('reads as before when the token cannot be read',async()=>{
-    const f=fixture(5);f.tokenUnreadable();await f.index.summary(raw);
+    const f=fixture(5);f.tokenUnreadable();await f.index.summary(raw);await refined(f);
     f.advance(IDENTITY_TTL_MS+1);await f.index.summary(raw);
     await vi.waitFor(()=>expect(f.identityReads()).toBe(2));
   });
