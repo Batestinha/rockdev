@@ -1,5 +1,5 @@
 import {describe,expect,it} from 'vitest';
-import {OWNER_FRAMED_KINDS,ownerFrameGeometry,selectedParkingMarker} from '../src/record-frame.js';
+import {OWNER_FRAMED_KINDS,ancestorFrame,ownerFrameGeometry,ownerPlacesItself,selectedParkingMarker} from '../src/record-frame.js';
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 
 // 2026-11-21 browser check: Rockdev opened Telpark Praia da Califórnia and the route Diedrito at country zoom, RockDB at 16.
@@ -42,5 +42,34 @@ describe('which records take the owner geometry for framing',()=>{
   it('parkings and approaches do; boulders, cliffs and containers keep the hierarchy framing (RockDB zooms: 15.25 sector, 18 cliff)',()=>{
     for(const kind of ['PARKING','APPROACH'])expect(OWNER_FRAMED_KINDS.has(kind)).toBe(true);
     for(const kind of ['BOULDER','CLIFF','SECTOR','AREA','REGION','PROBLEM','ROUTE'])expect(OWNER_FRAMED_KINDS.has(kind)).toBe(false);
+  });
+});
+
+// Core 2.9.0 "Por localizar" (e7 for the user, 2026-11-21): a record nothing places opens on its nearest LOCATED ancestor,
+// never at world zoom and with no pin, as RockDB's ancestorFrames.
+describe('the ancestor that frames a record nothing places',()=>{
+  const item=(kind:string,over:Record<string,unknown>={})=>({id:'00000000-0000-4000-8000-000000000001',kind,name:kind,parentId:null,
+    lifecycle:'DEVELOPMENT_STARTED',geometry:null,extent:null,details:{},...over}) as never;
+  it('a rock frames by its geometry, exactly as a climb\'s rock since 2.8.2',()=>{
+    expect(ancestorFrame(item('BOULDER',{geometry:point}))).toEqual({geometry:point});
+    expect(ancestorFrame(item('CLIFF',{geometry:point,extent}))).toEqual({geometry:extent});
+    expect(ancestorFrame(item('BOULDER'))).toBeUndefined();
+    expect(ancestorFrame(item('BOULDER',{geometry:point,lifecycle:'ARCHIVED'}))).toBeUndefined();
+  });
+  it('a container frames by its own opening rule; a sketch or missing point never counts as located',()=>{
+    const outlined=ancestorFrame(item('SECTOR',{extent}));
+    expect(outlined&&'node' in outlined?outlined.node.node.bounds:undefined).toEqual([[-9.1,38.44],[-9.09,38.45]]);
+    expect(ancestorFrame(item('AREA',{details:{openingBounds:[[-8.2,40.6],[-8.0,40.8]]}}))).toMatchObject({node:{node:{kind:'PLACE'}}});
+    expect(ancestorFrame(item('AREA',{geometry:point}))).toMatchObject({node:{node:{point:point.coordinates}}});
+    expect(ancestorFrame(item('SECTOR',{geometry:point,details:{sketch:true}}))).toBeUndefined();
+    expect(ancestorFrame(item('SECTOR'))).toBeUndefined();
+    for(const kind of ['PARKING','APPROACH','PROBLEM','ROUTE'])expect(ancestorFrame(item(kind,{geometry:point}))).toBeUndefined();
+  });
+  it('only a record the owner does not place walks up (Bosque Encantado: no point, outline or opening box)',()=>{
+    expect(ownerPlacesItself(item('SECTOR'))).toBe(false);
+    expect(ownerPlacesItself(item('SECTOR',{extent}))).toBe(true);
+    expect(ownerPlacesItself(item('AREA',{details:{openingBounds:[[-8.2,40.6],[-8.0,40.8]]}}))).toBe(true);
+    expect(ownerPlacesItself(item('BOULDER',{geometry:point}))).toBe(true);
+    expect(ownerPlacesItself(item('BOULDER',{geometry:point,lifecycle:'ARCHIVED'}))).toBe(false);
   });
 });

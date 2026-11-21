@@ -159,7 +159,7 @@ import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useR
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {loadClimbingAttribution} from './climbing-record-api.js';
-import {OWNER_FRAMED_KINDS,ownerFrameGeometry,selectedParkingMarker} from './record-frame.js';
+import {OWNER_FRAMED_KINDS,ancestorFrame,ownerFrameGeometry,ownerPlacesItself,selectedParkingMarker,type AncestorFrame} from './record-frame.js';
 import {createPortal} from "react-dom";
 import { subscribeToRockdevApplicationUpdates, updateRockdevApplication } from "./application-update.js";
 import { ServerContractError } from "./server-contract.js";
@@ -419,18 +419,27 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // A record opens framed where the owner places it (2.8.2, the rule RockDB uses): a climb on its rock (climbs carry no
   // geometry of their own; the rock's owner record does, a cliff as well as a boulder), anything else on its own extent or
   // geometry: parkings, approaches and cliffs are not Rockdev places, so the place API has no point for them.
-  const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location:GeoJSON.Geometry}>();
+  const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location?:GeoJSON.Geometry|undefined;node?:Extract<AncestorFrame,{node:unknown}>['node']|undefined}>();
   // A selected parking is marked on the map as RockDB marks it (e7, 11-21), even when no live sector's access lists it (its
   // sectors archived): only the selected one, never added to the general parking layer.
   const [selectedParking,setSelectedParking]=useState<WorkspaceAccessOverlay['parkings'][number]>();
   const onCanonicalView=useCallback((view:RecordViewV2,item?:ClimbingExplorerItem)=>{
     const record=view.record,frame=(location:GeoJSON.Geometry|undefined)=>{
       if(location)setRecordFrame(current=>current?.id===record.id?current:{id:record.id,location});};
+    // A record nothing places (core 2.9.0 "Por localizar"; e7 for the user, 2026-11-21) opens on its nearest located ancestor,
+    // never at world zoom and with no pin: a rock by its geometry, a container by its own opening rule (ancestorFrame).
+    const nearest=async(ids:readonly string[])=>{for(const id of ids){const found=ancestorFrame(await loadClimbingAttribution(id).catch(()=>undefined));
+      if(!found)continue;if('geometry' in found)frame(found.geometry);
+      else setRecordFrame(current=>current?.id===record.id?current:{id:record.id,node:found.node});return;}};
+    const upward=[...view.ancestors].reverse().filter(ancestor=>!['ROUTE','PITCH'].includes(ancestor.kind)).map(ancestor=>ancestor.id);
     if(record.kind==='PARKING')setSelectedParking(selectedParkingMarker(view,item));
-    if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){if(OWNER_FRAMED_KINDS.has(record.kind))frame(ownerFrameGeometry(item));return;}
+    if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){if(OWNER_FRAMED_KINDS.has(record.kind))frame(ownerFrameGeometry(item));
+      // A rock or container the owner places keeps the hierarchy's framing (Mastodonte, Placa Central); only one nothing places walks up.
+      else if(item&&!ownerPlacesItself(item))void nearest(upward);
+      return;}
     climbIds.current.add(record.id);
-    const rockId=[...view.ancestors].reverse().find(ancestor=>ancestor.kind==='BOULDER'||ancestor.kind==='CLIFF')?.id;if(!rockId)return;
-    void loadClimbingAttribution(rockId).then(rock=>frame(ownerFrameGeometry(rock))).catch(()=>undefined);
+    // A climb frames its rock (2.8.2); with no placed rock (a sector's own climb), the nearest located container.
+    void nearest(upward);
   },[]);
   const [selectedAncestorChain,setSelectedAncestorChain]=useState<{placeId:string;name:string;kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle}[]>([]);
   const [placeCollaborators,setPlaceCollaborators]=useState<{actor_user_id:string;field_key:string}[]>([]);
@@ -1243,6 +1252,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   // takes the first geometry a selection gets).
   const selectedLocation=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&'location' in selectedPlace&&selectedPlace.location?selectedPlace.location:
     recordFrame&&recordFrame.id===selectedPlaceId&&!selectedPlaceLoading?recordFrame.location:undefined;
+  // Only for a record with no location of its own: a passed node takes the camera before the hierarchy's own framing.
+  const frameSelection=!selectedLocation&&recordFrame&&recordFrame.id===selectedPlaceId&&!selectedPlaceLoading?recordFrame.node:undefined;
   const selectedFootprint=selectedPlace&&selectedPlace.lifecycle!=='ARCHIVED'&&(!('record' in selectedPlace)||selectedPlace.record.searchArea?.consumption?.outcome!=='SUCCEEDED')&&selectedPlace.kind!=="BOULDER"&&detailsOpen&&mainView==='map'
     ?selectedPlace:undefined;
   const hierarchyContextOpen=detailsOpen||detectorDetailsOpen||scanDetailsOpen||!!mapHits||!!mapHitDetail;
@@ -2310,7 +2321,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   hierarchyPlaces={mapHierarchyPlaces}
                   onMapHits={selectMapHits} {...(highlightedHit?{highlightedHit}:{})}
                   {...(hierarchyExpansion?{hierarchyExpansion}:{})} containerFootprints={mapContainerFootprints}
-                  {...(selectedFootprint?{selectedFootprint}:{})}{...(selectedLocation?{selectedGeometry:selectedLocation}:{})}
+                  {...(selectedFootprint?{selectedFootprint}:{})}{...(selectedLocation?{selectedGeometry:selectedLocation}:{})}{...(frameSelection?{frameSelection}:{})}
                   footprintFocusRevision={footprintFocusRevision}
                   detectorCandidates={mapDetectorCandidates}
                   discoverySummary={discoverySummaryState?.filters===discoverySummaryFilters?discoverySummaryState.summary:undefined}

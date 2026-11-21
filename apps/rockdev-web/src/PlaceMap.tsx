@@ -161,7 +161,7 @@ function updateProfileLine(instance:MapLibreMap,from:[number,number],to:[number,
 }
 
 export function PlaceMap({
-  hierarchyPlaces:rawHierarchyPlaces,hierarchyExpansion,containerFootprints,containerColors,onMapHits,highlightedHit,selectedPlaceId,selectedFootprint,selectedGeometry,thematicFeatures=EMPTY_MAP_ITEMS,
+  hierarchyPlaces:rawHierarchyPlaces,hierarchyExpansion,containerFootprints,containerColors,onMapHits,highlightedHit,selectedPlaceId,selectedFootprint,selectedGeometry,frameSelection,thematicFeatures=EMPTY_MAP_ITEMS,
   navigation,navigationMode,onNavigationPan,locationSource,mapCatalog,baseSourceId,overlaySourceIds,
   terrainEnabled,terrainTool,coordinatePicking,imageryArchiveRevision,geologyArchiveRevision,portablePackRevision,
   onSelect,onCoordinatePick,
@@ -534,7 +534,7 @@ export function PlaceMap({
 
   return <div ref={surface} className="site-map-surface">
     <MapView style={style} identity={styleIdentity} features={EMPTY_FEATURES} featuresAt={featuresAt} hierarchyPlaces={hierarchyPlaces} hierarchyExpansion={hierarchyExpansion} hierarchyOptions={discovery.hierarchyOptions}
-      accessRequest={selectedDetectorCandidateId?undefined:accessRequest} selectedId={selectedPlaceId} selectedGeometry={selectedDetectorCandidateId?undefined:selectedGeometry} selectionRevision={cameraSelectionRevision} cameraSelectionKey={selectedDetectorCandidateId?`candidate:${selectedDetectorCandidateId}`:selectedPlaceId} selectionNode={candidateSelection} active={active} bottomInset={mapBottomInset}
+      accessRequest={selectedDetectorCandidateId?undefined:accessRequest} selectedId={selectedPlaceId} selectedGeometry={selectedDetectorCandidateId?undefined:selectedGeometry} selectionRevision={cameraSelectionRevision} cameraSelectionKey={selectedDetectorCandidateId?`candidate:${selectedDetectorCandidateId}`:selectedPlaceId} selectionNode={candidateSelection??frameSelection} active={active} bottomInset={mapBottomInset}
       {...(cameraRequest?{cameraRequest}:{})}
       onCameraReader={registerCameraReader}
       onViewport={(viewport,camera)=>{onCameraChange?.(camera);onViewportChange?.(viewport);}}
