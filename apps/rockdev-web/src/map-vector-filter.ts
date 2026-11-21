@@ -91,14 +91,34 @@ export function filterMapPlaces<T extends RockdevPlaceV4>(
     stages.filter((stage) => stage !== "UNREVIEWED") as RockdevPlaceLifecycle[],
   );
   const bustedSearchAreas = options?.bustedSearchAreas === true;
-  return places.filter((place) => {
+  const live=places.filter((place) => {
     if('record' in place&&place.record.searchArea?.consumption?.outcome==='SUCCEEDED')return false;
     if(place.lifecycle==='ARCHIVED'||place.lifecycle==='BUSTED'&&place.kind!=='SEARCH_AREA')return false;
-    if (!selectedKinds.has(placeVectorKind(place))) return false;
+    return selectedKinds.has(placeVectorKind(place));
+  });
+  const shown=live.filter((place) => {
     if(place.kind==='CLIMBING_FACILITY')return true;
     if(place.kind==='SEARCH_AREA')return place.lifecycle!=='BUSTED'||bustedSearchAreas;
     return selectedStages.has(place.lifecycle);
   });
+  return withShownContainers(places,live,shown);
+}
+
+const CONTAINER_KINDS=new Set<string>(['REGION','AREA','SECTOR','PLACE']);
+/** A shown place is never containerless (user, 2026-11-21: Praia da Califórnia's advanced boulders lost their started
+ * sector, area and region in RockDB, which had this same rule): every container above a shown place stays, whatever its
+ * own stage, so a stage filter hides a container only when nothing under it is shown. `eligible` is what the other
+ * controls allow; a container whose kind is turned off is passed over, and the one above it still shows. */
+export function withShownContainers<T extends RockdevPlaceV4>(all:readonly T[],eligible:readonly T[],shown:readonly T[]):T[]{
+  if(shown.length===eligible.length)return [...shown];
+  const containers=new Map(all.filter(place=>CONTAINER_KINDS.has(place.kind)).map(place=>[place.placeId,place]));
+  const allowed=new Set(eligible.map(place=>place.placeId)),keep=new Set(shown.map(place=>place.placeId));
+  for(const place of shown){
+    const seen=new Set([place.placeId]);let parent=place.parentPlaceId?containers.get(place.parentPlaceId):undefined;
+    while(parent&&!seen.has(parent.placeId)){seen.add(parent.placeId);if(allowed.has(parent.placeId))keep.add(parent.placeId);
+      parent=parent.parentPlaceId?containers.get(parent.parentPlaceId):undefined;}
+  }
+  return eligible.filter(place=>keep.has(place.placeId));
 }
 
 export function filterMapCandidates(

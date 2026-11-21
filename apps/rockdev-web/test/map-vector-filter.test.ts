@@ -29,6 +29,23 @@ describe("map vector filters",()=>{
     expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages)).toHaveLength(1);
     expect(filterMapCandidates(candidates,mapVectorKinds,mapVectorStages,{bustedOpportunities:true})).toHaveLength(2);
   });
+  it("never leaves a shown place containerless: a started chain over advanced boulders stays (Praia da Califórnia, 11-21)",()=>{
+    const child=(id:string,kind:RockdevPlaceV4["kind"],lifecycle:RockdevPlaceV4["lifecycle"],parentPlaceId:string)=>({...place(id,kind,lifecycle,kind==='BOULDER'?'BOULDER':undefined),parentPlaceId}) as RockdevPlaceV4;
+    const early='DEVELOPMENT_STARTED',advanced='DEVELOPMENT_ADVANCED',boulders=[1,2,3,4,5,6].map(n=>`advanced ${n}`);
+    const sesimbra=[place('Sesimbra','REGION',early),child('Praia da Califórnia e Cabo de Ares','AREA',early,'Sesimbra'),
+      child('Praia da Califórnia','SECTOR',early,'Praia da Califórnia e Cabo de Ares'),...boulders.map(id=>child(id,'BOULDER',advanced,'Praia da Califórnia')),
+      child('started','BOULDER',early,'Praia da Califórnia'),
+      // Nothing advanced under it (Serra da Arrábida): still hidden with its stage.
+      place('Serra da Arrábida','REGION',early),child('Praias da Arrábida','AREA',early,'Serra da Arrábida'),child('rock','BOULDER',early,'Praias da Arrábida'),
+      // An archived boulder never holds its container up.
+      place('Empty','SECTOR',early),child('archived','BOULDER','ARCHIVED','Empty')];
+    const shown=(kinds:readonly string[],stages:readonly string[])=>filterMapPlaces(sesimbra,kinds as never,stages as never).map(p=>p.placeId);
+    expect(shown(mapVectorKinds,[advanced])).toEqual(['Sesimbra','Praia da Califórnia e Cabo de Ares','Praia da Califórnia',...boulders]);
+    // A kind turned off stays off, and the chain above it still shows.
+    expect(shown(mapVectorKinds.filter(kind=>kind!=='AREA'),[advanced])).toEqual(['Sesimbra','Praia da Califórnia',...boulders]);
+    expect(shown(mapVectorKinds,[])).toEqual([]);
+    expect(shown(mapVectorKinds,mapVectorStages)).toHaveLength(14);
+  });
   it("shows busted search areas without revealing other busted places",()=>{
     const places=[
       place("kept","SEARCH_AREA","DEVELOPMENT_STARTED"),

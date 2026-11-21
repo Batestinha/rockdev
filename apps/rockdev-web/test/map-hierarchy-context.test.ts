@@ -45,6 +45,11 @@ describe('shared map navigation context',()=>{
     expect(filterHierarchyPlaces(tree,{...options,stages:[]})).toEqual([]);
     expect(filterHierarchyPlaces(tree,{...options,characteristics:[{key:'TIDE_DEPENDENT'}]})).toEqual([]);
   });
+  it("the list's stage filter keeps the containers above what it shows, and only those (user, 11-21)",()=>{
+    const staged=tree.map(p=>p.placeId==='b'?{...p,lifecycle:'DEVELOPMENT_ADVANCED'} as RockdevPlaceV4:p);
+    expect(filterHierarchyPlaces(staged,{...options,stage:'DEVELOPMENT_ADVANCED'}).map(p=>p.placeId)).toEqual(['r','a','s','b']);
+    expect(filterHierarchyPlaces(staged,{...options,stages:['DEVELOPMENT_ADVANCED']}).map(p=>p.placeId)).toEqual(['r','a','s','b']);
+  });
   it('closing the selection clears footprints and restores automatic zoom browsing',()=>{
     expect(hierarchyContext(tree,undefined,new Set())).toEqual({expansion:undefined,footprints:[],accessSectorIds:[],parkingPlaceIds:[]});
   });
