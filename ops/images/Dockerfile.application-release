@@ -18,7 +18,7 @@ ARG ROCKDEV_MERGIN_INTAKE_BASE_IMAGE
 ARG ROCKDEV_MERGIN_OFFLINE_PUBLISHER_BASE_IMAGE
 ARG ROCKDEV_MERGIN_ATTACHMENT_BASE_IMAGE
 
-FROM ${ROCKDEV_BUILD_IMAGE} AS build
+FROM ${ROCKDEV_BUILD_IMAGE} AS deps
 USER 0:0
 WORKDIR /src
 ENV NODE_ENV=development
@@ -75,25 +75,39 @@ COPY scripts scripts
 COPY db db
 COPY ops ops
 COPY vendor/drawpile/release/drawpile-auth vendor/drawpile/release/drawpile-auth
+
+# Every workspace, for the worker roles that still take their files from it.
+FROM deps AS build
 # Install build dependencies above, then compile the browser in production mode.
 # Inheriting development here removes import.meta.env.PROD application setup.
 ENV NODE_ENV=production
 RUN npm run build
 RUN node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
+# The api and web images build only what they ship (e7, 2026-11-22: with core 2.11.0's types rockdev-api's tsc alone reached
+# ~2.2 GB, and the bundle ~3.4 GB, inside the shared builder's 3 GiB). esbuild emits their JavaScript file by file; the
+# release's host tests run the contracts, API and web typechecks on the exact commit before any activation.
+FROM deps AS app-emit
+ENV NODE_ENV=production
+RUN node scripts/emit-release-js.mjs packages/contracts packages/map-delivery packages/web-ui services/api
+
+FROM app-emit AS web-build
+RUN cd apps/rockdev-web && npx vite build --config vite.release.config.mjs \
+    && cd /src && node scripts/verify-web-release.mjs apps/rockdev-web/dist
+
 FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/packages/map-delivery /app/services/api/dist
-COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
-COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+COPY --from=app-emit --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=app-emit --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
 RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
-COPY --from=build --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
-COPY --from=build --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
-COPY --from=build --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
-COPY --from=build --chown=0:0 /src/services/api/dist /app/services/api/dist
-COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-contracts /app/node_modules/@topomare/geography-contracts
-COPY --from=build --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
-COPY --from=build --chown=0:0 --chmod=0444 /src/ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
+COPY --from=app-emit --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
+COPY --from=app-emit --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
+COPY --from=app-emit --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
+COPY --from=app-emit --chown=0:0 /src/services/api/dist /app/services/api/dist
+COPY --from=app-emit --chown=0:0 /src/node_modules/@topomare/geography-contracts /app/node_modules/@topomare/geography-contracts
+COPY --from=app-emit --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
+COPY --from=app-emit --chown=0:0 --chmod=0444 /src/ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
@@ -253,7 +267,7 @@ USER 0:0
 RUN rm -rf /usr/share/nginx/html/*
 COPY --chown=0:0 ops/images/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --chown=0:0 ops/images/explorer-provider.nginx.conf /etc/nginx/conf.d/explorer-provider.conf
-COPY --from=build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
+COPY --from=web-build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
 COPY --chown=0:0 vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
@@ -270,10 +284,10 @@ USER 101:101
 
 # The source-bound API/web pair can be released while the public field UI stays
 # disabled. Qualify the enabled web target through the candidate static proxy.
-FROM build AS web-qualification-build
+FROM app-emit AS web-qualification-build
 ENV VITE_ROCKDEV_OFFLINE_FIELD_ENABLED=false
-RUN npm --workspace @topomare/rockdev-web run build \
-    && node scripts/verify-web-release.mjs apps/rockdev-web/dist
+RUN cd apps/rockdev-web && npx vite build --config vite.release.config.mjs \
+    && cd /src && node scripts/verify-web-release.mjs apps/rockdev-web/dist
 
 FROM web AS web-qualification
 USER 0:0
