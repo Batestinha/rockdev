@@ -1,18 +1,29 @@
-// The release image's bundle settings (e7, 2026-11-22): the shared builder allows 3 GiB, and the bundle alone took ~3.4 GB
-// (out of heap at 2 GB: rollup held @cesium/engine's whole source graph for the 3D chunk). Same configuration as
-// vite.config.ts, with three release-only changes; vite.config.ts itself (and so the web typecheck) is unchanged:
-// - `cesium` resolves to Cesium's own prebuilt ESM bundle (Build/Cesium/index.js, the build its static runtime ships), so
-//   rollup parses one module instead of the engine's graph. It reads CESIUM_BASE_URL, which `define` sets as before;
-// - Cesium's static runtime (Workers, ThirdParty, Assets, Widgets) is copied into dist/cesium after the bundle is written,
-//   not emitted through rollup: the same files at the same paths;
-// - fewer parallel file operations, and no compressed-size report (console output only).
-import {cpSync,existsSync} from 'node:fs';
+// The release image's bundle settings (e7, 2026-11-22). The shared builder allows 3 GiB with no swap to spare; the bundle
+// ran out of a 2 GB heap in rollup's generate phase. The heap is rollup's syntax trees, so this configuration keeps the two
+// largest ones out of rollup. Same configuration as vite.config.ts otherwise; vite.config.ts (and so the web typecheck) is
+// unchanged. Release-only changes:
+// - Cesium is external: the browser imports Cesium's own prebuilt ESM bundle (Build/Cesium/index.js, self-contained) from
+//   /cesium/index.js beside its static runtime, when 3D opens, as before. It finds its base URL from import.meta.url,
+//   /cesium/, the value CESIUM_BASE_URL is defined as. The build fails if the bundle imports a name Cesium does not export.
+// - A country's region outlines (@topomare/administrative-areas/regions/XX.js, generated `export default <JSON>;`) become
+//   `export default JSON.parse("<the same JSON>")`: the same data and module, one string instead of a million array nodes.
+// - Cesium's static runtime is copied into dist/cesium after the bundle is written, not emitted through rollup.
+// - Fewer parallel file operations, and no compressed-size report (console output only).
+import {cpSync,existsSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
+import {init,parse} from 'es-module-lexer';
+import {regionOutlinesPlugin} from './release-region-outlines.mjs';
 import base from './vite.config.ts';
 
 const cesiumBuild=fileURLToPath(new URL('../../node_modules/cesium/Build/Cesium/',import.meta.url));
+const CESIUM_URL='/cesium/index.js';
 const flat=plugins=>(plugins??[]).flatMap(plugin=>Array.isArray(plugin)?flat(plugin):[plugin]);
+
+async function cesiumExports(){
+  await init;
+  return new Set(parse(readFileSync(resolve(cesiumBuild,'index.js'),'utf8'))[1].map(entry=>entry.n));
+}
 
 export default env=>{
   const config=typeof base==='function'?base(env):base;
@@ -23,20 +34,31 @@ export default env=>{
     // Keep its dev-server middleware; replace its generateBundle emit with a copy once the bundle is on disk.
     const {generateBundle:_emit,...kept}=plugin;
     return {...kept,configResolved(resolved){outDir=resolve(resolved.root,resolved.build.outDir);},
-      writeBundle(){
+      async writeBundle(_options,bundle){
+        // Rollup does not check names imported from an external module, so check them against Cesium's own exports.
+        const exported=await cesiumExports(),missing=new Set();let imported=0;
+        for(const chunk of Object.values(bundle))if(chunk.type==='chunk')
+          for(const name of [...chunk.importedBindings?.cesium??[],...chunk.importedBindings?.[CESIUM_URL]??[]]){
+            imported++;if(name!=='*'&&!exported.has(name))missing.add(name);
+          }
+        if(!imported)throw Error('The bundle imports nothing from Cesium; the release check cannot see its imports');
+        if(missing.size)throw Error('Cesium\'s prebuilt bundle does not export: '+[...missing].join(', '));
+        console.log(`Cesium external: ${imported} imported bindings, all exported by ${CESIUM_URL}`);
         for(const directory of ['Workers','ThirdParty','Assets','Widgets']){
           const from=resolve(cesiumBuild,directory);
           if(!existsSync(from))throw Error(`Cesium static runtime missing: ${from}`);
           cpSync(from,resolve(outDir,'cesium',directory),{recursive:true});
         }
+        cpSync(resolve(cesiumBuild,'index.js'),resolve(outDir,'cesium','index.js'));
       }};
   });
-  const prebuilt=resolve(cesiumBuild,'index.js');
-  if(!existsSync(prebuilt))throw Error(`Cesium prebuilt bundle missing: ${prebuilt}`);
-  const aliases=Array.isArray(config.resolve?.alias)?config.resolve.alias
-    :Object.entries(config.resolve?.alias??{}).map(([find,replacement])=>({find,replacement}));
-  return {...config,plugins,
-    resolve:{...config.resolve,alias:[{find:/^cesium$/u,replacement:prebuilt},...aliases]},
+  if(!existsSync(resolve(cesiumBuild,'index.js')))throw Error('Cesium prebuilt bundle missing: '+cesiumBuild);
+  const rollupOptions=config.build?.rollupOptions??{};
+  if(Array.isArray(rollupOptions.output))throw Error('vite.release.config.mjs expects one rollup output');
+  const external=rollupOptions.external;
+  if(external!==undefined&&!Array.isArray(external))throw Error('vite.release.config.mjs expects array externals');
+  return {...config,plugins:[regionOutlinesPlugin(),...plugins],
     build:{...config.build,reportCompressedSize:false,
-      rollupOptions:{...config.build?.rollupOptions,maxParallelFileOps:parallel}}};
+      rollupOptions:{...rollupOptions,maxParallelFileOps:parallel,external:[...(external??[]),/^cesium$/u],
+        output:{...rollupOptions.output,paths:{...rollupOptions.output?.paths,cesium:CESIUM_URL}}}}};
 };

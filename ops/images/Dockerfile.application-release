@@ -92,8 +92,10 @@ ENV NODE_ENV=production
 RUN node scripts/emit-release-js.mjs packages/contracts packages/map-delivery packages/web-ui services/api
 
 FROM app-emit AS web-build
-RUN cd apps/rockdev-web && npx vite build --config vite.release.config.mjs \
-    && cd /src && node scripts/verify-web-release.mjs apps/rockdev-web/dist
+RUN node --test scripts/test/release-web-bundle.test.mjs \
+    && cd apps/rockdev-web && npx vite build --config vite.release.config.mjs \
+    && cd /src && node scripts/verify-web-release.mjs apps/rockdev-web/dist \
+    && node scripts/verify-cesium-release.mjs apps/rockdev-web/dist
 
 FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
@@ -287,7 +289,8 @@ USER 101:101
 FROM app-emit AS web-qualification-build
 ENV VITE_ROCKDEV_OFFLINE_FIELD_ENABLED=false
 RUN cd apps/rockdev-web && npx vite build --config vite.release.config.mjs \
-    && cd /src && node scripts/verify-web-release.mjs apps/rockdev-web/dist
+    && cd /src && node scripts/verify-web-release.mjs apps/rockdev-web/dist \
+    && node scripts/verify-cesium-release.mjs apps/rockdev-web/dist
 
 FROM web AS web-qualification
 USER 0:0
