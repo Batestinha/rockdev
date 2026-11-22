@@ -220,10 +220,10 @@ export function createDrawpileCommandAgentServer(
       return reply.code(503).send({ error: "unavailable" });
     }
     if (error instanceof NativeRunnerUnavailableError) {
-      // The native agent failed or answered outside its contract: retryable, and logged (2026-11-22: it fell through to
-      // an unlogged 500 and hid a wedged Drawpile session for a day).
+      // The native agent failed or answered outside its contract: retryable on the caller's own backoff, and logged
+      // (2026-11-22: it fell through to an unlogged 500 and hid a wedged Drawpile session for a day). No retry-after:
+      // this is not a short busy state, and the drawing outbox backs off 2^attempts on its own.
       process.stderr.write(JSON.stringify({ event: "drawpile_native_unavailable", message: error.message.slice(0, 500) }) + "\n");
-      reply.header("retry-after", "5");
       return reply.code(503).send({ error: "native_unavailable" });
     }
     if (error instanceof CommandRequestError || error instanceof ZodError) {

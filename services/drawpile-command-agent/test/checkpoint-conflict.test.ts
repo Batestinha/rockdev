@@ -103,13 +103,13 @@ describe("the agent's answers to failures it does not name", () => {
     headers: { authorization: `Bearer ${serviceToken}`, "content-type": "application/json", "idempotency-key": request.idempotencyKey },
   });
 
-  it("answers a native failure as a retryable 503 and a cut conflict as a 409 rejection", async () => {
+  it("answers a native failure as a 503 without retry-after and a cut conflict as a 409 rejection", async () => {
     const spy = vi.spyOn(process.stderr, "write").mockImplementation((() => true) as never);
     try {
       const unavailable = await checkpoint(await serverThrowing(new NativeRunnerUnavailableError()));
       expect(unavailable.statusCode).toBe(503);
       expect(unavailable.json()).toEqual({ error: "native_unavailable" });
-      expect(unavailable.headers["retry-after"]).toBe("5");
+      expect(unavailable.headers["retry-after"]).toBeUndefined();
       const conflict = await checkpoint(await serverThrowing(new RevisionCheckpointRejectedError("export_cut_conflict")));
       expect(conflict.statusCode).toBe(409);
       expect(conflict.json()).toEqual({ error: "export_cut_conflict" });
