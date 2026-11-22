@@ -5,6 +5,10 @@ import {mkdir,mkdtemp,readdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
+import {fileURLToPath} from 'node:url';
+import {transform} from 'esbuild';
+import {init,parse} from 'es-module-lexer';
+import {antdBarrelMap,antdImportsPlugin,rewriteAntdImports} from '../../apps/rockdev-web/release-antd-imports.mjs';
 import {REGION_OUTLINE_HEAD,regionOutlineModule,regionOutlinesPlugin} from '../../apps/rockdev-web/release-region-outlines.mjs';
 import {CESIUM_RUNTIME_DIRECTORIES,verifyCesiumRelease} from '../verify-cesium-release.mjs';
 
@@ -93,9 +97,97 @@ test('nginx serves /cesium/ revalidated, with the same shared headers as the ser
   }
 });
 
+const antdBarrel=fileURLToPath(new URL('../../node_modules/antd/es/index.js',import.meta.url));
+const antdMap=()=>antdBarrelMap(antdBarrel);
+
+test('the antd map is the installed barrel: every name, re-exported from the very file and binding the barrel uses',async()=>{
+  await init;const map=antdMap();
+  // Derived independently of the map: the names the barrel exports, as the module lexer reads them.
+  const exported=parse(await readFile(antdBarrel,'utf8'))[1].map(entry=>entry.n).sort();
+  assert.deepStrictEqual([...map.keys()].sort(),exported);
+  for(const [name,target] of map){
+    const file=fileURLToPath(new URL('../../node_modules/'+target.source,import.meta.url));
+    const names=parse(await readFile(file,'utf8'))[1].map(entry=>entry.n);
+    assert.ok(names.includes(target.imported),`${target.source} exports ${target.imported} (${name})`);
+  }
+  for(const name of ['theme','App','ConfigProvider','message','Button'])assert.equal(map.get(name)?.imported,'default',name);
+  assert.equal(map.get('theme').source,'antd/es/theme/index.js');
+  assert.equal(map.get('ConfigProvider').source,'antd/es/config-provider/index.js');
+  assert.deepStrictEqual(map.get('unstableSetRender'),{source:'antd/es/config-provider/UnstableContext.js',imported:'unstableSetRender'});
+  const directory=await mkdtemp(resolve(tmpdir(),'rockdev-antd-barrel-'));
+  try{
+    await writeFile(resolve(directory,'index.js'),"export { default as Button } from './button';\nimport './style.css';\n");
+    await mkdir(resolve(directory,'button'));await writeFile(resolve(directory,'button','index.js'),'export default 1;');
+    assert.throws(()=>antdBarrelMap(resolve(directory,'index.js')),/not a plain re-export: import '\.\/style\.css'/u);
+  }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('TypeScript imports from antd become per-component imports: type imports, X as Y, theme/App/ConfigProvider, the locale',async()=>{
+  const source=`import { type ButtonProps, Button, Space as AntSpace, theme, App, ConfigProvider } from 'antd';
+import type { TableProps } from 'antd';
+import ptPT from 'antd/locale/pt_PT.js';
+export { Typography, Flex as Row2 } from 'antd';
+export const used=(props:ButtonProps,table?:TableProps<object>)=>[Button,AntSpace,theme.useToken,App,ConfigProvider,ptPT,props,table];`;
+  const {code:compiled}=await transform(source,{loader:'ts',format:'esm',target:'es2022'});
+  const result=await rewriteAntdImports(compiled,antdMap());
+  assert.ok(result);assert.equal(result.kept,0);
+  assert.doesNotMatch(result.code,/from\s*["']antd["']/u);
+  for(const expected of ['import { default as Button } from "antd/es/button/index.js";',
+    'import { default as AntSpace } from "antd/es/space/index.js";','import { default as theme } from "antd/es/theme/index.js";',
+    'import { default as App } from "antd/es/app/index.js";','import { default as ConfigProvider } from "antd/es/config-provider/index.js";',
+    'export { default as Typography } from "antd/es/typography/index.js";','export { default as Row2 } from "antd/es/flex/index.js";'])
+    assert.ok(result.code.includes(expected),expected);
+  assert.match(result.code,/from\s*["']antd\/locale\/pt_PT\.js["']/u,'the locale import is untouched');
+  assert.doesNotMatch(result.code,/TableProps|ButtonProps/u,'type-only names bind nothing at runtime');
+  // Literal `type` specifiers, should any survive a transform, are dropped; a statement of only types disappears.
+  const literal=await rewriteAntdImports('import { type X, Button as B } from "antd";\nimport { type Y } from "antd";\nB;',antdMap());
+  assert.equal(literal.code,'import { default as B } from "antd/es/button/index.js";\n\nB;');
+});
+
+test('antd imports the rewrite cannot keep equivalent are refused, and the ones it leaves are counted',async()=>{
+  const map=antdMap();
+  await assert.rejects(rewriteAntdImports('import antd from "antd";',map),/antd has no default export/u);
+  await assert.rejects(rewriteAntdImports('import antd, { Button } from "antd";',map),/antd has no default export/u);
+  await assert.rejects(rewriteAntdImports('import { NotAComponent } from "antd";',map),/antd does not export NotAComponent/u);
+  for(const kept of ['import * as antd from "antd";','import "antd";','export * from "antd";','const m=import("antd");']){
+    const result=await rewriteAntdImports(kept,map);
+    assert.equal(result.code,kept,kept);assert.equal(result.kept,1,kept);assert.equal(result.rewritten,0,kept);
+  }
+  assert.equal(await rewriteAntdImports('import x from "antd-mobile";\nimport y from "./antd.js";',map),null);
+  const plugin=antdImportsPlugin(antdBarrel),context={error(message){throw Error(message);}};
+  assert.equal(await plugin.transform.call(context,'import { Button } from "./index.js";','/src/node_modules/antd/es/space/index.js'),null,
+    "antd's own modules are never rewritten");
+  await assert.rejects(plugin.transform.call(context,'import { Nope } from "antd";','/src/apps/rockdev-web/src/a.tsx'),/a\.tsx: antd does not export Nope/u);
+});
+
+test('every antd import in the web app, web-ui and the core dist rewrites to the barrel\'s own component files',async()=>{
+  const map=antdMap(),root=fileURLToPath(new URL('../../',import.meta.url)),names=new Set();let modules=0,statements=0;
+  const files=async(directory,pattern)=>(await readdir(resolve(root,directory),{recursive:true})).filter(name=>pattern.test(name)&&
+    !/(^|\/)(test|__tests__)\/|\.(test|spec)\.[jt]sx?$|\.d\.ts$/u.test(name)).map(name=>resolve(root,directory,name));
+  const inputs=[...await files('apps/rockdev-web/src',/\.tsx?$/u),...await files('packages/web-ui/src',/\.tsx?$/u),
+    ...await files('node_modules/@topomare/rockexplorer/dist',/\.js$/u)];
+  for(const file of inputs){
+    const original=await readFile(file,'utf8');if(!original.includes('antd'))continue;
+    const code=file.endsWith('.js')?original:(await transform(original,{loader:file.endsWith('x')?'tsx':'ts',jsx:'automatic',format:'esm',target:'es2022'})).code;
+    const result=await rewriteAntdImports(code,map);if(!result)continue;
+    assert.equal(result.kept,0,`${file} keeps an antd import the rewrite cannot narrow`);
+    assert.doesNotMatch(result.code,/from\s*["']antd["']/u,file);
+    for(const match of result.code.matchAll(/(?:import|export) \{ (\w+) as (\w+) \} from "(antd\/es\/[^"]+)";/gu)){
+      const name=[...map].find(([,target])=>target.source===match[3]&&target.imported===match[1])?.[0];
+      assert.ok(name,`${file}: ${match[3]} ${match[1]} is a barrel export`);names.add(name);
+    }
+    modules++;statements+=result.rewritten;
+  }
+  assert.ok(modules>10&&statements>=modules,`antd importers found: ${modules} modules, ${statements} statements`);
+  for(const name of ['Button','ConfigProvider','App','theme'])assert.ok(names.has(name),`${name} is in use`);
+  console.log(`antd: ${statements} statements in ${modules} modules, ${names.size} of ${map.size} barrel exports in use`);
+});
+
 test('the release configuration takes the transform from its tested module',async()=>{
   const config=await readFile(new URL('../../apps/rockdev-web/vite.release.config.mjs',import.meta.url),'utf8');
   assert.match(config,/from '\.\/release-region-outlines\.mjs'/u);
+  assert.match(config,/from '\.\/release-antd-imports\.mjs'/u);
+  assert.match(config,/antdImportsPlugin\(antdBarrel\)\]/u);
   assert.match(config,/external:\[\.\.\.\(external\?\?\[\]\),\/\^cesium\$\/u\]/u);
   assert.ok(config.includes("CESIUM_URL='/cesium/index.js'"));
 });

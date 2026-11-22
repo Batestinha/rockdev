@@ -8,16 +8,20 @@
 // - A country's region outlines (@topomare/administrative-areas/regions/XX.js, generated `export default <JSON>;`) become
 //   `export default JSON.parse("<the same JSON>")`: the same data and module, one string instead of a million array nodes.
 // - Cesium's static runtime is copied into dist/cesium after the bundle is written, not emitted through rollup.
+// - Named imports from 'antd' load the component files the barrel re-exports, not the whole barrel
+//   (release-antd-imports.mjs): the same module instances, about half of antd/es and rc-* no longer parsed.
 // - Fewer parallel file operations, and no compressed-size report (console output only).
 import {cpSync,existsSync,readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {resolve} from 'node:path';
 import {init,parse} from 'es-module-lexer';
 import {regionOutlinesPlugin} from './release-region-outlines.mjs';
+import {antdImportsPlugin} from './release-antd-imports.mjs';
 import base from './vite.config.ts';
 
 const cesiumBuild=fileURLToPath(new URL('../../node_modules/cesium/Build/Cesium/',import.meta.url));
 const CESIUM_URL='/cesium/index.js';
+const antdBarrel=fileURLToPath(new URL('../../node_modules/antd/es/index.js',import.meta.url));
 const flat=plugins=>(plugins??[]).flatMap(plugin=>Array.isArray(plugin)?flat(plugin):[plugin]);
 
 async function cesiumExports(){
@@ -57,7 +61,7 @@ export default env=>{
   if(Array.isArray(rollupOptions.output))throw Error('vite.release.config.mjs expects one rollup output');
   const external=rollupOptions.external;
   if(external!==undefined&&!Array.isArray(external))throw Error('vite.release.config.mjs expects array externals');
-  return {...config,plugins:[regionOutlinesPlugin(),...plugins],
+  return {...config,plugins:[regionOutlinesPlugin(),...plugins,antdImportsPlugin(antdBarrel)],
     build:{...config.build,reportCompressedSize:false,
       rollupOptions:{...rollupOptions,maxParallelFileOps:parallel,external:[...(external??[]),/^cesium$/u],
         output:{...rollupOptions.output,paths:{...rollupOptions.output?.paths,cesium:CESIUM_URL}}}}};
