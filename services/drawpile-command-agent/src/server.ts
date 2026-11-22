@@ -1,4 +1,4 @@
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import {
   DrawpileCommandAgentContractSchema,
   DrawpileCommandIdempotencyKeySchema,
@@ -13,6 +13,7 @@ import Fastify, {
 import { ZodError, z } from "zod";
 import type { DrawpileCommandAgentConfig } from "./config.js";
 import { REQUIRED_DRAWPILE_SERVER_CAPABILITY } from "./native-contract.js";
+import { NativeRunnerUnavailableError } from "./native-runner.js";
 import {
   CommandDeferredError,
   CommandExecutionUnavailableError,
@@ -218,6 +219,13 @@ export function createDrawpileCommandAgentServer(
       reply.header("retry-after", "1");
       return reply.code(503).send({ error: "unavailable" });
     }
+    if (error instanceof NativeRunnerUnavailableError) {
+      // The native agent failed or answered outside its contract: retryable, and logged (2026-11-22: it fell through to
+      // an unlogged 500 and hid a wedged Drawpile session for a day).
+      process.stderr.write(JSON.stringify({ event: "drawpile_native_unavailable", message: error.message.slice(0, 500) }) + "\n");
+      reply.header("retry-after", "5");
+      return reply.code(503).send({ error: "native_unavailable" });
+    }
     if (error instanceof CommandRequestError || error instanceof ZodError) {
       return reply.code(400).send({ error: "invalid_request" });
     }
@@ -234,7 +242,13 @@ export function createDrawpileCommandAgentServer(
     ) {
       return reply.code(400).send({ error: "invalid_request" });
     }
-    return reply.code(500).send({ error: "internal_error" });
+    // Anything unexpected is logged with a correlation id; the response names only that id (2026-11-22).
+    const correlationId = randomUUID();
+    const unexpected = error as { name?: unknown; message?: unknown; stack?: unknown };
+    process.stderr.write(JSON.stringify({ event: "drawpile_command_agent_internal_error", correlationId,
+      name: typeof unexpected.name === "string" ? unexpected.name : typeof error,
+      message: String(unexpected.message ?? "").slice(0, 2000), stack: String(unexpected.stack ?? "").slice(0, 8000) }) + "\n");
+    return reply.code(500).send({ error: "internal_error", correlationId });
   });
 
   return server;

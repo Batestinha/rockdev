@@ -6,7 +6,9 @@ import {
   type DrawingRevisionReleaseResponse,
   type DrawingRevisionRequest,
 } from "@topomare/rockdev-contracts";
+import { revisionCheckpointExportNonce } from "./native-contract.js";
 import {
+  NativeExportCutConflictError,
   NativeRevisionRejectedError,
   type DrawpileNativeRunner,
 } from "./native-runner.js";
@@ -58,12 +60,32 @@ export class DrawpileRevisionCoordinator {
         const checkpoint = await this.runner.checkpointRevision(request, evidence, layerNames);
         return withPresentations(this.store.completeRevision(request, checkpoint));
       } catch (error) {
+        if (error instanceof NativeExportCutConflictError) this.#logCutConflict(request, error);
         if (error instanceof NativeRevisionRejectedError) {
           throw new RevisionCheckpointRejectedError(error.code);
         }
         throw error;
       }
     });
+  }
+
+  /** The session's active cut was sealed by another request (2026-11-22, Dinossauros): name which stored request it was,
+   * by recomputing each one's deterministic nonce, so the wedge can be settled through that request's own release. */
+  #logCutConflict(request: DrawingRevisionRequest, conflict: NativeExportCutConflictError): void {
+    let sealing: { idempotencyKey: string; state: string; createdAt: string } | undefined;
+    let stored = 0;
+    try {
+      const records = this.store.revisionCheckpointsFor(request.drawingDocumentId, request.drawpileSessionUlid);
+      stored = records.length;
+      sealing = records.find((record) => revisionCheckpointExportNonce({ idempotencyKey: record.idempotencyKey,
+        drawingDocumentId: request.drawingDocumentId, drawpileSessionUlid: request.drawpileSessionUlid }) === conflict.activeNonce);
+    } catch { /* the conflict is still reported below without the sealing key */ }
+    process.stderr.write(JSON.stringify({ event: "drawpile_export_cut_conflict",
+      drawingDocumentId: request.drawingDocumentId, drawpileSessionUlid: request.drawpileSessionUlid,
+      idempotencyKey: request.idempotencyKey, requestedNonce: conflict.requestedNonce, activeNonce: conflict.activeNonce,
+      activeRecordingFileName: conflict.activeRecordingFileName, storedCheckpoints: stored,
+      sealingKey: sealing?.idempotencyKey ?? null, sealingKeyState: sealing?.state ?? null,
+      sealingKeyCreatedAt: sealing?.createdAt ?? null }) + "\n");
   }
 
   release(input: {

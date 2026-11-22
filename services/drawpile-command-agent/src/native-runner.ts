@@ -96,6 +96,14 @@ export class NativeRevisionRejectedError extends Error {
   }
 }
 
+/** The session already holds an active export cut sealed with another nonce (2026-11-22: a checkpoint that crashed
+ * between sealing and recording left Dinossauros' session wedged, and every other request met that cut). */
+export class NativeExportCutConflictError extends NativeRevisionRejectedError {
+  constructor(readonly requestedNonce: string, readonly activeNonce: string, readonly activeRecordingFileName: string) {
+    super("export_cut_conflict");
+  }
+}
+
 export interface SubprocessNativeRunnerOptions {
   executablePath: string;
   accountPassword: Buffer;
@@ -380,12 +388,12 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
     if (evidence.status === "rejected") {
       throw new NativeRevisionRejectedError(evidence.code);
     }
-    if (
-      evidence.drawpileSessionUlid !== request.drawpileSessionUlid ||
-      evidence.exportNonce !== envelope.request.exportNonce ||
-      evidence.recordingFileName !==
-        `.topomare-export-${request.drawpileSessionUlid}-${evidence.exportNonce}.dprec`
-    ) {
+    if (evidence.drawpileSessionUlid !== request.drawpileSessionUlid) throw new NativeRunnerUnavailableError();
+    if (evidence.exportNonce !== envelope.request.exportNonce) {
+      throw new NativeExportCutConflictError(envelope.request.exportNonce, evidence.exportNonce, evidence.recordingFileName);
+    }
+    if (evidence.recordingFileName !==
+        `.topomare-export-${request.drawpileSessionUlid}-${evidence.exportNonce}.dprec`) {
       throw new NativeRunnerUnavailableError();
     }
     return DrawingRevisionCheckpointSchema.parse({
