@@ -1,11 +1,14 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildNativeRevisionCheckpointEnvelope, revisionCheckpointExportNonce } from "../src/native-contract.js";
 import { NativeExportCutConflictError, NativeRunnerUnavailableError } from "../src/native-runner.js";
 import { DrawpileRevisionCoordinator, RevisionCheckpointRejectedError } from "../src/revision-coordinator.js";
 import { createDrawpileCommandAgentServer } from "../src/server.js";
+import { DurableCommandStore } from "../src/store.js";
 import type { CommandProcessor } from "../src/processor.js";
 import { provisionFixture } from "./fixtures.js";
 
@@ -77,6 +80,30 @@ describe("a session already holding another request's export cut", () => {
     expect(logged).toMatchObject({ idempotencyKey: request.idempotencyKey, activeNonce,
       requestedNonce: revisionCheckpointExportNonce(request), storedCheckpoints: 2,
       sealingKey, sealingKeyState: "PENDING", sealingKeyCreatedAt: "2026-11-21T15:58:24.434Z" });
+  });
+});
+
+describe("the stored checkpoints of one document's session", () => {
+  const roots: string[] = [];
+  afterEach(async () => { await Promise.all(roots.splice(0).map((root) => rm(root, { recursive: true, force: true }))); });
+  it("are read from the real store by document and session, and their nonces name the sealing one", async () => {
+    const parent = await mkdtemp(join(tmpdir(), "topomare-drawpile-agent-conflict-"));
+    roots.push(parent);
+    const root = join(parent, "state");
+    await mkdir(root, { mode: 0o700 });
+    const store = await DurableCommandStore.open(root);
+    try {
+      const sealing = { ...request, idempotencyKey: sealingKey };
+      const otherDocument = { ...request, idempotencyKey: `${sealingKey}:other`, drawingDocumentId: "118fd3dd-7f55-7c33-b2c7-66c6f7f14d20" };
+      for (const value of [sealing, request, otherDocument]) expect(store.recordOrLoadRevision(value).state).toBe("PENDING");
+      const stored = store.revisionCheckpointsFor(request.drawingDocumentId, request.drawpileSessionUlid);
+      expect(stored.map((record) => [record.idempotencyKey, record.state])).toEqual([
+        [sealingKey, "PENDING"], [request.idempotencyKey, "PENDING"]]);
+      expect(stored.every((record) => /^\d{4}-\d{2}-\d{2}T/u.test(record.createdAt))).toBe(true);
+      const activeNonce = revisionCheckpointExportNonce(sealing);
+      expect(stored.filter((record) => revisionCheckpointExportNonce({ ...request, idempotencyKey: record.idempotencyKey }) === activeNonce)
+        .map((record) => record.idempotencyKey)).toEqual([sealingKey]);
+    } finally { store.close(); }
   });
 });
 
