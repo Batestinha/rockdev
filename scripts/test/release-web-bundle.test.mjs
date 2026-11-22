@@ -134,9 +134,17 @@ export const used=(props:ButtonProps,table?:TableProps<object>)=>[Button,AntSpac
   assert.doesNotMatch(result.code,/from\s*["']antd["']/u);
   for(const expected of ['import { default as Button } from "antd/es/button/index.js";',
     'import { default as AntSpace } from "antd/es/space/index.js";','import { default as theme } from "antd/es/theme/index.js";',
-    'import { default as App } from "antd/es/app/index.js";','import { default as ConfigProvider } from "antd/es/config-provider/index.js";',
-    'export { default as Typography } from "antd/es/typography/index.js";','export { default as Row2 } from "antd/es/flex/index.js";'])
+    'import { default as App } from "antd/es/app/index.js";','import { default as ConfigProvider } from "antd/es/config-provider/index.js";'])
     assert.ok(result.code.includes(expected),expected);
+  // What esbuild's TypeScript transform (the one vite uses) makes of a re-export from 'antd' is esbuild's own behaviour,
+  // the same with or without this rewrite; record it, and require any re-export it keeps to be rewritten too.
+  const kept=/export\s*\{[^}]*Typography/u.test(compiled);
+  console.log(`esbuild's TypeScript transform ${kept?'keeps':'drops'} \`export {Typography, Flex as Row2} from 'antd'\``);
+  if(kept)assert.ok(result.code.includes('export { default as Typography } from "antd/es/typography/index.js";'),result.code);
+  // Re-exports as the rewrite sees them in JavaScript (the core's dist, web-ui): each to its component file.
+  const reexport=await rewriteAntdImports('export { Typography, Flex as Row2 } from "antd";\nexport const x = 1;',antdMap());
+  assert.equal(reexport.code,'export { default as Typography } from "antd/es/typography/index.js"; '+
+    'export { default as Row2 } from "antd/es/flex/index.js";\nexport const x = 1;');
   assert.match(result.code,/from\s*["']antd\/locale\/pt_PT\.js["']/u,'the locale import is untouched');
   assert.doesNotMatch(result.code,/TableProps|ButtonProps/u,'type-only names bind nothing at runtime');
   // Literal `type` specifiers, should any survive a transform, are dropped; a statement of only types disappears.
