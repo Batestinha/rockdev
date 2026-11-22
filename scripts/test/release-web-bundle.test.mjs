@@ -1,7 +1,7 @@
 // The release bundle's two memory measures (vite.release.config.mjs; e7, 2026-11-22): region outlines served as one JSON
 // string, and Cesium imported from its own prebuilt bundle at /cesium/index.js.
 import assert from 'node:assert/strict';
-import {mkdir,mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
+import {mkdir,mkdtemp,readdir,readFile,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {resolve} from 'node:path';
 import {test} from 'node:test';
@@ -68,6 +68,29 @@ test('the Cesium release check requires the prebuilt bundle byte for byte, an im
     await writeFile(resolve(dist,'assets','scene.js'),'import{Cartesian2 as e}from"./cesium-scene.js";');
     await assert.rejects(verifyCesiumRelease(dist,cesium),/No compiled module imports \/cesium\/index\.js/u);
   }finally{await rm(directory,{recursive:true,force:true});}
+});
+
+test('nginx serves /cesium/ revalidated, with the same shared headers as the server, in every image that ships it',async()=>{
+  const images=new URL('../../ops/images/',import.meta.url),INCLUDE='include /etc/nginx/rockdev-isolation-headers.inc;';
+  const conf=await readFile(new URL('nginx.conf',images),'utf8'),shared=await readFile(new URL('nginx-isolation-headers.inc',images),'utf8');
+  for(const header of ['Cross-Origin-Opener-Policy "same-origin"','Cross-Origin-Embedder-Policy "require-corp"',
+    'Cross-Origin-Resource-Policy "same-origin"','Permissions-Policy'])assert.ok(shared.includes('add_header '+header),header);
+  // Server-level directives are the lines at brace depth 1: headers there come only from the shared include.
+  let depth=0;const serverLevel=[];
+  for(const line of conf.split('\n')){const text=line.trim();if(depth===1)serverLevel.push(text);
+    depth+=(text.match(/\{/gu)??[]).length-(text.match(/\}/gu)??[]).length;}
+  assert.ok(serverLevel.includes(INCLUDE),'the server block includes the shared headers');
+  assert.ok(!serverLevel.some(text=>text.startsWith('add_header')),'server-level headers live only in the shared include');
+  const cesium=/location \^~ \/cesium\/ \{([^}]*)\}/u.exec(conf)?.[1]??'';
+  assert.match(cesium,/add_header Cache-Control "no-cache" always;/u);
+  assert.ok(cesium.includes(INCLUDE),'/cesium/ keeps the shared headers');
+  assert.match(cesium,/try_files \$uri =404;/u);
+  for(const name of (await readdir(images)).filter(file=>file.startsWith('Dockerfile'))){
+    const dockerfile=await readFile(new URL(name,images),'utf8');
+    if(!dockerfile.includes('ops/images/nginx.conf /etc/nginx/conf.d/default.conf'))continue;
+    assert.ok(dockerfile.includes('ops/images/nginx-isolation-headers.inc /etc/nginx/rockdev-isolation-headers.inc'),
+      name+' ships nginx.conf without the shared header include it needs');
+  }
 });
 
 test('the release configuration takes the transform from its tested module',async()=>{

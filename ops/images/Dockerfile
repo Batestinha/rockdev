@@ -363,6 +363,7 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.frontend.map-pmtiles-url=${VITE_ROCKDEV_MAP_PMTILES_URL} \
       de.topomare.rockdev.frontend.map-source-version=${VITE_ROCKDEV_MAP_SOURCE_VERSION}
 COPY ops/images/nginx.conf /etc/nginx/conf.d/default.conf
+COPY ops/images/nginx-isolation-headers.inc /etc/nginx/rockdev-isolation-headers.inc
 COPY --from=web-build /src/apps/rockdev-web/dist /usr/share/nginx/html
 COPY vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
 RUN set -eu; \
