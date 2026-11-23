@@ -601,6 +601,25 @@ export function buildNativeExportFreezeEnvelope(
   });
 }
 
+/** The export nonce a revision checkpoint seals its Drawpile cut with: deterministic per idempotency key, document and
+ * session (the same derivation buildNativeRevisionCheckpointEnvelope uses). Lets the agent name which stored request
+ * sealed a session's active cut when another request meets it (2026-11-22). */
+export function revisionCheckpointExportNonce(request: { idempotencyKey: string; drawingDocumentId: string;
+  drawpileSessionUlid: string }): string {
+  const identityDigest = sha256(Buffer.from(
+    `TOPOMARE_DRAWPILE_REVISION_ID_V1\n${request.idempotencyKey}\n` +
+      `${request.drawingDocumentId}\n${request.drawpileSessionUlid}\n`,
+    "utf8",
+  ));
+  const deterministicUuid = `${identityDigest.slice(0, 8)}-${identityDigest.slice(8, 12)}-` +
+    `5${identityDigest.slice(13, 16)}-a${identityDigest.slice(17, 20)}-${identityDigest.slice(20, 32)}`;
+  return sha256(Buffer.from(
+    `TOPOMARE_DRAWPILE_EXPORT_CUT_V1\n${deterministicUuid}\n` +
+      `${request.drawingDocumentId}\n${request.drawpileSessionUlid}\n`,
+    "utf8",
+  ));
+}
+
 export function buildNativeRevisionCheckpointEnvelope(
   requestValue: DrawingRevisionRequest,
   provisionEvidence: ProvisionEvidence,

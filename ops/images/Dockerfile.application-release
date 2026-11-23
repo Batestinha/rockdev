@@ -18,7 +18,7 @@ ARG ROCKDEV_MERGIN_INTAKE_BASE_IMAGE
 ARG ROCKDEV_MERGIN_OFFLINE_PUBLISHER_BASE_IMAGE
 ARG ROCKDEV_MERGIN_ATTACHMENT_BASE_IMAGE
 
-FROM ${ROCKDEV_BUILD_IMAGE} AS build
+FROM ${ROCKDEV_BUILD_IMAGE} AS deps
 USER 0:0
 WORKDIR /src
 ENV NODE_ENV=development
@@ -75,11 +75,20 @@ COPY scripts scripts
 COPY db db
 COPY ops ops
 COPY vendor/drawpile/release/drawpile-auth vendor/drawpile/release/drawpile-auth
+
+# Every workspace, for the roles that still take their files from it.
+FROM deps AS build
 # Install build dependencies above, then compile the browser in production mode.
 # Inheriting development here removes import.meta.env.PROD application setup.
 ENV NODE_ENV=production
 RUN npm run build
 RUN node scripts/verify-web-release.mjs apps/rockdev-web/dist
+
+# The Drawpile command agent ships alone (2026-11-22): esbuild emits only the contracts and the agent, so its image needs
+# no web bundle and no other workspace's tsc. The contracts and agent typechecks run on the exact commit before release.
+FROM deps AS agent-emit
+ENV NODE_ENV=production
+RUN node scripts/emit-release-js.mjs packages/contracts services/drawpile-command-agent
 
 FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
@@ -192,10 +201,23 @@ USER 62004:62004
 FROM ${ROCKDEV_DRAWPILE_COMMAND_AGENT_BASE_IMAGE} AS drawpile-command-agent
 USER 0:0
 RUN rm -rf /app/packages/contracts /app/services/drawpile-command-agent/dist
-COPY --from=build --chown=0:0 /src/packages/contracts /app/packages/contracts
-COPY --from=build --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
+COPY --from=agent-emit --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=agent-emit --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
 RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
-COPY --from=build --chown=0:0 /src/services/drawpile-command-agent/dist /app/services/drawpile-command-agent/dist
+COPY --from=agent-emit --chown=0:0 /src/services/drawpile-command-agent/dist /app/services/drawpile-command-agent/dist
+# esbuild's emit fails the build, not the release (e7, 2026-11-22): every library module is imported, which also
+# catches a type-only name re-exported as a value. The three entry scripts run on import, so only their relative imports
+# are resolved against the emitted files.
+RUN node --disable-warning=ExperimentalWarning --input-type=module -e 'import {existsSync,readdirSync,readFileSync} from "node:fs"; \
+  const d = "/app/services/drawpile-command-agent/dist/", entries = ["main.js", "healthcheck.js", "write-native-known-answer.js"]; \
+  const js = readdirSync(d).filter((f) => f.endsWith(".js")); \
+  for (const e of entries) if (!js.includes(e)) throw Error("agent dist lacks " + e); \
+  for (const f of js) { \
+    if (!entries.includes(f)) { await import(d + f); continue; } \
+    for (const [, s] of readFileSync(d + f, "utf8").matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)) \
+      if (!existsSync(new URL(s, "file://" + d + f))) throw Error(f + " imports missing " + s); \
+  } \
+  console.log("agent dist import smoke: " + js.length + " modules")'
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \

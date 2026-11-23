@@ -476,6 +476,16 @@ export class DurableCommandStore {
     });
   }
 
+  /** Every stored revision checkpoint for one document's Drawpile session: key, state and creation (2026-11-22). */
+  revisionCheckpointsFor(drawingDocumentId: string, drawpileSessionUlid: string):
+    Array<{ idempotencyKey: string; state: string; createdAt: string }> {
+    return (this.#database.prepare(`SELECT idempotency_key,state,created_at FROM revision_checkpoints
+      WHERE json_extract(request_json,'$.drawingDocumentId')=? AND json_extract(request_json,'$.drawpileSessionUlid')=?
+      ORDER BY created_at,idempotency_key LIMIT 4096`).all(drawingDocumentId, drawpileSessionUlid) as Array<{
+      idempotency_key: string; state: string; created_at: string }>)
+      .map((row) => ({ idempotencyKey: row.idempotency_key, state: row.state, createdAt: row.created_at }));
+  }
+
   revisionLayerNames(request: DrawingRevisionRequest): Map<string, string> | undefined {
     if (!this.hasRevisionLayerEvidence(request)) return undefined;
     for(const contribution of request.attributedContributions??[]){
