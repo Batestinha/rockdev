@@ -16,7 +16,7 @@ export const SourceTopoRecoveryScope=z.object({sourceId:uuid,documentId:uuid,sec
   s.photos.every(p=>p.priorHolder!==s.sectorId&&p.priorImportId===derivedUuid(`rocksuite:source-view:${p.sha256}:${s.sectorId}`)),
   'Recovery requires two distinct canonical sector imports with displaced holders');
 
-type Photo={sequence:string;width:number;height:number;lines:unknown;old_audit:string;byte_size:string};
+type Photo={sequence:string;width:number;height:number;lines:unknown;old_audit:string;old_failure:string;byte_size:string};
 
 function derivedUuid(seed:string){
   const digest=createHash('sha256').update(seed).digest();
@@ -49,17 +49,19 @@ export async function recoverSourceTopoHolders(client:Pick<PoolClient,'query'>,r
     for(const requested of [...scope.photos].sort((a,b)=>a.sha256.localeCompare(b.sha256))){
       if(reviewed)await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rocksuite:source-view:${requested.sha256}`]);
       const row=(await client.query<Photo>(`SELECT i.sequence::text,i.width,i.height,i.lines,
-          octet_length(i.image_bytes)::text byte_size,proof.id::text old_audit
+          octet_length(i.image_bytes)::text byte_size,proof.id::text old_audit,old.failure_code old_failure
         FROM rockdev.source_topo_inbox i
         JOIN rockdev.canonical_topo_receipts r ON r.sequence=i.sequence AND r.key=$5 AND r.asset_sha256=i.image_sha256
         JOIN rockdev.source_topo_imports old ON old.id=$6 AND old.source_id=i.source_id::text
           AND old.image_sha256=i.image_sha256 AND old.boulder_id=$7
-        JOIN LATERAL (SELECT a.id FROM rockdev.audit_events a WHERE a.target_type='source_topo_import'
+        JOIN LATERAL (SELECT a.id,a.detail FROM rockdev.audit_events a WHERE a.target_type='source_topo_import'
           AND a.target_id=old.id::text AND a.action='source_topo_import.superseded'
           AND a.detail->>'reason'='old_generation_superseded_by_current_photo_import'
           ORDER BY a.occurred_at DESC LIMIT 1) proof ON true
         WHERE i.sequence=$1 AND i.source_id=$2 AND i.source_document_id=$3 AND i.image_sha256=$4
-          AND NOT i.provisional AND old.state='FAILED' AND old.failure_code='superseded_by_redelivery'
+          AND NOT i.provisional AND old.state='FAILED'
+          AND (old.failure_code='superseded_by_redelivery' OR
+            (old.failure_code='idempotency_conflict' AND proof.detail->>'previousFailureCode'=old.failure_code))
           AND octet_length(i.image_bytes) BETWEEN 1 AND 33554432
           AND (SELECT count(*) FROM rockdev.source_topo_inbox_lines x WHERE x.sequence=i.sequence AND x.outcome='IMPORTED')=5
           ${reviewed?'FOR SHARE OF old':''}`,
@@ -91,7 +93,7 @@ export async function recoverSourceTopoHolders(client:Pick<PoolClient,'query'>,r
       requireProof(!competitors.some(r=>r.id!==replacement),'An independent current sector import exists');
       photos.push({requested,row,lines,basis,replacement,exists:competitors.length!==0});
     }
-    const evidence={scope,photos:photos.map(p=>({id:p.replacement,priorAudit:p.row.old_audit,bytes:p.row.byte_size,basis:p.basis}))};
+    const evidence={scope,photos:photos.map(p=>({id:p.replacement,priorAudit:p.row.old_audit,priorFailure:p.row.old_failure,bytes:p.row.byte_size,basis:p.basis}))};
     const planSha256=createHash('sha256').update(JSON.stringify(evidence)).digest('hex');
     if(reviewed){
       requireProof(reviewed===planSha256,'Recovery evidence changed after review');
