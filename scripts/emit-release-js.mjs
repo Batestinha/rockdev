@@ -24,7 +24,9 @@ for(const workspace of workspaces){
   const entryPoints=all.filter(path=>/\.(ts|tsx|mts)$/u.test(path)&&!/\.d\.ts$/u.test(path)&&!/\.(test|spec)\.tsx?$/u.test(path));
   await rm(dist,{recursive:true,force:true});
   const result=await build({entryPoints,outdir:dist,outbase:src,bundle:false,format:'esm',platform:'node',target:'es2022',
-    jsx:'automatic',tsconfig:join(workspace,'tsconfig.json'),sourcemap:false,logLevel:'warning'});
+    // Node 22 requires the JSON import attribute in unbundled ESM.
+    supported:{'import-attributes':true},jsx:'automatic',
+    tsconfig:join(workspace,'tsconfig.json'),sourcemap:false,logLevel:'warning'});
   if(result.errors.length)throw Error(`${workspace}: ${result.errors.length} esbuild errors`);
   const json=all.filter(path=>path.endsWith('.json'));
   for(const path of json){const target=join(dist,relative(src,path));await mkdir(dirname(target),{recursive:true});await copyFile(path,target);}

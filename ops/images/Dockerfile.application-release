@@ -99,23 +99,36 @@ RUN node --test scripts/test/release-web-bundle.test.mjs \
 
 FROM ${ROCKDEV_API_BASE_IMAGE} AS api
 USER 0:0
+WORKDIR /app
 RUN rm -rf /app/packages/contracts /app/packages/map-delivery /app/services/api/dist
 COPY --from=app-emit --chown=0:0 /src/packages/contracts /app/packages/contracts
+COPY --from=app-emit --chown=0:0 --chmod=0444 /src/packages/contracts/package.json /app/packages/contracts/package.json
 COPY --from=app-emit --chown=0:0 /src/node_modules/@topomare/rockexplorer /app/node_modules/@topomare/rockexplorer
 RUN node --input-type=module -e 'await import("/app/packages/contracts/dist/index.js"); await import("/app/node_modules/@topomare/rockexplorer/dist/climbing/learning.js")'
 COPY --from=app-emit --chown=0:0 /src/packages/map-delivery /app/packages/map-delivery
+COPY --from=app-emit --chown=0:0 --chmod=0444 /src/packages/map-delivery/package.json /app/packages/map-delivery/package.json
+RUN ln -sfnT ../../packages/contracts /app/node_modules/@topomare/rockdev-contracts \
+    && ln -sfnT ../../packages/map-delivery /app/node_modules/@topomare/rockdev-map-delivery
 COPY --from=app-emit --chown=0:0 /src/node_modules/@mapbox /app/node_modules/@mapbox
 COPY --from=app-emit --chown=0:0 /src/node_modules/pbf /app/node_modules/pbf
 COPY --from=app-emit --chown=0:0 /src/services/api/dist /app/services/api/dist
 COPY --from=app-emit --chown=0:0 /src/node_modules/@topomare/geography-contracts /app/node_modules/@topomare/geography-contracts
 COPY --from=app-emit --chown=0:0 /src/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-client
 COPY --from=app-emit --chown=0:0 --chmod=0444 /src/ops/production/pending-heavy-work.mjs /app/ops/production/pending-heavy-work.mjs
+COPY --from=app-emit --chown=0:0 --chmod=0444 /src/scripts/verify-api-release.mjs /app/ops/production/verify-api-release.mjs
+# Git checkouts and emitted payloads may be private on the build host.
+# Grant runtime readers access only to these copied public trees.
+RUN chmod -R a+rX /app/packages/contracts /app/packages/map-delivery /app/services/api/dist \
+    /app/node_modules/@mapbox /app/node_modules/pbf /app/node_modules/@topomare/rockexplorer \
+    /app/node_modules/@topomare/geography-client /app/node_modules/@topomare/geography-contracts
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.source.tree=${ROCKDEV_SOURCE_TREE} \
       de.topomare.rockdev.source-tree=${ROCKDEV_SOURCE_TREE}
 USER 62004:62004
+RUN --network=none node /app/ops/production/verify-api-release.mjs
+CMD ["node", "services/api/dist/catalog-supervisor.js"]
 
 FROM ${ROCKDEV_MAP_PACK_WORKER_BASE_IMAGE} AS map-pack-worker
 USER 0:0
@@ -267,11 +280,12 @@ USER 62004:62004
 FROM ${ROCKDEV_WEB_BASE_IMAGE} AS web
 USER 0:0
 RUN rm -rf /usr/share/nginx/html/*
-COPY --chown=0:0 ops/images/nginx.conf /etc/nginx/conf.d/default.conf
-COPY --chown=0:0 ops/images/nginx-isolation-headers.inc /etc/nginx/rockdev-isolation-headers.inc
-COPY --chown=0:0 ops/images/explorer-provider.nginx.conf /etc/nginx/conf.d/explorer-provider.conf
+COPY --chown=0:0 --chmod=0444 ops/images/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --chown=0:0 --chmod=0444 ops/images/nginx-isolation-headers.inc /etc/nginx/rockdev-isolation-headers.inc
+COPY --chown=0:0 --chmod=0444 ops/images/explorer-provider.nginx.conf /etc/nginx/conf.d/explorer-provider.conf
 COPY --from=web-build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
 COPY --chown=0:0 vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
+RUN chmod -R a+rX /usr/share/nginx/html
 ARG ROCKDEV_SOURCE_COMMIT
 ARG ROCKDEV_SOURCE_TREE
 ARG VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED
@@ -284,6 +298,10 @@ LABEL org.opencontainers.image.revision=${ROCKDEV_SOURCE_COMMIT} \
       de.topomare.rockdev.frontend.shared-approaches-enabled=${VITE_ROCKDEV_SHARED_APPROACHES_ENABLED} \
       de.topomare.rockdev.frontend.mergin-url=${VITE_ROCKDEV_MERGIN_URL}
 USER 101:101
+RUN --network=none test -r /usr/share/nginx/html/index.html \
+    && test -r /etc/nginx/conf.d/default.conf \
+    && test -r /etc/nginx/rockdev-isolation-headers.inc \
+    && test -r /etc/nginx/conf.d/explorer-provider.conf
 
 # The source-bound API/web pair can be released while the public field UI stays
 # disabled. Qualify the enabled web target through the candidate static proxy.
@@ -298,7 +316,9 @@ USER 0:0
 RUN rm -rf /usr/share/nginx/html/*
 COPY --from=web-qualification-build --chown=0:0 /src/apps/rockdev-web/dist /usr/share/nginx/html
 COPY --chown=0:0 vendor/drawpile/release/drawpile-auth/ /usr/share/nginx/html/drawpile-auth/
+RUN chmod -R a+rX /usr/share/nginx/html
 USER 101:101
+RUN --network=none test -r /usr/share/nginx/html/index.html
 
 FROM ${ROCKDEV_MERGIN_SERVER_BASE_IMAGE} AS mergin-server
 USER 0:0
