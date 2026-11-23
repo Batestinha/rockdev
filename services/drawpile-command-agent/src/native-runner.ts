@@ -85,7 +85,8 @@ export interface DrawpileNativeRunner {
 }
 
 export class NativeRunnerUnavailableError extends Error {
-  constructor() {
+  constructor(readonly checkpointReason: "unclassified" | "process_exit" | "process_signal" | "empty_output" |
+    "invalid_utf8" | "invalid_json" | "invalid_output" | "timeout" | "process_io" | "binding_mismatch" = "unclassified") {
     super("native Drawpile companion is unavailable");
   }
 }
@@ -386,7 +387,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
       evidence.recordingFileName !==
         `.topomare-export-${request.drawpileSessionUlid}-${evidence.exportNonce}.dprec`
     ) {
-      throw new NativeRunnerUnavailableError();
+      throw new NativeRunnerUnavailableError("binding_mismatch");
     }
     return DrawingRevisionCheckpointSchema.parse({
       schemaVersion: 1,
@@ -514,16 +515,16 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
       const [exitResult, [stdoutBytes, invariants]] = await Promise.all([exit, output]);
       terminateProcessTree(child.pid);
       try {
-        if (exitResult.code !== 0 || exitResult.signal !== null || stdoutBytes.length === 0) {
-          throw new NativeRunnerUnavailableError();
-        }
+        if (exitResult.signal !== null) throw new NativeRunnerUnavailableError("process_signal");
+        if (exitResult.code !== 0) throw new NativeRunnerUnavailableError("process_exit");
+        if (stdoutBytes.length === 0) throw new NativeRunnerUnavailableError("empty_output");
         let decoded: string;
         try {
           decoded = new TextDecoder("utf-8", { fatal: true }).decode(stdoutBytes);
         } catch {
-          throw new NativeRunnerUnavailableError();
+          throw new NativeRunnerUnavailableError("invalid_utf8");
         }
-        if (/\0/u.test(decoded)) throw new NativeRunnerUnavailableError();
+        if (/\0/u.test(decoded)) throw new NativeRunnerUnavailableError("invalid_output");
         try {
           const result: unknown = JSON.parse(decoded);
           if (result && typeof result === "object" && "status" in result && result.status === "rejected" &&
@@ -532,7 +533,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
           }
           return result;
         } catch {
-          throw new NativeRunnerUnavailableError();
+          throw new NativeRunnerUnavailableError("invalid_json");
         }
       } finally {
         stdoutBytes.fill(0);
@@ -544,7 +545,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
       timer = setTimeout(() => {
         terminateProcessTree(child.pid);
         destroyChildStreams(childStdio);
-        reject(new NativeRunnerUnavailableError());
+        reject(new NativeRunnerUnavailableError("timeout"));
       }, operation === "probe" ? this.options.readinessTimeoutMs : this.options.timeoutMs);
     });
     try {
@@ -553,7 +554,7 @@ export class SubprocessNativeRunner implements DrawpileNativeRunner {
       terminateProcessTree(child.pid);
       destroyChildStreams(childStdio);
       if (error instanceof NativeRunnerUnavailableError) throw error;
-      throw new NativeRunnerUnavailableError();
+      throw new NativeRunnerUnavailableError("process_io");
     } finally {
       if (timer) clearTimeout(timer);
       accountPassword?.fill(0);
