@@ -1,5 +1,5 @@
 import {describe,it,expect} from 'vitest';
-import {SourceTopoImporter} from '../src/rockdev/source-topo-importer.js';
+import {SourceTopoFeed,SourceTopoImporter} from '../src/rockdev/source-topo-importer.js';
 
 type Row={operation_id:string;line_id:string;earlier_operation:string|null;earlier_line:boolean;earlier_contribution:string|null;earlier_state:string|null;same:boolean|null;person:boolean};
 const importer=(rows:Row[])=>{
@@ -44,5 +44,36 @@ describe('a repeated delivery of a page the importer already drew',()=>{
   });
   it('does nothing when no line is a repeat',async()=>{
     const t=importer([]);expect(await t.link()).toBe('none');expect(t.writes).toEqual([]);
+  });
+});
+
+describe('a canonical photo admitted after its retained import moves',()=>{
+  it.each([false,true])('keeps the inbox line undecided on a holder collision (same holder=%s)',async sameHolder=>{
+    const retainedHolder='6658e55e-5a51-4e5b-9b2d-35ffc34edcaf';
+    const intendedHolder=sameHolder?retainedHolder:'be1f2a7e-4bee-4c62-8ce8-7b9aa853aa7e';
+    const id='57cc46f3-9444-44a0-b4e0-068c5ef5e8be';
+    const statements:string[]=[];
+    const client={query:async(sql:string,params:unknown[]=[])=>{
+      statements.push(sql);
+      if(sql.includes('to_regclass'))return {rows:[{present:true}]};
+      if(sql.includes('SELECT configured FROM'))return {rows:[{configured:true}]};
+      if(sql.includes('SELECT 1 FROM rockdev.climbing_cache_state'))return {rows:[{}],rowCount:1};
+      if(sql.includes('FROM rockdev.climbing_cache problem'))return {rows:[{id,boulder_id:intendedHolder}]};
+      if(sql.includes('INSERT INTO rockdev.source_topo_imports')){
+        const comparesHolder=sql.includes('source_topo_imports.boulder_id=EXCLUDED.boulder_id');
+        return {rows:[],rowCount:!comparesHolder||params[1]===retainedHolder?1:0};
+      }
+      return {rows:[],rowCount:0};
+    },release:()=>undefined};
+    const row={sequence:'-1',source_id:id,image_sha256:'a'.repeat(64),width:100,height:100,page:1,
+      citation:'Verified fixture',provisional:false,lines:[{sourceSubjectId:id,canonicalClimbId:id,mediaOwnerId:intendedHolder,
+        label:'Climb fixture',points:[{x:0.2,y:0.3},{x:0.5,y:0.6}]}]};
+    const pool={query:async(sql:string)=>sql.includes('to_regclass')?{rows:[{present:true}]}:
+      sql.includes('SELECT configured FROM')?{rows:[{configured:true}]}:{rows:[row]},
+      connect:async()=>client};
+    await new SourceTopoFeed(pool as never,'https://fixture.invalid','unused').admit();
+    expect(statements.some(sql=>sql.includes('INSERT INTO rockdev.source_topo_import_lines'))).toBe(sameHolder);
+    expect(statements.some(sql=>sql.includes('INSERT INTO rockdev.source_topo_inbox_lines'))).toBe(sameHolder);
+    expect(statements.at(-1)).toBe(sameHolder?'COMMIT':'ROLLBACK');
   });
 });

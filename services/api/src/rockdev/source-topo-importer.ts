@@ -600,10 +600,16 @@ export class SourceTopoFeed{
           await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'ALREADY_DRAWN')",[row.sequence,line.sourceSubjectId]);
           await client.query('COMMIT');continue;
         }
-        await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id,photo_id,provisional)
+        const admitted=await client.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,source_id,source_page,citation,image_sha256,image_mime_type,image_width,image_height,image_bytes,upload_mutation_id,photo_id,provisional)
           SELECT $1::uuid,$2::uuid,$3::text,$4::integer,$5::text,$6::text,'image/jpeg',$7::integer,$8::integer,inbox.image_bytes,$9::uuid,$11::uuid,inbox.provisional FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$10::bigint
-          ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL,photo_id=coalesce(EXCLUDED.photo_id,source_topo_imports.photo_id)`,
+          ON CONFLICT(id) DO UPDATE SET state='PENDING',failure_code=NULL,completed_at=NULL,photo_id=coalesce(EXCLUDED.photo_id,source_topo_imports.photo_id)
+            WHERE source_topo_imports.boulder_id=EXCLUDED.boulder_id
+              AND source_topo_imports.image_sha256=EXCLUDED.image_sha256
+          RETURNING id`,
         [importId,problem.boulder_id,row.source_id,row.page,row.citation,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-upload:${importId}`),row.sequence,kept]);
+        // A retained import can have been moved by an operator before this line
+        // was admitted. Leave the exact inbox line undecided for a scoped repair.
+        if(!admitted.rowCount){await client.query('ROLLBACK');continue;}
         const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
         // A later version of the photo repeats the lines an earlier one delivered. While that earlier
         // import is still being drawn, its line is already queued here: the repeat is the same line.
