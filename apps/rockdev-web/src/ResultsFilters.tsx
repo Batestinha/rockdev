@@ -12,11 +12,11 @@ export function recordKindLabel(kind:BrowseKind):string{
   return kind==='CLIMBING_FACILITY'?'Climbing Gym':kind==='SEARCH_AREA'?'Scouting area':kind==='CLIFF_TO_APRON'?'Rockfall prospect · earlier scanner':kind.toLowerCase().replaceAll('_',' ');
 }
 export interface ResultsFilterState {kind:BrowseKind|undefined;stage:BrowseStage|undefined;characteristics:CharacteristicFilterQueryV2;archive:BrowseArchive;
-  mapKinds:readonly MapVectorKind[];mapStages:readonly MapVectorStage[];showBustedSearchAreas:boolean}
+  mapKinds:readonly MapVectorKind[];mapStages:readonly MapVectorStage[];showBustedSearchAreas:boolean;pendingOnly:boolean}
 export interface ResultsFilterActions {onKind:(kind:BrowseKind|undefined)=>void;onStage:(stage:BrowseStage|undefined)=>void;
   onCharacteristics:(value:CharacteristicFilterQueryV2)=>void;onArchive:(archive:BrowseArchive)=>void;
   onMapKinds:(kinds:MapVectorKind[])=>void;onMapStages:(stages:MapVectorStage[])=>void;
-  onShowBustedSearchAreas:(visible:boolean)=>void}
+  onShowBustedSearchAreas:(visible:boolean)=>void;onPendingOnly:(visible:boolean)=>void}
 const vectorSymbol=(kind:MapVectorKind)=><MapVectorSymbol kind={kind}/>;
 const sameSet=(left:readonly string[],right:readonly string[])=>left.length===right.length&&left.every(value=>right.includes(value));
 
@@ -35,6 +35,8 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
           onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation).filter(stage=>stage!=='BUSTED'),'UNREVIEWED'].map(stage=>({value:stage as BrowseStage,label:t(developmentStageLabel(stage))}))}/>:null}
         <Segmented aria-label={t('Archived records')} value={value.archive} onChange={archive=>actions.onArchive(archive as BrowseArchive)}
           options={[{value:'ACTIVE',label:t('Active')},{value:'ARCHIVED',label:t('Archived')},{value:'ALL',label:t('Active and archived')}]}/>
+        <label className="legend-filter-row"><Checkbox aria-label={t('Pending review only')} checked={value.pendingOnly}
+          onChange={event=>actions.onPendingOnly(event.target.checked)}/>{t('Pending review only')}</label>
       </Space>
       {value.kind!=='CLIMBING_FACILITY'?<CharacteristicFilterControl inline value={value.characteristics} onChange={actions.onCharacteristics}/>:null}
     </section>
@@ -71,6 +73,7 @@ export function AppliedFilterChips({value,actions}:{value:ResultsFilterState;act
     ...(hiddenKinds.length?[{key:'map-kinds',label:t('Map hides {count} object types',{count:hiddenKinds.length}),clear:()=>actions.onMapKinds([...mapVectorKinds])}]:[]),
     ...(stagesChanged?[{key:'map-stages',label:t('Map shows {count} of {total} stages',{count:value.mapStages.length,total:mapVectorStages.length}),clear:()=>actions.onMapStages([...defaultMapVectorStages])}]:[]),
     ...(value.showBustedSearchAreas?[{key:'busted-search-areas',label:t('Busted search areas'),clear:()=>actions.onShowBustedSearchAreas(false)}]:[]),
+    ...(value.pendingOnly?[{key:'pending-review',label:t('Pending review only'),clear:()=>actions.onPendingOnly(false)}]:[]),
   ];
   if(!chips.length)return null;
   return <div className="applied-filter-chips" role="group" aria-label={t('Applied filters')}>

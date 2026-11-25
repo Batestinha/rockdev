@@ -29,6 +29,7 @@ import { GOOGLE_AUTH_FAILURE, loadGoogleMaps3D, type GoogleMapElement, type Goog
 import { DEFAULT_MAP_CAMERA, GOOGLE_FOV, GOOGLE_INITIAL_TILT, googleRange, googleViewport, googleZoom, preserveCameraHandoffSelection,
   type MapCamera, type MapCameraRequest } from "./map-view-policy.js";
 import { candidateDisplay, candidateGroupPresentation, candidatePresentation, candidateStageLabel, lifecyclePresentation, markerImage, placeMarkerKey } from "./presentation-registry.js";
+import {placePendingReview} from './pending-review.js';
 import { artworkRevision, markerDisplaySize } from "./place-artwork.js";
 import { candidateMarkerImageId, discoveryMarkerImage } from "./discovery-marker.js";
 import { areaFitZoom, detectorAreaVisible, isCurrentDetectorCandidate, candidateFramingBounds } from "./detector-map-policy.js";
@@ -692,7 +693,7 @@ export function GooglePlaceMap(input: Props) {
       const selected=selectedAncestors.has(place.placeId);
       items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
         hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
-        title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
+        title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}${placePendingReview(place)?' · Pending review':''}`,
         ...(placeNameOnMap(place.kind,zoom,props.labelsEnabled)?{label:place.name}:{}),
         icon:`${placeIcon(place,mixes).id}:${artworkRevision()}`,
         image:placeIcon(place,mixes).image,size:markerDisplaySize(zoom,selected),sizePreserved:true,
@@ -720,7 +721,7 @@ export function GooglePlaceMap(input: Props) {
       if(opportunity.kind==='PLACE'){
         const place=opportunity.place,selected=place.placeId===props.selectedPlaceId;
         items.push({id:opportunity.key,coordinate:opportunity.coordinate,selected,hits:()=>[opportunityHit(opportunity)],
-          title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}`,
+          title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}${placePendingReview(place)?' · Pending review':''}`,
           ...(placeNameOnMap(place.kind,zoom,props.labelsEnabled)?{label:place.name}:{}),
           icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
           image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,

@@ -25,7 +25,7 @@ export async function cachedClimbingFieldRecord(c:PoolClient,target:FieldTarget,
         OR $1::text=ANY(core.aliases)) LIMIT 1`,[target.recordId])).rows[0];
   if(!row)throw new ClimbingTransportError(503,'climbing_replica_pending');
   const record=ClimbingRecordSchema.parse(row.record);
-  if(!includeArchived&&(!row.available||record.stage==='ARCHIVED'))throw new ClimbingTransportError(404,'climbing_unavailable');
+  if(!includeArchived&&(record.stage==='ARCHIVED'||record.review!=='PENDING'&&!row.available))throw new ClimbingTransportError(404,'climbing_unavailable');
   if((target.recordKind==='PROBLEM')!==(record.kind==='PROBLEM'))throw new ClimbingTransportError(409,'climbing_record_kind_changed');
   return record;
 }

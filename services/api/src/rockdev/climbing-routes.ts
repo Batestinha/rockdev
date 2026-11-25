@@ -30,7 +30,7 @@ export function registerClimbingEditorRoutes(server:FastifyInstance,client:Climb
   route('GET','/changes',(credential,request)=>{const q=z.object({after:z.string().regex(/^\d{1,19}$/u).optional(),
     limit:z.coerce.number().int().min(1).max(250).default(100)}).strict().parse(request.query);
     return client.changes(credential,{limit:q.limit,...(q.after?{after:q.after}:{})});});
-  route('GET','/explorer',(credential,request)=>client.explorerPage(credential,request.query));
+  route('GET','/explorer',(credential,request)=>client.editorExplorerPage(credential,request.query));
   // Saved for offline use: the account's readable cliffs, routes and pitches
   // with their exact owner revisions, the bases an offline edit must name.
   route('GET','/offline-roped',async credential=>{const workspace=await client.editorWorkspace(credential);

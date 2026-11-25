@@ -59,6 +59,10 @@ describe('shared map navigation context',()=>{
     const tidal=tree.map(p=>p.placeId==='b'?{...p,characteristics:tide} as unknown as RockdevPlaceV4:p);
     expect(filterHierarchyPlaces(tidal,{...options,characteristics:[{key:'TIDE_DEPENDENT'}]}).map(p=>p.placeId)).toEqual(['r','a','s','b']);
   });
+  it('keeps the chain above a pending climb and drops its siblings',()=>{
+    const pending=tree.map(p=>p.placeId==='b'?{...p,record:{review:'PENDING'}} as unknown as RockdevPlaceV4:p);
+    expect(filterHierarchyPlaces(pending,{...options,pendingOnly:true}).map(p=>p.placeId)).toEqual(['r','a','s','b']);
+  });
   it('closing the selection clears footprints and restores automatic zoom browsing',()=>{
     expect(hierarchyContext(tree,undefined,new Set())).toEqual({expansion:undefined,footprints:[],accessSectorIds:[],parkingPlaceIds:[]});
   });

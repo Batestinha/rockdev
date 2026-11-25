@@ -183,6 +183,8 @@ import {
   type TrailSegmentFacts,
 } from "./PlaceMap.js";
 import {PublicationPanel,StagePublicationNotice,usePublicationStatus} from "./PublicationPanel.js";
+import {placePendingReview} from './pending-review.js';
+import {saveClimbingBatch} from './climbing-record-api.js';
 
 
 import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
@@ -513,6 +515,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [transitionPlaceRecord, setTransitionPlaceRecord] = useState<RockdevPlaceV4>();
   const [transitionMutationId, setTransitionMutationId] = useState<string>();
   const [submitting, setSubmitting] = useState(false);
+  const [pendingOnly,setPendingOnly]=useState(false);
   const creating = useRef(false);
   const [createForm] = Form.useForm<CreateFields>();
   const [transitionForm] = Form.useForm<TransitionFields>();
@@ -1433,9 +1436,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const filteredMapPlaces=useMemo(()=>filterHierarchyPlaces(contextPlaces,{kinds:visibleVectorKinds,stages:visibleVectorStages,
     ...(inventoryKind?{kind:inventoryKind}:{}),...(inventoryLifecycle?{stage:inventoryLifecycle}:{}),
     characteristics:characteristicFilters,remoteMatchedIds:new Set(filteredPlaces.map(place=>place.placeId)),
-    bustedSearchAreas:showBustedSearchAreas,
+    bustedSearchAreas:showBustedSearchAreas,pendingOnly,
     ...(hierarchyExpansion?{expansion:hierarchyExpansion}:{})}).filter(place=>place.kind!=='SEARCH_AREA'||matchesOpportunitySource(placeSourceKeys(place,savedOpportunitySources.sources),opportunitySources)),
-    [contextPlaces,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,opportunitySources,savedOpportunitySources.sources]);
+    [contextPlaces,visibleVectorKinds,visibleVectorStages,inventoryKind,inventoryLifecycle,characteristicFilters,filteredPlaces,hierarchyExpansion,showBustedSearchAreas,pendingOnly,opportunitySources,savedOpportunitySources.sources]);
   // Far zooms collapse into regions, then countries (Rockexplorer marker-collapse step 5): every renderer reads these places.
   const mapHierarchyPlaces=useAdministrativePlaces(filteredMapPlaces,language) as RockdevPlaceV4[];
   mapHitPlaces.current=mapHierarchyPlaces;
@@ -1681,6 +1684,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => { cancelled = true; };
   }, [queuedInline, queuedReceiptStage, offline.online, syncedPlaceRetry, photoUploads, manualPhotosKey, refreshPlaces]);
 
+  const submitPendingReview=async(id:string,expectedRevision:number)=>{
+    if(submitting)return;
+    setSubmitting(true);setError(undefined);
+    try{
+      await saveClimbingBatch({mutationId:crypto.randomUUID(),reason:'Submit pending review',commands:[{operation:'ACCEPT_REVIEW',id,expectedRevision}]});
+      setActionStatus('Submitted. This record is no longer pending review.');
+      refreshPlaces();
+    }catch(caught){setError(caught instanceof Error?caught.message:'Could not submit this review.');}
+    finally{setSubmitting(false);}
+  };
   const submitCreate = async () => {
     if (!createMutationId || creating.current || createdInline || queuedInline || photoImportBusy) return;
     creating.current = true;
@@ -2171,10 +2184,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [menuOpen,setMenuOpen]=useState(false);
   const mobilePropose=addIntents.length?<AddPlaceMenu intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
   const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
-    mapKinds:visibleVectorKinds,mapStages:visibleVectorStages,showBustedSearchAreas};
+    mapKinds:visibleVectorKinds,mapStages:visibleVectorStages,showBustedSearchAreas,pendingOnly};
   const filterActions:ResultsFilterActions={onKind:kind=>{setInventoryKind(kind);if(kind==='CLIMBING_FACILITY'){changeInventoryLifecycle(undefined);setCharacteristicFilters([]);}},onStage:changeInventoryLifecycle,onCharacteristics:setCharacteristicFilters,
     onArchive:archive=>{setBrowseArchive(archive);setIncludeArchived(archive!=='ACTIVE');},onMapKinds:setVisibleVectorKinds,onMapStages:changeVisibleVectorStages,
-    onShowBustedSearchAreas:setShowBustedSearchAreas};
+    onShowBustedSearchAreas:setShowBustedSearchAreas,onPendingOnly:setPendingOnly};
   const destination:TaskDestination=taskPanel??(authoredTrails.open?'paths':workspace==='places'?'explore':workspace);
   const [accountTarget,setAccountTarget]=useState<HTMLElement|null>(null);
   useEffect(()=>setAccountTarget(document.getElementById('app-shell-mobile-workspace-actions')),[]);
@@ -2280,14 +2293,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
           {mainView==='browse'&&query.trim()?<SearchResults recordLabel="Rockdev places" records={<div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
-          archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
+          archive={browseArchive} includeBusted={includeBusted} pendingReview={pendingOnly} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
           refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
           onOpenPlace={selectMapPlace}
           onShowMap={showBrowsePlaceOnMap}
           onOpenCandidate={selectDetectorCandidate}
           onShowMedia={id=>{selectMapPlace(id);setPlaceTab('climbing');openPanelFull();}}/></div>} geography={geographicSearchResults}/>:<div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
-          archive={browseArchive} includeBusted={includeBusted} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
+          archive={browseArchive} includeBusted={includeBusted} pendingReview={pendingOnly} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
           refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
           onOpenPlace={selectMapPlace}
           onShowMap={showBrowsePlaceOnMap}
@@ -2803,7 +2816,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         scrollKey={selectedPlace?selectedPlace.placeId+':'+(shownSection??''):undefined}
         open={!authoredTrails.open&&!offlinePanelOpen&&detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
         compact={compactLayout&&sheetDetent==='peek'}
-        summary={selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?<Space wrap><Tag>{t(selectedPlace.kind==='CLIMBING_FACILITY'?'Climbing Gym':selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>{selectedPlace.kind!=='CLIMBING_FACILITY'?<AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>:null}</Space>:undefined}
+        summary={selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?<Space wrap><Tag>{t(selectedPlace.kind==='CLIMBING_FACILITY'?'Climbing Gym':selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>{selectedPlace.kind!=='CLIMBING_FACILITY'?<AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>:null}</Space>:selectedPlace&&'record' in selectedPlace&&selectedPlace.record.review==='PENDING'?<Tag color="gold">{t('Pending review')}</Tag>:undefined}
         {...selectionBack} onClose={closeMapSelection}
       >
         {selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?
@@ -2838,7 +2851,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
               />
             ) : null}</>,tide=<PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={{...selectedPlace,characteristics:selectedPlace.characteristics.filter(value=>value.key==='TIDE_DEPENDENT')}} online={offline.online} onChanged={refreshPlaces}/>;
-                actions=<Space wrap><Dropdown trigger={['click']} menu={{items:[
+                const pendingRecord='record' in selectedPlace&&selectedPlace.record.review==='PENDING'?selectedPlace.record:undefined;
+                actions=<Space wrap>{pendingRecord?<Button type="primary" disabled={!offline.online||submitting} onClick={()=>void submitPendingReview(selectedPlace.placeId,pendingRecord.revision)}>{t('Submit review')}</Button>:null}<Dropdown trigger={['click']} menu={{items:[
               ...(selectedPlace.kind==='CLIMBING_FACILITY'?[{key:'facility',label:t('Edit climbing gym'),icon:<Pencil size={15}/>,disabled:!offline.online||!bootstrap?.capabilities.canCurate}]:[]),
               {key:'rename',label:t('Rename'),icon:<Pencil size={15}/>,disabled:!canRenamePlace(selectedPlace)},
               ...((selectedPlace.kind==='BOULDER'||selectedPlace.kind==='SEARCH_AREA')?[{key:'stage',label:t('Change stage'),icon:<Replace size={15}/>,
@@ -2903,7 +2917,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               {placeActivity.length?<Typography.Text type="secondary" aria-label={t('Recent collaboration activity')}>{placeActivity.join(' · ')}</Typography.Text>:null}
             </Space>}]}/>
             </Modal>:null}
-              {placeAction==="rockdb"?<Modal open title="RockDB" footer={null} onCancel={()=>setPlaceAction(undefined)}><PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion}/></Modal>:null}</>:null}</>;
+              {placeAction==="rockdb"?<Modal open title="RockDB" footer={null} onCancel={()=>setPlaceAction(undefined)}><PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion} {...('record' in selectedPlace&&selectedPlace.record.review==='PENDING'?{review:'PENDING' as const}:{})}/></Modal>:null}</>:null}</>;
             })()}
           </PlaceDetailContent>
         ) : null}

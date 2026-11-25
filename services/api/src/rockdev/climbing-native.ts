@@ -34,7 +34,7 @@ export class ClimbingNative{
   async record(actor:string,id:string,includeArchived=false){
     if(actor===this.sourceActor){
       const value=await this.cached(id);
-      if(!includeArchived&&(!value.available||value.record.stage==='ARCHIVED'))throw new ClimbingTransportError(404,'climbing_unavailable');
+      if(!includeArchived&&(value.record.stage==='ARCHIVED'||value.record.review!=='PENDING'&&!value.available))throw new ClimbingTransportError(404,'climbing_unavailable');
       return value.record;
     }
     const credential=climbingActorCredential(actor),record=includeArchived?await this.owner.editorRecord(credential,id):await this.owner.record(credential,id);

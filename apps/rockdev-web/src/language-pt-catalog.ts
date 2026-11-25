@@ -1,6 +1,13 @@
 export const portugueseCatalog:Record<string,string>={
  "Cliff created and shared with RockDB.":"Falésia criada e partilhada com o RockDB.",
- "Rockdev and RockDB use the same climbing record. Saved climbing records are public and shared automatically.":"O Rockdev e o RockDB usam o mesmo registo de escalada. Os registos guardados são públicos e partilhados automaticamente.",
+ "Rockdev and RockDB use the same climbing record. A saved edit of an accepted record is public. A delivery that still needs a person stays in Rockdev until you submit it.":"O Rockdev e o RockDB usam o mesmo registo de escalada. Uma edição guardada de um registo aceite é pública. Uma entrega que ainda precisa de uma pessoa fica no Rockdev até ser submetida.",
+ "This record is pending review in Rockdev. It stays off RockDB until you submit it. Saving an edit does not submit it.":"Este registo está pendente de revisão no Rockdev. Fica fora do RockDB até ser submetido. Guardar uma edição não o submete.",
+ "A change to this public record is pending review. RockDB keeps the last accepted values until you submit.":"Uma alteração a este registo público está pendente de revisão. O RockDB mantém os últimos valores aceites até ser submetida.",
+ "Pending review":"Pendente de revisão",
+ "Pending update":"Atualização pendente",
+ "Submit review":"Submeter revisão",
+ "Submitted. This record is no longer pending review.":"Submetido. Este registo já não está pendente de revisão.",
+ "Pending review only":"Só pendentes de revisão",
  "The new stage is shared across apps.":"A nova fase é partilhada entre aplicações.",
  "I reviewed these facts and their locations":"Revi estes factos e as suas localizações",
 

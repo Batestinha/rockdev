@@ -15,9 +15,10 @@ import {useBrowsePage} from "./use-browse-page.js";
 import type {BrowseArchive,BrowseMode,BrowseSort} from "./workspace-location.js";
 import {useLanguage} from "./language.js";
 import {facilitySearchText} from '@topomare/rockexplorer/climbing/facility';
+import {placePendingReview} from './pending-review.js';
 
 type Kind="CLIMBING_FACILITY"|"REGION"|"AREA"|"SECTOR"|"BOULDER"|"SEARCH_AREA"|"BOULDER"|"CLIFF_TO_APRON"|"PHOTO"|"PROBLEM"|"CLIFF"|"ROUTE"|"PITCH"|"CANDIDATE";
-type Props={online:boolean;active?:boolean;selectedPlaceId?:string|undefined;selectedCandidateId?:string|undefined;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;archive:BrowseArchive;
+type Props={online:boolean;active?:boolean;selectedPlaceId?:string|undefined;selectedCandidateId?:string|undefined;offlinePlaces:RockdevPlaceV5[];draftIds?:ReadonlySet<string>;query:string;kind?:Kind;stage?:string;includeBusted?:boolean;pendingReview?:boolean;archive:BrowseArchive;
   mode:BrowseMode;sort:BrowseSort;characteristicFilters:CharacteristicFilterQueryV2;refreshVersion:number;
   onMode:(mode:BrowseMode)=>void;onSort:(sort:BrowseSort)=>void;
   onOpenPlace:(id:string)=>void;onOpenCandidate:(id:string)=>void;onShowMedia:(boulderId:string)=>void;
@@ -46,7 +47,7 @@ function GeologyCell({placeId}:{placeId:string}){
     {value?<Typography.Text>{value}</Typography.Text>:null}</Space>;
 }
 
-export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kind"|"stage"|"includeBusted"|"archive"|"sort"|"characteristicFilters">):RockdevBrowseNodeV2[]{
+export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kind"|"stage"|"includeBusted"|"archive"|"sort"|"characteristicFilters"|"pendingReview">):RockdevBrowseNodeV2[]{
   const byId=new Map(props.offlinePlaces.map(place=>[place.placeId,place]));
   const visible=props.offlinePlaces.filter(place=>shouldIncludeBusted(props.includeBusted,props.stage)||place.lifecycle!=="BUSTED");
   const parentIds=new Set(visible.flatMap(place=>place.parentPlaceId?[place.parentPlaceId]:[]));
@@ -70,9 +71,12 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
     nodes.push({nodeId:identity(place),parentNodeId:path.at(-2)?.nodeId??null,kind:place.kind==='PLACE'?'LANDMARK':place.kind,
       name:place.name,path,placeId:place.placeId,candidateId:null,photoId:null,problemId:null,mapPlaceId:place.placeId,
       facility,stage:place.lifecycle,archiveState,lastEditedAt:place.updatedAt,grade:null,description:null,
-      characteristics:place.characteristics,matched:true,hasChildren:parentIds.has(place.placeId)});
+      characteristics:place.characteristics,matched:true,hasChildren:parentIds.has(place.placeId),
+      ...(placePendingReview(place)?{pendingReview:true as const}:{})});
   }
-  return nodes.sort((a,b)=>props.sort==="last-edit"?b.lastEditedAt.localeCompare(a.lastEditedAt):
+  const pendingIds=props.pendingReview?new Set(nodes.filter(item=>item.pendingReview).flatMap(item=>item.path.map(part=>part.nodeId))):undefined;
+  const listed=pendingIds?nodes.filter(node=>pendingIds.has(node.nodeId)):nodes;
+  return listed.sort((a,b)=>props.sort==="last-edit"?b.lastEditedAt.localeCompare(a.lastEditedAt):
     a.path.map(item=>item.name).join("/").localeCompare(b.path.map(item=>item.name).join("/")));
 }
 
@@ -92,6 +96,7 @@ export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:Readonl
     facility:node.facility,grade:node.grade,description:node.description??undefined,mapTargetId:node.mapPlaceId,
     mediaTargetId:['BOULDER','PHOTO','PROBLEM'].includes(node.kind)?node.mapPlaceId:null,hasChildren:node.hasChildren,matched:node.matched,
     badges:[...(node.placeId&&draftIds?.has(node.placeId)?[{label:'Device draft',color:'orange'}]:[]),
+      ...(node.pendingReview?[{label:'Pending review',color:'gold'}]:[]),
       ...(node.archiveState==='ARCHIVED'?[{label:'Archived'}]:[])]};
 }
 
@@ -112,24 +117,26 @@ export function PlaceInventory(props:Props){
   const {t,dateLocale,tm}=useLanguage();
   const offline=useRockdevOffline(),[problemId,setProblemId]=useState<string>(),[ropedId,setRopedId]=useState<string>();
   const [climb,setClimb]=useState<RockdevBrowseNodeV2>();
-  const {online,query,kind,stage,includeBusted=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
+  const {online,query,kind,stage,includeBusted=false,pendingReview=false,archive,mode,sort,characteristicFilters,refreshVersion}=props;
   const unavailable=characteristicFiltersRequireRemoteSubjects(characteristicFilters)||archive!=="ACTIVE";
-  const filtering=Boolean(query.trim()||kind||stage||characteristicFilters.length||archive!=="ACTIVE");
+  const filtering=Boolean(query.trim()||kind||stage||characteristicFilters.length||archive!=="ACTIVE"||pendingReview);
   const loadRecords=useCallback(async(records:"PLACES"|"CANDIDATES",cursor:string|undefined,signal:AbortSignal)=>{
     const page=await loadUnifiedBrowse({records,mode:mode.toUpperCase(),q:query,kind,stage,includeBusted,archive,
+      ...(pendingReview?{pendingReview:true}:{}),
       sort:sort==="last-edit"?"LAST_EDIT_DESC":sort==="grade"?"GRADE_ASC":"PATH_ASC",
       characteristicFilters,limit:100,...(cursor?{cursor}:{})},signal);
     return {items:page.nodes,nextCursor:page.nextCursor};
-  },[mode,query,kind,stage,includeBusted,archive,sort,characteristicFilters]);
+  },[mode,query,kind,stage,includeBusted,pendingReview,archive,sort,characteristicFilters]);
   const loadCandidates=useCallback((cursor:string|undefined,signal:AbortSignal)=>loadRecords("CANDIDATES",cursor,signal),[loadRecords]);
-  const records=useMemo(()=>new Map<string,RockdevBrowseNodeV2>(),[kind,stage,includeBusted,archive,characteristicFilters,query,mode,sort]);
+  const records=useMemo(()=>new Map<string,RockdevBrowseNodeV2>(),[kind,stage,includeBusted,pendingReview,archive,characteristicFilters,query,mode,sort]);
   const dataSource=useMemo<ExplorerDataSource>(()=>({browse:async({query:q,mode,sort,parentId,cursor,signal})=>{
     const page=await loadUnifiedBrowse({records:'PLACES',landmarks:'INCLUDE',mode:mode.toUpperCase(),q,kind,stage,includeBusted,archive,
+      ...(pendingReview?{pendingReview:true}:{}),
       sort:sort==='last-edit'?'LAST_EDIT_DESC':sort==='grade'?'GRADE_ASC':'PATH_ASC',characteristicFilters,limit:100,
       ...(parentId?{parentNodeId:parentId}:{}),...(cursor?{cursor}:{})},signal);
     if(!signal.aborted)for(const node of page.nodes)records.set(node.nodeId,node);
     return {nodes:page.nodes.map(node=>explorerInventoryNode(node,props.draftIds)),nextCursor:page.nextCursor};
-  }}),[records,kind,stage,includeBusted,archive,characteristicFilters,props.draftIds]);
+  }}),[records,kind,stage,includeBusted,pendingReview,archive,characteristicFilters,props.draftIds]);
   const places=useExplorerBrowse(dataSource,{query,mode,sort},online&&(props.active??true),refreshVersion);
   const candidates=useBrowsePage(loadCandidates,online,props.active??true,refreshVersion);
   const onlineRows=useMemo(()=>places.nodes||candidates.items?[...(places.nodes?.flatMap(node=>records.has(node.id)?[records.get(node.id)!]:[])??[]),...(candidates.items??[])].sort((a,b)=>{

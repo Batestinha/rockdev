@@ -24,18 +24,23 @@ export function StagePublicationNotice({to}:{status:ClimbingSharing|undefined;fr
     'The new stage is shared across apps.')}/>;
 }
 
-export function PublicationPanel({placeId,online,revision=0}:{placeId:string;online:boolean;revision?:number}){
+export function PublicationPanel({placeId,online,revision=0,review}:{placeId:string;online:boolean;revision?:number;review?:'PENDING'|undefined}){
   const {t,tm}=useLanguage(),{status,error,loading}=usePublicationStatus(placeId,online,revision);
   if(!online)return <Alert type="info" message={t('Connect to check access to this place in RockDB.')}/>;
   if(loading&&!status)return <Skeleton active/>;
   if(error)return <Alert type="warning" message={t('RockDB status is unavailable')} description={tm(error)}/>;
   if(!status)return null;
-  const active=status.audiences.length>0;
+  const active=status.audiences.length>0,pending=review==='PENDING';
+  const sentence=pending?(active
+    ?'A change to this public record is pending review. RockDB keeps the last accepted values until you submit.'
+    :'This record is pending review in Rockdev. It stays off RockDB until you submit it. Saving an edit does not submit it.')
+    :'Rockdev and RockDB use the same climbing record. A saved edit of an accepted record is public. A delivery that still needs a person stays in Rockdev until you submit it.';
+  const access=pending?(active?'Pending update':'Pending review'):active?'Public':'Archived';
   return <Space direction="vertical" size="middle" style={{width:'100%'}}>
     <Typography.Title level={4}>RockDB</Typography.Title>
-    <Typography.Paragraph>{t('Rockdev and RockDB use the same climbing record. Saved climbing records are public and shared automatically.')}</Typography.Paragraph>
+    <Typography.Paragraph>{t(sentence)}</Typography.Paragraph>
     <Descriptions size="small" column={1} items={[
-      {key:'access',label:t('Access'),children:<Tag>{t(active?'Public':'Archived')}</Tag>},
+      {key:'access',label:t('Access'),children:<Tag>{t(access)}</Tag>},
       {key:'revision',label:t('Revision'),children:status.revision},
     ]}/>
     {active?<Button icon={<ExternalLink size={16}/>} href={rockdbRecordUrl(ROCKDB_ORIGIN,status.id)} target="_blank" rel="noopener noreferrer">{t('Open in RockDB')}</Button>:null}

@@ -197,6 +197,14 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
    await source.save(batch,[current]);pendingStage.current=undefined;changed();
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(undefined);}
  };
+ const submitReview=async(id:string)=>{
+  if(busy||!online)return;setBusy(id);setError('');
+  try{const current=await source.loadRecord(id);
+   if(current.review!=='PENDING')return;
+   await source.save({mutationId:crypto.randomUUID(),reason:'Submit pending review',commands:[{operation:'ACCEPT_REVIEW',id,expectedRevision:current.revision}]},[current]);
+   changed();
+  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(undefined);}
+ };
  return <section aria-label={t('Roped climbing')}><Typography.Title level={5}>{t('Routes')}</Typography.Title>
   {error?<Alert type="warning" message={tm(error)}/>:null}
   <Space wrap><Button disabled={!canRoute} onClick={()=>setEditor({create:{kind:'ROUTE',parentId:placeId}})}>{t('Add route')}</Button>
@@ -207,6 +215,8 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
    {/* The route's shown grade (a project reads "Proj"; a2, 2026-11-20), as on every row that lists a climb. */}
    {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<GradeChip grade={i.details.gradeValue}/>:null}
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
+   {i.view?.record.review==='PENDING'?<Tag color="gold">{t('Pending review')}</Tag>:null}
+   {i.view?.record.review==='PENDING'?<Button size="small" type="primary" disabled={!online||busy!==undefined} onClick={()=>void submitReview(i.id)}>{t('Submit review')}</Button>:null}
    <Select size="small" aria-label={t('Stage of {value1}',{value1:i.name})} value={i.lifecycle} disabled={!canRoute||busy!==undefined||status.get(i.id)!==undefined&&status.get(i.id)!=='SAVED'} style={{minWidth:170}}
     options={[...STAGES,...(STAGES.includes(i.lifecycle as typeof STAGES[number])?[]:[i.lifecycle])].map(value=>({value,label:t(developmentStageLabel(value))}))}
     onChange={stage=>void changeStage(i.id,stage as typeof STAGES[number])}/>

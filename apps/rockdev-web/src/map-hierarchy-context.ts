@@ -2,6 +2,7 @@ import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,typ
 import {type RockdevPlaceV4,type RockdevPlaceV5} from './current-places.js';
 import type {ContainerPlace} from './place-map-hierarchy.js';
 import {liveMapPlace,mapControlsShow,withShownContainers,type MapVectorKind,type MapVectorStage} from './map-vector-filter.js';
+import {placePendingReview} from './pending-review.js';
 
 import {hierarchyContext as sharedHierarchyContext,containerFootprintGeoJson} from '@topomare/rockexplorer/map/container-footprints';
 export {containerFootprintGeoJson};
@@ -15,7 +16,7 @@ export function hierarchyContext(places:readonly RockdevPlaceV4[],selectedId:str
 export function filterHierarchyPlaces<T extends RockdevPlaceV4>(places:readonly T[],options:{
   kinds:readonly MapVectorKind[];stages:readonly MapVectorStage[];
   kind?:string;stage?:string;characteristics:CharacteristicFilterQueryV2;remoteMatchedIds:ReadonlySet<string>;
-  expansion?:MapHierarchyExpansion;bustedSearchAreas?:boolean;
+  expansion?:MapHierarchyExpansion;bustedSearchAreas?:boolean;pendingOnly?:boolean;
 }):T[]{
   const byId=new Map(places.map(place=>[place.placeId,place])),open=options.expansion&&new Set(options.expansion.openContainerIds);
   const shows=mapControlsShow(options.kinds,options.stages,{bustedSearchAreas:options.bustedSearchAreas===true});
@@ -24,6 +25,7 @@ export function filterHierarchyPlaces<T extends RockdevPlaceV4>(places:readonly 
   const eligible=places.filter(place=>liveMapPlace(place)&&!(open&&place.parentPlaceId&&!open.has(place.parentPlaceId)));
   const shown=eligible.filter(place=>{
     if(!shows(place))return false;
+    if(options.pendingOnly&&!placePendingReview(place))return false;
     if(options.kind&&options.kind!==place.kind&&!(place.kind==='BOULDER'&&options.kind===place.featureKind))return false;
     if(options.stage&&options.stage!==place.lifecycle)return false;
     if(!options.characteristics.length)return true;
