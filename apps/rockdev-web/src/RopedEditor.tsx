@@ -16,6 +16,7 @@ import {ropedEditorBatch,type RopedDraft as Draft} from './roped-editor-batch.js
 import {RockdevMediaPanel} from './DeferredMediaPanel.js';
 import {useLanguage} from './language.js';
 import {useRopedMapPick} from './roped-map-pick.js';
+import {PendingReviewButton} from './PendingReviewButton.js';
 
 export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;create?:{kind:'CLIFF'|'ROUTE';parentId:string}|undefined;onClose:()=>void;onSaved:()=>void}){
  const {t,language}=useLanguage(),[mediaOpen,setMediaOpen]=useState(false),[draft,setDraft]=useState<Draft>(),[pitches,setPitches]=useState<Draft[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[revision,setRevision]=useState(0),[siblings,setSiblings]=useState<ClimbingExplorerItem[]>([]),[segments,setSegments]=useState<ClimbingExplorerItem[]>([]),[latitude,setLatitude]=useState<number|null>(null),[longitude,setLongitude]=useState<number|null>(null),[uncertainty,setUncertainty]=useState<number|null>(null);
@@ -197,14 +198,6 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
    await source.save(batch,[current]);pendingStage.current=undefined;changed();
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(undefined);}
  };
- const submitReview=async(id:string)=>{
-  if(busy||!online)return;setBusy(id);setError('');
-  try{const current=await source.loadRecord(id);
-   if(current.review!=='PENDING')return;
-   await source.save({mutationId:crypto.randomUUID(),reason:'Submit pending review',commands:[{operation:'ACCEPT_REVIEW',id,expectedRevision:current.revision}]},[current]);
-   changed();
-  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(undefined);}
- };
  return <section aria-label={t('Roped climbing')}><Typography.Title level={5}>{t('Routes')}</Typography.Title>
   {error?<Alert type="warning" message={tm(error)}/>:null}
   <Space wrap><Button disabled={!canRoute} onClick={()=>setEditor({create:{kind:'ROUTE',parentId:placeId}})}>{t('Add route')}</Button>
@@ -216,7 +209,7 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
    {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<GradeChip grade={i.details.gradeValue}/>:null}
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
    {i.view?.record.review==='PENDING'?<Tag color="gold">{t('Pending review')}</Tag>:null}
-   {i.view?.record.review==='PENDING'?<Button size="small" type="primary" disabled={!online||busy!==undefined} onClick={()=>void submitReview(i.id)}>{t('Submit review')}</Button>:null}
+   {i.view?.record.review==='PENDING'?<PendingReviewButton id={i.id} revision={i.view.record.revision} onAccepted={changed}/>:null}
    <Select size="small" aria-label={t('Stage of {value1}',{value1:i.name})} value={i.lifecycle} disabled={!canRoute||busy!==undefined||status.get(i.id)!==undefined&&status.get(i.id)!=='SAVED'} style={{minWidth:170}}
     options={[...STAGES,...(STAGES.includes(i.lifecycle as typeof STAGES[number])?[]:[i.lifecycle])].map(value=>({value,label:t(developmentStageLabel(value))}))}
     onChange={stage=>void changeStage(i.id,stage as typeof STAGES[number])}/>

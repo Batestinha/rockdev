@@ -1,6 +1,8 @@
 import {useRecordMediaUrls} from './record-view-media.js';
 import {useEffect,useState,type ReactNode} from 'react';
-import {Alert,Button} from 'antd';
+import {Alert,Button,Space,Tag} from 'antd';
+import {PendingReviewButton} from './PendingReviewButton.js';
+import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
 import {recordDisplayName,useExplorerLanguage,RecordDetails,RecordNavigation,normalizeRecordSection,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
@@ -12,7 +14,7 @@ import {useRockdevOffline} from './RockdevOfflineContext.js';
  * sections and layout belong to RockExplorer (2.7.0): the record shows its own sections; Rockdev's editors go into the
  * section slots (`content`) and its record actions into the heading (`actions`). A related record (a climb on this rock,
  * the rock's sector) opens through the workspace's normal selection, so Back returns here. */
-export function CanonicalRecordPanel({id,online,revision,section,onSection,onPlace,onRoute,onShow,onShownSection,onView,actions,content}:{id:string;online:boolean;revision:number;
+export function CanonicalRecordPanel({id,online,revision,section,onSection,onPlace,onRoute,onShow,onShownSection,onView,actions,content,onReviewChange,canEditClimb}:{id:string;online:boolean;revision:number;
   /** The loaded record view and, online, the owner's explorer item for it (2.8.2): the workspace frames the record where the
    * owner places it (a climb on its rock) and stops asking its place API for climb ids. */
   onView?:((view:RecordViewV2,item?:ClimbingExplorerItem)=>void)|undefined;
@@ -21,7 +23,7 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
   section:string|undefined;onSection:(section:string,kind?:RecordViewV2['record']['kind'])=>void;onPlace:(id:string)=>void;
   /** The section the record actually shows, so the workspace can react (map access layers). */
   onShownSection?:((section:RecordSection|undefined)=>void)|undefined;
-  actions?:ReactNode;content?:RecordSectionContent|undefined}){
+  onReviewChange?:((accepted?:boolean)=>void)|undefined;canEditClimb?:boolean|undefined;actions?:ReactNode;content?:RecordSectionContent|undefined}){
   const {t}=useLanguage(),offline=useRockdevOffline(),[loaded,setLoaded]=useState<{id:string;view:RecordViewV2;item?:ClimbingExplorerItem}>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
   const view=loaded?.id===id?loaded.view:undefined;
   // An approach without a name of its own is titled "Aproximação desde <parking>", as in RockDB (core 2.8.2).
@@ -39,12 +41,18 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
     void loadClimbingAttribution(id,abort.signal).then(item=>{if(!item.view)throw Error('The shared record view is unavailable');
       if(!abort.signal.aborted){setLoaded({id,view:item.view,item});void offline.cacheRecordView(item.view).catch(()=>undefined);}}).catch(e=>{if(!abort.signal.aborted)setError(e instanceof Error?e.message:String(e));});
     return()=>abort.abort();},[id,online,revision,retry,offline.cacheRecordView]);
-  const filled=Object.entries(content??{}).flatMap(([key,node])=>node?[key as RecordSection]:[]);
+  const pending=view?.record.review==='PENDING'&&onReviewChange;
+  const climbEditor=pending&&view&&online&&canEditClimb&&['PROBLEM','ROUTE','PITCH'].includes(view.record.kind)?
+    <details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
+      <ClimbingInformationEditor record={view.record} section="details" online onChanged={pending}/></details>:null;
+  const sections=climbEditor?{...content,details:<>{content?.details}{climbEditor}</>}:content;
+  const filled=Object.entries(sections??{}).flatMap(([key,node])=>node?[key as RecordSection]:[]);
   const shown=view?normalizeRecordSection(section,view,{filled}):undefined;
   useEffect(()=>{onShownSection?.(shown);},[shown,onShownSection]);
   const imageUrl=useRecordMediaUrls(view);
   if(error)return <Alert type="warning" message={error} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>}/>;
   if(!view)return <div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
-  return <><RecordNavigation view={view} section={section} onSection={key=>onSection(key,view.record.kind)} onSelect={onPlace} actions={actions} content={content}/>
-    <RecordDetails onRoute={onRoute} view={view} section={section} onSelect={onPlace} imageUrl={imageUrl} content={content}/></>;
+  return <><RecordNavigation view={view} section={section} onSection={key=>onSection(key,view.record.kind)} onSelect={onPlace} actions={pending?<Space wrap><Tag color="gold">{t('Pending review')}</Tag>
+      <PendingReviewButton key={view.record.id} id={view.record.id} revision={view.record.revision} onAccepted={()=>pending(true)}/>{actions}</Space>:actions} content={sections}/>
+    <RecordDetails onRoute={onRoute} view={view} section={section} onSelect={onPlace} imageUrl={imageUrl} content={sections}/></>;
 }

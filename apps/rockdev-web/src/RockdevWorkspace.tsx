@@ -187,7 +187,6 @@ import {
 } from "./PlaceMap.js";
 import {PublicationPanel,StagePublicationNotice,usePublicationStatus} from "./PublicationPanel.js";
 import {placePendingReview} from './pending-review.js';
-import {saveClimbingBatch} from './climbing-record-api.js';
 
 
 import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
@@ -1688,16 +1687,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return () => { cancelled = true; };
   }, [queuedInline, queuedReceiptStage, offline.online, syncedPlaceRetry, photoUploads, manualPhotosKey, refreshPlaces]);
 
-  const submitPendingReview=async(id:string,expectedRevision:number)=>{
-    if(submitting)return;
-    setSubmitting(true);setError(undefined);
-    try{
-      await saveClimbingBatch({mutationId:crypto.randomUUID(),reason:'Submit pending review',commands:[{operation:'ACCEPT_REVIEW',id,expectedRevision}]});
-      setActionStatus('Submitted. This record is no longer pending review.');
-      refreshPlaces();
-    }catch(caught){setError(caught instanceof Error?caught.message:'Could not submit this review.');}
-    finally{setSubmitting(false);}
-  };
   const submitCreate = async () => {
     if (!createMutationId || creating.current || createdInline || queuedInline || photoImportBusy) return;
     creating.current = true;
@@ -2836,7 +2825,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         scrollKey={selectedPlace?selectedPlace.placeId+':'+(shownSection??''):undefined}
         open={!authoredTrails.open&&!offlinePanelOpen&&detailsOpen && selectedPlaceId !== undefined&&!createOpen&&!geometryOpen&&!positionOpen}
         compact={compactLayout&&sheetDetent==='peek'}
-        summary={selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?<Space wrap><Tag>{t(selectedPlace.kind==='CLIMBING_FACILITY'?'Climbing Gym':selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>{selectedPlace.kind!=='CLIMBING_FACILITY'?<AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>:null}</Space>:selectedPlace&&'record' in selectedPlace&&selectedPlace.record.review==='PENDING'?<Tag color="gold">{t('Pending review')}</Tag>:undefined}
+        summary={selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?<Space wrap><Tag>{t(selectedPlace.kind==='CLIMBING_FACILITY'?'Climbing Gym':selectedPlace.kind==='BOULDER'?'Boulder':selectedPlace.kind)}</Tag>{selectedPlace.kind!=='CLIMBING_FACILITY'?<AccessibleTag color={lifecyclePresentation[selectedPlace.lifecycle].color}>{t(lifecyclePresentation[selectedPlace.lifecycle].label)}</AccessibleTag>:null}</Space>:undefined}
         {...selectionBack} onClose={closeMapSelection}
       >
         {selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?
@@ -2871,8 +2860,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
               />
             ) : null}</>,tide=<PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={{...selectedPlace,characteristics:selectedPlace.characteristics.filter(value=>value.key==='TIDE_DEPENDENT')}} online={offline.online} onChanged={refreshPlaces}/>;
-                const pendingRecord='record' in selectedPlace&&selectedPlace.record.review==='PENDING'?selectedPlace.record:undefined;
-                actions=<Space wrap>{pendingRecord?<Button type="primary" disabled={!offline.online||submitting} onClick={()=>void submitPendingReview(selectedPlace.placeId,pendingRecord.revision)}>{t('Submit review')}</Button>:null}<Dropdown trigger={['click']} menu={{items:[
+                actions=<Space wrap><Dropdown trigger={['click']} menu={{items:[
               ...(selectedPlace.kind==='CLIMBING_FACILITY'?[{key:'facility',label:t('Edit climbing gym'),icon:<Pencil size={15}/>,disabled:!offline.online||!bootstrap?.capabilities.canCurate}]:[]),
               {key:'rename',label:t('Rename'),icon:<Pencil size={15}/>,disabled:!canRenamePlace(selectedPlace)},
               ...((selectedPlace.kind==='BOULDER'||selectedPlace.kind==='SEARCH_AREA')?[{key:'stage',label:t('Change stage'),icon:<Replace size={15}/>,
@@ -2923,7 +2911,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               }
               return <><CanonicalRecordPanel onRoute={navigationAvailable?route.routeTo:undefined} onShow={setShownPanel} onView={onCanonicalView} id={selectedPlaceId} online={offline.online} revision={reloadVersion}
               section={placeTab} onSection={(section,kind)=>{setPlaceTab(section as typeof placeTab);if(section==='access'&&kind==='SECTOR'){changeParkingVisible(true);setMapAppearance(current=>effectiveViewMode==='DGT_2D'?{...current,twoD:{...current.twoD,approaches:true}}:{...current,threeD:{approaches:true}});setAccessCameraRequest({placeId:selectedPlaceId,key:crypto.randomUUID()});}}} onPlace={selectMapPlace}
-              content={content} actions={actions} onShownSection={setShownSection}/>
+              content={content} actions={actions} onShownSection={setShownSection} canEditClimb={bootstrap?.capabilities.canDrawTopo}
+              onReviewChange={accepted=>{if(accepted)setActionStatus('Submitted. This record is no longer pending review.');refreshPlaces();}}/>
             {!selectedPlace&&(selectedPlaceLoading||selectedPlaceError)?<details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
               {selectedPlaceError?<Alert type="warning" message={t('Could not refresh the selected place')} description={selectedPlaceError}/>:<Skeleton active/>}</details>:null}
               {selectedPlace?<>{placeAction==='sync'?<Modal open title={t('Sync')} footer={null} onCancel={()=>setPlaceAction(undefined)}>
