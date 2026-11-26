@@ -53,3 +53,12 @@ describe("workspace panel stack", () => {
     expect(panelStackFromLocation({panel:null,place:'p'})).toEqual([]);
   });
 });
+
+it('keeps Sources, its selected source, and the proposal in the regular panel history',()=>{
+  const source='aab00000-0000-4000-8000-000000000001',proposal='aab00000-0000-4000-8000-000000000002';
+  const history=panelStackFromLocation({panel:'imports',imports:{source,proposal,search:'Cabo',tab:'proposals',page:25}});
+  expect(history.map(panelKey)).toEqual(['task:imports','task:imports/'+source]);
+  expect(panelBackLabel(history[1]!)).toEqual({key:'Back to source'});
+  expect(history[0]?.imports?.search).toBe('Cabo');
+  expect(history[1]?.imports?.page).toBe(25);
+});

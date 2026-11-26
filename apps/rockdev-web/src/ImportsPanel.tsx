@@ -1,0 +1,168 @@
+import {useEffect,useRef,useState} from 'react';
+import {Alert,Button,Collapse,Empty,Form,Input,List,Pagination,Segmented,Select,Space,Spin,Typography} from 'antd';
+import {ProblemDetails,WorkspacePanel} from '@topomare/rockexplorer';
+import {z} from 'zod';
+import {useLanguage} from './language.js';
+import {ImportEvidence,ProposedPhotos} from './ImportEvidence.js';
+import {ImportSettings} from './ImportSettings.js';
+import {ImportReadingEditor} from './ImportReadingEditor.js';
+import {ImportSourceForm} from './ImportSourceForm.js';
+import {accessSchema,history,importQuery,importsPath,ImportsError,jsonBody,ledger,proposalDetail,proposals,readImports,sources,type ImportsAccess} from './imports-api.js';
+import {importPanelKey,type ImportsLocation,type ImportTab} from './imports-location.js';
+
+function useData<S extends z.ZodTypeAny>(path:string|undefined,schema:S,refresh=0) {
+  const [state,setState]=useState<{path:string;data?:z.output<S>;error?:Error}>();
+  useEffect(()=>{
+    if(!path)return;
+    const controller=new AbortController();
+    void readImports(path,schema,{signal:controller.signal}).then(data=>{if(!controller.signal.aborted)setState({path,data});})
+      .catch((error:Error)=>{if(!controller.signal.aborted)setState({path,error});});
+    return ()=>controller.abort();
+  },[path,schema,refresh]);
+  return path&&state?.path===path?state:undefined;
+}
+export function useImportAccess(actor:string|undefined,online:boolean,visible:boolean) {
+  const [access,setAccess]=useState<ImportsAccess>(),[error,setError]=useState<Error>();
+  useEffect(()=>{
+    if(!actor||!online){setAccess(undefined);setError(undefined);return;}
+    if(!visible)return;
+    const controller=new AbortController();
+    void readImports('/access',accessSchema,{signal:controller.signal}).then(result=>{
+      if(!controller.signal.aborted){setAccess(result.actorId===actor?result:undefined);setError(undefined);}
+    }).catch((reason:Error)=>{if(!controller.signal.aborted){setAccess(undefined);setError(reason);}});
+    return ()=>controller.abort();
+  },[actor,online,visible]);
+  return {access:online&&access?.actorId===actor?access:undefined,error};
+}
+function LoadState({error}:{error?:Error|undefined}) {
+  const {t}=useLanguage();
+  if(!error)return <Spin aria-label={t('Loading')}/>;
+  const denied=error instanceof ImportsError&&[401,403].includes(error.status);
+  return <Alert type={denied?'info':'error'} showIcon message={t(denied?'Your account cannot access these sources.':'Unable to load source information.')}/>;
+}
+function valueText(value:unknown):string {
+  if(value==null)return '';
+  if(typeof value==='string'||typeof value==='number'||typeof value==='boolean')return String(value);
+  if(Array.isArray(value))return value.map(valueText).filter(Boolean).join(', ');
+  if(typeof value==='object') {
+    const item=value as Record<string,unknown>;
+    for(const key of ['label','text','name','value','original','grade'])if(typeof item[key]==='string')return String(item[key]);
+    return Object.entries(item).map(([key,val])=>key+' · '+valueText(val)).join(', ');
+  }
+  return '';
+}
+type Props={open:boolean;online:boolean;access:ImportsAccess|undefined;error:Error|undefined;location:ImportsLocation;
+  onNavigate:(value:ImportsLocation)=>void;onChange:(value:ImportsLocation)=>void;onClose:()=>void;onRecord:(id:string)=>void};
+export function ImportsPanel({open,online,access,error,location:loc,onChange,onNavigate,onClose,onRecord}:Props) {
+  const {t,dateLocale}=useLanguage();
+  const [refresh,setRefresh]=useState(0),[adding,setAdding]=useState(false);
+  const [feedback,setFeedback]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState('');
+  const requestKey=useRef<{content:string;id:string}>(),names=useRef(new Map<string,string>());
+  const enabled=Boolean(open&&access&&online),source=loc.source,tab=loc.tab??'climbs';
+  const list=useData(enabled?'/sources'+importQuery({q:loc.search,offset:loc.offset}):undefined,sources,refresh);
+  useEffect(()=>{for(const row of list?.data?.items??[])names.current.set(row.id,row.name);},[list?.data]);
+  const inventory=useData(enabled&&source&&tab==='climbs'&&!loc.proposal?'/sources/'+source+'/climb-ledger'+importQuery({documentId:loc.version,sector:loc.sector,offset:loc.page}):undefined,ledger,refresh);
+  const queue=useData(enabled&&source&&tab==='proposals'&&!loc.proposal?'/sources/'+source+'/climb-proposals'+importQuery({offset:loc.page,limit:25,state:loc.state}):undefined,proposals,refresh);
+  const log=useData(enabled&&source&&tab==='history'&&!loc.proposal?'/sources/'+source+'/processing-history'+importQuery({documentId:loc.version,offset:loc.page}):undefined,history,refresh);
+  const detail=useData(enabled&&loc.proposal?'/climb-proposals/'+loc.proposal:undefined,proposalDetail,refresh);
+  const p=detail?.data?.proposal;
+  useEffect(()=>{setFeedback('');setNotice('');requestKey.current=undefined;},[loc.source,loc.proposal,loc.sector,loc.page]);
+  const selected=list?.data?.items.find(row=>row.id===source);
+  const name=selected?.name??(source?names.current.get(source):undefined);
+  const mode=list?.data?.operationMode;
+  const openSource=(id:string,title:string,version?:string|null)=>{
+    names.current.set(id,title);setAdding(false);setRefresh(v=>v+1);
+    onNavigate({source:id,version:version??undefined,search:loc.search,offset:loc.offset});
+  };
+  const decide=async(decision:'approved'|'sent_back')=>{
+    if(!p||p.sourceId!==source||saving)return;
+    const content=JSON.stringify([p.id,p.reviewSha256,decision,feedback]);
+    if(requestKey.current?.content!==content)requestKey.current={content,id:crypto.randomUUID()};
+    setSaving(true);setNotice('');
+    try{
+      await readImports('/sources/'+source+'/climb-proposals/decisions',z.object({requestId:z.string().uuid()}),jsonBody('POST',{
+        requestId:requestKey.current.id,runId:p.runId,decision,proposals:[{proposalId:p.id,reviewSha256:p.reviewSha256}],
+        ...(decision==='sent_back'?{feedback:{prompt:feedback.trim()}}:{})}));
+      setNotice(t(decision==='approved'?'Proposal approved':'Proposal sent back'));setRefresh(v=>v+1);
+    }catch(reason){
+      if(reason instanceof ImportsError&&reason.status===409){setNotice(t('The proposal has changed. Review the current version.'));setRefresh(v=>v+1);}
+      else setNotice(t('The decision could not be confirmed. You can retry.'));
+    }finally{setSaving(false);}
+  };
+  const pageControl=(total:number,limit:number,offset:number,change:(offset:number)=>void)=>total>limit?
+    <Pagination size="small" current={Math.floor(offset/limit)+1} total={total} pageSize={limit} showSizeChanger={false} onChange={page=>change((page-1)*limit)}/>:null;
+  const showList=()=> <Space direction="vertical" className="workspace-panel-content">
+    {access?.permissions.operate?<Collapse activeKey={adding?['add']:[]} onChange={key=>setAdding(key.length>0)} items={[{key:'add',label:t('Add source'),
+      children:<ImportSourceForm actor={access.actorId} onAdded={openSource}/>} ]}/>:null}
+    <Input.Search aria-label={t('Search sources')} placeholder={t('Search sources')} allowClear defaultValue={loc.search} key={loc.search}
+      onSearch={search=>onChange({...loc,search:search.trim()||undefined,offset:0})}/>
+    {list?.data?<><List locale={{emptyText:t('No matching sources')}} dataSource={list.data.items} renderItem={row=><List.Item key={row.id}>
+      <Space direction="vertical" size={0}><Button type="link" onClick={()=>openSource(row.id,row.name,row.version)}>{row.name}</Button>
+        <Typography.Text type="secondary">{t(row.kind==='web'?'Website':'File')}
+          {row.processing?' · '+t('Processing'):''}{row.climbs?.imported!=null?' · '+t('{count} climbs imported',{count:row.climbs.imported}):''}
+          {row.climbs?.awaitingReview&&mode!=='automatic'?' · '+t('{count} awaiting review',{count:row.climbs.awaitingReview}):''}</Typography.Text>
+      </Space></List.Item>}/>
+      {pageControl(list.data.total,list.data.limit,loc.offset??0,offset=>onChange({...loc,offset}))}
+      <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button></>:<LoadState error={list?.error}/>}
+  </Space>;
+  const showSource=()=>{
+    const data=inventory?.data,sector=data?.sectors.find(s=>s.id===data.sectorId);
+    return <Space direction="vertical" className="workspace-panel-content">
+      <Segmented value={tab} options={(['climbs','proposals','history'] as const).map((value,i)=>({value,label:t(['Climbs','Proposals','History'][i]!)}))}
+        onChange={value=>onChange({...loc,tab:value as ImportTab,page:0})}/>
+      {tab==='climbs'?data?<>{data.sectors.length?<Select aria-label={t('Sector')} value={data.sectorId??undefined} options={data.sectors.map(s=>({value:s.id,label:s.name??t('Unnamed sector')}))}
+        onChange={sector=>onChange({...loc,sector,page:0})}/>:null}
+        {data.entries.length?data.entries.map(row=><ProblemDetails key={row.id} name={row.name??t('Unnamed climb')} label={row.label??undefined}
+          onOpen={row.canonicalId&&(row.applications.rockdev?.available||row.ownerRevision!=null||row.receipt)?()=>onRecord(row.canonicalId!):undefined}
+          notice={<><Typography.Text type="secondary">{t(row.receipt?'Delivered':row.blockers.length?'Processing blocked':'Awaiting verification')}</Typography.Text>
+            {row.evidence.length?<Collapse ghost items={[{key:'source',label:t('Source evidence'),children:row.evidence.map((item,i)=>
+              <div key={i}>{item.pageId?<ImportEvidence page={item.pageId} number={item.pageNumber} quote={item.quote}/>:item.quote}</div>)}]}/>:null}</>}/>):<Empty description={t('No verified climb inventory yet')}/>}
+        {pageControl(sector?.entries??0,data.limit,loc.page??0,page=>onChange({...loc,page}))}</>:inventory?.error instanceof ImportsError&&inventory.error.status===404?
+        <Empty description={t('No verified climb inventory yet')}/>:<LoadState error={inventory?.error}/>:null}
+      {tab==='proposals'?<Select aria-label={t('Proposal status')} value={loc.state??'awaiting_review'} onChange={state=>onChange({...loc,state,page:0})}
+        options={(['awaiting_review','approved','sent_back'] as const).map((value,i)=>({value,label:t(['Awaiting review','Approved','Sent back'][i]!)}))}/>:null}
+      {tab==='proposals'?queue?.data?<><List locale={{emptyText:t(loc.state&&loc.state!=='awaiting_review'?'No proposals with this status':'No proposals awaiting review')}} dataSource={queue.data.items}
+        renderItem={row=><List.Item key={row.id}><ProblemDetails name={row.climb.name??t('Unnamed climb')} grade={valueText(row.climb.grade)}
+          onOpen={()=>onNavigate({...loc,proposal:row.id})}/></List.Item>}/>
+        {pageControl(queue.data.total,25,loc.page??0,page=>onChange({...loc,page}))}</>:<LoadState error={queue?.error}/>:null}
+      {tab==='history'?log?.data?<><List locale={{emptyText:t('No processing history yet')}} dataSource={log.data.items} renderItem={item=><List.Item key={item.id}>
+        <Space direction="vertical" size={0}><Typography.Text>{t(item.stage)} · {t(item.outcome)}</Typography.Text>
+          {item.summary?<Typography.Text>{item.summary}</Typography.Text>:null}{item.finishedAt||item.startedAt?<Typography.Text type="secondary">
+            {new Date((item.finishedAt??item.startedAt)!).toLocaleString(dateLocale)}</Typography.Text>:null}</Space></List.Item>}/>
+        {pageControl(log.data.total,25,loc.page??0,page=>onChange({...loc,page}))}</>:<LoadState error={log?.error}/>:null}
+      {source&&selected?.kind==='web'?<Collapse items={[{key:'monitoring',label:t('Source monitoring'),children:
+        <ImportSettings source={source} editable={!!access?.permissions.operate}/>} ]}/>:null}
+      <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button>
+    </Space>;
+  };
+  const showProposal=()=>{
+    if(!p||p.sourceId!==source)return <LoadState error={detail?.error}/>;
+    const fields=detail?.data?.records?.find(r=>r.id===p.climbId)?.fields;
+    return <Space direction="vertical" className="workspace-panel-content">
+      <ProblemDetails name={p.climb.name??t('Unnamed climb')} grade={valueText(p.climb.grade)} description={typeof fields?.description==='string'?fields.description:undefined}
+        badges={<Typography.Text>{t('Import proposal')}{p.sector.name?' · '+p.sector.name:''}</Typography.Text>}/>
+      {detail?.data?.records?<ProposedPhotos proposal={p.id} records={detail.data.records}/>:null}
+      {p.changes.length?<List header={t('Proposed changes')} dataSource={p.changes} renderItem={change=><List.Item>{t(change.field)} · {valueText(change.before)} → {valueText(change.after)}</List.Item>}/>:null}
+      {detail?.data?.records?.length?<Collapse items={[{key:'records',label:t('Proposed records'),children:detail.data.records.map(record=>
+        <section key={record.id}><Typography.Text strong>{valueText(record.fields.name)||t('Unnamed record')}</Typography.Text>
+          <dl>{Object.entries(record.fields).map(([field,value])=><div key={field}><dt>{t(field)}</dt><dd>{valueText(value)}</dd></div>)}</dl>
+        </section>)}]}/>:null}
+      {p.moreChanges?<Typography.Text>{t('See proposed records for the full values.')}</Typography.Text>:null}
+      {p.openFacts.length?<List header={t('Readings to review')} dataSource={p.openFacts} renderItem={fact=><List.Item>
+        <ImportReadingEditor key={fact.factId+p.reviewSha256} fact={fact} digest={p.reviewSha256} display={valueText(fact.value)}
+          path={'/sources/'+source+'/climb-proposals/'+p.id+'/edits'} onChanged={()=>setRefresh(v=>v+1)}
+          canEdit={!!access?.permissions.review&&!!mode&&mode!=='automatic'&&p.state==='awaiting_review'}/></List.Item>}/>:null}
+      {detail?.data?.evidence.length?<Collapse items={[{key:'evidence',label:t('Source evidence'),children:detail.data.evidence.map(e=>
+        <div key={e.revisionId}>{<ImportEvidence page={e.pageId} number={e.pageNumber} image={!!e.imageUrl} quote={valueText(e.value)}/>}</div>)}]}/>:null}
+      {notice?<div role="status">{notice}</div>:null}
+      {access?.permissions.review&&mode&&mode!=='automatic'&&p.state==='awaiting_review'?<Form layout="vertical">
+        <Form.Item label={t('Correction requested')}><Input.TextArea value={feedback} aria-label={t('Correction requested')} maxLength={4000} onChange={event=>setFeedback(event.target.value)}/></Form.Item>
+        <Space wrap><Button disabled={!feedback.trim()||saving} onClick={()=>void decide('sent_back')}>{t('Send back')}</Button>
+          <Button type="primary" disabled={saving} onClick={()=>void decide('approved')}>{t('Approve proposal')}</Button></Space></Form>:null}
+    </Space>;
+  };
+  return <WorkspacePanel open={open} title={source?loc.proposal?t('Import proposal'):name??t('Source'):t('Sources & imports')}
+    onClose={onClose} scrollKey={importPanelKey(loc)+':'+tab+':'+(loc.sector??'')+':'+(loc.page??loc.offset??0)}>
+    {!online?<Alert type="info" message={t('Connect to view sources and imports.')}/>:!access?<LoadState error={error}/>:loc.proposal?showProposal():source?showSource():showList()}
+  </WorkspacePanel>;
+}

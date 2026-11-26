@@ -2,10 +2,11 @@ import {normalizePlaceSection,type PlaceSection} from '@topomare/rockexplorer';
 import {currentDevelopmentStage} from '@topomare/rockexplorer/climbing/retired-stage';
 import {CharacteristicFilterQueryParameterV2Schema,type CharacteristicFilterQueryV2} from '@topomare/rockdev-contracts';
 
+import {readImportsLocation,writeImportsLocation,type ImportsLocation} from './imports-location.js';
 export type MainView='map'|'browse';
-export type WorkspacePanelSection='paths'|'discovery'|'offline'|'work'|'osm'|'preferences'|'administration'|null;
+export type WorkspacePanelSection='paths'|'discovery'|'offline'|'work'|'osm'|'preferences'|'administration'|'imports'|null;
 export type PathWorkspaceView='trails'|'approaches';
-export type AdministrationView='providers'|'appearance'|'grouping'|'datasets'|'discovery';
+export type AdministrationView='imports'|'providers'|'appearance'|'grouping'|'datasets'|'discovery';
 export type BrowseMode='flat'|'tree';
 export type BrowseSort='path'|'last-edit'|'grade';
 export type BrowseArchive='ACTIVE'|'ARCHIVED'|'ALL';
@@ -13,14 +14,14 @@ const recordKinds=['REGION','AREA','SECTOR','BOULDER','SEARCH_AREA','CLIFF_TO_AP
 const recordStages=['BUSTED','DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','UNREVIEWED','ARCHIVED'] as const;
 export type BrowseKind=typeof recordKinds[number];
 export type BrowseStage=typeof recordStages[number];
-export interface WorkspaceLocation {view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;/** undefined: the record's own first section (Rockexplorer 2.7.0). */
+export interface WorkspaceLocation {imports?:ImportsLocation|undefined;view:MainView;panel:WorkspacePanelSection;place:string|undefined;candidate:string|undefined;/** undefined: the record's own first section (Rockexplorer 2.7.0). */
   tab:PlaceSection|'sync'|'rockdb'|undefined;
   browseMode?:BrowseMode;browseSort?:BrowseSort;browseArchive?:BrowseArchive;boulder?:string;photo?:string;problem?:string;
   query?:string;kind?:BrowseKind|undefined;stage?:BrowseStage|undefined;characteristics?:CharacteristicFilterQueryV2;
   pathView?:PathWorkspaceView;adminView?:AdministrationView}
-const panels=['paths','discovery','offline','work','osm','preferences','administration'] as const;
+const panels=['paths','discovery','offline','work','osm','preferences','administration','imports'] as const;
 const pathViews=['trails','approaches'] as const;
-const adminViews=['providers','appearance','grouping','datasets','discovery'] as const;
+const adminViews=['imports','providers','appearance','grouping','datasets','discovery'] as const;
 /** Retired administration sections keep working as links to their new homes. */
 const legacyAdminViews:Record<string,AdministrationView>={acquisition:'datasets','map-behavior':'appearance'};
 
@@ -37,7 +38,7 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
     ??(!q.has('place')&&!q.has('candidate')&&discoveryLink?'discovery':null);
   const requestedTab=q.get('tab');
   const pathView=pathViews.find(value=>value===q.get('pathView')),adminView=adminViews.find(value=>value===q.get('adminView'))??legacyAdminViews[q.get('adminView')??''];
-  const base:WorkspaceLocation={view,panel,place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
+  const base:WorkspaceLocation={view,panel,...(panel==='imports'?{imports:readImportsLocation(url)}:{}),place:q.get('place')??undefined,candidate:q.get('candidate')??undefined,
     ...(pathView?{pathView}:{}),...(adminView?{adminView}:{}),
     tab:requestedTab==='catalog'||requestedTab==='rockdb'?'rockdb':requestedTab==='sync'?'sync':normalizePlaceSection(requestedTab)};
   const query=q.get('q')?.slice(0,240),kind=recordKinds.find(value=>value===q.get('kind')),stage=recordStages.find(value=>value===currentDevelopmentStage(q.get('stage')));
@@ -54,6 +55,7 @@ export function readWorkspaceLocation(url:URL):WorkspaceLocation {
 }
 export function writeWorkspaceLocation(url:URL,location:WorkspaceLocation):URL {
   const next=new URL(url);
+  writeImportsLocation(next,location.panel==='imports'?location.imports:undefined);
   next.searchParams.delete('workspace');
   next.searchParams.set('view',location.view);
   if(location.panel)next.searchParams.set('panel',location.panel);else next.searchParams.delete('panel');
@@ -84,6 +86,7 @@ export function writeWorkspaceLocation(url:URL,location:WorkspaceLocation):URL {
 export function workspaceNavigationChanged(previous:URL,next:URL):boolean{
   const normalize=(url:URL)=>{const location=readWorkspaceLocation(url);return {...location,browseMode:location.browseMode??'tree',browseSort:location.browseSort??'path',browseArchive:location.browseArchive??'ACTIVE'};};
   const before=normalize(previous),after=normalize(next);
+  if(before.imports?.source!==after.imports?.source||before.imports?.proposal!==after.imports?.proposal)return true;
   return (['view','panel','place','candidate','tab','browseMode','browseSort','browseArchive','boulder','photo','problem','pathView','adminView'] as const)
     .some(key=>before[key]!==after[key]);
 }

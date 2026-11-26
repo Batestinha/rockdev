@@ -36,6 +36,9 @@ import {candidateSourceKeys,placeSourceKeys,matchesOpportunitySource,orderedOppo
 import './discovery-sources.css';
 import {AccessibleTag} from './AccessibleTag.js';
 import {SectionNavigation} from './SectionNavigation.js';
+import {ImportSettings} from './ImportSettings.js';
+import {ImportsPanel,useImportAccess} from './ImportsPanel.js';
+import {importPanelKey,type ImportsLocation} from './imports-location.js';
 import {WorkspaceNavigation,type TaskDestination} from './WorkspaceNavigation.js';
 import {MyWorkPanel,useRegisteredDrafts,type LiveDraft} from './MyWorkPanel.js';
 import {ExploreQuickViews,WorkFeedList,type QuickView} from './ExploreQuickViews.js';
@@ -288,12 +291,12 @@ function savedScanCoverageVisibility():boolean|undefined {
   try{const value=localStorage.getItem(scanCoverageStorageKey);return value==='true'?true:value==='false'?false:undefined;}
   catch{return undefined;}
 }
-type TaskPanel='offline'|'work'|'osm'|'preferences';
-const taskPanelFor=(panel:string|null):TaskPanel|undefined=>panel==='offline'||panel==='work'||panel==='osm'||panel==='preferences'?panel:undefined;
+type TaskPanel='imports'|'offline'|'work'|'osm'|'preferences';
+const taskPanelFor=(panel:string|null):TaskPanel|undefined=>panel==='imports'||panel==='offline'||panel==='work'||panel==='osm'||panel==='preferences'?panel:undefined;
 /** Panel stacks by history entry; entries from an earlier page load fall back to an empty stack. */
 const panelHistory=new Map<string,PanelSnapshot[]>();
 function initialLocation(){const location=readWorkspaceLocation(new URL(window.location.href));return {
-  ...location,workspace:location.panel==='offline'||location.panel==='paths'||location.panel==='work'||location.panel==='osm'||location.panel==='preferences'?'places':(location.panel??'places') as TaskWorkspace};}
+  ...location,workspace:location.panel==='imports'||location.panel==='offline'||location.panel==='paths'||location.panel==='work'||location.panel==='osm'||location.panel==='preferences'?'places':(location.panel??'places') as TaskWorkspace};}
 const DiscoverySourcesPanel=deferredWorkflow(async()=>({default:(await import('./DiscoverySourcesPanel.js')).DiscoverySourcesPanel}),workflowChunkUrl('DiscoverySourcesPanel'),'DiscoverySourcesPanel');
 const PreferencesPanel=deferredWorkflow(async()=>({default:(await import('./PreferencesPanel.js')).PreferencesPanel}),workflowChunkUrl('PreferencesPanel'),'PreferencesPanel');
 const ScannerDetectorsPanel=deferredWorkflow(async()=>({default:(await import('./ScannerDetectorsPanel.js')).ScannerDetectorsPanel}),workflowChunkUrl('ScannerDetectorsPanel'),'ScannerDetectorsPanel');
@@ -389,6 +392,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
 
   // One task surface at a time sits above exploration: Offline, My work or Preferences.
   const [taskPanel,setTaskPanel]=useState<TaskPanel|undefined>(()=>taskPanelFor(initialLocation().panel));
+  const [importsLocation,setImportsLocation]=useState<ImportsLocation>(()=>initialLocation().imports??{});
   const offlinePanelOpen=taskPanel!==undefined;
   const [mainView,setMainView]=useState<MainView>(()=>initialLocation().view);
   const [browseVisited,setBrowseVisited]=useState(()=>initialLocation().view==='browse');
@@ -757,7 +761,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const mapReady=useExplorerReady(mainView!=='map'||workspace!=='places'||!!selectedDetectorCandidateId);
   const [adminVisited,setAdminVisited]=useState(workspace==='administration');
   useEffect(()=>{if(workspace==='administration')setAdminVisited(true);},[workspace]);
-  useEffect(()=>{const pop=()=>{const next=initialLocation();setTaskPanel(taskPanelFor(next.panel));setWorkspace(next.workspace);setMainView(next.view);setPlaceTab(next.tab);
+  useEffect(()=>{const pop=()=>{const next=initialLocation();setImportsLocation(next.imports??{});setTaskPanel(taskPanelFor(next.panel));setWorkspace(next.workspace);setMainView(next.view);setPlaceTab(next.tab);
     authoredTrails.setOpen(next.panel==='paths');setPathWorkspaceView(next.pathView??'trails');setAdminSections([next.adminView??'providers']);
     setPendingPlaceExploreId(undefined);setExploreNode(undefined);setDetailsCoordinate(undefined);setGeographicSelection(undefined);setOfflineQueueOpen(false);
     const stack=panelHistory.get(String(window.history.state?.rockdevPanelStack??''))??[];panelStackRef.current=stack;setPanelStack(stack);
@@ -774,7 +778,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     }else setPanelOpen(Boolean(next.place||next.candidate||next.panel||next.query?.trim()&&next.view==='map'));};
     window.addEventListener('popstate',pop);return()=>window.removeEventListener('popstate',pop);},[]);
   useEffect(()=>{const url=new URL(window.location.href),before=url.search;
-    const next=writeWorkspaceLocation(url,{view:mainView,panel:taskPanel??(authoredTrails.open?'paths':workspace==='places'?null:workspace),tab:placeTab,pathView:pathWorkspaceView,adminView:(adminSections[0]??'providers') as AdministrationView,
+    const next=writeWorkspaceLocation(url,{view:mainView,imports:importsLocation,panel:taskPanel??(authoredTrails.open?'paths':workspace==='places'?null:workspace),tab:placeTab,pathView:pathWorkspaceView,adminView:(adminSections[0]??'providers') as AdministrationView,
       place:selectedPlaceId,candidate:selectedDetectorCandidateId,browseMode,browseSort,browseArchive,
       query,kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,
       ...(browseBoulder?{boulder:browseBoulder}:{})});
@@ -787,7 +791,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(pushed)window.history.pushState(state,'',next);
       else window.history.replaceState(state,'',next);
     }
-  },[panelStack,mainView,workspace,taskPanel,authoredTrails.open,pathWorkspaceView,adminSections,placeTab,selectedPlaceId,selectedDetectorCandidateId,browseMode,browseSort,browseArchive,browseBoulder,query,inventoryKind,inventoryLifecycle,characteristicFilters]);
+  },[panelStack,mainView,workspace,taskPanel,importsLocation,authoredTrails.open,pathWorkspaceView,adminSections,placeTab,selectedPlaceId,selectedDetectorCandidateId,browseMode,browseSort,browseArchive,browseBoulder,query,inventoryKind,inventoryLifecycle,characteristicFilters]);
   const prioritySelection=usePrioritySelection(offline.online,undefined,workspace==='discovery'&&discoveryNavigation.view==='scans');
   const selectedScanCells=prioritySelection.cells;
   const selectedScanCellIds=useMemo(()=>selectedScanCells.map(c=>c.id),[selectedScanCells]);
@@ -838,7 +842,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     clearPanelSurfaces();setWorkspace(snapshot.workspace);
     if(snapshot.discoveryView&&snapshot.discoveryView!==discoveryNavigation.view)discoveryNavigation.navigate(snapshot.discoveryView as Parameters<typeof discoveryNavigation.navigate>[0]);
     if(snapshot.adminSections)setAdminSections([...snapshot.adminSections]);
-    setTaskPanel(snapshot.taskPanel);setOfflineQueueOpen(snapshot.queueOpen);setDetailsCoordinate(snapshot.coordinate as MapCoordinate|undefined);
+    setTaskPanel(snapshot.taskPanel);if(snapshot.imports)setImportsLocation(snapshot.imports);setOfflineQueueOpen(snapshot.queueOpen);setDetailsCoordinate(snapshot.coordinate as MapCoordinate|undefined);
     setSelectedPlaceId(snapshot.placeId);setDetailsOpen(snapshot.detailsOpen);if(snapshot.placeTab)setPlaceTab(snapshot.placeTab as typeof placeTab);
     setSelectedDetectorCandidateId(snapshot.candidateId);setSelectedDetectorCandidate(snapshot.candidate as DiscoveryCandidate|undefined);
     setDetectorDetailsOpen(snapshot.detectorDetailsOpen);setMapHits(snapshot.mapHits);setMapHitDetail(snapshot.mapHitDetail);
@@ -1414,7 +1418,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setGeographicSelection(entry);setGeographicLocateRevision(value=>value+1);setMainView('map');setView('MAP');
     }}/>;
   const hasSearch=!!query.trim()||!!inventoryLifecycle||!!inventoryKind||characteristicFilters.length>0;
-  panelSnapshotRef.current={workspace,taskPanel,discoveryView:discoveryNavigation.view,adminSections,coordinate:detailsCoordinate,
+  panelSnapshotRef.current={workspace,taskPanel,imports:importsLocation,discoveryView:discoveryNavigation.view,adminSections,coordinate:detailsCoordinate,
     placeId:selectedPlaceId,placeName:selectedPlace?.name,detailsOpen,placeTab,candidateId:selectedDetectorCandidateId,candidate:selectedDetectorCandidate,
     detectorDetailsOpen,mapHits,mapHitDetail,scanDetailsOpen,scanArea:selectedScanArea,trailsOpen:authoredTrails.open,pathView:pathWorkspaceView,
     createOpen,geometryOpen,positionOpen,queueOpen:offlineQueueOpen,geographic:geographicSelection,searching:mainView==='map'&&hasSearch,detent:sheetDetent};
@@ -2115,6 +2119,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     openPanel(section,{next:{workspace:section}});
     closeMobileAccountMenu();setWorkspace(section);openPanelFull();if(compactLayout)setLegendOpen(false);
   };
+  const openImports=(location:ImportsLocation)=>{
+    openPanel(importPanelKey(location),{keepSelection:true,next:{workspace:'places',taskPanel:'imports',imports:location}});
+    closeMobileAccountMenu();setImportsLocation(location);setWorkspace('places');setTaskPanel('imports');openPanelFull();
+    if(compactLayout)setLegendOpen(false);
+  };
   const openTaskPanel=(panel:TaskPanel)=>{
     openPanel('task:'+panel,{next:{workspace:'places',taskPanel:panel}});
     closeMobileAccountMenu();setWorkspace('places');setTaskPanel(panel);openPanelFull();if(compactLayout)setLegendOpen(false);
@@ -2182,6 +2191,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const hasRetainedPlaceDraft=Boolean(createMutationId&&!createOpen&&!createdInline&&!queuedInline);
   const addIntents:AddIntent[]=[...(creatableKinds.includes('BOULDER')||canCreateRoped?['CLIMBING_PLACE' as const]:[]),...(creatableKinds.includes('SEARCH_AREA')?['SEARCH_AREA' as const]:[]),...(offline.online&&bootstrap?.capabilities.canCreate?['CLIMBING_FACILITY' as const]:[])];
   const [menuOpen,setMenuOpen]=useState(false);
+  const importsAccess=useImportAccess(offline.actorId,offline.online,menuOpen||taskPanel==='imports'||workspace==='administration');
   const mobilePropose=addIntents.length?<AddPlaceMenu intents={addIntents} onChoose={intent=>{setMenuOpen(false);startAdd(intent);}}/>:null;
   const filterState:ResultsFilterState={kind:inventoryKind,stage:inventoryLifecycle,characteristics:characteristicFilters,archive:browseArchive,
     mapKinds:visibleVectorKinds,mapStages:visibleVectorStages,showBustedSearchAreas,pendingOnly};
@@ -2227,9 +2237,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const stackedBack=useMemo(()=>panelBackText?{label:panelBackText,onBack:()=>panelNavigation.current.backPanel()}:undefined,[panelBackText]);
   return (
     <ExplorerProvider t={t} locale={dateLocale}><PanelBackContext.Provider value={stackedBack}>
-      <WorkspaceNavigation destination={destination} pendingCount={offline.pendingCount} draftCount={draftCount}
+      <WorkspaceNavigation canViewImports={!!importsAccess.access} destination={destination} pendingCount={offline.pendingCount} draftCount={draftCount}
         add={mobilePropose} menuOpen={menuOpen} onMenu={setMenuOpen} onDestination={destination=>{
           if(destination==='explore')closePanel();
+          else if(destination==='imports')openImports({});
           else if(destination==='paths')showTrails();
           else if(destination==='offline'||destination==='work'||destination==='osm'||destination==='preferences'){closeMobileAccountMenu();openTaskPanel(destination);}
           else openWorkspaceSection(destination);
@@ -2507,6 +2518,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             onPortablePackMounted={pack=>{setPortablePackRevision(pack.outerSha256);
               setMapAppearance(current=>applySavedPackBasemap(current,pack.manifest.plan.request.presentation?.basemap));}}/></WorkspacePanel>
           <RockdevOfflineQueue open={offlineQueueOpen} onClose={closePanel}/>
+          <ImportsPanel key={offline.actorId??'anonymous'} open={taskPanel==='imports'} online={offline.online}
+            access={importsAccess.access} error={importsAccess.error} location={importsLocation} onNavigate={openImports}
+            onChange={setImportsLocation} onClose={closePanel} onRecord={id=>selectMapPlace(id)}/>
           <WorkspacePanel open={taskPanel==='work'} title={t('My work')} onClose={closePanel}>
             <MyWorkPanel actorId={offline.actorId} online={offline.online} active={active&&taskPanel==='work'} liveDrafts={liveDrafts}
               queueAttention={queueAttention} onOpenOffline={()=>openTaskPanel('offline')}/>
@@ -2542,6 +2556,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <WorkflowHeading title={t('Administration')} description={t('Manage sources, providers and workspace behavior.')}/>
             <TaskSections label={t('Administration sections')} active={adminSections[0]??'providers'}
             onChange={key=>setAdminSections([key])} items={[
+            ...(importsAccess.access?.permissions.configure?[{key:'imports',label:t('Import settings'),children:
+              <ImportSettings active={workspace==='administration'&&panelOpen&&adminSections.includes('imports')}/>}]:[]),
             {key:'providers',label:t('Providers and diagnostics'),children:<>
               <Alert type="info" showIcon message={t('Accounts and budgets apply to everyone. Renderer testing applies to this tab only.')}/>
               <ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>

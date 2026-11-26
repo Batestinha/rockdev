@@ -1,3 +1,4 @@
+import {importPanelKey,type ImportsLocation} from './imports-location.js';
 import {pushPanelSnapshot} from '@topomare/rockexplorer';
 import type {MapHit,MapHitCollection} from './map-hits.js';
 
@@ -5,7 +6,8 @@ import type {MapHit,MapHitCollection} from './map-hits.js';
  * Back restores it; Close clears the stack. Data (drafts, queries, filters) stays in ordinary state. */
 export interface PanelSnapshot {
   workspace:'places'|'discovery'|'administration';
-  taskPanel?:'offline'|'work'|'osm'|'preferences'|undefined;
+  imports?:ImportsLocation|undefined;
+  taskPanel?:'imports'|'offline'|'work'|'osm'|'preferences'|undefined;
   discoveryView?:string|undefined;
   adminSections?:readonly string[]|undefined;
   coordinate?:readonly [number,number]|undefined;
@@ -58,7 +60,7 @@ export function panelKey(s:PanelSnapshot):string|undefined{
     case 'place':return 'place:'+s.placeId;
     case 'candidate':return 'candidate:'+s.candidateId;
     case 'geographic':return 'geographic:'+s.geographic!.name;
-    case 'task':return 'task:'+s.taskPanel;
+    case 'task':return s.taskPanel==='imports'?importPanelKey(s.imports):'task:'+s.taskPanel;
     default:return surface;
   }
 }
@@ -76,7 +78,7 @@ export function panelBackLabel(s:PanelSnapshot):{key:string;name?:string}{
     case 'queue':return {key:'Back to queue'};
     case 'geographic':return {key:'Back to map place'};
     case 'paths':return {key:'Back to Paths'};
-    case 'task':return {key:s.taskPanel==='work'?'Back to My work':s.taskPanel==='osm'?'Back to OpenStreetMap':s.taskPanel==='preferences'?'Back to Preferences':'Back to Offline'};
+    case 'task':return {key:s.taskPanel==='imports'?(s.imports?.source?'Back to source':'Back to sources'):s.taskPanel==='work'?'Back to My work':s.taskPanel==='osm'?'Back to OpenStreetMap':s.taskPanel==='preferences'?'Back to Preferences':'Back to Offline'};
     case 'discovery':return {key:'Back to Discovery'};
     case 'administration':return {key:'Back to Administration'};
     case 'search':return {key:'Back to results'};
@@ -84,11 +86,16 @@ export function panelBackLabel(s:PanelSnapshot):{key:string;name?:string}{
   }
 }
 /** A deep link to a selection inside a mode or task keeps that mode or task one Back step below. */
-export function panelStackFromLocation(location:{panel:string|null;place?:string|undefined;candidate?:string|undefined;pathView?:string|undefined}):PanelSnapshot[]{
+export function panelStackFromLocation(location:{panel:string|null;imports?:ImportsLocation|undefined;place?:string|undefined;candidate?:string|undefined;pathView?:string|undefined}):PanelSnapshot[]{
+  if(location.panel==='imports'&&location.imports?.source){
+    const {source,version,sector,proposal,tab,page,...list}=location.imports;
+    const root:PanelSnapshot={...HOME_PANEL,taskPanel:'imports',imports:list};
+    return proposal?[root,{...root,imports:{...list,source,version,sector,tab,page}}]:[root];
+  }
   if(!location.place&&!location.candidate)return [];
   switch(location.panel){
     case 'discovery':case 'administration':return [{...HOME_PANEL,workspace:location.panel}];
-    case 'offline':case 'work':case 'osm':case 'preferences':return [{...HOME_PANEL,taskPanel:location.panel}];
+    case 'imports':case 'offline':case 'work':case 'osm':case 'preferences':return [{...HOME_PANEL,taskPanel:location.panel}];
     default:return [];
   }
 }

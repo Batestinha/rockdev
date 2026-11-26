@@ -1,17 +1,17 @@
 import {Button} from 'antd';
-import {ClipboardList,Download,Layers3,Map as MapIcon,Route,ScanSearch,X} from 'lucide-react';
+import {BookOpen,ClipboardList,Download,Layers3,Map as MapIcon,Route,ScanSearch,X} from 'lucide-react';
 import {useEffect,useRef,type ReactNode} from 'react';
 import {useLanguage} from './language.js';
 
 /** Tools opened over the map. Home ('explore') is place browsing: closing any tool returns there, so it has no menu item.
     Administration and preferences live in the account area; Add is an action, not a destination. */
-export type TaskDestination='explore'|'work'|'paths'|'osm'|'discovery'|'offline'|'administration'|'preferences';
+export type TaskDestination='explore'|'work'|'paths'|'osm'|'discovery'|'offline'|'administration'|'preferences'|'imports';
 type Props={destination:TaskDestination;pendingCount:number;draftCount:number;
-  onDestination:(destination:TaskDestination)=>void;add?:ReactNode;
+  canViewImports?:boolean;onDestination:(destination:TaskDestination)=>void;add?:ReactNode;
   /** The destinations live in a left drawer, opened from the top bar's menu button on desktop and the app bar's on phones. */menuOpen:boolean;onMenu:(open:boolean)=>void};
 
 /** One drawer serves both layouts, so phones and desktop expose the same destinations and actions. */
-export function WorkspaceNavigation({destination,pendingCount,draftCount,onDestination,add,menuOpen,onMenu}:Props){
+export function WorkspaceNavigation({destination,pendingCount,draftCount,onDestination,add,menuOpen,onMenu,canViewImports}:Props){
   const {t}=useLanguage();
   const drawer=useRef<HTMLElement>(null);
   // Focus moves into the drawer when it opens and back to the control that opened it when it closes.
@@ -25,6 +25,7 @@ export function WorkspaceNavigation({destination,pendingCount,draftCount,onDesti
   const tasks=[
     {key:'work' as const,label:t('My work'),icon:<ClipboardList size={20} aria-hidden="true"/>,badge:count(draftCount),
       ...(draftCount?{description:t('{count} drafts',{count:draftCount})}:{})},
+    ...(canViewImports?[{key:'imports' as const,label:t('Sources & imports'),icon:<BookOpen size={20} aria-hidden="true"/>,badge:null}]:[]),
     {key:'paths' as const,label:t('Paths'),icon:<Route size={20} aria-hidden="true"/>,badge:null},
     {key:'osm' as const,label:t('OpenStreetMap'),icon:<MapIcon size={20} aria-hidden="true"/>,badge:null},
     {key:'discovery' as const,label:t('Discovery'),icon:<ScanSearch size={20} aria-hidden="true"/>,badge:null},
