@@ -2,7 +2,7 @@ import {z} from 'zod';
 import {IsoDateTimeSchema,UuidSchema} from './common.js';
 import {OfflineTrailContextSchema,TrailCreateRequestSchema,TrailUpdateRequestSchema,TrailRetireRequestSchema,
   TrailMutationResponseSchema,TrailRecordSchema,type OfflineTrailContext} from './rockdev-trails.js';
-import {RockdevOfflineWorkspaceManifestV14Schema,type RockdevOfflineWorkspaceManifestV14} from './rockdev-offline-workspace-v14.js';
+import {RockdevOfflineWorkspaceManifestV14Schema,validateWorkspaceV14References,type RockdevOfflineWorkspaceManifestV14} from './rockdev-offline-workspace-v14.js';
 import {PathNetworkSectionSchema,type PathNetworkSection} from './path-network.js';
 import {RockdevOfflineOperationReceiptV9Schema,RockdevOfflineSyncReceiptV9Schema} from './rockdev-offline-sync-v9.js';
 
@@ -16,11 +16,7 @@ export type RockdevOfflineWorkspaceManifestV15=Omit<RockdevOfflineWorkspaceManif
 export const RockdevOfflineWorkspaceManifestV15Schema:z.ZodType<RockdevOfflineWorkspaceManifestV15,z.ZodTypeDef,unknown>=RockdevOfflineWorkspaceManifestV14Schema.innerType().extend({
   schemaVersion:z.literal(15),contract:z.literal(ROCKDEV_WORKSPACE_V15_CONTRACT),trails:OfflineTrailContextSchema,
   pathNetwork:z.array(PathNetworkSectionSchema).max(256).optional(),
-}).strict().superRefine((workspace,ctx)=>{
-  const {trails:_trails,pathNetwork:_network,...base}=workspace,checked=RockdevOfflineWorkspaceManifestV14Schema.safeParse({...base,
-    schemaVersion:14,contract:'topomare.rockdev.offline.v14'});
-  if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);
-});
+}).strict().superRefine(validateWorkspaceV14References);
 const Common={operationId:UuidSchema,observedAt:IsoDateTimeSchema,dependsOn:z.array(UuidSchema).max(99).optional(),
   journalDependencies:z.array(z.object({batchId:UuidSchema,operationId:UuidSchema}).strict()).max(99).optional()};
 export const RockdevOfflineTrailOperationSchema=z.discriminatedUnion('kind',[

@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {UuidSchema,IsoDateTimeSchema} from './common.js';
-import {RockdevOfflineWorkspaceManifestV14Schema} from './rockdev-offline-workspace-v14.js';
-import {RockdevOfflineWorkspaceManifestV15Schema,type RockdevOfflineWorkspaceManifestV15} from './rockdev-offline-trails.js';
+import {RockdevOfflineWorkspaceManifestV14Schema,validateWorkspaceV14References} from './rockdev-offline-workspace-v14.js';
+import type {RockdevOfflineWorkspaceManifestV15} from './rockdev-offline-trails.js';
 import {OfflineTrailContextSchema} from './rockdev-trails.js';
 import {PathNetworkSectionSchema} from './path-network.js';
 import {ClimbingRecordSchema} from './climbing-record.js';
@@ -24,7 +24,6 @@ export const RockdevOfflineWorkspaceManifestV16Schema:z.ZodType<RockdevOfflineWo
  for(const field of base.fieldRevisions){const key=`${field.recordKind}:${field.recordId}:${field.fieldKey}`;
   if(seen.has(key))ctx.addIssue({code:'custom',message:'Field revisions must be unique'});seen.add(key);
   if(field.recordKind==='PROBLEM'&&ids.has(field.recordId)&&!['PROBLEM_NAME','DESCRIPTION','GRADE_VALUE'].includes(field.fieldKey))ctx.addIssue({code:'custom',message:'Undrawn problem fields cannot assert drawing content'});}
- const checked=RockdevOfflineWorkspaceManifestV15Schema.safeParse({...base,schemaVersion:15,contract:'topomare.rockdev.offline.v15',
-  fieldRevisions:base.fieldRevisions.filter(f=>f.recordKind!=='PROBLEM'||!ids.has(f.recordId))});
- if(!checked.success)for(const issue of checked.error.issues)ctx.addIssue(issue);
+ // Versions 15 and 16 already parse the same inherited fields. Check their references on those parsed values.
+ validateWorkspaceV14References({...base,fieldRevisions:base.fieldRevisions.filter(f=>f.recordKind!=='PROBLEM'||!ids.has(f.recordId))},ctx);
 });

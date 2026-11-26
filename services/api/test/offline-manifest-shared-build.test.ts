@@ -1,4 +1,4 @@
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
 import {RockdevOfflineFieldService} from '../src/rockdev/offline-field-service.js';
 
 type Shared=<T>(key:string,build:()=>Promise<T>)=>Promise<T>;
@@ -32,5 +32,31 @@ describe('national manifest builds (11-20: CPU-bound on the event loop)',()=>{
     await tick();gate.reject(new Error('statement timeout'));
     await expect(a).rejects.toThrow('statement timeout');await expect(b).rejects.toThrow('statement timeout');
     expect(await shared('v16:user:',async()=>'recovered')).toBe('recovered');
+  });
+  it('expires queued downloads without starting another build or blocking retries', async () => {
+    vi.useFakeTimers();
+    try {
+      const shared = service();
+      const gate = deferred<string>();
+      const waitingBuild = vi.fn(async () => 'fresh manifest');
+      const active = shared('v16:reader-a:', () => gate.promise);
+      const first = shared('v16:reader-b:', waitingBuild);
+      const duplicate = shared('v16:reader-b:', waitingBuild);
+      const second = shared('v16:reader-c:', waitingBuild);
+      const expired = [first, duplicate, second].map(result =>
+        expect(result).rejects.toMatchObject({code: 'workspace_busy'}));
+      await vi.advanceTimersByTimeAsync(120_000);
+      await Promise.all(expired);
+      expect(waitingBuild).not.toHaveBeenCalled();
+
+      const retry = shared('v16:reader-b:', waitingBuild);
+      expect(waitingBuild).not.toHaveBeenCalled();
+      gate.resolve('first manifest');
+      await expect(active).resolves.toBe('first manifest');
+      await expect(retry).resolves.toBe('fresh manifest');
+      expect(waitingBuild).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

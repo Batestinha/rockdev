@@ -4,7 +4,7 @@ import {RockdevOfflineWorkspaceManifestV15Schema,PathNetworkSectionSchema} from 
 import type {RockdevTrailService} from './trail-service.js';
 import { createHash, randomUUID } from "node:crypto";
 import {
-  canonicalJson,
+  canonicalJson, writeCanonicalJson,
   ROCKDEV_FIELD_PROJECT_CONFIG_V2_CONTRACT, RockdevFieldProjectConfigV2Schema,
   type RockdevFieldProjectConfigV2,
   ROCKDEV_FIELD_PROJECT_CONFIG_V3_CONTRACT, RockdevFieldProjectConfigV3Schema,
@@ -125,6 +125,7 @@ type OfflinePermission = Extract<
 export class RockdevOfflineFieldError extends Error {
   constructor(
     readonly code:
+      | "workspace_busy"
       | "project_unavailable"
       | "account_unavailable"
       | "permission_denied"
@@ -157,21 +158,56 @@ export class RockdevOfflineFieldService {
    * versions a newer one is composed from return their state without a snapshot; each used to hash the whole national
    * state and throw the result away, three passes per V16 manifest on the API's single thread (11-20). */
   private snapshotted<T extends object>(actorUserId:string,state:T):T&{snapshot:{snapshotId:string;accountId:string;stateSha256:string}}{
-    return {...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}};
+    const hash = createHash('sha256');
+    writeCanonicalJson(state, chunk => hash.update(chunk));
+    return {...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,stateSha256:hash.digest('hex')}};
   }
   /** National manifests are CPU-bound on the API's event loop. Requests for the same account and selection share the build
    * already running, and builds run one at a time, so refreshing vaults cannot stack builds that stall every request. */
-  private readonly manifestBuilds=new Map<string,Promise<unknown>>();
-  private manifestQueue:Promise<unknown>=Promise.resolve();
-  private sharedManifestBuild<T>(key:string,build:()=>Promise<T>):Promise<T>{
-    const running=this.manifestBuilds.get(key) as Promise<T>|undefined;if(running)return running;
-    // A build that never settles must not hold every later one: wait for it at most two minutes.
-    const previous=Promise.race([this.manifestQueue.catch(()=>undefined),new Promise(resolve=>setTimeout(resolve,120_000).unref())]);
-    const queued=previous.then(build);
-    this.manifestQueue=queued;
-    const shared=queued.finally(()=>{if(this.manifestBuilds.get(key)===shared)this.manifestBuilds.delete(key);});
-    this.manifestBuilds.set(key,shared);
-    return shared;
+  private readonly manifestBuilds = new Map<string, Promise<unknown>>();
+  private readonly manifestWaiters = new Set<() => void>();
+  private manifestActive = false;
+
+  private acquireManifestSlot(): Promise<void> {
+    if (!this.manifestActive) {
+      this.manifestActive = true;
+      return Promise.resolve();
+    }
+    return new Promise((resolve, reject) => {
+      const start = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        this.manifestWaiters.delete(start);
+        reject(new RockdevOfflineFieldError("workspace_busy", "The offline workspace is busy. Retry the download."));
+      }, 120_000).unref();
+      this.manifestWaiters.add(start);
+    });
+  }
+
+  private releaseManifestSlot() {
+    const next = this.manifestWaiters.values().next();
+    if (next.done) {
+      this.manifestActive = false;
+    } else {
+      this.manifestWaiters.delete(next.value);
+      next.value();
+    }
+  }
+
+  private sharedManifestBuild<T>(key: string, build: () => Promise<T>): Promise<T> {
+    const running = this.manifestBuilds.get(key) as Promise<T> | undefined;
+    if (running) return running;
+    const result = this.acquireManifestSlot().then(async () => {
+      try {
+        return await build();
+      } finally {
+        this.releaseManifestSlot();
+      }
+    }).finally(() => this.manifestBuilds.delete(key));
+    this.manifestBuilds.set(key, result);
+    return result;
   }
 
   async nationalWorkspaceManifestV12(actorUserId:string,snapshotClient?:PoolClient):Promise<RockdevOfflineWorkspaceManifestV12>{
@@ -279,8 +315,7 @@ export class RockdevOfflineFieldService {
         return {...problem,drawingStatus:status,complete:rockdevProblemComplete(problem.description,status)};
       });
       const state={...base,schemaVersion:13,contract:'topomare.rockdev.offline.v13',fieldProblems,access};
-      const result=RockdevOfflineWorkspaceManifestV13Schema.parse({...state,snapshot:{snapshotId:randomUUID(),accountId:actorUserId,
-        stateSha256:createHash('sha256').update(canonicalJson(state)).digest('hex')}});
+      const result=RockdevOfflineWorkspaceManifestV13Schema.parse(this.snapshotted(actorUserId,state));
       await client.query('COMMIT');return result;
     }catch(error){await client.query('ROLLBACK').catch(()=>undefined);throw error;}finally{client.release();}
   }

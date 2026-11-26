@@ -1,49 +1,74 @@
 /** Canonical JSON shared with RockDB's versioned provider contracts. */
 export function canonicalJson(value: unknown): string {
-  const serialized = serialize(value, false);
-  if (serialized === undefined) throw new TypeError("value is not representable as JSON");
-  return serialized;
+  const chunks: string[] = [];
+  writeCanonicalJson(value, chunk => chunks.push(chunk));
+  return chunks.join("");
 }
 
-function serialize(value: unknown, arrayEntry: boolean): string | undefined {
-  if (value === null) return "null";
-  if (typeof value === "string") {
+/** Write the same UTF-8 input in chunks, keeping large workspace hashes independent of a second full JSON string. */
+export function writeCanonicalJson(value: unknown, write: (chunk: string) => void): void {
+  let buffer = "";
+  function append(text: string) {
+    buffer += text;
+    if (buffer.length >= 16_384) {
+      write(buffer);
+      buffer = "";
+    }
+  }
+  if (!writeValue(value, false, "", append)) throw new TypeError("value is not representable as JSON");
+  if (buffer) write(buffer);
+}
+
+/** A property prefix is emitted only when the value (including a toJSON result) is representable. */
+function writeValue(value: unknown, arrayEntry: boolean, prefix: string, append: (text: string) => void): boolean {
+  if (value === null) {
+    append(prefix + "null");
+  } else if (typeof value === "string") {
     assertUnicodeScalarString(value);
-    return JSON.stringify(value);
+    append(prefix + JSON.stringify(value));
+  } else if (typeof value === "boolean") {
+    append(prefix + (value ? "true" : "false"));
+  } else if (typeof value === "number") {
+    append(prefix + canonicalNumber(value));
+  } else if (typeof value === "bigint") {
+    throw new TypeError("bigint is not representable as JSON");
+  } else if (Array.isArray(value)) {
+    append(prefix + "[");
+    const length = value.length;
+    for (let index = 0; index < length; index++) {
+      if (index) append(",");
+      if (index in value) writeValue(value[index], true, "", append);
+    }
+    append("]");
+  } else if (typeof value === "object") {
+    const toJSON = (value as {toJSON?: unknown}).toJSON;
+    if (typeof toJSON === "function") return writeValue(toJSON.call(value), arrayEntry, prefix, append);
+    append(prefix + "{");
+    let separator = "";
+    const entries = Object.entries(value).sort(([left], [right]) => compareUnicodeScalars(left, right));
+    for (const [key, entry] of entries) {
+      assertUnicodeScalarString(key);
+      if (writeValue(entry, false, separator + JSON.stringify(key) + ":", append)) separator = ",";
+    }
+    append("}");
+  } else {
+    if (!arrayEntry) return false;
+    append(prefix + "null");
   }
-  if (typeof value === "boolean") return value ? "true" : "false";
-  if (typeof value === "number") return canonicalNumber(value);
-  if (typeof value === "undefined" || typeof value === "function" || typeof value === "symbol") {
-    return arrayEntry ? "null" : undefined;
-  }
-  if (typeof value === "bigint") throw new TypeError("bigint is not representable as JSON");
-  if (Array.isArray(value)) {
-    return `[${value.map((entry) => serialize(entry, true) ?? "null").join(",")}]`;
-  }
-  if (typeof value === "object") {
-    const toJSON = (value as { toJSON?: unknown }).toJSON;
-    if (typeof toJSON === "function") return serialize(toJSON.call(value), arrayEntry);
-    const entries = Object.entries(value as Record<string, unknown>)
-      .sort(([left], [right]) => compareUnicodeScalars(left, right))
-      .flatMap(([key, entry]) => {
-        assertUnicodeScalarString(key);
-        const serialized = serialize(entry, false);
-        return serialized === undefined ? [] : [[JSON.stringify(key), serialized] as const];
-      });
-    return `{${entries.map(([key, entry]) => `${key}:${entry}`).join(",")}}`;
-  }
-  return undefined;
+  return true;
 }
 
 function compareUnicodeScalars(left: string, right: string): number {
-  const leftPoints = [...left].map((value) => value.codePointAt(0)!);
-  const rightPoints = [...right].map((value) => value.codePointAt(0)!);
-  const length = Math.min(leftPoints.length, rightPoints.length);
-  for (let index = 0; index < length; index += 1) {
-    const difference = leftPoints[index]! - rightPoints[index]!;
-    if (difference !== 0) return difference;
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    const a = left.codePointAt(i)!;
+    const b = right.codePointAt(j)!;
+    if (a !== b) return a - b;
+    i += a > 0xffff ? 2 : 1;
+    j += b > 0xffff ? 2 : 1;
   }
-  return leftPoints.length - rightPoints.length;
+  return (left.length - i) - (right.length - j);
 }
 
 function assertUnicodeScalarString(value: string): void {

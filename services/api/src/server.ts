@@ -724,7 +724,7 @@ export function createServer(input: {
       const status = error.code === "permission_denied" ? 403
         : error.code.endsWith("_not_found") ? 404
           : error.code === "invalid_cursor" || error.code === "invalid_assignment_expiry" ? 400
-          : error.code === "account_unavailable" || error.code === "project_unavailable" ? 503
+          : error.code === "account_unavailable" || error.code === "project_unavailable" || error.code === "workspace_busy" ? 503
             : error.code === "object_integrity_mismatch" ? 422 : 409;
       return reply.code(status).send({ error: error.code, message: error.message });
     }
