@@ -40,7 +40,8 @@ export async function addImportFile(file:File,actor:string,signal:AbortSignal,pr
   const id=session.uploadId;
   if(session.manifestSha256!==manifestSha256||session.sizeBytes!==file.size)throw new Error('Source upload changed');
   while(session.status==='active'&&session.committedBytes<file.size) {
-    const offset=session.committedBytes, bytes=file.slice(offset,offset+chunkSize,'application/octet-stream');
+    const offset:number=session.committedBytes;
+    const bytes=file.slice(offset,offset+chunkSize,'application/octet-stream');
     progress('Uploading file',Math.round(100*offset/file.size));
     session=await readImports('/uploads/'+id+'/chunks/'+offset,status,{method:'PUT',body:bytes,signal,
       headers:{'content-type':'application/octet-stream','x-upload-sha256':chunkSha256s[offset/chunkSize]!}});

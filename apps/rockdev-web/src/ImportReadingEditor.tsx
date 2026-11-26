@@ -4,10 +4,10 @@ import {z} from 'zod';
 import {jsonBody,readImports} from './imports-api.js';
 import {useLanguage} from './language.js';
 
-type Reading={factId:string;field:string;value:unknown;verificationNote:string|null};
+type Reading={factId:string;field:string;value?:unknown;verificationNote:string|null};
 export function ImportReadingEditor({fact,canEdit,path,digest,onChanged,display}:{fact:Reading;canEdit:boolean;path:string;digest:string;onChanged:()=>void;display:string}) {
   const {t}=useLanguage(),[editing,setEditing]=useState(false),[value,setValue]=useState(fact.value);
-  const [busy,setBusy]=useState(false),[error,setError]=useState(false),attempt=useRef<{body:string;id:string}>();
+  const [busy,setBusy]=useState(false),[error,setError]=useState(false),attempt=useRef<{body:string;id:string}|undefined>(undefined);
   const scalar=['string','number','boolean'].includes(typeof fact.value);
   const save=async()=>{
     const body=JSON.stringify({factId:fact.factId,value});

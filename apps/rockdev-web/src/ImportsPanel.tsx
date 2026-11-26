@@ -57,9 +57,18 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
   const {t,dateLocale}=useLanguage();
   const [refresh,setRefresh]=useState(0),[adding,setAdding]=useState(false);
   const [feedback,setFeedback]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState('');
-  const requestKey=useRef<{content:string;id:string}>(),names=useRef(new Map<string,string>());
+  const requestKey=useRef<{content:string;id:string}|undefined>(undefined),names=useRef(new Map<string,string>());
   const enabled=Boolean(open&&access&&online),source=loc.source,tab=loc.tab??'climbs';
   const list=useData(enabled?'/sources'+importQuery({q:loc.search,offset:loc.offset}):undefined,sources,refresh);
+  // The producer builds newly changed source rows in the background. An incomplete page becomes ready without a reviewer action.
+  useEffect(()=>{
+    const page=list?.data;
+    if(!enabled||source||!page||page.items.length>=Math.min(page.limit,page.total-page.offset))return;
+    const timer=window.setTimeout(()=>{if(document.visibilityState==='visible')setRefresh(n=>n+1);},5000);
+    const visible=()=>{if(document.visibilityState==='visible')setRefresh(n=>n+1);};
+    document.addEventListener('visibilitychange',visible);
+    return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',visible);};
+  },[enabled,source,list?.data]);
   useEffect(()=>{for(const row of list?.data?.items??[])names.current.set(row.id,row.name);},[list?.data]);
   const inventory=useData(enabled&&source&&tab==='climbs'&&!loc.proposal?'/sources/'+source+'/climb-ledger'+importQuery({documentId:loc.version,sector:loc.sector,offset:loc.page}):undefined,ledger,refresh);
   const queue=useData(enabled&&source&&tab==='proposals'&&!loc.proposal?'/sources/'+source+'/climb-proposals'+importQuery({offset:loc.page,limit:25,state:loc.state}):undefined,proposals,refresh);
@@ -96,10 +105,10 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
       children:<ImportSourceForm actor={access.actorId} onAdded={openSource}/>} ]}/>:null}
     <Input.Search aria-label={t('Search sources')} placeholder={t('Search sources')} allowClear defaultValue={loc.search} key={loc.search}
       onSearch={search=>onChange({...loc,search:search.trim()||undefined,offset:0})}/>
-    {list?.data?<><List locale={{emptyText:t('No matching sources')}} dataSource={list.data.items} renderItem={row=><List.Item key={row.id}>
+    {list?.data?<><List locale={{emptyText:list.data.total>0&&list.data.items.length===0?t('Preparing source summaries…'):t('No matching sources')}} dataSource={list.data.items} renderItem={row=><List.Item key={row.id}>
       <Space direction="vertical" size={0}><Button type="link" onClick={()=>openSource(row.id,row.name,row.version)}>{row.name}</Button>
         <Typography.Text type="secondary">{t(row.kind==='web'?'Website':'File')}
-          {row.processing?' · '+t('Processing'):''}{row.climbs?.imported!=null?' · '+t('{count} climbs imported',{count:row.climbs.imported}):''}
+          {row.processing?' · '+t('Processing'):''}{row.climbs?.imported!=null?' · '+(row.climbs.imported===1?t('1 climb imported'):t('{count} climbs imported',{count:row.climbs.imported})):''}
           {row.climbs?.awaitingReview&&mode!=='automatic'?' · '+t('{count} awaiting review',{count:row.climbs.awaitingReview}):''}</Typography.Text>
       </Space></List.Item>}/>
       {pageControl(list.data.total,list.data.limit,loc.offset??0,offset=>onChange({...loc,offset}))}

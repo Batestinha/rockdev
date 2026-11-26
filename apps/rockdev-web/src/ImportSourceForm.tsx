@@ -8,7 +8,7 @@ import {useLanguage} from './language.js';
 export function ImportSourceForm({actor,onAdded}:{actor:string;onAdded:(id:string,name:string)=>void}) {
   const {t}=useLanguage(),[kind,setKind]=useState<'web'|'file'>('web'),[scope,setScope]=useState<string>(),[interval,setIntervalMinutes]=useState<number>();
   const [name,setName]=useState(''),[url,setUrl]=useState(''),[file,setFile]=useState<File>(),[error,setError]=useState('');
-  const [progress,setProgress]=useState<{phase:string;percent:number}>(),work=useRef<AbortController>();
+  const [progress,setProgress]=useState<{phase:string;percent:number}>(),work=useRef<AbortController|undefined>(undefined);
   useEffect(()=>()=>work.current?.abort(),[]);
   useEffect(()=>{
     const controller=new AbortController();

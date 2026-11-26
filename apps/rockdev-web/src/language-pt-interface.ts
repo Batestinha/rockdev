@@ -12,6 +12,8 @@ export const portugueseInterface: Record<string,string> = {
   "Sent back":"Devolvida",
   "No proposals with this status":"Não há propostas com este estado",
   "Climb photograph":"Fotografia da escalada",
+  "Preparing source summaries…":"A preparar os resumos das fontes…",
+  "1 climb imported":"1 escalada importada",
   "Sources & imports":"Fontes e importações",
   "Back to sources":"Voltar às fontes",
   "Back to source":"Voltar à fonte",
