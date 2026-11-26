@@ -2520,7 +2520,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           <RockdevOfflineQueue open={offlineQueueOpen} onClose={closePanel}/>
           <ImportsPanel key={offline.actorId??'anonymous'} open={taskPanel==='imports'} online={offline.online}
             access={importsAccess.access} error={importsAccess.error} location={importsLocation} onNavigate={openImports}
-            onChange={setImportsLocation} onClose={closePanel} onRecord={id=>selectMapPlace(id)}/>
+        onChange={setImportsLocation} onClose={closePanel} onRecord={id=>{
+          // The source ledger identifies routes, problems and pitches before their shared record view loads.
+          climbIds.current.add(id);
+          selectMapPlace(id);
+        }}/>
           <WorkspacePanel open={taskPanel==='work'} title={t('My work')} onClose={closePanel}>
             <MyWorkPanel actorId={offline.actorId} online={offline.online} active={active&&taskPanel==='work'} liveDrafts={liveDrafts}
               queueAttention={queueAttention} onOpenOffline={()=>openTaskPanel('offline')}/>
