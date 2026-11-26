@@ -139,8 +139,8 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
           {item.summary?<Typography.Text>{item.summary}</Typography.Text>:null}{item.finishedAt||item.startedAt?<Typography.Text type="secondary">
             {new Date((item.finishedAt??item.startedAt)!).toLocaleString(dateLocale)}</Typography.Text>:null}</Space></List.Item>}/>
         {pageControl(log.data.total,25,loc.page??0,page=>onChange({...loc,page}))}</>:<LoadState error={log?.error}/>:null}
-      {source&&selected?.kind==='web'?<Collapse items={[{key:'monitoring',label:t('Source monitoring'),children:
-        <ImportSettings source={source} editable={!!access?.permissions.operate}/>} ]}/>:null}
+      {source?<Collapse items={[{key:'settings',label:t('Source settings'),children:
+        <ImportSettings key={source} source={source} sourceName={name??undefined} onRetired={()=>{setRefresh(v=>v+1);onChange({search:loc.search,offset:loc.offset});}} editable={!!access?.permissions.operate} canReview={!!access?.permissions.review}/>} ]}/>:null}
       <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button>
     </Space>;
   };

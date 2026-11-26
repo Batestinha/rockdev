@@ -36,7 +36,7 @@ import {candidateSourceKeys,placeSourceKeys,matchesOpportunitySource,orderedOppo
 import './discovery-sources.css';
 import {AccessibleTag} from './AccessibleTag.js';
 import {SectionNavigation} from './SectionNavigation.js';
-import {ImportSettings} from './ImportSettings.js';
+import {ImportProcessingSettings} from './ImportProcessingSettings.js';
 import {ImportsPanel,useImportAccess} from './ImportsPanel.js';
 import {importPanelKey,type ImportsLocation} from './imports-location.js';
 import {WorkspaceNavigation,type TaskDestination} from './WorkspaceNavigation.js';
@@ -2549,8 +2549,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <WorkflowHeading title={t('Administration')} description={t('Manage sources, providers and workspace behavior.')}/>
             <TaskSections label={t('Administration sections')} active={adminSections[0]??'providers'}
             onChange={key=>setAdminSections([key])} items={[
-            ...(importsAccess.access?.permissions.configure?[{key:'imports',label:t('Import settings'),children:
-              <ImportSettings active={workspace==='administration'&&panelOpen&&adminSections.includes('imports')}/>}]:[]),
+            ...(importsAccess.access?.permissions.configure?[{key:'imports',label:t('Import processing'),children:
+              <ImportProcessingSettings active={workspace==='administration'&&panelOpen&&adminSections.includes('imports')}/>}]:[]),
             {key:'providers',label:t('Providers and diagnostics'),children:<>
               <Alert type="info" showIcon message={t('Accounts and budgets apply to everyone. Renderer testing applies to this tab only.')}/>
               <ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>
