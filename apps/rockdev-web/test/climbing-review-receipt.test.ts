@@ -21,7 +21,7 @@ describe('canonical review',()=>{
       await expect(saveClimbingBatch(review)).rejects.toThrow('receipt');
     }
     answer([cliff,route]);
-    await expect(saveClimbingBatch({mutationId:randomUUID(),commands:[{operation:'EDIT',id:route.id,expectedRevision:3,patch:{name:'Revised'},reset:[]}]})).rejects.toThrow('receipt');
+    await expect(saveClimbingBatch({mutationId:randomUUID(),commands:[{operation:'CREATE',record:route}]})).rejects.toThrow('receipt');
   });
   it('binds the separate submit grant to the current RockDev session',async()=>{
     const actor=randomUUID(),signal=new AbortController().signal;
