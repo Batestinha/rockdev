@@ -31,7 +31,7 @@ const proposalRow=z.object({id,state:z.string(),climb});
 export const proposals=z.object({items:z.array(proposalRow),total:n,offset:n});
 export const proposalDetail=z.object({proposal:proposalRow.extend({sourceId:id,runId:id,climbId:z.string(),reviewSha256:z.string().regex(/^[a-f0-9]{64}$/),
   sector:z.object({name:z.string().nullable()}),changes:z.array(z.object({recordId:z.string(),field:z.string(),before:z.unknown(),after:z.unknown()})),moreChanges:z.boolean(),
-  openFacts:z.array(z.object({factId:id,field:z.string(),value:z.unknown(),verificationNote:z.string().nullable()})),sentBackWith:z.string().optional()}),
+  openFacts:z.array(z.object({factId:id,field:z.string(),value:z.unknown(),verificationNote:z.string().nullable(),doubtful:z.boolean().optional(),uncertain:z.boolean().optional()})),sentBackWith:z.string().nullish(),returnedWith:z.array(z.string()).optional()}),
   records:z.array(z.object({id:z.string(),fields:z.record(z.unknown())})).nullable(),
   evidence:z.array(z.object({revisionId:id,pageId:id,pageNumber:n,pageTitle:z.string().nullable().optional(),imageUrl:z.string().nullable().optional(),field:z.string(),value:z.unknown()}))});
 export const history=z.object({total:n,items:z.array(z.object({id:z.string(),stage:z.string(),outcome:z.string(),
@@ -41,4 +41,20 @@ export function importQuery(params:Record<string,string|number|undefined>) {
   const query=new URLSearchParams();
   for(const [key,value] of Object.entries(params)) if(value!==undefined&&value!=='') query.set(key,String(value));
   return query.size?'?'+query:'';
+}
+
+const alternatives=z.object({type:z.literal('source_alternatives'),value:z.unknown(),alternatives:z.array(z.unknown())});
+const readingReceipt=z.object({proposalId:z.string().uuid(),state:z.enum(['unchanged','reassembling'])});
+
+export function printedReadings(value:unknown) {
+  const parsed=alternatives.safeParse(value);
+  if(!parsed.success)return [];
+  const values=[parsed.data.value,...parsed.data.alternatives].filter(item=>item!=null);
+  return values.filter((item,index)=>values.findIndex(other=>JSON.stringify(other)===JSON.stringify(item))===index);
+}
+
+export async function saveImportReading(path:string,proposal:string,requestId:string,reviewSha256:string,edit:{factId:string;value:unknown;note?:string}) {
+  const result=await readImports(path,readingReceipt,jsonBody('POST',{requestId,reviewSha256,edits:[edit]}));
+  if(result.proposalId!==proposal)throw new Error('Unexpected proposal receipt');
+  return result.state;
 }

@@ -2,6 +2,7 @@ import {useEffect,useState} from 'react';
 import {Button,Typography} from 'antd';
 import {TopoCard,TopoViewer} from '@topomare/rockexplorer';
 import {apiRequest} from '@topomare/rockdev-web-ui';
+import {z} from 'zod';
 import {importsPath} from './imports-api.js';
 import {useLanguage} from './language.js';
 
@@ -21,13 +22,21 @@ export function ImportEvidence({page,number,quote,image=true}:{page:string;numbe
     {open?(image?<TopoViewer url={'/api'+importsPath+'/pages/'+page+'/image'} alt={label}/>:<Typography.Paragraph>{text}</Typography.Paragraph>):null}
   </div>;
 }
+const proposedMedia=z.object({assetId:z.string().uuid(),kind:z.enum(['PHOTO','GUIDE_DRAWING','SOURCE_MAP']),attribution:z.string().nullish()});
+
 export function ProposedPhotos({records,proposal}:{records:readonly {fields:Record<string,unknown>}[];proposal:string}) {
-  const {t}=useLanguage(),photos=new Map<string,string>();
+  const {t}=useLanguage(),images=new Map<string,z.infer<typeof proposedMedia>>();
   for(const {fields} of records) {
     if(!Array.isArray(fields.media))continue;
-    for(const entry of fields.media)if(entry?.kind==='PHOTO'&&typeof entry.assetId==='string'&&/^[0-9a-f-]{36}$/i.test(entry.assetId))
-      photos.set(entry.assetId,typeof entry.attribution==='string'?entry.attribution:'');
+    for(const item of fields.media) {
+      const media=proposedMedia.safeParse(item);
+      if(media.success)images.set(media.data.kind+':'+media.data.assetId,media.data);
+    }
   }
-  return <>{Array.from(photos,([id,credit])=><TopoCard key={id} attribution={credit} preview={
-    <TopoViewer url={'/api'+importsPath+'/climb-proposals/'+proposal+'/media/'+id} alt={credit||t('Climb photograph')}/>}/>)}</>;
+  return <>{Array.from(images,([key,media])=>{
+    const title=t(media.kind==='GUIDE_DRAWING'?'Guide drawing':media.kind==='SOURCE_MAP'?'Source map':'Climb photograph');
+    const caption=media.kind==='PHOTO'?media.attribution:[title,media.attribution].filter(Boolean).join(' · ');
+    return <TopoCard key={key} attribution={caption} preview={<TopoViewer
+      url={'/api'+importsPath+'/climb-proposals/'+proposal+'/media/'+media.assetId} alt={caption||title}/>}/>;
+  })}</>;
 }

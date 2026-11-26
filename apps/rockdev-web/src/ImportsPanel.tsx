@@ -5,7 +5,7 @@ import {z} from 'zod';
 import {useLanguage} from './language.js';
 import {ImportEvidence,ProposedPhotos} from './ImportEvidence.js';
 import {ImportSettings} from './ImportSettings.js';
-import {ImportReadingEditor} from './ImportReadingEditor.js';
+import {ImportReadingEditor,type ReadingOutcome} from './ImportReadingEditor.js';
 import {ImportSourceForm} from './ImportSourceForm.js';
 import {accessSchema,history,importQuery,importsPath,ImportsError,jsonBody,ledger,proposalDetail,proposals,readImports,sources,type ImportsAccess} from './imports-api.js';
 import {importPanelKey,type ImportsLocation,type ImportTab} from './imports-location.js';
@@ -46,6 +46,7 @@ function valueText(value:unknown):string {
   if(Array.isArray(value))return value.map(valueText).filter(Boolean).join(', ');
   if(typeof value==='object') {
     const item=value as Record<string,unknown>;
+    if(typeof item.system==='string'&&(typeof item.value==='string'||typeof item.value==='number'))return [item.value,item.system].join(' · ');
     for(const key of ['label','text','name','value','original','grade'])if(typeof item[key]==='string')return String(item[key]);
     return Object.entries(item).map(([key,val])=>key+' · '+valueText(val)).join(', ');
   }
@@ -57,6 +58,8 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
   const {t,dateLocale}=useLanguage();
   const [refresh,setRefresh]=useState(0),[adding,setAdding]=useState(false);
   const [feedback,setFeedback]=useState(''),[saving,setSaving]=useState(false),[notice,setNotice]=useState('');
+  const [reassembling,setReassembling]=useState<string>();
+  const activeProposal=useRef(loc.proposal);activeProposal.current=loc.proposal;
   const requestKey=useRef<{content:string;id:string}|undefined>(undefined),names=useRef(new Map<string,string>());
   const enabled=Boolean(open&&access&&online),source=loc.source,tab=loc.tab??'climbs';
   const list=useData(enabled?'/sources'+importQuery({q:loc.search,offset:loc.offset}):undefined,sources,refresh);
@@ -75,7 +78,7 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
   const log=useData(enabled&&source&&tab==='history'&&!loc.proposal?'/sources/'+source+'/processing-history'+importQuery({documentId:loc.version,offset:loc.page}):undefined,history,refresh);
   const detail=useData(enabled&&loc.proposal?'/climb-proposals/'+loc.proposal:undefined,proposalDetail,refresh);
   const p=detail?.data?.proposal;
-  useEffect(()=>{setFeedback('');setNotice('');requestKey.current=undefined;},[loc.source,loc.proposal,loc.sector,loc.page]);
+  useEffect(()=>{setFeedback('');setNotice('');setReassembling(undefined);requestKey.current=undefined;},[loc.source,loc.proposal,loc.sector,loc.page]);
   const selected=list?.data?.items.find(row=>row.id===source);
   const name=selected?.name??(source?names.current.get(source):undefined);
   const mode=list?.data?.operationMode;
@@ -84,7 +87,7 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
     onNavigate({source:id,version:version??undefined,search:loc.search,offset:loc.offset});
   };
   const decide=async(decision:'approved'|'sent_back')=>{
-    if(!p||p.sourceId!==source||saving)return;
+    if(!p||p.sourceId!==source||p.id===reassembling||p.state!=='awaiting_review'||saving)return;
     const content=JSON.stringify([p.id,p.reviewSha256,decision,feedback]);
     if(requestKey.current?.content!==content)requestKey.current={content,id:crypto.randomUUID()};
     setSaving(true);setNotice('');
@@ -133,7 +136,8 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
       {tab==='proposals'?queue?.data?<><List locale={{emptyText:t(loc.state&&loc.state!=='awaiting_review'?'No proposals with this status':'No proposals awaiting review')}} dataSource={queue.data.items}
         renderItem={row=><List.Item key={row.id}><ProblemDetails name={row.climb.name??t('Unnamed climb')} grade={valueText(row.climb.grade)}
           onOpen={()=>onNavigate({...loc,proposal:row.id})}/></List.Item>}/>
-        {pageControl(queue.data.total,25,loc.page??0,page=>onChange({...loc,page}))}</>:<LoadState error={queue?.error}/>:null}
+        {pageControl(queue.data.total,25,loc.page??0,page=>onChange({...loc,page}))}
+        <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh proposals')}</Button></>:<LoadState error={queue?.error}/>:null}
       {tab==='history'?log?.data?<><List locale={{emptyText:t('No processing history yet')}} dataSource={log.data.items} renderItem={item=><List.Item key={item.id}>
         <Space direction="vertical" size={0}><Typography.Text>{t(item.stage)} · {t(item.outcome)}</Typography.Text>
           {item.summary?<Typography.Text>{item.summary}</Typography.Text>:null}{item.finishedAt||item.startedAt?<Typography.Text type="secondary">
@@ -147,9 +151,21 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
   const showProposal=()=>{
     if(!p||p.sourceId!==source)return <LoadState error={detail?.error}/>;
     const fields=detail?.data?.records?.find(r=>r.id===p.climbId)?.fields;
+    const replaced=p.state==='superseded'||reassembling===p.id;
+    const canReview=!!access?.permissions.review&&!!mode&&mode!=='automatic'&&p.state==='awaiting_review'&&!replaced;
+    const readingChanged=(outcome:ReadingOutcome)=>{
+      if(activeProposal.current!==p.id)return;
+      if(outcome==='reassembling'){setReassembling(p.id);setNotice('');}
+      else setNotice(t(outcome==='unchanged'?'The reading is unchanged.':'The proposal has changed. Review the current version.'));
+      setRefresh(v=>v+1);
+    };
     return <Space direction="vertical" className="workspace-panel-content">
       <ProblemDetails name={p.climb.name??t('Unnamed climb')} grade={valueText(p.climb.grade)} description={typeof fields?.description==='string'?fields.description:undefined}
         badges={<Typography.Text>{t('Import proposal')}{p.sector.name?' · '+p.sector.name:''}</Typography.Text>}/>
+      {replaced?<Alert type="info" showIcon message={t(reassembling===p.id?'Correction saved. The climb is being assembled again.':'This version of the proposal has been replaced.')}
+        action={<Button onClick={()=>onChange({...loc,proposal:undefined,tab:'proposals',state:'awaiting_review',page:0})}>{t('View awaiting proposals')}</Button>}/>:null}
+      {p.state==='sent_back'&&p.sentBackWith?<Alert type="info" message={t('Sent back for correction')} description={p.sentBackWith}/>:null}
+      {p.returnedWith?.length?<Alert type="info" message={t('Correction completed')} description={p.returnedWith.join(' ')}/>:null}
       {detail?.data?.records?<ProposedPhotos proposal={p.id} records={detail.data.records}/>:null}
       {p.changes.length?<List header={t('Proposed changes')} dataSource={p.changes} renderItem={change=><List.Item>{t(change.field)} · {valueText(change.before)} → {valueText(change.after)}</List.Item>}/>:null}
       {detail?.data?.records?.length?<Collapse items={[{key:'records',label:t('Proposed records'),children:detail.data.records.map(record=>
@@ -158,13 +174,13 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
         </section>)}]}/>:null}
       {p.moreChanges?<Typography.Text>{t('See proposed records for the full values.')}</Typography.Text>:null}
       {p.openFacts.length?<List header={t('Readings to review')} dataSource={p.openFacts} renderItem={fact=><List.Item>
-        <ImportReadingEditor key={fact.factId+p.reviewSha256} fact={fact} digest={p.reviewSha256} display={valueText(fact.value)}
-          path={'/sources/'+source+'/climb-proposals/'+p.id+'/edits'} onChanged={()=>setRefresh(v=>v+1)}
-          canEdit={!!access?.permissions.review&&!!mode&&mode!=='automatic'&&p.state==='awaiting_review'}/></List.Item>}/>:null}
+        <ImportReadingEditor key={fact.factId+p.reviewSha256} proposal={p.id} fact={fact} digest={p.reviewSha256} format={valueText}
+          path={'/sources/'+source+'/climb-proposals/'+p.id+'/edits'} onChanged={readingChanged}
+          canEdit={canReview} disabled={saving} onBusy={setSaving}/></List.Item>}/>:null}
       {detail?.data?.evidence.length?<Collapse items={[{key:'evidence',label:t('Source evidence'),children:detail.data.evidence.map(e=>
         <div key={e.revisionId}>{<ImportEvidence page={e.pageId} number={e.pageNumber} image={!!e.imageUrl} quote={valueText(e.value)}/>}</div>)}]}/>:null}
       {notice?<div role="status">{notice}</div>:null}
-      {access?.permissions.review&&mode&&mode!=='automatic'&&p.state==='awaiting_review'?<Form layout="vertical">
+      {canReview?<Form layout="vertical">
         <Form.Item label={t('Correction requested')}><Input.TextArea value={feedback} aria-label={t('Correction requested')} maxLength={4000} onChange={event=>setFeedback(event.target.value)}/></Form.Item>
         <Space wrap><Button disabled={!feedback.trim()||saving} onClick={()=>void decide('sent_back')}>{t('Send back')}</Button>
           <Button type="primary" disabled={saving} onClick={()=>void decide('approved')}>{t('Approve proposal')}</Button></Space></Form>:null}
