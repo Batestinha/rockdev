@@ -1,0 +1,26 @@
+# Assemble the coordinated release from the qualified production role images.
+# Each base supplies the role filesystem and process configuration. The image
+# revision and source tree identify this recipe. The base labels record the
+# component revision and Git tree independently of the assembly.
+
+FROM 169.254.74.1:5055/topomare/rockdev-offline-memory@sha256:8f23f82809946c03bd475f7531e467f8a6f38aea4ef57b7f38dab431700fe9b1 AS api
+ARG ASSEMBLY_REVISION
+ARG ASSEMBLY_TREE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision="${ASSEMBLY_REVISION}" \
+      de.topomare.source.tree="${ASSEMBLY_TREE}" \
+      org.opencontainers.image.base.name="169.254.74.1:5055/topomare/rockdev-offline-memory" \
+      org.opencontainers.image.base.digest="sha256:8f23f82809946c03bd475f7531e467f8a6f38aea4ef57b7f38dab431700fe9b1" \
+      de.topomare.base.revision="318af716a16ab18b590319c9c4fbcbb6193dae03" \
+      de.topomare.base.source-tree="cf44d62aefecc23712b138a8a0c46bb0b438d995"
+
+FROM 169.254.74.1:5055/topomare/rockdev-import-record-preview@sha256:4ab27c8f0c890d0b14be14f1d8e8c8d764004c5c2bda17e1dcc24b6cbda52c16 AS web
+ARG ASSEMBLY_REVISION
+ARG ASSEMBLY_TREE
+LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
+      org.opencontainers.image.revision="${ASSEMBLY_REVISION}" \
+      de.topomare.source.tree="${ASSEMBLY_TREE}" \
+      org.opencontainers.image.base.name="169.254.74.1:5055/topomare/rockdev-import-record-preview" \
+      org.opencontainers.image.base.digest="sha256:4ab27c8f0c890d0b14be14f1d8e8c8d764004c5c2bda17e1dcc24b6cbda52c16" \
+      de.topomare.base.revision="27872d154716944ddbe8f5a1f9e35dbd09265114" \
+      de.topomare.base.source-tree="6edfaa3b41b0a9d0fb24e00d3063f09c3743ec67"
