@@ -8,6 +8,7 @@ ARG ASSEMBLY_REVISION
 ARG ASSEMBLY_TREE
 LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
       org.opencontainers.image.revision="${ASSEMBLY_REVISION}" \
+      de.topomare.rockdev.source-tree="${ASSEMBLY_TREE}" \
       de.topomare.source.tree="${ASSEMBLY_TREE}" \
       org.opencontainers.image.base.name="169.254.74.1:5055/topomare/rockdev-offline-memory" \
       org.opencontainers.image.base.digest="sha256:8f23f82809946c03bd475f7531e467f8a6f38aea4ef57b7f38dab431700fe9b1" \
@@ -19,6 +20,7 @@ ARG ASSEMBLY_REVISION
 ARG ASSEMBLY_TREE
 LABEL org.opencontainers.image.source="https://github.com/Batestinha/rockdev" \
       org.opencontainers.image.revision="${ASSEMBLY_REVISION}" \
+      de.topomare.rockdev.source-tree="${ASSEMBLY_TREE}" \
       de.topomare.source.tree="${ASSEMBLY_TREE}" \
       org.opencontainers.image.base.name="169.254.74.1:5055/topomare/rockdev-import-record-preview" \
       org.opencontainers.image.base.digest="sha256:4ab27c8f0c890d0b14be14f1d8e8c8d764004c5c2bda17e1dcc24b6cbda52c16" \
