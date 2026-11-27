@@ -176,8 +176,8 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
           <Typography.Text>{show(change.before)} → {show(change.after)}</Typography.Text></Space></List.Item>;
       }}/>:null}
       {detail?.data?.records?.length?<Collapse items={[{key:'records',label:t('Proposed records'),children:
-        <ImportRecordPreview key={p.id} records={detail.data.records} climbId={p.climbId} proposalId={p.id}/>}]}/>:null}
-      {p.moreChanges?<Typography.Text>{t('The change list is shortened. The full proposal is available under Proposed records.')}</Typography.Text>:null}
+        <ImportRecordPreview key={p.id} records={detail.data.records} proposal={p}/>}]}/>:null}
+      {p.moreChanges?<Typography.Text>{t('The change list is shortened. Download the proposed records for all values.')}</Typography.Text>:null}
       {p.openFacts.length?<List header={t('Readings to review')} dataSource={p.openFacts} renderItem={fact=><List.Item>
         <ImportReadingEditor key={fact.factId+p.reviewSha256} proposal={p.id} fact={fact} digest={p.reviewSha256} format={valueText}
           path={'/sources/'+source+'/climb-proposals/'+p.id+'/edits'} onChanged={readingChanged}

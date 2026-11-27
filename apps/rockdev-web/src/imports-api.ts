@@ -28,7 +28,7 @@ export const ledger=z.object({versionId:id,sectorId:id.nullable(),offset:n,limit
   }))});
 const climb=z.object({name:z.string().nullish(),grade:z.unknown().optional()});
 const proposalRow=z.object({id,state:z.string(),climb});
-const proposedRecord=z.object({id:z.string(),fields:z.record(z.unknown()),referenceRevision:n.positive().optional()});
+const proposedRecord=z.object({id:z.string(),fields:z.record(z.unknown()),referenceRevision:n.positive().optional()}).passthrough();
 export type ProposedRecord=z.infer<typeof proposedRecord>;
 export const proposals=z.object({items:z.array(proposalRow),total:n,offset:n});
 export const proposalDetail=z.object({proposal:proposalRow.extend({sourceId:id,runId:id,climbId:z.string(),reviewSha256:z.string().regex(/^[a-f0-9]{64}$/),
@@ -36,6 +36,13 @@ export const proposalDetail=z.object({proposal:proposalRow.extend({sourceId:id,r
   openFacts:z.array(z.object({factId:id,field:z.string(),value:z.unknown(),verificationNote:z.string().nullable(),doubtful:z.boolean().optional(),uncertain:z.boolean().optional()})),sentBackWith:z.string().nullish(),returnedWith:z.array(z.string()).optional()}),
   records:z.array(proposedRecord).nullable(),
   evidence:z.array(z.object({revisionId:id,pageId:id,pageNumber:n,pageTitle:z.string().nullable().optional(),imageUrl:z.string().nullable().optional(),field:z.string(),value:z.unknown()}))});
+export type ProposalRecordBasis=Pick<z.infer<typeof proposalDetail>['proposal'],'id'|'climbId'|'sourceId'|'runId'|'reviewSha256'>;
+
+/** Export the records bound to the digest the reviewer is actually looking at. */
+export function proposedRecordsFile({id,climbId,sourceId,runId,reviewSha256}:ProposalRecordBasis,records:readonly ProposedRecord[]) {
+  const data={proposal:{id,climbId,sourceId,runId,reviewSha256},records};
+  return new File([JSON.stringify(data,null,2)],'import-proposal-'+id+'.records.json',{type:'application/json'});
+}
 export const history=z.object({total:n,items:z.array(z.object({id:z.string(),stage:z.string(),outcome:z.string(),
   pageNumber:n.nullable(),finishedAt:z.string().nullable(),startedAt:z.string().nullable(),summary:z.string().nullable()}))});
 export const jsonBody=(method:string,value:unknown):RequestInit=>({method,headers:{'content-type':'application/json'},body:JSON.stringify(value)});

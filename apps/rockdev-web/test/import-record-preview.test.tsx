@@ -2,7 +2,7 @@ import {afterEach,beforeEach,describe,expect,it} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {ImportRecordPreview,proposedAncestors} from '../src/ImportRecordPreview.js';
 import {ProposedPhotos} from '../src/ImportEvidence.js';
-import type {ProposedRecord} from '../src/imports-api.js';
+import {proposalDetail,proposedRecordsFile,type ProposedRecord} from '../src/imports-api.js';
 import {LanguageProvider} from '../src/language.js';
 import {getPreferences,publishPreferences} from '../src/workspace-preferences.js';
 
@@ -10,8 +10,9 @@ const proposal='67fd6754-5a7b-4144-8efa-119f8a71173d',sha='c'.repeat(64);
 let previous=getPreferences().language;
 beforeEach(()=>{previous=getPreferences().language;publishPreferences({language:'en'});});
 afterEach(()=>publishPreferences({language:previous}));
+const basis={id:proposal,climbId:'route',sourceId:proposal,runId:proposal,reviewSha256:sha};
 const show=(records:ProposedRecord[],climbId=records[0]!.id)=>renderToStaticMarkup(
-  <LanguageProvider><ImportRecordPreview records={records} climbId={climbId} proposalId={proposal}/></LanguageProvider>);
+  <LanguageProvider><ImportRecordPreview records={records} proposal={{...basis,climbId}}/></LanguageProvider>);
 
 describe('provisional record presentation',()=>{
   it('uses the printed ancestry, sector access, route measurements and descent without opening an owner record',()=>{
@@ -30,7 +31,15 @@ describe('provisional record presentation',()=>{
     for(const value of ['Place hierarchy','Proof Wall','Proof Terrace','Proof Footpath','French 5b','12 m','Lower from the anchor.','38.071652, -7.913218'])expect(html).toContain(value);
     expect(html).not.toContain('an internal bookkeeping value');
     expect(html).not.toContain('/explorer/detail');
-    expect(html).toContain('/api/rockdev/ingestion/v1/climb-proposals/'+proposal);
+    expect(html).toContain('Download proposed records');
+  });
+  it('exports the exact inspected assembly, including provenance and extension fields, bound to its review digest',async()=>{
+    const records=[{id:'route',fields:{name:'Copper Step',extraDetail:'source text'},aliases:['old-name'],evidenceIds:['evidence-1']}];
+    const parsed=proposalDetail.parse({proposal:{...basis,state:'awaiting_review',climb:{name:'Copper Step'},sector:{name:null},
+      changes:[],moreChanges:false,openFacts:[]},records,evidence:[]});
+    const file=proposedRecordsFile(parsed.proposal,parsed.records!);
+    expect(file.name).toBe('import-proposal-'+proposal+'.records.json');
+    expect(JSON.parse(await file.text())).toEqual({proposal:basis,records});
   });
   it('keeps verified omissions, unfinished work and unchanged references distinct',()=>{
     const html=show([{id:'route',referenceRevision:7,fields:{name:'Copper Step',climb:{

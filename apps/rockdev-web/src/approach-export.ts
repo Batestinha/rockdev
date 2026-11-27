@@ -2,6 +2,8 @@ import {ApproachCoordinateSchema,ApproachRecordV3Schema,RockdevParkingRecordSche
   type ApproachCoordinate,type ApproachRecordV3} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
 import {sectorPresentedPath,type SectorOutline} from './approach-sector-clip.js';
+import {downloadFile} from './file-download.js';
+export {downloadFile as downloadApproachFile};
 type Parking=z.infer<typeof RockdevParkingRecordSchema>;
 function xml(text:string){
   if(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\ufffe\uffff]/u.test(text))throw Error('This name or note contains a character GPX cannot represent.');
@@ -44,13 +46,9 @@ export function parkingDrivingLinks(coordinate:ApproachCoordinate){
   const apple=new URL('https://maps.apple.com/');apple.search=new URLSearchParams({daddr:destination,dirflg:'d'}).toString();
   return {google:google.href,apple:apple.href};
 }
-export function downloadApproachFile(file:File){
-  const url=URL.createObjectURL(file),link=document.createElement('a');link.href=url;link.download=file.name;link.hidden=true;
-  document.body.append(link);link.click();link.remove();window.setTimeout(()=>URL.revokeObjectURL(url),30_000);
-}
 export async function shareApproachFile(file:File):Promise<'SHARED'|'DOWNLOADED'|'CANCELLED'>{
   try{if(navigator.share&&navigator.canShare?.({files:[file]})){
     await navigator.share({files:[file]});return 'SHARED';
   }}catch(error){if(error instanceof DOMException&&error.name==='AbortError')return 'CANCELLED';}
-  downloadApproachFile(file);return 'DOWNLOADED';
+  downloadFile(file);return 'DOWNLOADED';
 }

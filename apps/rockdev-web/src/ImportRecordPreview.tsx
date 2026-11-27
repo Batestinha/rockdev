@@ -6,7 +6,8 @@ import {SpatialEvidenceSchema} from '@topomare/rockexplorer/climbing/model';
 import {SourceAccessEstimateSchema} from '@topomare/rockexplorer/climbing/access-notes';
 import {statedGradeText} from '@topomare/rockexplorer/climbing/route-grade-table';
 import {formatCoordinatePoint} from '@topomare/rockexplorer/map/coordinate-search';
-import {importsPath,type ProposedRecord} from './imports-api.js';
+import {proposedRecordsFile,type ProposalRecordBasis,type ProposedRecord} from './imports-api.js';
+import {downloadFile} from './file-download.js';
 import {useLanguage} from './language.js';
 import {placeKindPresentation} from './presentation-registry.js';
 
@@ -40,8 +41,9 @@ export function proposedAncestors(record:ProposedRecord,byId:ReadonlyMap<string,
   return ancestors.reverse();
 }
 
-export function ImportRecordPreview({records,climbId,proposalId}:{records:ProposedRecord[];climbId:string;proposalId:string}) {
+export function ImportRecordPreview({records,proposal}:{records:ProposedRecord[];proposal:ProposalRecordBasis}) {
   const {t}=useLanguage();
+  const {climbId}=proposal;
   const [selected,setSelected]=useState(climbId);
   const byId=new Map(records.map(record=>[record.id,record]));
   const record=byId.get(selected)??byId.get(climbId)??records[0];
@@ -90,6 +92,6 @@ export function ImportRecordPreview({records,climbId,proposalId}:{records:Propos
       {climb.omissions.map(omission=><li key={omission.element}><strong>{t(elements[omission.element])}</strong> · {omission.reason}</li>)}</ul>}/>:null}
     {climb?.processing?.length?<Alert type="warning" message={t('Processing incomplete')} description={<ul>
       {climb.processing.map(work=><li key={work.key}><strong>{t(work.status==='FAILED'?'Failed':'Pending')}</strong> · {work.reason}</li>)}</ul>}/>:null}
-    <a href={'/api'+importsPath+'/climb-proposals/'+proposalId} download={'import-proposal-'+proposalId+'.json'}>{t('Download full proposal')}</a>
+    <Button type="link" onClick={()=>downloadFile(proposedRecordsFile(proposal,records))}>{t('Download proposed records')}</Button>
   </Space>;
 }
