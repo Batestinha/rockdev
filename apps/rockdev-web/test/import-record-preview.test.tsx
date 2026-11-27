@@ -1,0 +1,59 @@
+import {afterEach,beforeEach,describe,expect,it} from 'vitest';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {ImportRecordPreview,proposedAncestors} from '../src/ImportRecordPreview.js';
+import {ProposedPhotos} from '../src/ImportEvidence.js';
+import type {ProposedRecord} from '../src/imports-api.js';
+import {LanguageProvider} from '../src/language.js';
+import {getPreferences,publishPreferences} from '../src/workspace-preferences.js';
+
+const proposal='67fd6754-5a7b-4144-8efa-119f8a71173d',sha='c'.repeat(64);
+let previous=getPreferences().language;
+beforeEach(()=>{previous=getPreferences().language;publishPreferences({language:'en'});});
+afterEach(()=>publishPreferences({language:previous}));
+const show=(records:ProposedRecord[],climbId=records[0]!.id)=>renderToStaticMarkup(
+  <LanguageProvider><ImportRecordPreview records={records} climbId={climbId} proposalId={proposal}/></LanguageProvider>);
+
+describe('provisional record presentation',()=>{
+  it('uses the printed ancestry, sector access, route measurements and descent without opening an owner record',()=>{
+    const records=[
+      {id:'route',fields:{kind:'ROUTE',name:'Copper Step',parentId:'wall',grade:{system:'FRENCH',value:'5b'},
+        roped:{schemaVersion:1,protectionStyle:'SPORT',lengthMetres:12,boltCount:5,gearNotes:'',firstAscent:'',
+          obligatoryGrade:null,aidGrade:null,seriousness:null,equipmentObservations:[]},
+        information:{schemaVersion:1,descents:[{id:'source-descent',text:'Lower from the anchor.'}]},
+        spatial:{point:{type:'Point',coordinates:[-7.913218,38.071652]},horizontalUncertaintyMetres:5},
+        climb:{sectorId:'sector'},internalTestField:'an internal bookkeeping value'}},
+      {id:'wall',fields:{kind:'CLIFF',name:'Proof Wall',parentId:'sector'}},
+      {id:'sector',fields:{kind:'SECTOR',name:'Proof Terrace'}},
+      {id:'walk',fields:{kind:'APPROACH',name:'Proof Footpath',sectorId:'sector'}},
+    ];
+    const html=show(records);
+    for(const value of ['Place hierarchy','Proof Wall','Proof Terrace','Proof Footpath','French 5b','12 m','Lower from the anchor.','38.071652, -7.913218'])expect(html).toContain(value);
+    expect(html).not.toContain('an internal bookkeeping value');
+    expect(html).not.toContain('/explorer/detail');
+    expect(html).toContain('/api/rockdev/ingestion/v1/climb-proposals/'+proposal);
+  });
+  it('keeps verified omissions, unfinished work and unchanged references distinct',()=>{
+    const html=show([{id:'route',referenceRevision:7,fields:{name:'Copper Step',climb:{
+      omissions:[{element:'photograph',reason:'This edition has no photos.',sourceDocumentId:proposal,sourceSha256:sha,assessmentId:proposal,evidenceSha256:sha}],
+      processing:[{key:'line',element:'line',status:'PENDING',reason:'Still checking the printed line.'}],
+    }}}]);
+    for(const value of ['Verified source omissions','Rock photograph','This edition has no photos.','Processing incomplete','Still checking the printed line.','Unchanged record referenced by this proposal'])expect(html).toContain(value);
+  });
+  it('stops at an external parent or a repeated identity and keeps partial older proposals readable',()=>{
+    const route={id:'r',fields:{name:'Older guide',parentId:'c'}},cliff={id:'c',fields:{parentId:'r'}};
+    expect(proposedAncestors(route,new Map([[route.id,route],[cliff.id,cliff]]))).toEqual([cliff]);
+    const html=show([route]);
+    expect(html).toContain('Older guide');
+    expect(html).not.toContain('Place hierarchy');
+  });
+  it('displays a proposal-bound topo with the shared renderer and omits archived source images',()=>{
+    const old='24796541-c0ff-462e-ac87-e00612b9fa16';
+    const html=renderToStaticMarkup(<LanguageProvider><ProposedPhotos name="Copper Step" proposal={proposal} records={[{fields:{media:[
+      {id:'topo',kind:'TOPO',assetId:proposal,status:'READY',sha256:sha,provider:'ROCKINGEST',revision:1,problemIds:['route']},
+      {id:'old',kind:'PHOTO',assetId:old,status:'ARCHIVED'},
+    ]}}]}/></LanguageProvider>);
+    expect(html).toContain('rockexplorer-published-topos');
+    expect(html).toContain('/media/'+proposal);
+    expect(html).not.toContain(old);
+  });
+});

@@ -28,11 +28,13 @@ export const ledger=z.object({versionId:id,sectorId:id.nullable(),offset:n,limit
   }))});
 const climb=z.object({name:z.string().nullish(),grade:z.unknown().optional()});
 const proposalRow=z.object({id,state:z.string(),climb});
+const proposedRecord=z.object({id:z.string(),fields:z.record(z.unknown()),referenceRevision:n.positive().optional()});
+export type ProposedRecord=z.infer<typeof proposedRecord>;
 export const proposals=z.object({items:z.array(proposalRow),total:n,offset:n});
 export const proposalDetail=z.object({proposal:proposalRow.extend({sourceId:id,runId:id,climbId:z.string(),reviewSha256:z.string().regex(/^[a-f0-9]{64}$/),
   sector:z.object({name:z.string().nullable()}),changes:z.array(z.object({recordId:z.string(),field:z.string(),before:z.unknown(),after:z.unknown()})),moreChanges:z.boolean(),
   openFacts:z.array(z.object({factId:id,field:z.string(),value:z.unknown(),verificationNote:z.string().nullable(),doubtful:z.boolean().optional(),uncertain:z.boolean().optional()})),sentBackWith:z.string().nullish(),returnedWith:z.array(z.string()).optional()}),
-  records:z.array(z.object({id:z.string(),fields:z.record(z.unknown())})).nullable(),
+  records:z.array(proposedRecord).nullable(),
   evidence:z.array(z.object({revisionId:id,pageId:id,pageNumber:n,pageTitle:z.string().nullable().optional(),imageUrl:z.string().nullable().optional(),field:z.string(),value:z.unknown()}))});
 export const history=z.object({total:n,items:z.array(z.object({id:z.string(),stage:z.string(),outcome:z.string(),
   pageNumber:n.nullable(),finishedAt:z.string().nullable(),startedAt:z.string().nullable(),summary:z.string().nullable()}))});

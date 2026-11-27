@@ -1,5 +1,10 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "Proposed record":"Registo proposto",
+  "Verified source omissions":"Omissões confirmadas na fonte",
+  "Unchanged record referenced by this proposal":"Registo existente referenciado sem alterações",
+  "Download full proposal":"Descarregar a proposta completa",
+  "The change list is shortened. The full proposal is available under Proposed records.":"A lista de alterações está abreviada. A proposta completa está disponível em Registos propostos.",
   "Default import scope":"Âmbito de importação predefinido",
   "Check interval in minutes":"Intervalo entre verificações em minutos",
   "Could not save settings. Refresh and try again.":"Não foi possível guardar as definições. Atualize e tente novamente.",
@@ -61,7 +66,6 @@ export const portugueseInterface: Record<string,string> = {
   "Processing":"Em processamento",
   "Import proposal":"Proposta de importação",
   "Proposed records":"Registos propostos",
-  "See proposed records for the full values.":"Consulte os registos propostos para ver os valores completos.",
   "Unnamed record":"Registo sem nome",
   "Unnamed climb":"Escalada sem nome",
   "Unnamed sector":"Setor sem nome",

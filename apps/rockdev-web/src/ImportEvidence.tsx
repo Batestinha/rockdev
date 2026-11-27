@@ -1,6 +1,8 @@
 import {useEffect,useState} from 'react';
 import {Button,Typography} from 'antd';
-import {TopoCard,TopoViewer} from '@topomare/rockexplorer';
+import {PublishedTopos,TopoCard,TopoViewer} from '@topomare/rockexplorer';
+import {MediaReferenceSchema} from '@topomare/rockexplorer/climbing/model';
+import {mediaViews} from '@topomare/rockexplorer/climbing/media-views';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {z} from 'zod';
 import {importsPath} from './imports-api.js';
@@ -22,21 +24,32 @@ export function ImportEvidence({page,number,quote,image=true}:{page:string;numbe
     {open?(image?<TopoViewer url={'/api'+importsPath+'/pages/'+page+'/image'} alt={label}/>:<Typography.Paragraph>{text}</Typography.Paragraph>):null}
   </div>;
 }
-const proposedMedia=z.object({assetId:z.string().uuid(),kind:z.enum(['PHOTO','GUIDE_DRAWING','SOURCE_MAP']),attribution:z.string().nullish()});
+const proposedMedia=z.object({assetId:z.string().uuid(),kind:z.enum(['PHOTO','GUIDE_DRAWING','SOURCE_MAP','TOPO']),attribution:z.string().nullish(),status:z.string().optional()});
 
-export function ProposedPhotos({records,proposal}:{records:readonly {fields:Record<string,unknown>}[];proposal:string}) {
+export function ProposedPhotos({records,proposal,name}:{records:readonly {fields:Record<string,unknown>}[];proposal:string;name:string}) {
   const {t}=useLanguage(),images=new Map<string,z.infer<typeof proposedMedia>>();
+  const media:z.infer<typeof MediaReferenceSchema>[]=[];
   for(const {fields} of records) {
     if(!Array.isArray(fields.media))continue;
     for(const item of fields.media) {
-      const media=proposedMedia.safeParse(item);
-      if(media.success)images.set(media.data.kind+':'+media.data.assetId,media.data);
+      const parsed=proposedMedia.safeParse(item);
+      if(!parsed.success||parsed.data.status==='ARCHIVED')continue;
+      if(parsed.data.kind==='PHOTO'||parsed.data.kind==='TOPO') {
+        const reference=MediaReferenceSchema.safeParse(item);
+        if(reference.success)media.push(reference.data);
+      }
+      if(parsed.data.kind!=='TOPO')images.set(parsed.data.kind+':'+parsed.data.assetId,parsed.data);
     }
   }
-  return <>{Array.from(images,([key,media])=>{
+  const topos=mediaViews(media).filter(group=>group.members.some(item=>item.kind==='TOPO')).flatMap(group=>group.members);
+  const shownPhotos=new Set(topos.filter(item=>item.kind==='PHOTO').map(item=>item.assetId));
+  const url=(assetId:string)=>'/api'+importsPath+'/climb-proposals/'+proposal+'/media/'+assetId;
+  return <>{topos.length?<PublishedTopos media={topos} name={name} imageUrl={item=>url(item.assetId)}/>:null}
+  {Array.from(images,([key,media])=>{
+    if(media.kind==='PHOTO'&&shownPhotos.has(media.assetId))return null;
     const title=t(media.kind==='GUIDE_DRAWING'?'Guide drawing':media.kind==='SOURCE_MAP'?'Source map':'Climb photograph');
     const caption=media.kind==='PHOTO'?media.attribution:[title,media.attribution].filter(Boolean).join(' · ');
     return <TopoCard key={key} attribution={caption} preview={<TopoViewer
-      url={'/api'+importsPath+'/climb-proposals/'+proposal+'/media/'+media.assetId} alt={caption||title}/>}/>;
+      url={url(media.assetId)} alt={caption||title}/>}/>;
   })}</>;
 }

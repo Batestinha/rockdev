@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {useLanguage} from './language.js';
 import {ImportEvidence,ProposedPhotos} from './ImportEvidence.js';
 import {ImportSettings} from './ImportSettings.js';
+import {ImportRecordPreview,proposalGrade} from './ImportRecordPreview.js';
 import {ImportReadingEditor,type ReadingOutcome} from './ImportReadingEditor.js';
 import {ImportSourceForm} from './ImportSourceForm.js';
 import {accessSchema,history,importQuery,importsPath,ImportsError,jsonBody,ledger,proposalDetail,proposals,readImports,sources,type ImportsAccess} from './imports-api.js';
@@ -134,7 +135,7 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
       {tab==='proposals'?<Select aria-label={t('Proposal status')} value={loc.state??'awaiting_review'} onChange={state=>onChange({...loc,state,page:0})}
         options={(['awaiting_review','approved','sent_back'] as const).map((value,i)=>({value,label:t(['Awaiting review','Approved','Sent back'][i]!)}))}/>:null}
       {tab==='proposals'?queue?.data?<><List locale={{emptyText:t(loc.state&&loc.state!=='awaiting_review'?'No proposals with this status':'No proposals awaiting review')}} dataSource={queue.data.items}
-        renderItem={row=><List.Item key={row.id}><ProblemDetails name={row.climb.name??t('Unnamed climb')} grade={valueText(row.climb.grade)}
+        renderItem={row=><List.Item key={row.id}><ProblemDetails name={row.climb.name??t('Unnamed climb')} grade={proposalGrade(row.climb.grade,t)??valueText(row.climb.grade)}
           onOpen={()=>onNavigate({...loc,proposal:row.id})}/></List.Item>}/>
         {pageControl(queue.data.total,25,loc.page??0,page=>onChange({...loc,page}))}
         <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh proposals')}</Button></>:<LoadState error={queue?.error}/>:null}
@@ -160,19 +161,23 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
       setRefresh(v=>v+1);
     };
     return <Space direction="vertical" className="workspace-panel-content">
-      <ProblemDetails name={p.climb.name??t('Unnamed climb')} grade={valueText(p.climb.grade)} description={typeof fields?.description==='string'?fields.description:undefined}
+      <ProblemDetails name={p.climb.name??t('Unnamed climb')} grade={proposalGrade(p.climb.grade,t)??valueText(p.climb.grade)} description={typeof fields?.description==='string'?fields.description:undefined}
         badges={<Typography.Text>{t('Import proposal')}{p.sector.name?' · '+p.sector.name:''}</Typography.Text>}/>
       {replaced?<Alert type="info" showIcon message={t(reassembling===p.id?'Correction saved. The climb is being assembled again.':'This version of the proposal has been replaced.')}
         action={<Button onClick={()=>onChange({...loc,proposal:undefined,tab:'proposals',state:'awaiting_review',page:0})}>{t('View awaiting proposals')}</Button>}/>:null}
       {p.state==='sent_back'&&p.sentBackWith?<Alert type="info" message={t('Sent back for correction')} description={p.sentBackWith}/>:null}
       {p.returnedWith?.length?<Alert type="info" message={t('Correction completed')} description={p.returnedWith.join(' ')}/>:null}
-      {detail?.data?.records?<ProposedPhotos proposal={p.id} records={detail.data.records}/>:null}
-      {p.changes.length?<List header={t('Proposed changes')} dataSource={p.changes} renderItem={change=><List.Item>{t(change.field)} · {valueText(change.before)} → {valueText(change.after)}</List.Item>}/>:null}
-      {detail?.data?.records?.length?<Collapse items={[{key:'records',label:t('Proposed records'),children:detail.data.records.map(record=>
-        <section key={record.id}><Typography.Text strong>{valueText(record.fields.name)||t('Unnamed record')}</Typography.Text>
-          <dl>{Object.entries(record.fields).map(([field,value])=><div key={field}><dt>{t(field)}</dt><dd>{valueText(value)}</dd></div>)}</dl>
-        </section>)}]}/>:null}
-      {p.moreChanges?<Typography.Text>{t('See proposed records for the full values.')}</Typography.Text>:null}
+      {detail?.data?.records?<ProposedPhotos proposal={p.id} records={detail.data.records} name={p.climb.name??t('Unnamed climb')}/>:null}
+      {p.changes.length?<List header={t('Proposed changes')} dataSource={p.changes} renderItem={change=>{
+        const target=detail?.data?.records?.find(record=>record.id===change.recordId);
+        const label=change.field.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,letter=>letter.toUpperCase());
+        const show=(value:unknown)=>((change.field==='grade'?proposalGrade(value,t):undefined)??valueText(value))||t('Not recorded');
+        return <List.Item><Space direction="vertical" size={0}><Typography.Text strong>{[typeof target?.fields.name==='string'?target.fields.name:undefined,t(label)].filter(Boolean).join(' · ')}</Typography.Text>
+          <Typography.Text>{show(change.before)} → {show(change.after)}</Typography.Text></Space></List.Item>;
+      }}/>:null}
+      {detail?.data?.records?.length?<Collapse items={[{key:'records',label:t('Proposed records'),children:
+        <ImportRecordPreview key={p.id} records={detail.data.records} climbId={p.climbId} proposalId={p.id}/>}]}/>:null}
+      {p.moreChanges?<Typography.Text>{t('The change list is shortened. The full proposal is available under Proposed records.')}</Typography.Text>:null}
       {p.openFacts.length?<List header={t('Readings to review')} dataSource={p.openFacts} renderItem={fact=><List.Item>
         <ImportReadingEditor key={fact.factId+p.reviewSha256} proposal={p.id} fact={fact} digest={p.reviewSha256} format={valueText}
           path={'/sources/'+source+'/climb-proposals/'+p.id+'/edits'} onChanged={readingChanged}
