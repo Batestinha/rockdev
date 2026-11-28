@@ -8,6 +8,7 @@ import {jsonBody,readImports} from './imports-api.js';
 import {useLanguage} from './language.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import {ImportSettings} from './ImportSettings.js';
+import {ImportProviderIdentity,ImportProviderBudget} from './ImportProviderAccount.js';
 
 const session=z.object({state:z.string(),sessionId:z.string().uuid().nullable(),verificationUri:z.string().url().nullable(),
   userCode:z.string().nullable(),needsCode:z.boolean(),errorCode:z.string().nullable()});
@@ -82,11 +83,13 @@ export function ImportProcessingSettings({active,canOperate=false}:{active:boole
         <Button onClick={()=>setAdding(true)}>{t('Add provider account')}</Button>):null}
       {error?<Alert type="error" message={t('Could not load import providers.')} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>}/>:!data?<Spin/>:
         <List dataSource={data.accounts} locale={{emptyText:t('No import provider accounts')}} renderItem={row=><List.Item key={row.id}>
-          <Space direction="vertical"><Space wrap><Typography.Text strong>{row.name}</Typography.Text>
-            <Typography.Text type="secondary">{row.provider} · {t(states[row.state]??'Verification pending')}</Typography.Text>
+          <Space direction="vertical"><Space wrap><ImportProviderIdentity account={row}/>
+            <Typography.Text type="secondary">{t(states[row.connectionState??row.state]??'Verification pending')}</Typography.Text>
             <Button aria-expanded={selected===row.id} onClick={()=>setSelected(selected===row.id?undefined:row.id)}>{t(row.accessType==='subscription'?'Manage sign-in':'Manage account')}</Button></Space>
             {selected===row.id&&row.accessType==='subscription'?<ProviderSignIn key={row.id} id={row.id} onClose={()=>{setSelected(undefined);setReload(n=>n+1);}}/>:null}
-            {selected===row.id?<ImportAccountControls key={row.id} account={row} data={data} onChanged={reloadData}/>:null}</Space>
+            {row.cooldown?<Typography.Text type="secondary">{t('Temporarily unavailable')} · {t('Retry in')} {Math.ceil(row.cooldown.seconds/60)} {t('minutes')}</Typography.Text>:null}
+            {selected===row.id?<><ImportProviderBudget key={row.id+'-'+data.revision} account={row} revision={data.revision} onChanged={reloadData}/>
+              <ImportAccountControls key={row.id} account={row} data={data} onChanged={reloadData}/></>:null}</Space>
         </List.Item>}/>}
     </WorkflowSection>
     <Collapse items={[{key:'notices',label:t('Import notifications'),children:<ImportNotices/>}]}/>

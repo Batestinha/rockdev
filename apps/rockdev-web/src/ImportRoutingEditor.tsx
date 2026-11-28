@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {Button,Checkbox,Form,InputNumber,List,Select,Space,Typography} from 'antd';
+import {Button,Checkbox,Form,InputNumber,List,Select,Space,Table,Typography} from 'antd';
 import {ArrowDown,ArrowUp,Trash2} from 'lucide-react';
 import {z} from 'zod';
 import {ImportsError,jsonBody,readImports} from './imports-api.js';
@@ -47,6 +47,8 @@ function TaskRouting({data,policy,onReload}:{data:ProviderSettings;policy:Provid
     }finally{setBusy(false);}
   }
   return <Form layout="vertical" disabled={busy||conflict} onFinish={()=>void save()}>
+    <Typography.Paragraph>{t('Suitable subscriptions are used first. Busy subscriptions wait; API accounts are fallback only.')}</Typography.Paragraph>
+    <Typography.Paragraph type="secondary">{t('Model trials prefer current stable releases, then current previews, then previous generations. New models must earn promotion through independent quality checks.')}</Typography.Paragraph>
     {order(primary,setPrimary,true)}{order(backups,setBackups,false)}
     <Form.Item label={t('Preferred account for all tasks')}><Select allowClear aria-label={t('Preferred account for all tasks')} value={preferred??undefined} onChange={v=>setPreferred(v??null)}
       options={data.accounts.filter(v=>v.enabled!==false||v.id===preferred).map(v=>({value:v.id,label:v.name}))}/></Form.Item>
@@ -56,6 +58,16 @@ function TaskRouting({data,policy,onReload}:{data:ProviderSettings;policy:Provid
         {parameters.map(([key,name,min,max])=><Form.Item key={key} label={t(name)}><InputNumber aria-label={t(name)} min={min} max={max} precision={0}
           value={adaptive[key]} onChange={v=>{if(v!==null)setAdaptive({...adaptive,[key]:v});}}/></Form.Item>)}</>:null}
     </Space>:null}
+    {(policy.profiles??[]).map(profile=><div key={profile.profile}>
+      <Typography.Text strong>{t(profile.profile==='routine'?'Routine tasks: rapid-model starting preference':'Complex tasks: reasoning-model starting preference')}</Typography.Text>
+      <Table size="small" pagination={false} rowKey="choiceId" scroll={{x:520}} dataSource={profile.models} locale={{emptyText:t('No independent quality evidence yet. Starting preferences apply.')}} columns={[
+        {title:t('Model'),key:'model',render:(_,row)=>{const option=data.options.find(c=>c.id===row.choiceId);return option?<Space direction="vertical" size={0}>
+          <span>{option.model}</span><Typography.Text type="secondary">{[option.roster?.modelClass,option.roster?.releaseChannel].filter(Boolean).join(' · ')}</Typography.Text></Space>:row.choiceId;}},
+        {title:t('Independent cases'),dataIndex:'cases'}, {title:t('Sources'),dataIndex:'sources'},
+        {title:t('Passed / failed'),key:'results',render:(_,row)=>`${row.passed} / ${row.failed}`},
+        {title:t('Evidence'),key:'quality',render:(_,row)=>t(row.qualified?'Sufficient comparison evidence':'Still evaluating')}
+      ]}/>
+    </div>)}
     <div><Button htmlType="submit" loading={busy} disabled={conflict||!primary.length||(!routingChange&&!backupChange)||routingChange&&!adaptive}>{t(routingChange?'Save routing':'Save backup order')}</Button></div>
     {notice?<div role="status">{t(notice)}</div>:null}
     {conflict?<Button disabled={false} onClick={onReload}>{t('Reload')}</Button>:null}
@@ -65,7 +77,7 @@ function TaskRouting({data,policy,onReload}:{data:ProviderSettings;policy:Provid
 export function ImportRoutingEditor({data,onReload}:{data:ProviderSettings;onReload:()=>void}){
   const {t}=useLanguage(),[selected,setSelected]=useState(data.tasks.find(v=>v.primary.length)?.task??data.tasks[0]?.task);
   const current=data.tasks.find(v=>v.task===selected);
-  return <WorkflowSection title={t('Model routing')} description={t('Import processing tries backups in the order shown when a primary model is unavailable.')}>
+  return <WorkflowSection title={t('Model routing')} description={t('Task suitability and independent quality govern model selection. Starting preferences apply until a challenger qualifies.')}>
     <Form.Item label={t('Processing task')}><Select aria-label={t('Processing task')} value={selected} onChange={setSelected}
       options={data.tasks.map(v=>({value:v.task,label:t(labels[v.task]??v.task)}))}/></Form.Item>
     {current?<TaskRouting key={current.task+'-'+data.revision} data={data} policy={current} onReload={onReload}/>:null}

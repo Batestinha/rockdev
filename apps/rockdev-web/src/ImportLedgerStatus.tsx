@@ -9,6 +9,9 @@ const reasons:Record<string,string>={
   native_dependencies_pending:'Waiting for related source evidence',native_work_in_progress:'Reading the source row',
   native_coverage_review:'Source row awaits review',native_review_requested:'Source review requested',translation_review_needed:'Translated source note awaits review',
   native_binding_verified:'Source identity verified',binding_recheck_required:'Source identity needs rechecking',
+  wait_native_work:'Recovery is waiting for source processing',reassess_current_evidence:'Checking newly available evidence',
+  await_changed_evidence:'Recovery reached its bound; further evidence is needed',wait_human_hold:'Waiting for the review hold to be released',
+  handler_required:'Processing needs an application update',
 };
 export function SourceImportStatus({climbs,showReview}:{climbs:NonNullable<z.infer<typeof sources>['items'][number]['climbs']>;showReview:boolean}) {
   const {t}=useLanguage();
@@ -32,6 +35,8 @@ export function ImportLedgerStatus({row}:{row:z.infer<typeof ledger>['entries'][
   const version=(n:number|null|undefined)=>n==null?t('Awaiting verification'):t('Revision {number}',{number:n});
   return <><Typography.Text type="secondary">{t(row.receipt?'Delivered':row.blockers.length?'Processing blocked':'Awaiting verification')}</Typography.Text>
     {row.blockers.length?<Typography.Paragraph>{row.blockers.map(reason).join(' · ')}</Typography.Paragraph>:null}
+    {[...new Set((row.continuations??[]).map(item=>item.action))].filter(action=>action!=='wait_current_consumer').map(action=>
+      <Typography.Paragraph key={action}>{reason(action)}</Typography.Paragraph>)}
     <Collapse ghost items={[{key:'verification',label:t('Delivery and verification'),children:<Space direction="vertical" size={2}>
       {row.workState?<Typography.Text>{reason(row.workState)}</Typography.Text>:null}
       {row.recovery?<Typography.Text>{reason(row.recovery.state)}</Typography.Text>:null}

@@ -5,11 +5,28 @@ import {approveSelection,selectedProposals} from '../src/ImportProposalBatch.js'
 import {validLabels} from '../src/ImportSourceDetails.js';
 import {ImportsError} from '../src/imports-api.js';
 import {readImportsLocation,writeImportsLocation} from '../src/imports-location.js';
-import {SourceImportStatus} from '../src/ImportLedgerStatus.js';
+import {ImportLedgerStatus,SourceImportStatus} from '../src/ImportLedgerStatus.js';
 import {LanguageProvider} from '../src/language.js';
+import {ImportProviderIdentity,ImportProviderBudget} from '../src/ImportProviderAccount.js';
 
 const id='10000000-0000-4000-8000-000000000001',sector='printed-sector-A',digest='d'.repeat(64);
 describe('native import controls',()=>{
+  it('keeps exhausted recovery visible without presenting a delivery',()=>{
+    const html=renderToStaticMarkup(<LanguageProvider><ImportLedgerStatus row={{id:'printed-1',name:'Fixture',label:'1',
+      canonicalId:null,ownerRevision:null,applications:{},receipt:null,evidence:[],blockers:['awaiting_unverified_marking'],
+      continuations:[{state:'dormant',action:'await_changed_evidence',reason:'recovery_no_independent_progress',nextAt:null}]}}/></LanguageProvider>);
+    expect(html).toContain('A recuperação atingiu o seu limite; é necessária mais evidência');
+    expect(html).not.toContain('Entregue');
+  });
+  it('shows the provider identity, disabled state and dollar allowance independently',()=>{
+    const account={id,name:'OpenAI work account',provider:'openai',accessType:'api' as const,state:'connected',enabled:false,
+      identity:{email:'fixture@example.test',plan:'API'},budget:{currency:'USD' as const,monthlyLimit:75,spent:12.5,reserved:3,
+      remaining:59.5,resetAt:'2026-12-01T00:00:00Z',unknownCalls:1,accountingReady:true}};
+    const html=renderToStaticMarkup(<LanguageProvider><ImportProviderIdentity account={account}/>
+      <ImportProviderBudget account={account} revision={3} onChanged={()=>{}}/></LanguageProvider>);
+    for(const text of ['OpenAI work account','fixture@example.test','Desativado','$12.50','$3.00','$59.50','00:00 UTC'])expect(html).toContain(text);
+    expect(html).toContain('alt="OpenAI"');
+  });
   it('keeps listed climbs, zero imports, pending work and issues visible together',()=>{
     const html=renderToStaticMarkup(<LanguageProvider><SourceImportStatus showReview={false}
       climbs={{listed:76,imported:0,open:18,delivering:2,awaitingReview:0,failed:1}}/></LanguageProvider>);

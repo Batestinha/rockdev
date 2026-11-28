@@ -33,6 +33,7 @@ export const ledger=z.object({versionId:id,sectorId:id.nullable(),offset:n,limit
     applications:z.record(z.object({available:z.boolean(),revision:n.nullable().optional()})),
     receipt:z.object({id:id.nullable().optional(),revision:n}).nullable(),blockers:z.array(z.string()),
     workState:z.string().nullable().optional(),requirements:z.array(z.string()).optional(),recovery:z.object({state:z.string()}).nullable().optional(),
+    continuations:z.array(z.object({state:z.string(),action:z.string(),reason:z.string().nullable(),nextAt:z.string().nullable()})).optional(),
     evidence:z.array(z.object({pageNumber:n,pageId:id.nullable(),quote:z.string()})),
   }))});
 const climb=z.object({name:z.string().nullish(),grade:z.unknown().optional()});
