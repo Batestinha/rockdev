@@ -1,22 +1,16 @@
-import {useEffect,useState} from 'react';
-import {Alert,Button,Form,Input,List,Select,Space,Spin,Typography} from 'antd';
-import {ArrowDown,ArrowUp,Trash2} from 'lucide-react';
+import {useCallback,useEffect,useState} from 'react';
+import {Alert,Button,Collapse,Form,Input,List,Space,Spin,Typography} from 'antd';
+import {providerSettings as settings} from './import-provider-settings.js';
+import {ImportRoutingEditor} from './ImportRoutingEditor.js';
+import {ImportAutomation,AddImportAccount,ImportAccountControls,ImportNotices} from './ImportOperatorControls.js';
 import {z} from 'zod';
-import {ImportsError,jsonBody,readImports} from './imports-api.js';
+import {jsonBody,readImports} from './imports-api.js';
 import {useLanguage} from './language.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import {ImportSettings} from './ImportSettings.js';
 
-const account=z.object({id:z.string().uuid(),name:z.string(),provider:z.string(),accessType:z.enum(['subscription','api']),state:z.string()});
-const option=z.object({id:z.string(),model:z.string(),provider:z.string(),accessType:z.string(),host:z.string().nullable(),
-  preferences:z.array(z.string()),reasoning:z.array(z.string())});
-const task=z.object({task:z.string(),primary:z.array(z.string()),backups:z.array(z.string())});
-const settings=z.object({revision:z.number().int().positive(),accounts:z.array(account),options:z.array(option),tasks:z.array(task)});
 const session=z.object({state:z.string(),sessionId:z.string().uuid().nullable(),verificationUri:z.string().url().nullable(),
   userCode:z.string().nullable(),needsCode:z.boolean(),errorCode:z.string().nullable()});
-const taskLabels:Record<string,string>={topo_extraction:'Read topos',topo_verification:'Verify topos',topo_escalation:'Resolve topo doubts',
-  runtime_review:'Review extracted information',candidate_review:'Review candidates',fact_correction:'Correct readings',
-  parser_repair:'Repair parsers',targeted_repair:'Repair an extraction'};
 const states:Record<string,string>={disabled:'Disabled',reauth_required:'Sign-in required',not_connected:'Not connected',connected:'Connected',
   available:'Connected',verification_pending:'Verification pending',verification_failed:'Verification failed'};
 const waiting=(state:string)=>['queued','running','awaiting_user'].includes(state);
@@ -66,80 +60,36 @@ function ProviderSignIn({id,onClose}:{id:string;onClose:()=>void}) {
   </Space>;
 }
 
-function BackupModels({data,onRevision,onReload}:{data:z.infer<typeof settings>;onRevision:(revision:number,task:string,values:string[])=>void;onReload:()=>void}) {
-  const {t}=useLanguage();
-  const [selected,setSelected]=useState(data.tasks.find(v=>v.primary.length)?.task??data.tasks[0]?.task);
-  const [drafts,setDrafts]=useState<Record<string,string[]>>({}),[busy,setBusy]=useState(false),[message,setMessage]=useState(''),[conflict,setConflict]=useState(false);
-  const policy=data.tasks.find(v=>v.task===selected);
-  if(!policy)return null;
-  const current=policy,backups=drafts[current.task]??current.backups;
-  const label=(id:string)=>{
-    const item=data.options.find(v=>v.id===id);
-    return item?[item.model,item.provider,item.accessType==='api'?'API':t('Subscription'),item.host,...item.preferences,...item.reasoning].filter(Boolean).join(' · '):id;
-  };
-  const available=data.options.filter(v=>!current.primary.includes(v.id)&&!backups.includes(v.id));
-  const edit=(values:string[])=>{setDrafts(old=>({...old,[current.task]:values}));setMessage('');};
-  async function save() {
-    setBusy(true);setMessage('');
-    try {
-      const result=await readImports('/settings/providers/backups',z.object({revision:z.number().int().positive()}),
-        jsonBody('PUT',{expectedRevision:data.revision,task:current.task,backups}));
-      onRevision(result.revision,current.task,backups);setMessage('Settings saved');
-    } catch(ex) {
-      const stale=ex instanceof ImportsError&&ex.status===409;
-      setConflict(stale);setMessage(stale?'These settings changed. Reload to see the current values.':'Could not save settings.');
-    } finally {setBusy(false);}
-  }
-  return <WorkflowSection title={t('Backup models')} description={t('Import processing tries backups in the order shown when a primary model is unavailable.')}>
-    <Form layout="vertical" onFinish={()=>void save()}>
-      <Form.Item label={t('Processing task')}><Select aria-label={t('Processing task')} value={current.task} disabled={busy} onChange={v=>{setSelected(v);setMessage('');}}
-        options={data.tasks.map(row=>({value:row.task,label:t(taskLabels[row.task]??row.task)}))}/></Form.Item>
-      {current.primary.length?<><Typography.Text strong>{t('Primary models')}</Typography.Text>
-        <List size="small" dataSource={current.primary} renderItem={id=><List.Item>{label(id)}</List.Item>}/>
-        <List size="small" locale={{emptyText:t('No backup models selected')}} dataSource={backups} renderItem={(id,index)=><List.Item>
-          <Space wrap><Typography.Text>{index+1}. {label(id)}</Typography.Text>
-            <Button aria-label={t('Move earlier')+' · '+label(id)} icon={<ArrowUp size={14}/>} disabled={busy||index===0}
-              onClick={()=>{const next=backups.slice();next.splice(index-1,0,next.splice(index,1)[0]!);edit(next);}}/>
-            <Button aria-label={t('Move later')+' · '+label(id)} icon={<ArrowDown size={14}/>} disabled={busy||index===backups.length-1}
-              onClick={()=>{const next=backups.slice();next.splice(index+1,0,next.splice(index,1)[0]!);edit(next);}}/>
-            <Button aria-label={t('Remove backup')+' · '+label(id)} disabled={busy} icon={<Trash2 size={14}/>} onClick={()=>edit(backups.filter(v=>v!==id))}/>
-          </Space></List.Item>}/>
-        <Form.Item label={t('Add a backup model')}><Select showSearch optionFilterProp="label" aria-label={t('Add a backup model')} value={null}
-          disabled={busy||current.primary.length+backups.length>=12||available.length===0} onChange={(id:string)=>edit([...backups,id])}
-          options={available.map(v=>({value:v.id,label:label(v.id)}))}/></Form.Item>
-        <Button htmlType="submit" loading={busy} disabled={conflict||JSON.stringify(backups)===JSON.stringify(current.backups)}>{t('Save backup order')}</Button>
-      </>:<Typography.Text>{t('A primary model must be commissioned for this task first.')}</Typography.Text>}
-      {message?<div role="status">{t(message)}</div>:null}
-      {conflict?<Button onClick={onReload}>{t('Reload')}</Button>:null}
-    </Form>
-  </WorkflowSection>;
-}
-
-export function ImportProcessingSettings({active}:{active:boolean}) {
+export function ImportProcessingSettings({active,canOperate=false}:{active:boolean;canOperate?:boolean}) {
   const {t}=useLanguage(),[data,setData]=useState<z.infer<typeof settings>>(),[error,setError]=useState(false);
   const [selected,setSelected]=useState<string>(),[reload,setReload]=useState(0);
+  const [adding,setAdding]=useState(false),reloadData=useCallback(()=>setReload(n=>n+1),[]);
   useEffect(()=>{
     if(!active)return;
-    const controller=new AbortController();setError(false);setData(undefined);
+    const controller=new AbortController();setError(false);
     void readImports('/settings/providers',settings,{signal:controller.signal}).then(result=>{if(!controller.signal.aborted)setData(result);})
-      .catch(()=>{if(!controller.signal.aborted)setError(true);});
+      .catch(()=>{if(!controller.signal.aborted){setError(true);setData(undefined);}});
     return ()=>controller.abort();
   },[active,reload]);
   if(!active)return null;
   return <Space direction="vertical" className="workspace-panel-content">
+    <ImportAutomation canOperate={canOperate} onChanged={reloadData}/>
     <WorkflowSection title={t('New web sources')} description={t('These defaults apply when someone adds a website.')}>
       <ImportSettings active={active}/>
     </WorkflowSection>
     <WorkflowSection title={t('Import provider accounts')}>
+      {data?(adding?<AddImportAccount onReload={reloadData} revision={data.revision} onCancel={()=>setAdding(false)} onAdded={id=>{setAdding(false);setSelected(id);reloadData();}}/>:
+        <Button onClick={()=>setAdding(true)}>{t('Add provider account')}</Button>):null}
       {error?<Alert type="error" message={t('Could not load import providers.')} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>}/>:!data?<Spin/>:
         <List dataSource={data.accounts} locale={{emptyText:t('No import provider accounts')}} renderItem={row=><List.Item key={row.id}>
           <Space direction="vertical"><Space wrap><Typography.Text strong>{row.name}</Typography.Text>
             <Typography.Text type="secondary">{row.provider} · {t(states[row.state]??'Verification pending')}</Typography.Text>
-            {row.accessType==='subscription'&&row.state!=='disabled'&&selected!==row.id?<Button onClick={()=>setSelected(row.id)}>{t('Manage sign-in')}</Button>:null}</Space>
-            {selected===row.id?<ProviderSignIn key={row.id} id={row.id} onClose={()=>{setSelected(undefined);setReload(n=>n+1);}}/>:null}</Space>
+            <Button aria-expanded={selected===row.id} onClick={()=>setSelected(selected===row.id?undefined:row.id)}>{t(row.accessType==='subscription'?'Manage sign-in':'Manage account')}</Button></Space>
+            {selected===row.id&&row.accessType==='subscription'?<ProviderSignIn key={row.id} id={row.id} onClose={()=>{setSelected(undefined);setReload(n=>n+1);}}/>:null}
+            {selected===row.id?<ImportAccountControls key={row.id} account={row} data={data} onChanged={reloadData}/>:null}</Space>
         </List.Item>}/>}
     </WorkflowSection>
-    {data?<BackupModels key={reload} data={data} onReload={()=>setReload(n=>n+1)} onRevision={(revision,task,values)=>setData(current=>current&&({...current,revision,
-      tasks:current.tasks.map(p=>p.task===task?{...p,backups:values}:p)}))}/>:null}
+    <Collapse items={[{key:'notices',label:t('Import notifications'),children:<ImportNotices/>}]}/>
+    {data?<ImportRoutingEditor data={data} onReload={reloadData}/>:null}
   </Space>;
 }

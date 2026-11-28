@@ -2550,7 +2550,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <TaskSections label={t('Administration sections')} active={adminSections[0]??'providers'}
             onChange={key=>setAdminSections([key])} items={[
             ...(importsAccess.access?.permissions.configure?[{key:'imports',label:t('Import processing'),children:
-              <ImportProcessingSettings active={workspace==='administration'&&panelOpen&&adminSections.includes('imports')}/>}]:[]),
+              <ImportProcessingSettings key={importsAccess.access.actorId} canOperate={importsAccess.access.permissions.operate} active={workspace==='administration'&&panelOpen&&adminSections.includes('imports')}/>}]:[]),
             {key:'providers',label:t('Providers and diagnostics'),children:<>
               <Alert type="info" showIcon message={t('Accounts and budgets apply to everyone. Renderer testing applies to this tab only.')}/>
               <ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>

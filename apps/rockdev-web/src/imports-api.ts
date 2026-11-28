@@ -17,20 +17,30 @@ const id=z.string().uuid(), n=z.number().int().nonnegative();
 export const accessSchema=z.object({actorId:id,permissions:z.object({view:z.literal(true),operate:z.boolean(),review:z.boolean(),configure:z.boolean()})});
 export type ImportsAccess=z.infer<typeof accessSchema>;
 export const mode=z.enum(['automatic','review_all','review_doubts']);
-const source=z.object({id,version:id.nullable(),name:z.string(),kind:z.enum(['file','web']),processing:z.boolean(),
+export const category=z.object({id,name:z.string(),description:z.string(),position:n,archived:z.boolean(),revision:n.positive()});
+export const categoryList=z.object({items:z.array(category)});
+export const assignments=z.object({sourceId:id,categoryIds:z.array(id)});
+export const bibliography=z.object({versionId:id,displayName:z.string(),edition:z.string().nullable(),publicationDate:z.string().nullable()});
+export type Bibliography=z.infer<typeof bibliography>;
+export const section=z.enum(['processing','ready_for_review','reviewed']);
+const source=z.object({id,version:id.nullable(),name:z.string(),kind:z.enum(['file','web']),processing:z.boolean(),parentId:id.nullable().optional(),categoryIds:z.array(id).optional(),
   climbs:z.object({listed:n,imported:n.nullable(),awaitingReview:n,failed:n}).nullable()});
-export const sources=z.object({items:z.array(source),total:n,offset:n,limit:n.positive(),operationMode:mode});
+export const sources=z.object({items:z.array(source),total:n,offset:n,limit:n.positive(),operationMode:mode,categories:z.array(category).optional(),
+  sections:z.object({processing:n,ready_for_review:n,reviewed:n,pending:n}).optional(),paused:z.boolean().optional()});
 export const ledger=z.object({versionId:id,sectorId:id.nullable(),offset:n,limit:n.positive(),
   sectors:z.array(z.object({id,name:z.string().nullable(),entries:n})), entries:z.array(z.object({
     id:z.string(),label:z.string().nullable(),name:z.string().nullable(),canonicalId:z.string().nullable(),ownerRevision:n.nullable(),
-    applications:z.record(z.object({available:z.boolean()})),receipt:z.object({revision:n}).nullable(),blockers:z.array(z.string()),
+    applications:z.record(z.object({available:z.boolean(),revision:n.nullable().optional()})),
+    receipt:z.object({id:id.nullable().optional(),revision:n}).nullable(),blockers:z.array(z.string()),
+    workState:z.string().nullable().optional(),requirements:z.array(z.string()).optional(),recovery:z.object({state:z.string()}).nullable().optional(),
     evidence:z.array(z.object({pageNumber:n,pageId:id.nullable(),quote:z.string()})),
   }))});
 const climb=z.object({name:z.string().nullish(),grade:z.unknown().optional()});
-const proposalRow=z.object({id,state:z.string(),climb});
+const proposalRow=z.object({id,state:z.string(),climb,reviewSha256:z.string().regex(/^[a-f0-9]{64}$/).optional()});
 const proposedRecord=z.object({id:z.string(),fields:z.record(z.unknown()),referenceRevision:n.positive().optional()}).passthrough();
 export type ProposedRecord=z.infer<typeof proposedRecord>;
-export const proposals=z.object({items:z.array(proposalRow),total:n,offset:n});
+export const proposals=z.object({items:z.array(proposalRow),total:n,offset:n,runId:id.optional(),mode:z.enum(['source','doubts','unverified']).nullable().optional(),
+  sectors:z.array(z.object({id:z.string().nullable(),name:z.string().nullable(),awaiting:n})).optional()});
 export const proposalDetail=z.object({proposal:proposalRow.extend({sourceId:id,runId:id,climbId:z.string(),reviewSha256:z.string().regex(/^[a-f0-9]{64}$/),
   sector:z.object({name:z.string().nullable()}),changes:z.array(z.object({recordId:z.string(),field:z.string(),before:z.unknown(),after:z.unknown()})),moreChanges:z.boolean(),
   openFacts:z.array(z.object({factId:id,field:z.string(),value:z.unknown(),verificationNote:z.string().nullable(),doubtful:z.boolean().optional(),uncertain:z.boolean().optional()})),sentBackWith:z.string().nullish(),returnedWith:z.array(z.string()).optional()}),

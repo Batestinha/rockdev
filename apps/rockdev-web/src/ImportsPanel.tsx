@@ -1,3 +1,8 @@
+import {ImportCaptureBrowser} from './ImportCaptureBrowser.js';
+import {ImportProposalBatch} from './ImportProposalBatch.js';
+import {ImportLedgerStatus} from './ImportLedgerStatus.js';
+import {ImportCategoryManager,SourceDetailsEditor} from './ImportSourceDetails.js';
+import {useImportData as useData} from './use-import-data.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Collapse,Empty,Form,Input,List,Pagination,Segmented,Select,Space,Spin,Typography} from 'antd';
 import {ProblemDetails,WorkspacePanel} from '@topomare/rockexplorer';
@@ -8,20 +13,11 @@ import {ImportSettings} from './ImportSettings.js';
 import {ImportRecordPreview,proposalGrade} from './ImportRecordPreview.js';
 import {ImportReadingEditor,type ReadingOutcome} from './ImportReadingEditor.js';
 import {ImportSourceForm} from './ImportSourceForm.js';
-import {accessSchema,history,importQuery,importsPath,ImportsError,jsonBody,ledger,proposalDetail,proposals,readImports,sources,type ImportsAccess} from './imports-api.js';
+import {accessSchema,bibliography,mode as operationMode,history,importQuery,ImportsError,jsonBody,ledger,proposalDetail,proposals,readImports,sources,type ImportsAccess} from './imports-api.js';
 import {importPanelKey,type ImportsLocation,type ImportTab} from './imports-location.js';
 
-function useData<S extends z.ZodTypeAny>(path:string|undefined,schema:S,refresh=0) {
-  const [state,setState]=useState<{path:string;data?:z.output<S>;error?:Error}>();
-  useEffect(()=>{
-    if(!path)return;
-    const controller=new AbortController();
-    void readImports(path,schema,{signal:controller.signal}).then(data=>{if(!controller.signal.aborted)setState({path,data});})
-      .catch((error:Error)=>{if(!controller.signal.aborted)setState({path,error});});
-    return ()=>controller.abort();
-  },[path,schema,refresh]);
-  return path&&state?.path===path?state:undefined;
-}
+const sourceMode=z.object({operationMode});
+
 export function useImportAccess(actor:string|undefined,online:boolean,visible:boolean) {
   const [access,setAccess]=useState<ImportsAccess>(),[error,setError]=useState<Error>();
   useEffect(()=>{
@@ -63,29 +59,30 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
   const activeProposal=useRef(loc.proposal);activeProposal.current=loc.proposal;
   const requestKey=useRef<{content:string;id:string}|undefined>(undefined),names=useRef(new Map<string,string>());
   const enabled=Boolean(open&&access&&online),source=loc.source,tab=loc.tab??'climbs';
-  const list=useData(enabled?'/sources'+importQuery({q:loc.search,offset:loc.offset}):undefined,sources,refresh);
+  const list=useData(enabled&&!source?'/sources'+importQuery({families:1,q:loc.search,category:loc.category,section:loc.section,offset:loc.offset}):undefined,sources,refresh);
   // The producer builds newly changed source rows in the background. An incomplete page becomes ready without a reviewer action.
   useEffect(()=>{
     const page=list?.data;
-    if(!enabled||source||!page||page.items.length>=Math.min(page.limit,page.total-page.offset))return;
-    const timer=window.setTimeout(()=>{if(document.visibilityState==='visible')setRefresh(n=>n+1);},5000);
+    if(!enabled||source||!page||!page.sections?.pending)return;
+    const timer=window.setTimeout(()=>{if(document.visibilityState==='visible')setRefresh(n=>n+1);},30000);
     const visible=()=>{if(document.visibilityState==='visible')setRefresh(n=>n+1);};
     document.addEventListener('visibilitychange',visible);
     return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',visible);};
   },[enabled,source,list?.data]);
   useEffect(()=>{for(const row of list?.data?.items??[])names.current.set(row.id,row.name);},[list?.data]);
   const inventory=useData(enabled&&source&&tab==='climbs'&&!loc.proposal?'/sources/'+source+'/climb-ledger'+importQuery({documentId:loc.version,sector:loc.sector,offset:loc.page}):undefined,ledger,refresh);
-  const queue=useData(enabled&&source&&tab==='proposals'&&!loc.proposal?'/sources/'+source+'/climb-proposals'+importQuery({offset:loc.page,limit:25,state:loc.state}):undefined,proposals,refresh);
+  const queue=useData(enabled&&source&&tab==='proposals'&&!loc.proposal?'/sources/'+source+'/climb-proposals'+importQuery({offset:loc.page,limit:50,state:loc.state,sector:loc.proposalSector}):undefined,proposals,refresh);
   const log=useData(enabled&&source&&tab==='history'&&!loc.proposal?'/sources/'+source+'/processing-history'+importQuery({documentId:loc.version,offset:loc.page}):undefined,history,refresh);
   const detail=useData(enabled&&loc.proposal?'/climb-proposals/'+loc.proposal:undefined,proposalDetail,refresh);
   const p=detail?.data?.proposal;
   useEffect(()=>{setFeedback('');setNotice('');setReassembling(undefined);requestKey.current=undefined;},[loc.source,loc.proposal,loc.sector,loc.page]);
-  const selected=list?.data?.items.find(row=>row.id===source);
-  const name=selected?.name??(source?names.current.get(source):undefined);
-  const mode=list?.data?.operationMode;
+  const metadata=useData(enabled&&source?'/sources/'+source+'/bibliography':undefined,bibliography,refresh);
+  const reviewMode=useData(enabled&&source&&(tab==='proposals'||!!loc.proposal)?'/sources/'+source+'/monitoring':undefined,sourceMode,refresh);
+  const name=metadata?.data?.displayName??(source?names.current.get(source):undefined);
+  const mode=source?reviewMode?.data?.operationMode:list?.data?.operationMode;
   const openSource=(id:string,title:string,version?:string|null)=>{
     names.current.set(id,title);setAdding(false);setRefresh(v=>v+1);
-    onNavigate({source:id,version:version??undefined,search:loc.search,offset:loc.offset});
+    onNavigate({source:id,version:version??undefined,search:loc.search,offset:loc.offset,category:loc.category,section:loc.section});
   };
   const decide=async(decision:'approved'|'sent_back')=>{
     if(!p||p.sourceId!==source||p.id===reassembling||p.state!=='awaiting_review'||saving)return;
@@ -106,46 +103,62 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
     <Pagination size="small" current={Math.floor(offset/limit)+1} total={total} pageSize={limit} showSizeChanger={false} onChange={page=>change((page-1)*limit)}/>:null;
   const showList=()=> <Space direction="vertical" className="workspace-panel-content">
     {access?.permissions.operate?<Collapse activeKey={adding?['add']:[]} onChange={key=>setAdding(key.length>0)} items={[{key:'add',label:t('Add source'),
-      children:<ImportSourceForm actor={access.actorId} onAdded={openSource}/>} ]}/>:null}
+      children:<ImportSourceForm actor={access.actorId} onChanged={()=>setRefresh(n=>n+1)} onAdded={openSource}/>} ]}/>:null}
     <Input.Search aria-label={t('Search sources')} placeholder={t('Search sources')} allowClear defaultValue={loc.search} key={loc.search}
       onSearch={search=>onChange({...loc,search:search.trim()||undefined,offset:0})}/>
-    {list?.data?<><List locale={{emptyText:list.data.total>0&&list.data.items.length===0?t('Preparing source summaries…'):t('No matching sources')}} dataSource={list.data.items} renderItem={row=><List.Item key={row.id}>
-      <Space direction="vertical" size={0}><Button type="link" onClick={()=>openSource(row.id,row.name,row.version)}>{row.name}</Button>
+    <Space wrap>
+      <Select allowClear placeholder={t('All statuses')} aria-label={t('Source status')} value={loc.section} onChange={section=>onChange({...loc,section,offset:0})}
+        options={(['processing','ready_for_review','reviewed'] as const).filter(v=>mode!=='automatic'||v!=='ready_for_review'||v===loc.section)
+          .map(value=>({value,label:t(value==='processing'?'Processing':value==='ready_for_review'?'Ready for review':mode==='automatic'?'Processed':'Reviewed')+' · '+(list?.data?.sections?.[value]??'…')}))}/>
+      <Select allowClear showSearch optionFilterProp="label" placeholder={t('All categories')} aria-label={t('Source category')} value={loc.category}
+        onChange={category=>onChange({...loc,category,offset:0})} options={[{value:'uncategorised',label:t('Uncategorised')},...(list?.data?.categories??[]).map(c=>({value:c.id,label:c.name}))]}/>
+    </Space>
+    {list?.data?.paused?<Alert type="info" showIcon message={t('Import processing is paused')}/>:null}
+    {list?.data?<><List locale={{emptyText:list.data.sections?.pending&&list.data.items.length===0?t('Preparing source summaries…'):t('No matching sources')}} dataSource={list.data.items} renderItem={row=><List.Item key={row.id}>
+      <Space direction="vertical" size={0} style={{marginInlineStart:row.parentId?20:0}}>
+        {row.parentId?<Typography.Text type="secondary">{t('Linked source')}{(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId))?' · '+(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId)):''}</Typography.Text>:null}
+        <Button type="link" onClick={()=>openSource(row.id,row.name,row.version)}>{row.name}</Button>
         <Typography.Text type="secondary">{t(row.kind==='web'?'Website':'File')}
-          {row.processing?' · '+t('Processing'):''}{row.climbs?.imported!=null?' · '+(row.climbs.imported===1?t('1 climb imported'):t('{count} climbs imported',{count:row.climbs.imported})):''}
+          {row.categoryIds?.map(id=>list.data?.categories?.find(c=>c.id===id)?.name).filter(Boolean).map(name=>' · '+name)}{row.processing?' · '+t('Processing'):''}{row.climbs?.imported!=null?' · '+(row.climbs.imported===1?t('1 climb imported'):t('{count} climbs imported',{count:row.climbs.imported})):''}
           {row.climbs?.awaitingReview&&mode!=='automatic'?' · '+t('{count} awaiting review',{count:row.climbs.awaitingReview}):''}</Typography.Text>
       </Space></List.Item>}/>
       {pageControl(list.data.total,list.data.limit,loc.offset??0,offset=>onChange({...loc,offset}))}
       <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button></>:<LoadState error={list?.error}/>}
+    {access?.permissions.configure?<Collapse items={[{key:'categories',label:t('Manage source categories'),children:<ImportCategoryManager onSaved={()=>setRefresh(n=>n+1)}/>} ]}/>:null}
+    <a href="https://rockingest.topomare.de/?workspace=archive&view=queue" target="_blank" rel="noreferrer">{t('Open read-only import archive')}</a>
   </Space>;
   const showSource=()=>{
     const data=inventory?.data,sector=data?.sectors.find(s=>s.id===data.sectorId);
     return <Space direction="vertical" className="workspace-panel-content">
-      <Segmented value={tab} options={(['climbs','proposals','history'] as const).map((value,i)=>({value,label:t(['Climbs','Proposals','History'][i]!)}))}
+      <Segmented value={tab} options={(['climbs','proposals','evidence','history'] as const).map((value,i)=>({value,label:t(['Climbs','Proposals','Evidence','History'][i]!)}))}
         onChange={value=>onChange({...loc,tab:value as ImportTab,page:0})}/>
       {tab==='climbs'?data?<>{data.sectors.length?<Select aria-label={t('Sector')} value={data.sectorId??undefined} options={data.sectors.map(s=>({value:s.id,label:s.name??t('Unnamed sector')}))}
         onChange={sector=>onChange({...loc,sector,page:0})}/>:null}
         {data.entries.length?data.entries.map(row=><ProblemDetails key={row.id} name={row.name??t('Unnamed climb')} label={row.label??undefined}
           onOpen={row.canonicalId&&(row.applications.rockdev?.available||row.ownerRevision!=null||row.receipt)?()=>onRecord(row.canonicalId!):undefined}
-          notice={<><Typography.Text type="secondary">{t(row.receipt?'Delivered':row.blockers.length?'Processing blocked':'Awaiting verification')}</Typography.Text>
+          notice={<><ImportLedgerStatus row={row}/>
             {row.evidence.length?<Collapse ghost items={[{key:'source',label:t('Source evidence'),children:row.evidence.map((item,i)=>
               <div key={i}>{item.pageId?<ImportEvidence page={item.pageId} number={item.pageNumber} quote={item.quote}/>:item.quote}</div>)}]}/>:null}</>}/>):<Empty description={t('No verified climb inventory yet')}/>}
         {pageControl(sector?.entries??0,data.limit,loc.page??0,page=>onChange({...loc,page}))}</>:inventory?.error instanceof ImportsError&&inventory.error.status===404?
         <Empty description={t('No verified climb inventory yet')}/>:<LoadState error={inventory?.error}/>:null}
       {tab==='proposals'?<Select aria-label={t('Proposal status')} value={loc.state??'awaiting_review'} onChange={state=>onChange({...loc,state,page:0})}
         options={(['awaiting_review','approved','sent_back'] as const).map((value,i)=>({value,label:t(['Awaiting review','Approved','Sent back'][i]!)}))}/>:null}
-      {tab==='proposals'?queue?.data?<><List locale={{emptyText:t(loc.state&&loc.state!=='awaiting_review'?'No proposals with this status':'No proposals awaiting review')}} dataSource={queue.data.items}
-        renderItem={row=><List.Item key={row.id}><ProblemDetails name={row.climb.name??t('Unnamed climb')} grade={proposalGrade(row.climb.grade,t)??valueText(row.climb.grade)}
-          onOpen={()=>onNavigate({...loc,proposal:row.id})}/></List.Item>}/>
-        {pageControl(queue.data.total,25,loc.page??0,page=>onChange({...loc,page}))}
+      {tab==='proposals'?queue?.data&&source?<><Select allowClear aria-label={t('Sector')} placeholder={t('All sectors')} value={loc.proposalSector}
+          onChange={proposalSector=>onChange({...loc,proposalSector,page:0})} options={(queue.data.sectors??[]).map(s=>({value:s.id??'__unassigned__',label:s.name??t('Unnamed sector')}))}/>
+        <ImportProposalBatch key={[source,loc.state,loc.page,loc.proposalSector,queue.data.runId,mode].join('/')} source={source} data={queue.data}
+          canReview={!!access?.permissions.review&&!!mode&&mode!=='automatic'&&queue.data.mode!==null&&queue.data.mode!=='unverified'&&(!loc.state||loc.state==='awaiting_review')}
+          empty={loc.state&&loc.state!=='awaiting_review'?'No proposals with this status':'No proposals awaiting review'} onOpen={proposal=>onNavigate({...loc,proposal})} onSaved={()=>setRefresh(v=>v+1)}/>
+        {pageControl(queue.data.total,50,loc.page??0,page=>onChange({...loc,page}))}
         <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh proposals')}</Button></>:<LoadState error={queue?.error}/>:null}
+      {tab==='evidence'&&source?<ImportCaptureBrowser key={source} source={source} version={loc.version} onVersion={version=>onChange({...loc,version,sector:undefined,page:0})}/>:null}
       {tab==='history'?log?.data?<><List locale={{emptyText:t('No processing history yet')}} dataSource={log.data.items} renderItem={item=><List.Item key={item.id}>
         <Space direction="vertical" size={0}><Typography.Text>{t(item.stage)} · {t(item.outcome)}</Typography.Text>
           {item.summary?<Typography.Text>{item.summary}</Typography.Text>:null}{item.finishedAt||item.startedAt?<Typography.Text type="secondary">
             {new Date((item.finishedAt??item.startedAt)!).toLocaleString(dateLocale)}</Typography.Text>:null}</Space></List.Item>}/>
         {pageControl(log.data.total,25,loc.page??0,page=>onChange({...loc,page}))}</>:<LoadState error={log?.error}/>:null}
-      {source?<Collapse items={[{key:'settings',label:t('Source settings'),children:
-        <ImportSettings key={source} source={source} sourceName={name??undefined} onRetired={()=>{setRefresh(v=>v+1);onChange({search:loc.search,offset:loc.offset});}} editable={!!access?.permissions.operate} canReview={!!access?.permissions.review}/>} ]}/>:null}
+      {source?<Collapse items={[{key:'settings',label:t('Source settings'),children:<Space direction="vertical" className="workspace-panel-content">
+        <SourceDetailsEditor key={source} source={source} editable={!!access?.permissions.operate} onSaved={()=>setRefresh(v=>v+1)}/>
+        <ImportSettings key={source+'-monitor'} source={source} sourceName={name??undefined} onRetired={()=>{setRefresh(v=>v+1);onChange({search:loc.search,offset:loc.offset,category:loc.category,section:loc.section});}} editable={!!access?.permissions.operate} canReview={!!access?.permissions.review}/></Space>} ]}/>:null}
       <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button>
     </Space>;
   };

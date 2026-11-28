@@ -5,23 +5,34 @@ import {MediaReferenceSchema} from '@topomare/rockexplorer/climbing/model';
 import {mediaViews} from '@topomare/rockexplorer/climbing/media-views';
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {z} from 'zod';
-import {importsPath} from './imports-api.js';
+import {importQuery,importsPath} from './imports-api.js';
 import {useLanguage} from './language.js';
 
-export function ImportEvidence({page,number,quote,image=true}:{page:string;number:number;quote?:string;image?:boolean}) {
+export function MarkedExcerpt({text,query,limit=480}:{text:string;query:string;limit?:number}) {
+  const match=query?text.toLocaleLowerCase().indexOf(query.toLocaleLowerCase()):-1;
+  if(match<0)return <>{text.slice(0,limit)}{text.length>limit?'…':''}</>;
+  const start=Math.max(0,match-Math.floor(limit/3)),end=Math.min(text.length,Math.max(start+limit,match+query.length));
+  return <>{start?'…':''}{text.slice(start,match)}<mark>{text.slice(match,match+query.length)}</mark>{text.slice(match+query.length,end)}{end<text.length?'…':''}</>;
+}
+
+export function ImportEvidence({page,number,quote,image=true,highlight}:{page:string;number:number;quote?:string;image?:boolean;highlight?:string}) {
   const {t}=useLanguage(),[open,setOpen]=useState(false),[text,setText]=useState('');
   useEffect(()=>{
-    if(!open||image)return;
+    if(!open)return;
     const controller=new AbortController();
-    void apiRequest(importsPath+'/pages/'+page+'/text',{signal:controller.signal,cache:'no-store'}).then(async response=>{
-      if(!response.ok)throw new Error();const value=await response.text();if(!controller.signal.aborted)setText(value.slice(0,100000));
+    const needle=(highlight||quote||'').slice(0,200);
+    void apiRequest(importsPath+'/pages/'+page+'/text'+importQuery({excerpt:1,q:needle}),{signal:controller.signal,cache:'no-store'}).then(async response=>{
+      if(!response.ok)throw new Error();const value=await response.text();if(!controller.signal.aborted)setText(value);
     }).catch(()=>{if(!controller.signal.aborted)setText(t('Unable to load source information.'));});
     return ()=>controller.abort();
-  },[open,image,page,t]);
-  const label=t('Source page {number}',{number});
+  },[open,page,quote,highlight,t]);
+  const label=t('Source page {number}',{number}),path='/api'+importsPath+'/pages/'+page;
   return <div><Button type="link" aria-expanded={open} onClick={()=>setOpen(!open)}>{t('Page {number}',{number})}</Button>
     {quote?<Typography.Text>{quote}</Typography.Text>:null}
-    {open?(image?<TopoViewer url={'/api'+importsPath+'/pages/'+page+'/image'} alt={label}/>:<Typography.Paragraph>{text}</Typography.Paragraph>):null}
+    {open?<div>{image?<TopoViewer url={path+'/image'} alt={label}/>:null}
+      {text?<Typography.Paragraph><MarkedExcerpt text={text} query={(highlight||quote||'').slice(0,200)} limit={3000}/></Typography.Paragraph>:null}
+      <a href={path+'/text'} target="_blank" rel="noreferrer">{t('Open complete text')}</a> · <a href={path+'/original'} download>{t('Download original')}</a>
+    </div>:null}
   </div>;
 }
 const proposedMedia=z.object({assetId:z.string().uuid(),kind:z.enum(['PHOTO','GUIDE_DRAWING','SOURCE_MAP','TOPO']),attribution:z.string().nullish(),status:z.string().optional()});
