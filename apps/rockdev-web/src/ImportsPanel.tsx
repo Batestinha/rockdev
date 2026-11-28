@@ -1,3 +1,4 @@
+import {ImportArchive} from './ImportArchive.js';
 import {ImportCaptureBrowser} from './ImportCaptureBrowser.js';
 import {ImportProposalBatch} from './ImportProposalBatch.js';
 import {ImportLedgerStatus} from './ImportLedgerStatus.js';
@@ -58,7 +59,7 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
   const [reassembling,setReassembling]=useState<string>();
   const activeProposal=useRef(loc.proposal);activeProposal.current=loc.proposal;
   const requestKey=useRef<{content:string;id:string}|undefined>(undefined),names=useRef(new Map<string,string>());
-  const enabled=Boolean(open&&access&&online),source=loc.source,tab=loc.tab??'climbs';
+  const enabled=Boolean(open&&access&&online&&!loc.archive),source=loc.source,tab=loc.tab??'climbs';
   const list=useData(enabled&&!source?'/sources'+importQuery({families:1,q:loc.search,category:loc.category,section:loc.section,offset:loc.offset}):undefined,sources,refresh);
   // The producer builds newly changed source rows in the background. An incomplete page becomes ready without a reviewer action.
   useEffect(()=>{
@@ -125,7 +126,7 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
       {pageControl(list.data.total,list.data.limit,loc.offset??0,offset=>onChange({...loc,offset}))}
       <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button></>:<LoadState error={list?.error}/>}
     {access?.permissions.configure?<Collapse items={[{key:'categories',label:t('Manage source categories'),children:<ImportCategoryManager onSaved={()=>setRefresh(n=>n+1)}/>} ]}/>:null}
-    <a href="https://rockingest.topomare.de/?workspace=archive&view=queue" target="_blank" rel="noreferrer">{t('Open read-only import archive')}</a>
+    <Button type="link" onClick={()=>onNavigate({archive:true})}>{t('Open read-only import archive')}</Button>
   </Space>;
   const showSource=()=>{
     const data=inventory?.data,sector=data?.sectors.find(s=>s.id===data.sectorId);
@@ -204,8 +205,8 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
           <Button type="primary" disabled={saving} onClick={()=>void decide('approved')}>{t('Approve proposal')}</Button></Space></Form>:null}
     </Space>;
   };
-  return <WorkspacePanel open={open} title={source?loc.proposal?t('Import proposal'):name??t('Source'):t('Sources & imports')}
+  return <WorkspacePanel open={open} title={loc.archive?t('Import archive'):source?loc.proposal?t('Import proposal'):name??t('Source'):t('Sources & imports')}
     onClose={onClose} scrollKey={importPanelKey(loc)+':'+tab+':'+(loc.sector??'')+':'+(loc.page??loc.offset??0)}>
-    {!online?<Alert type="info" message={t('Connect to view sources and imports.')}/>:!access?<LoadState error={error}/>:loc.proposal?showProposal():source?showSource():showList()}
+    {!online?<Alert type="info" message={t('Connect to view sources and imports.')}/>:!access?<LoadState error={error}/>:loc.archive?<ImportArchive loc={loc} onChange={onChange} onNavigate={onNavigate}/>:loc.proposal?showProposal():source?showSource():showList()}
   </WorkspacePanel>;
 }

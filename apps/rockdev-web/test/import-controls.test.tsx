@@ -14,6 +14,15 @@ describe('native import controls',()=>{
     writeImportsLocation(url,state);expect(readImportsLocation(url)).toEqual(state);
     writeImportsLocation(url,{});expect(url.search).toBe('?view=map');
   });
+  it('keeps archive bookmarks and the selected evidence page on the RockDev origin',()=>{
+    const url=new URL('https://rockdev.topomare.de/?panel=imports');
+    const location={archive:true,source:id,version:id,archivePage:id,tab:'evidence'} as const;
+    writeImportsLocation(url,location);
+    expect(url.searchParams.get('sourceArchive')).toBe('1');
+    expect(readImportsLocation(url)).toEqual(location);
+    writeImportsLocation(url,{source:id});
+    expect(readImportsLocation(url)).toEqual({source:id});
+  });
   it('accepts the precision printed by a source and rejects impossible dates',()=>{
     const check=(publicationDate:string|null)=>validLabels({displayName:'Field guide',edition:'2',publicationDate});
     for(const date of [null,'2024','2024-02','2024-02-29'])expect(check(date)).toBe(true);
