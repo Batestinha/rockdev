@@ -24,7 +24,7 @@ export const bibliography=z.object({versionId:id,displayName:z.string(),edition:
 export type Bibliography=z.infer<typeof bibliography>;
 export const section=z.enum(['processing','ready_for_review','reviewed']);
 const source=z.object({id,version:id.nullable(),name:z.string(),kind:z.enum(['file','web']),processing:z.boolean(),parentId:id.nullable().optional(),categoryIds:z.array(id).optional(),
-  climbs:z.object({listed:n,imported:n.nullable(),awaitingReview:n,failed:n}).nullable()});
+  climbs:z.object({listed:n,imported:n.nullable(),awaitingReview:n,failed:n,open:n.optional(),delivering:n.optional()}).nullable()});
 export const sources=z.object({items:z.array(source),total:n,offset:n,limit:n.positive(),operationMode:mode,categories:z.array(category).optional(),
   sections:z.object({processing:n,ready_for_review:n,reviewed:n,pending:n}).optional(),paused:z.boolean().optional()});
 export const ledger=z.object({versionId:id,sectorId:id.nullable(),offset:n,limit:n.positive(),

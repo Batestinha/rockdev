@@ -5,9 +5,24 @@ import {approveSelection,selectedProposals} from '../src/ImportProposalBatch.js'
 import {validLabels} from '../src/ImportSourceDetails.js';
 import {ImportsError} from '../src/imports-api.js';
 import {readImportsLocation,writeImportsLocation} from '../src/imports-location.js';
+import {SourceImportStatus} from '../src/ImportLedgerStatus.js';
+import {LanguageProvider} from '../src/language.js';
 
 const id='10000000-0000-4000-8000-000000000001',sector='printed-sector-A',digest='d'.repeat(64);
 describe('native import controls',()=>{
+  it('keeps listed climbs, zero imports, pending work and issues visible together',()=>{
+    const html=renderToStaticMarkup(<LanguageProvider><SourceImportStatus showReview={false}
+      climbs={{listed:76,imported:0,open:18,delivering:2,awaitingReview:0,failed:1}}/></LanguageProvider>);
+    for (const status of ['76 escaladas listadas','Nenhuma escalada importada','Processamento de escaladas pendente',
+      '2 a aguardar entrega','1 problema de importação']) expect(html).toContain(status);
+  });
+  it('preserves an unavailable import count and still reports pending review',()=>{
+    const html=renderToStaticMarkup(<LanguageProvider><SourceImportStatus showReview
+      climbs={{listed:1,imported:null,awaitingReview:1,failed:0}}/></LanguageProvider>);
+    expect(html).toContain('Contagem de importações indisponível');
+    expect(html).not.toContain('Nenhuma escalada importada');
+    expect(html).toContain('1 a aguardar revisão');
+  });
   it('round trips family filters, separate proposal sectors and an evidence edition through browser history',()=>{
     const url=new URL('https://example.test/?view=map');
     const state={source:id,version:id,section:'reviewed',category:'uncategorised',proposalSector:sector,tab:'evidence',page:60} as const;

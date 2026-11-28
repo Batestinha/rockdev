@@ -1,6 +1,6 @@
 import {Collapse,Space,Typography} from 'antd';
 import {z} from 'zod';
-import {ledger} from './imports-api.js';
+import {ledger,type sources} from './imports-api.js';
 import {useLanguage} from './language.js';
 
 const reasons:Record<string,string>={
@@ -10,6 +10,22 @@ const reasons:Record<string,string>={
   native_coverage_review:'Source row awaits review',native_review_requested:'Source review requested',translation_review_needed:'Translated source note awaits review',
   native_binding_verified:'Source identity verified',binding_recheck_required:'Source identity needs rechecking',
 };
+export function SourceImportStatus({climbs,showReview}:{climbs:NonNullable<z.infer<typeof sources>['items'][number]['climbs']>;showReview:boolean}) {
+  const {t}=useLanguage();
+  const {listed,imported,open,delivering,awaitingReview,failed}=climbs;
+  const outcome=imported===null?t('Import count unavailable'):imported===0?t('No climbs imported'):
+    imported===1?t('1 climb imported'):t('{count} climbs imported',{count:imported});
+  const details=[
+    listed>0&&(listed===1?t('1 climb listed'):t('{count} climbs listed',{count:listed})),
+    outcome,
+    !!open&&t('Climb work pending'),
+    !!delivering&&t('{count} awaiting delivery',{count:delivering}),
+    showReview&&awaitingReview>0&&t('{count} awaiting review',{count:awaitingReview}),
+    failed>0&&(failed===1?t('1 import issue'):t('{count} import issues',{count:failed})),
+  ];
+  return <Typography.Text type="secondary">{details.filter(Boolean).join(' · ')}</Typography.Text>;
+}
+
 export function ImportLedgerStatus({row}:{row:z.infer<typeof ledger>['entries'][number]}) {
   const {t}=useLanguage();
   const reason=(code:string)=>t(reasons[code]??code.replace(/_/g,' '));

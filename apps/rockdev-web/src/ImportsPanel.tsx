@@ -1,7 +1,7 @@
 import {ImportArchive} from './ImportArchive.js';
 import {ImportCaptureBrowser} from './ImportCaptureBrowser.js';
 import {ImportProposalBatch} from './ImportProposalBatch.js';
-import {ImportLedgerStatus} from './ImportLedgerStatus.js';
+import {ImportLedgerStatus,SourceImportStatus} from './ImportLedgerStatus.js';
 import {ImportCategoryManager,SourceDetailsEditor} from './ImportSourceDetails.js';
 import {useImportData as useData} from './use-import-data.js';
 import {useEffect,useRef,useState} from 'react';
@@ -110,7 +110,7 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
     <Space wrap>
       <Select allowClear placeholder={t('All statuses')} aria-label={t('Source status')} value={loc.section} onChange={section=>onChange({...loc,section,offset:0})}
         options={(['processing','ready_for_review','reviewed'] as const).filter(v=>mode!=='automatic'||v!=='ready_for_review'||v===loc.section)
-          .map(value=>({value,label:t(value==='processing'?'Processing':value==='ready_for_review'?'Ready for review':mode==='automatic'?'Processed':'Reviewed')+' · '+(list?.data?.sections?.[value]??'…')}))}/>
+          .map(value=>({value,label:t(value==='processing'?'Processing':value==='ready_for_review'?'Ready for review':mode==='automatic'?'Source preparation complete':'Reviewed')+' · '+(list?.data?.sections?.[value]??'…')}))}/>
       <Select allowClear showSearch optionFilterProp="label" placeholder={t('All categories')} aria-label={t('Source category')} value={loc.category}
         onChange={category=>onChange({...loc,category,offset:0})} options={[{value:'uncategorised',label:t('Uncategorised')},...(list?.data?.categories??[]).map(c=>({value:c.id,label:c.name}))]}/>
     </Space>
@@ -120,8 +120,9 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
         {row.parentId?<Typography.Text type="secondary">{t('Linked source')}{(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId))?' · '+(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId)):''}</Typography.Text>:null}
         <Button type="link" onClick={()=>openSource(row.id,row.name,row.version)}>{row.name}</Button>
         <Typography.Text type="secondary">{t(row.kind==='web'?'Website':'File')}
-          {row.categoryIds?.map(id=>list.data?.categories?.find(c=>c.id===id)?.name).filter(Boolean).map(name=>' · '+name)}{row.processing?' · '+t('Processing'):''}{row.climbs?.imported!=null?' · '+(row.climbs.imported===1?t('1 climb imported'):t('{count} climbs imported',{count:row.climbs.imported})):''}
-          {row.climbs?.awaitingReview&&mode!=='automatic'?' · '+t('{count} awaiting review',{count:row.climbs.awaitingReview}):''}</Typography.Text>
+          {row.categoryIds?.map(id=>list.data?.categories?.find(c=>c.id===id)?.name).filter(Boolean).map(name=>' · '+name)}
+          {row.processing?' · '+t('Processing'):''}</Typography.Text>
+        {row.climbs?<SourceImportStatus climbs={row.climbs} showReview={mode!=='automatic'}/>:null}
       </Space></List.Item>}/>
       {pageControl(list.data.total,list.data.limit,loc.offset??0,offset=>onChange({...loc,offset}))}
       <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button></>:<LoadState error={list?.error}/>}
