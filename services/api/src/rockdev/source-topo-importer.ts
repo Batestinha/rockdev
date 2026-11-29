@@ -6,7 +6,7 @@ import type {DatabasePool} from "../database.js";
 import {offlineMarkupRecording} from "./offline-markup-recording.js";
 import {RockdevPhotoPolicyError,type RockdevPhotoService} from "./photo-service.js";
 import type {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
-import type {RockdevPhotoReplacementService} from "./photo-replacement-service.js";
+import {SourcePhotoHasEditorWork,type RockdevPhotoReplacementService} from "./photo-replacement-service.js";
 import {climbingCacheConfigured} from './climbing-editor-fields.js';
 import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {receiveCanonicalTopo} from './canonical-topo-import.js';
@@ -36,7 +36,7 @@ export const sourceImportAccess=(delegate:{check(input:{userId:string;applicatio
 interface ImportRow{id:string;boulder_id:string;image_sha256:string;image_mime_type:string;image_width:number;image_height:number;
   upload_mutation_id:string;upload_id:string|null;photo_id:string|null;created_at:Date}
 interface RestyleRow{import_id:string;source_photo_id:string;image_sha256:string;image_width:number;image_height:number;image_bytes:Buffer;upload_mutation_id:string;
-  replacement_mutation_id:string;replacement_id:string|null;upload_id:string|null;created_at:Date;owner_moved?:boolean}
+  replacement_mutation_id:string;replacement_id:string|null;upload_id:string|null;created_at:Date;owner_moved?:boolean;source_geometry_correction?:boolean}
 interface RestyledPhoto{photo_id:string;drawing_id:string;image_sha256:string;image_width:number;image_height:number}
 interface LineRow{operation_id:string;batch_id:string;source_problem_id:string;markup:unknown;line_id:string|null;contribution_id:string|null;contribution_state:string|null;rejection_code:string|null}
 
@@ -140,7 +140,15 @@ export class SourceTopoImporter{
     for(const row of rows){
       // One row's trouble never holds up the others.
       try{await this.advanceRestyle(replacements,row);}
-      catch(error){if(!(error instanceof RockdevPhotoPolicyError))failure??=error;}
+      catch(error){
+        if(error instanceof SourcePhotoHasEditorWork){
+          if(row.replacement_id){
+            const draft=await replacements.read(SOURCE_IMPORT_ACTOR,row.replacement_id);
+            if(draft.state==="AWAITING_UPLOAD"||draft.state==="REDRAWING")await replacements.cancel(SOURCE_IMPORT_ACTOR,row.replacement_id);
+          }
+          await this.failRestyle(row.import_id,"source_photo_has_editor_work");
+        }else if(!(error instanceof RockdevPhotoPolicyError))failure??=error;
+      }
     }
     if(failure)throw failure;
   }
@@ -156,7 +164,8 @@ export class SourceTopoImporter{
         return;
       }
     }
-    const replacementId=row.replacement_id??(await replacements.begin(SOURCE_IMPORT_ACTOR,row.source_photo_id,{mutationId:row.replacement_mutation_id})).replacementId;
+    const replacementId=row.replacement_id??(await replacements.begin(SOURCE_IMPORT_ACTOR,row.source_photo_id,
+      {mutationId:row.replacement_mutation_id},undefined,row.source_geometry_correction)).replacementId;
     if(!row.replacement_id)await this.pool.query('UPDATE rockdev.source_topo_restyles SET replacement_id=$2 WHERE import_id=$1',[row.import_id,replacementId]);
     let draft=await replacements.read(SOURCE_IMPORT_ACTOR,replacementId);
     if(draft.state==="CANCELLED"){await this.failRestyle(row.import_id,"replacement_cancelled");return;}
@@ -563,7 +572,9 @@ export class SourceTopoFeed{
       // A photo waits while an earlier replacement on its boulder is still under way,
       // so it can replace that boulder's photo too rather than land beside it.
       // A provisional original never replaces a photo: it only shows problems that have none yet.
-      if(!await climbingCacheConfigured(this.pool)&&!row.provisional&&await this.replace(row)==="wait")continue;
+      const canonical=row.lines.every(line=>Boolean(line.canonicalClimbId&&line.mediaOwnerId));
+      if(canonical&&await this.superseded(row))continue;
+      if(!row.provisional&&(canonical||!await climbingCacheConfigured(this.pool))&&await this.replace(row,canonical)==="wait")continue;
       for(const line of row.lines){
       const client=await this.pool.connect();
       try{
@@ -576,19 +587,22 @@ export class SourceTopoFeed{
           await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'ALREADY_DRAWN')",[row.sequence,line.sourceSubjectId]);
           await client.query("COMMIT");continue;
         }
-        const importId=derivedUuid(line.canonicalClimbId?`rocksuite:source-view:${row.image_sha256}:${problem.boulder_id}`:
-          `rockdev:source-topo-import:${row.source_id}:${row.image_sha256}:${problem.boulder_id}`);
         await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rocksuite:source-view:${row.image_sha256}`]);
         // A later delivery of a photo the boulder already has adds its new lines to that photo:
         // the one an earlier import put there, or that replaced an earlier crop with it.
-        const kept=(await client.query<{photo_id:string}>(`SELECT photo.id photo_id FROM rockdev.source_topo_imports i
+        const keptView=(await client.query<{photo_id:string;replacement:boolean}>(`SELECT photo.id photo_id,
+            EXISTS(SELECT 1 FROM rockdev.photo_replacements applied WHERE applied.candidate_photo_id=photo.id AND applied.state='COMPLETED') replacement
+            FROM rockdev.source_topo_imports i
             LEFT JOIN rockdev.source_topo_restyles r ON r.import_id=i.id
             LEFT JOIN rockdev.photo_replacements pr ON pr.id=r.replacement_id AND pr.state='COMPLETED' AND r.state='APPLIED'
             JOIN rockdev.protected_photos photo ON photo.id=CASE WHEN r.import_id IS NULL THEN i.photo_id ELSE pr.candidate_photo_id END
             JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
           WHERE i.boulder_id=$2::uuid AND i.image_sha256=$3 AND $1::text IS NOT NULL AND submission.archived_at IS NULL AND photo.publication_state='ACTIVE'
           ORDER BY (SELECT count(*) FROM rockdev.topo_lines l JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id
-            WHERE d.photo_id=photo.id AND l.state='ACTIVE' AND l.archived_at IS NULL) DESC,photo.id LIMIT 1`,[row.source_id,problem.boulder_id,row.image_sha256])).rows[0]?.photo_id??null;
+            WHERE d.photo_id=photo.id AND l.state='ACTIVE' AND l.archived_at IS NULL) DESC,photo.id LIMIT 1`,[row.source_id,problem.boulder_id,row.image_sha256])).rows[0];
+        const kept=keptView?.photo_id??null;
+        const importId=derivedUuid(line.canonicalClimbId?`rocksuite:source-view:${row.image_sha256}:${problem.boulder_id}${keptView?.replacement?`:${kept}`:""}`:
+          `rockdev:source-topo-import:${row.source_id}:${row.image_sha256}:${problem.boulder_id}`);
         const existing=kept&&line.canonicalClimbId?(await client.query<{id:string;ink:boolean;human:boolean}>(`SELECT l.id,
           coalesce((r.verification_result#>>ARRAY['activeLinePixelCounts',l.id::text])::bigint,0)>0 ink,
           EXISTS(SELECT 1 FROM rockdev.topo_line_contributions c WHERE c.line_id=l.id AND NOT c.source_import) human
@@ -618,23 +632,34 @@ export class SourceTopoFeed{
     }
   }
 
+  private async superseded(row:{sequence:string;image_sha256:string;lines:InboxLine[]}){
+    // Canonical sequences count down. Each inbox item contains the owner's entire photo.
+    const decision=await this.pool.query(`INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome)
+      SELECT $1::bigint,subject,'SUPERSEDED' FROM unnest($4::text[]) subject
+      WHERE EXISTS(SELECT 1 FROM rockdev.source_topo_inbox newer WHERE newer.sequence<0 AND newer.sequence<$1
+        AND newer.image_sha256=$2 AND newer.lines#>>'{0,mediaOwnerId}'=$3)
+      ON CONFLICT DO NOTHING`,[row.sequence,row.image_sha256,row.lines[0]!.mediaOwnerId,row.lines.map(line=>line.sourceSubjectId)]);
+    return Boolean(decision.rowCount);
+  }
+
   /** A newer photo from the same source replaces the one an earlier import put on a boulder,
    * through the normal photo replacement (the old photo and lines stay as history). Only when
    * that photo still holds exactly the source's lines, untouched by anyone: a person's work
    * always stands. Problems the earlier photo lacked are drawn on the new one once it is in.
    * A photo showing several boulders replaces each boulder's photo on its own. Lines it does
    * not replace are left to the ordinary import. */
-  async replace(row:{sequence:string;source_id:string;image_sha256:string;width:number;height:number;page:number;citation:string;lines:InboxLine[]}):Promise<"wait"|"done">{
+  async replace(row:{sequence:string;source_id:string;image_sha256:string;width:number;height:number;page:number;citation:string;lines:InboxLine[]},canonical=false):Promise<"wait"|"done">{
     const client=await this.pool.connect();
     try{
       await client.query("BEGIN");
+      if(canonical)await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rocksuite:source-view:${row.image_sha256}`]);
       const done=new Set((await client.query<{source_subject_id:string}>("SELECT source_subject_id FROM rockdev.source_topo_inbox_lines WHERE sequence=$1",[row.sequence])).rows.map(r=>r.source_subject_id));
       if(row.lines.every(line=>done.has(line.sourceSubjectId))){await client.query("ROLLBACK");return "done";}
       // Every line of the photo counts, also those already decided: a boulder's
       // problems belong together on the photo that replaces its earlier ones.
       const found:{line:InboxLine;problem:SourceProblem;open:boolean}[]=[];
       for(const line of row.lines){
-        const problem=await sourceProblem(client,row.source_id,line.sourceSubjectId);
+        const problem=await sourceProblem(client,row.source_id,line.sourceSubjectId,canonical?line:undefined);
         const open=!done.has(line.sourceSubjectId);
         if(!problem||!problem.boulder_id){if(open){await client.query("ROLLBACK");return "done";}continue;}
         found.push({line,problem,open});
@@ -645,29 +670,48 @@ export class SourceTopoFeed{
       for(const [boulderId,group] of boulders){
         if(!group.some(item=>item.open)||group.some(item=>item.problem.archived_at))continue;
         const ids=group.map(item=>item.problem.id),wanted=new Set(ids);
+        if(canonical&&(await client.query(`SELECT 1 FROM rockdev.source_topo_imports i
+          LEFT JOIN rockdev.source_topo_restyles r ON r.import_id=i.id WHERE i.boulder_id=$1 AND i.image_sha256=$2
+            AND (i.state='PENDING' OR r.state='PENDING') LIMIT 1`,[boulderId,row.image_sha256])).rowCount){
+          await client.query("ROLLBACK");return "wait";
+        }
         // The photos these problems are drawn on now: active lines only, history excluded.
         const drawn=(await client.query<{problem_id:string;drawing_id:string;photo_id:string}>(`SELECT line.canonical_problem_id problem_id,document.id drawing_id,document.photo_id
           FROM rockdev.topo_lines line JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
+          JOIN rockdev.protected_photos photo ON photo.id=document.photo_id
+          JOIN rockdev.photo_submissions submission ON submission.id=photo.submission_id
+          JOIN rockdev.media_blobs blob ON blob.id=photo.blob_id
           WHERE line.canonical_problem_id=ANY($1::text[]) AND line.state='ACTIVE' AND line.archived_at IS NULL
-            AND document.archived_at IS NULL AND document.state<>'ARCHIVED'`,[ids])).rows;
+            AND document.archived_at IS NULL AND document.state<>'ARCHIVED'
+            AND (NOT $2::boolean OR (blob.sha256=$3 AND submission.boulder_id=$4 AND
+              submission.archived_at IS NULL AND photo.publication_state='ACTIVE'))`,[ids,canonical,row.image_sha256,boulderId])).rows;
         const photos=[...new Map(drawn.map(item=>[item.photo_id,item.drawing_id])).entries()];
         if(!photos.length)continue;
         // Each of them must be this source's own work, untouched: a person's work always stands.
-        const crops:{photoId:string;drawingId:string;importId:string;sha:string;created:Date;lines:{id:string;problem_id:string}[]}[]=[];
+        const crops:{photoId:string;drawingId:string;importId:string;sha:string;created:Date;changed:boolean;lines:{id:string;problem_id:string}[]}[]=[];
         for(const [photoId,drawingId] of photos){
           const earlier=await sourcePhotoImport(client,row.source_id,photoId);
           if(!earlier)break;
-          const onPhoto=(await client.query<{id:string;problem_id:string|null;touched:boolean}>(`SELECT line.id,line.canonical_problem_id problem_id,
-              EXISTS(SELECT 1 FROM rockdev.topo_line_contributions c WHERE c.line_id=line.id AND NOT c.source_import) touched
-            FROM rockdev.topo_lines line WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND line.archived_at IS NULL`,[drawingId])).rows;
+          const onPhoto=(await client.query<{id:string;problem_id:string|null;touched:boolean;markup:unknown}>(`SELECT line.id,line.canonical_problem_id problem_id,
+              EXISTS(SELECT 1 FROM rockdev.topo_line_contributions c WHERE c.line_id=line.id AND NOT c.source_import) touched,
+              CASE WHEN $2::boolean THEN coalesce(
+                (SELECT m.markup FROM rockdev.source_topo_import_lines m WHERE m.operation_id=line.mutation_id),
+                (SELECT m.markup FROM rockdev.source_topo_restyle_lines m WHERE m.operation_id=line.mutation_id)) END markup
+            FROM rockdev.topo_lines line WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND line.archived_at IS NULL`,[drawingId,canonical])).rows;
           if(onPhoto.some(line=>line.touched||!line.problem_id||!wanted.has(line.problem_id)))break;
-          crops.push({photoId,drawingId,importId:earlier.id,sha:earlier.image_sha256,created:earlier.created_at,lines:onPhoto as {id:string;problem_id:string}[]});
+          if(canonical&&onPhoto.some(line=>!line.markup))break;
+          const changed=canonical&&onPhoto.some(item=>{
+            const incoming=group.find(entry=>entry.problem.id===item.problem_id)!.line;
+            return canonicalJson(item.markup)!==canonicalJson(sourceMarkup(row.image_sha256,row.width,row.height,incoming.points,incoming.strokes));
+          });
+          crops.push({photoId,drawingId,importId:earlier.id,sha:earlier.image_sha256,created:earlier.created_at,changed,lines:onPhoto as {id:string;problem_id:string}[]});
         }
         if(crops.length!==photos.length)continue;
         // The fullest earlier crop of another image is replaced; every other crop of this boulder
         // (another cut of the page, or an earlier partial delivery of this photo) is retired once
         // the new photo is in, and its problems are drawn on the new photo.
-        const primary=crops.filter(crop=>crop.sha!==row.image_sha256)
+        if(canonical&&crops.length!==1)continue;
+        const primary=crops.filter(crop=>canonical?crop.changed:crop.sha!==row.image_sha256)
           .sort((a,b)=>b.lines.length-a.lines.length||b.created.getTime()-a.created.getTime())[0];
         if(!primary)continue;
         // One replacement at a time on a boulder: this photo waits for the one under way.
@@ -680,9 +724,9 @@ export class SourceTopoFeed{
           FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$11::bigint ON CONFLICT DO NOTHING RETURNING id`,
           [importId,boulderId,row.source_id,row.page,row.citation,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-upload:${importId}`),primary.photoId,row.sequence]);
         if(!inserted.rowCount)continue;
-        await client.query(`INSERT INTO rockdev.source_topo_restyles(import_id,image_sha256,image_width,image_height,image_bytes,upload_mutation_id,replacement_mutation_id)
-          SELECT $1::uuid,$2::text,$3::integer,$4::integer,inbox.image_bytes,$5::uuid,$6::uuid FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$7::bigint`,
-          [importId,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-replace-upload:${importId}`),derivedUuid(`rockdev:source-topo-replace:${importId}`),row.sequence]);
+        await client.query(`INSERT INTO rockdev.source_topo_restyles(import_id,image_sha256,image_width,image_height,image_bytes,upload_mutation_id,replacement_mutation_id,source_geometry_correction)
+          SELECT $1::uuid,$2::text,$3::integer,$4::integer,inbox.image_bytes,$5::uuid,$6::uuid,$8 FROM rockdev.source_topo_inbox inbox WHERE inbox.sequence=$7::bigint`,
+          [importId,row.image_sha256,row.width,row.height,derivedUuid(`rockdev:source-topo-replace-upload:${importId}`),derivedUuid(`rockdev:source-topo-replace:${importId}`),row.sequence,canonical]);
         const byProblem=new Map(group.map(item=>[item.problem.id,item.line]));
         for(const line of primary.lines){
           const operationId=derivedUuid(`rockdev:source-topo-replace-line:${importId}:${line.id}`);
@@ -691,19 +735,19 @@ export class SourceTopoFeed{
               JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,byProblem.get(line.problem_id)!.points,byProblem.get(line.problem_id)!.strokes))]);
         }
         const onPrimary=new Set(primary.lines.map(line=>line.problem_id));
-        for(const {line,problem} of group.filter(item=>!onPrimary.has(item.problem.id))){
+        for(const {line,problem} of group.filter(item=>!canonical&&!onPrimary.has(item.problem.id))){
           const operationId=derivedUuid(`rockdev:source-topo-line:${importId}:${problem.id}`);
           await client.query(`INSERT INTO rockdev.source_topo_import_lines(import_id,operation_id,batch_id,source_problem_id,source_label,markup) VALUES($1,$2,$3,$4,$5,$6::jsonb)`,
             [importId,operationId,derivedUuid(`rockdev:source-topo-batch:${operationId}`),problem.id,line.label,JSON.stringify(sourceMarkup(row.image_sha256,row.width,row.height,line.points,line.strokes))]);
         }
-        for(const {line} of group.filter(item=>item.open))await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
+        for(const {line} of group.filter(item=>item.open&&(!canonical||onPrimary.has(item.problem.id))))await client.query("INSERT INTO rockdev.source_topo_inbox_lines(sequence,source_subject_id,outcome) VALUES($1,$2,'IMPORTED')",[row.sequence,line.sourceSubjectId]);
         await client.query(`INSERT INTO rockdev.audit_events(actor_service,action,target_type,target_id,detail) VALUES('source-topo-importer','source_topo_import.replace',
           'source_topo_import',$1,jsonb_build_object('replacedImportId',$2::text,'photoId',$3::text,'sequence',$4::text,'retiredPhotoIds',$5::jsonb))`,
           [importId,primary.importId,primary.photoId,row.sequence,JSON.stringify(crops.filter(crop=>crop!==primary).map(crop=>crop.photoId))]);
         replaced++;
       }
       await client.query(replaced?"COMMIT":"ROLLBACK");
-      return "done";
+      return canonical&&replaced?"wait":"done";
     }catch(error){await client.query("ROLLBACK").catch(()=>undefined);throw error;}
     finally{client.release();}
   }

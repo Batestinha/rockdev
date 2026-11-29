@@ -19,15 +19,30 @@ async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
     revision:1,byteSize:bytes.length,mimeType:'image/jpeg',problemIds:[],preparation:{schemaVersion:1,owner:'ROCKINGEST',recipe:'topo-cleanup-v1',
       sourceId,sourceDocumentId:documentId,sourcePages:[3,4],originalSha256:'a'.repeat(64),outputSha256:sha,
       cleanupId:randomUUID(),verificationId:randomUUID(),outcome:'CLEANED',reason:'Verified synthetic preparation',lineMatchingSha256:'b'.repeat(64)}}];
+  const state={key:'immutable-input-key',headKey:'',sequence:null as string|null};
   const writes:{sql:string;values:unknown[]}[]=[],client={release:vi.fn(),query:vi.fn(async(sql:string,values:unknown[]=[])=>{
-    writes.push({sql,values});return {rows:sql.includes('canonical_topo_receipts')?[{sequence:'-1'}]:[]};
+    writes.push({sql,values});
+    if(sql.includes('INSERT INTO rockdev.canonical_topo_receipts'))return {rows:[{sequence:String(Number(state.sequence)-1)}]};
+    if(sql.includes('INSERT INTO rockdev.canonical_topo_heads')){state.headKey=String(values[2]);state.sequence=String(values[3]);}
+    return {rows:sql.includes('SELECT sequence::text')&&state.sequence?[{sequence:state.sequence}]:[]};
   })};
   const entries=[{record,media:record.media[0]!}];
   const pool={query:vi.fn(async(sql:string)=>sql.includes('climbing_cache_state')?{rowCount:1,rows:[]}:
-    {rows:[{entries,key:'immutable-input-key'}]}),connect:vi.fn(async()=>client)};
-  return {bytes,sha,sourceId,documentId,record,strokes,pool,writes,client,entries};
+    {rows:state.key===state.headKey?[]:[{entries,key:state.key,place_context:'region',previous:state.sequence}]}),connect:vi.fn(async()=>client)};
+  return {bytes,sha,sourceId,documentId,record,strokes,pool,writes,client,entries,state};
 }
 describe('prepared owner topo transport',()=>{
+  it('retains three receipts for an original, a correction and a return to the original geometry',async()=>{
+    const f=await fixture();
+    const download=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(f.bytes));
+    for(const [key,count] of [['initial',1],['initial',0],['corrected',1],['initial',1]] as const){
+      f.state.key=key;
+      expect(await receiveCanonicalTopo(f.pool as never,'https://fixture.invalid','token')).toBe(count);
+    }
+    expect(download).toHaveBeenCalledTimes(3);
+    const keys=f.writes.filter(w=>w.sql.includes('INSERT INTO rockdev.canonical_topo_receipts')).map(w=>w.values[0]);
+    expect(keys).toEqual(['initial:after:initial','corrected:after:-1','initial:after:-2']);
+  });
   it('transports all accepted siblings together for native photo replacement',async()=>{
     const f=await fixture('ROUTE'),sibling=structuredClone(f.record);
     sibling.id=randomUUID();sibling.printedLabel='2';sibling.sources[1]!.subjectId='second-subject';

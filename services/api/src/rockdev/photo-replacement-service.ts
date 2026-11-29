@@ -19,6 +19,7 @@ const SnapshotLineSchema = z.object({ id: UuidSchema, stableCode: z.string().reg
   characteristics: z.array(z.object({ key: z.string(), valueSchemaVersion: z.number().int().positive(),
     value: z.unknown() }).strict()).max(3) }).strict();
 const SnapshotSchema = z.object({ sourcePhotoId: UuidSchema, boulderId: UuidSchema,
+  sourceImportActor:UuidSchema.optional(),
   drawingDocumentId: UuidSchema.nullable(), photoBlobSha256: z.string().regex(/^[a-f0-9]{64}$/u),
   photoPixelSha256: z.string().regex(/^[a-f0-9]{64}$/u),
   drawingBase:z.object({drawingDocumentId:UuidSchema,lifecycleRevision:z.number().int().positive().safe(),
@@ -33,6 +34,9 @@ type DraftRow = { id: string; source_photo_id: string; actor_user_id: string; st
   catalog_receipt: unknown | null };
 const digest = (value: unknown) => createHash("sha256").update(canonicalJson(value)).digest("hex");
 const conflict = (message: string) => new RockdevPhotoPolicyError("archive_conflict", message);
+export class SourcePhotoHasEditorWork extends RockdevPhotoPolicyError {
+  constructor(){super("archive_conflict","The retained source topo has editor work requiring review");}
+}
 
 export class RockdevPhotoReplacementService {
   constructor(private readonly pool: DatabasePool, private readonly access: AccessService,
@@ -49,7 +53,9 @@ export class RockdevPhotoReplacementService {
     }
   }
 
-  private async snapshot(client: PoolClient, photoId: string, withDrawingBase=false): Promise<Snapshot> {
+  private async snapshot(client: PoolClient, photoId: string, base:boolean|Snapshot=false, sourceImportActor?:string): Promise<Snapshot> {
+    const withDrawingBase=typeof base==="boolean"?base:base.drawingBase!==undefined;
+    if(typeof base!=="boolean")sourceImportActor=base.sourceImportActor;
     const photo = (await client.query<{ boulder_id: string; drawing_document_id: string | null;
       sha256: string; canonical_pixel_sha256: string; archived_at: Date | null;
       deleted_at: Date | null; purged_at: Date | null; publication_state: string }>(`
@@ -87,6 +93,15 @@ export class RockdevPhotoReplacementService {
       value_schema_version: number; payload: unknown }>(`
       SELECT topo_line_id,key::text,value_schema_version,payload FROM rockdev.media_characteristics
       WHERE topo_line_id=ANY($1::uuid[]) AND status='ACTIVE' ORDER BY topo_line_id,key`,[ids])).rows : [];
+    if(sourceImportActor&&photo.drawing_document_id){
+      // A native editing session can change ink without an offline contribution.
+      const touched=await client.query(`SELECT 1 FROM rockdev.topo_lines l WHERE l.id=ANY($1::uuid[]) AND
+        (l.created_by IS DISTINCT FROM $2::uuid OR
+         EXISTS(SELECT 1 FROM rockdev.topo_line_contributions c WHERE c.line_id=l.id AND NOT c.source_import))
+        UNION ALL SELECT 1 FROM rockdev.topo_editor_leases WHERE drawing_document_id=$3 AND actor_user_id<>$2 LIMIT 1`,
+        [ids,sourceImportActor,photo.drawing_document_id]);
+      if(touched.rowCount)throw new SourcePhotoHasEditorWork();
+    }
     let drawingBase:Snapshot["drawingBase"];
     if(withDrawingBase){
       const document=photo.drawing_document_id?(await client.query<{id:string;lifecycle_revision:string;latest_verified_revision_id:string|null;state:string}>(`
@@ -100,7 +115,7 @@ export class RockdevPhotoReplacementService {
         revisionId:document.latest_verified_revision_id}:null;
     }
     return SnapshotSchema.parse({ sourcePhotoId: photoId, boulderId: photo.boulder_id,
-      ...(withDrawingBase?{drawingBase}:{}),
+      ...(withDrawingBase?{drawingBase}:{}),...(sourceImportActor?{sourceImportActor}:{}),
       drawingDocumentId: photo.drawing_document_id, photoBlobSha256: photo.sha256,
       photoPixelSha256: photo.canonical_pixel_sha256,
       managedLink: link ? { id: link.id, catalogLinkId: link.catalog_link_id,
@@ -116,7 +131,7 @@ export class RockdevPhotoReplacementService {
   }
 
   async begin(actorInput: string, sourcePhotoInput: string, requestInput: unknown,
-    offline?:Extract<RockdevOfflineOperationV9,{kind:"PHOTO_REPLACEMENT"}>) {
+    offline?:Extract<RockdevOfflineOperationV9,{kind:"PHOTO_REPLACEMENT"}>,sourceOnly=false) {
     const actorId = UuidSchema.parse(actorInput), sourcePhotoId = UuidSchema.parse(sourcePhotoInput);
     const { mutationId } = z.object({ mutationId: UuidSchema }).strict().parse(requestInput);
     await this.requireEditor(actorId);
@@ -130,7 +145,7 @@ export class RockdevPhotoReplacementService {
         if (prior.source_photo_id !== sourcePhotoId) throw conflict("Mutation ID belongs to another photo");
         await client.query("COMMIT"); return this.present(prior);
       }
-      const snapshot = await this.snapshot(client,sourcePhotoId,Boolean(offline));
+      const snapshot = await this.snapshot(client,sourcePhotoId,Boolean(offline)||sourceOnly,sourceOnly?actorId:undefined);
       if(offline){
         const ids=(values:readonly {id:string;metadataRevision:number;lifecycleRevision:number}[])=>
           [...values].sort((a,b)=>a.id.localeCompare(b.id));
@@ -213,7 +228,7 @@ export class RockdevPhotoReplacementService {
         await client.query('COMMIT');return this.present(prior);
       }
       if(old.state!=='AWAITING_UPLOAD'||old.candidate_photo_id||old.candidate_drawing_id)throw conflict('Only an empty source replacement can follow its owner');
-      const previous=SnapshotSchema.parse(old.source_snapshot),current=await this.snapshot(client,old.source_photo_id,'drawingBase' in previous);
+      const previous=SnapshotSchema.parse(old.source_snapshot),current=await this.snapshot(client,old.source_photo_id,previous);
       if(current.boulderId===previous.boulderId){await client.query('COMMIT');return this.present(old);}
       if(canonicalJson({...previous,boulderId:current.boulderId})!==canonicalJson(current))throw conflict('Source photo or drawing changed beyond its owner');
       const native=(await client.query(`SELECT 1 FROM rockdev.source_topo_restyles r
@@ -256,7 +271,7 @@ export class RockdevPhotoReplacementService {
       {expectedBackgroundPixelSha256:candidate.canonical_pixel_sha256});
     const client=await this.pool.connect();
     try { await client.query("BEGIN");
-      const current=await this.snapshot(client,before.source_photo_id,SnapshotSchema.parse(before.source_snapshot).drawingBase!==undefined);
+      const current=await this.snapshot(client,before.source_photo_id,SnapshotSchema.parse(before.source_snapshot));
       const draft=(await client.query<DraftRow>(`SELECT * FROM rockdev.photo_replacements WHERE id=$1 FOR UPDATE`,
       [replacementId])).rows[0];
       if (!draft || draft.actor_user_id!==actorId || draft.state!=="REDRAWING" ||
@@ -511,7 +526,7 @@ export class RockdevPhotoReplacementService {
     if(first.state==="COMPLETED")return {state:"COMPLETED"};
     const client=await this.pool.connect();
     try{await client.query("BEGIN");
-      const current=await this.snapshot(client,first.source_photo_id,SnapshotSchema.parse(first.source_snapshot).drawingBase!==undefined);
+      const current=await this.snapshot(client,first.source_photo_id,SnapshotSchema.parse(first.source_snapshot));
       const draft=(await client.query<DraftRow>(`SELECT * FROM rockdev.photo_replacements
         WHERE id=$1 AND actor_user_id=$2 FOR UPDATE`,[replacementId,actorId])).rows[0];
       if(!draft||draft.source_snapshot_sha256!==digest(current))throw conflict(
@@ -661,7 +676,7 @@ export class RockdevPhotoReplacementService {
     const ownerPlace=this.photos.climbing?await this.photos.climbing.photo(actorId,first.source_photo_id,true):null;
     const client=await this.pool.connect();
     try{await client.query("BEGIN");
-      const current=await this.snapshot(client,first.source_photo_id,SnapshotSchema.parse(first.source_snapshot).drawingBase!==undefined);
+      const current=await this.snapshot(client,first.source_photo_id,SnapshotSchema.parse(first.source_snapshot));
       const draft=(await client.query<DraftRow>(`SELECT * FROM rockdev.photo_replacements
         WHERE id=$1 AND actor_user_id=$2 FOR UPDATE`,[replacementId,actorId])).rows[0];
       if(!draft||!draft.candidate_photo_id||!draft.candidate_drawing_id||
