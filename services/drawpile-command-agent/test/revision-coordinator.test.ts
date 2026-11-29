@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { DrawpileRevisionCoordinator } from "../src/revision-coordinator.js";
+import { DrawpileRevisionCoordinator, RevisionCheckpointRejectedError } from "../src/revision-coordinator.js";
+import { NativeRevisionRejectedError, NativeRunnerUnavailableError } from "../src/native-runner.js";
 
 const request = {
   schemaVersion: 1 as const,
@@ -75,5 +76,47 @@ describe("drawing revision command coordination", () => {
     await expect(Promise.all([first, second])).resolves.toEqual([checkpoint, checkpoint]);
     expect(runner.checkpointRevision).toHaveBeenCalledTimes(1);
     expect(store.completeRevision).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs only a fixed checkpoint stage and reason while preserving the original error", async () => {
+    const store = {
+      isSessionRetired: vi.fn(() => false),
+      recordOrLoadRevision: vi.fn(() => ({ state: "PENDING" })),
+      revisionLayerNames: vi.fn(() => new Map()),
+      findProvisionEvidence: vi.fn(() => evidence),
+      completeRevision: vi.fn(() => checkpoint),
+    };
+    const stderr = vi.spyOn(process.stderr, "write").mockImplementation(() => true);
+    try {
+      const unavailable = new NativeRunnerUnavailableError("process_exit");
+      const runner = { checkpointRevision: vi.fn(async () => { throw unavailable; }) };
+      await expect(new DrawpileRevisionCoordinator(store as never, runner as never).checkpoint(request))
+        .rejects.toBe(unavailable);
+      expect(stderr).toHaveBeenCalledWith(
+        '{"event":"drawpile_revision_checkpoint_failure","stage":"native_checkpoint","reason":"process_exit"}\n',
+      );
+      expect(JSON.stringify(stderr.mock.calls)).not.toContain(request.idempotencyKey);
+
+      stderr.mockClear();
+      const privateError = new Error("private native response and credential");
+      store.completeRevision.mockImplementationOnce(() => { throw privateError; });
+      const successfulRunner = { checkpointRevision: vi.fn(async () => checkpoint) };
+      await expect(new DrawpileRevisionCoordinator(store as never, successfulRunner as never).checkpoint(request))
+        .rejects.toBe(privateError);
+      expect(stderr).toHaveBeenCalledWith(
+        '{"event":"drawpile_revision_checkpoint_failure","stage":"persist_checkpoint","reason":"unexpected"}\n',
+      );
+      expect(JSON.stringify(stderr.mock.calls)).not.toContain("private native response");
+
+      stderr.mockClear();
+      const rejectedRunner = { checkpointRevision: vi.fn(async () => {
+        throw new NativeRevisionRejectedError("document_evidence_unavailable");
+      }) };
+      await expect(new DrawpileRevisionCoordinator(store as never, rejectedRunner as never).checkpoint(request))
+        .rejects.toBeInstanceOf(RevisionCheckpointRejectedError);
+      expect(stderr).not.toHaveBeenCalled();
+    } finally {
+      stderr.mockRestore();
+    }
   });
 });
