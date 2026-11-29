@@ -113,6 +113,25 @@ export class RockdevPhotoReplacementService {
         throw conflict("Close the source editor before synchronizing its replacement");
       drawingBase=document?{drawingDocumentId:document.id,lifecycleRevision:Number(document.lifecycle_revision),
         revisionId:document.latest_verified_revision_id}:null;
+      const pinned=typeof base==="object"?base.drawingBase?.revisionId:null;
+      if(sourceImportActor&&pinned&&drawingBase?.revisionId&&drawingBase.revisionId!==pinned){
+        // A numbering or metadata publication can seal the same imported ink
+        // again. Compare both verified revisions while the document is locked.
+        // The original pin remains an audit reference in the retained draft.
+        const equivalent=await client.query(`SELECT 1 FROM rockdev.drawing_revisions a,rockdev.drawing_revisions b
+          WHERE a.id=$1 AND b.id=$2 AND a.verified AND b.verified AND a.drawing_document_id=b.drawing_document_id
+         AND a.cut_session_ulid=b.cut_session_ulid AND a.cut_reset_start_id=b.cut_reset_start_id AND a.cut_history_position>=b.cut_history_position
+         AND a.verification_result->'activeLinePixelCounts'=b.verification_result->'activeLinePixelCounts'
+         AND a.verification_result->'background'=b.verification_result->'background'
+         AND coalesce(a.verification_result->'attributedContributions','[]')=coalesce(b.verification_result->'attributedContributions','[]')
+         AND (SELECT jsonb_agg(v-'metadataRevision' ORDER BY v->>'problemId') FROM jsonb_array_elements(b.active_line_mapping) v)=
+         (SELECT jsonb_agg(v-'metadataRevision' ORDER BY v->>'problemId') FROM jsonb_array_elements(a.active_line_mapping) v)
+         AND (SELECT jsonb_agg(jsonb_build_array(v->>'lineId',v->'startPosition') ORDER BY v->>'lineId') FROM jsonb_array_elements(b.verification_result#>'{presentation,routes}') v)=
+         (SELECT jsonb_agg(jsonb_build_array(v->>'lineId',v->'startPosition') ORDER BY v->>'lineId') FROM jsonb_array_elements(a.verification_result#>'{presentation,routes}') v)
+         AND NOT EXISTS(SELECT 1 FROM rockdev.topo_line_contributions c JOIN rockdev.topo_lines l ON l.id=c.line_id
+         WHERE l.drawing_document_id=a.drawing_document_id AND (c.state IN ('RECEIVED','LAYER_PENDING') OR c.applied_at>b.verified_at))`,[drawingBase.revisionId,pinned]);
+        if(equivalent.rowCount)drawingBase.revisionId=pinned;
+      }
     }
     return SnapshotSchema.parse({ sourcePhotoId: photoId, boulderId: photo.boulder_id,
       ...(withDrawingBase?{drawingBase}:{}),...(sourceImportActor?{sourceImportActor}:{}),
