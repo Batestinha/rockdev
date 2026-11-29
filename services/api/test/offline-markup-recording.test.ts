@@ -47,6 +47,17 @@ describe('source import dashes',()=>{
     while(at<recording.length){const size=recording.readUInt16BE(at);if(recording[at+2]===149)found.push(recording.readInt32BE(at+8));at+=size+4;}
     return found;
   };
+  it('paints the terminal point of every stroke that ends inside a dash gap',()=>{
+    const strokes=[0.143,0.198].map(x=>({...markup.strokes[0],points:[{x:.1,y:.5},{x,y:.5}]}));
+    for(const stroke of strokes){
+      const end=Math.round(stroke.points[1]!.x*999);
+      const dabs=dabXs(offlineMarkupRecording({...markup,strokes:[stroke]},{dashed:true}));
+      expect(dabs.at(-1)).toBe(end);
+      expect(dabs.filter(x=>x===end)).toHaveLength(1);
+    }
+    const recording=offlineMarkupRecording({...markup,strokes},{dashed:true});
+    expect(dabXs(recording)).toEqual(strokes.flatMap(stroke=>dabXs(offlineMarkupRecording({...markup,strokes:[stroke]},{dashed:true}))));
+  });
   it('paints the editor rhythm with gaps along the whole line',()=>{
     const solid=dabXs(offlineMarkupRecording(markup)),dashed=dabXs(offlineMarkupRecording(markup,{dashed:true}));
     const gaps=dashed.slice(1).map((x,i)=>x-dashed[i]!).filter(step=>step>10);

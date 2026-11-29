@@ -3,7 +3,7 @@ import {z} from "zod";
 import {canonicalJson,RockdevOfflineMarkupV1Schema} from "@topomare/rockdev-contracts";
 import type {PoolClient} from "pg";
 import type {DatabasePool} from "../database.js";
-import {offlineMarkupRecording} from "./offline-markup-recording.js";
+import {offlineMarkupRecording,sourceRecordingChanged} from "./offline-markup-recording.js";
 import {RockdevPhotoPolicyError,type RockdevPhotoService} from "./photo-service.js";
 import type {RockdevTopoWorkflowService} from "./topo-workflow-service.js";
 import {SourcePhotoHasEditorWork,type RockdevPhotoReplacementService} from "./photo-replacement-service.js";
@@ -692,17 +692,20 @@ export class SourceTopoFeed{
         for(const [photoId,drawingId] of photos){
           const earlier=await sourcePhotoImport(client,row.source_id,photoId);
           if(!earlier)break;
-          const onPhoto=(await client.query<{id:string;problem_id:string|null;touched:boolean;markup:unknown}>(`SELECT line.id,line.canonical_problem_id problem_id,
+          const onPhoto=(await client.query<{id:string;problem_id:string|null;touched:boolean;markup:unknown;recording_sha256:string|null}>(`SELECT line.id,line.canonical_problem_id problem_id,
               EXISTS(SELECT 1 FROM rockdev.topo_line_contributions c WHERE c.line_id=line.id AND NOT c.source_import) touched,
+              (SELECT c.recording_sha256 FROM rockdev.topo_line_contributions c WHERE c.line_id=line.id
+                AND c.journal_operation_id=line.mutation_id AND c.source_import AND c.state='APPLIED') recording_sha256,
               CASE WHEN $2::boolean THEN coalesce(
                 (SELECT m.markup FROM rockdev.source_topo_import_lines m WHERE m.operation_id=line.mutation_id),
                 (SELECT m.markup FROM rockdev.source_topo_restyle_lines m WHERE m.operation_id=line.mutation_id)) END markup
             FROM rockdev.topo_lines line WHERE line.drawing_document_id=$1 AND line.state='ACTIVE' AND line.archived_at IS NULL`,[drawingId,canonical])).rows;
           if(onPhoto.some(line=>line.touched||!line.problem_id||!wanted.has(line.problem_id)))break;
-          if(canonical&&onPhoto.some(line=>!line.markup))break;
+          if(canonical&&onPhoto.some(line=>!line.markup||!line.recording_sha256))break;
           const changed=canonical&&onPhoto.some(item=>{
             const incoming=group.find(entry=>entry.problem.id===item.problem_id)!.line;
-            return canonicalJson(item.markup)!==canonicalJson(sourceMarkup(row.image_sha256,row.width,row.height,incoming.points,incoming.strokes));
+            const wanted=sourceMarkup(row.image_sha256,row.width,row.height,incoming.points,incoming.strokes);
+            return canonicalJson(item.markup)!==canonicalJson(wanted)||sourceRecordingChanged(wanted,item.recording_sha256!);
           });
           crops.push({photoId,drawingId,importId:earlier.id,sha:earlier.image_sha256,created:earlier.created_at,changed,lines:onPhoto as {id:string;problem_id:string}[]});
         }

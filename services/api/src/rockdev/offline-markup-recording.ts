@@ -1,3 +1,4 @@
+import {createHash} from "node:crypto";
 import {RockdevOfflineMarkupV1Schema,ROCKDEV_OFFLINE_MARKUP_MAXIMUM_DABS,type RockdevOfflineMarkupV1} from "@topomare/rockdev-contracts";
 
 const ARGB={RED:0xffe53935,BLUE:0xff1565c0,GREEN:0xff2e7d32,YELLOW:0xfffdd835} as const;
@@ -23,7 +24,7 @@ export function offlineMarkupRecording(input:RockdevOfflineMarkupV1,style?:{dash
     const diameter=Math.max(3,Math.min(256,Math.round(stroke.widthFraction*Math.min(markup.image.width,markup.image.height))));
     const points=stroke.points.map(point=>({x:Math.round(point.x*(markup.image.width-1)),
       y:Math.round(point.y*(markup.image.height-1))}));
-    let previous=points[0]!,travelled=0;
+    let previous=points[0]!,lastPainted=previous,travelled=0;
     // The same rhythm as the editor's preset: three widths painted, then a gap.
     const paint=diameter*3,period=paint+diameter*2.4;
     const painted=()=>!style?.dashed||travelled%period<paint;
@@ -34,11 +35,18 @@ export function offlineMarkupRecording(input:RockdevOfflineMarkupV1,style?:{dash
       const steps=Math.ceil(distance/Math.max(1,diameter/3));
       for(let step=1;step<=steps;step++){
         travelled+=distance/steps;
-        if(painted())dab(Math.round(previous.x+(point.x-previous.x)*step/steps),
-          Math.round(previous.y+(point.y-previous.y)*step/steps),diameter,ARGB[stroke.colour]);
+        if(painted()){
+          lastPainted={x:Math.round(previous.x+(point.x-previous.x)*step/steps),
+            y:Math.round(previous.y+(point.y-previous.y)*step/steps)};
+          dab(lastPainted.x,lastPainted.y,diameter,ARGB[stroke.colour]);
+        }
       }
       previous=point;
     }
+    // A gap may end beyond the brush footprint, hiding the guide's exit.
+    // Preserve the actual endpoint of each stroke, including separate branches.
+    if(style?.dashed && Math.hypot(previous.x-lastPainted.x,previous.y-lastPainted.y)>diameter/2-1)
+      dab(previous.x,previous.y,diameter,ARGB[stroke.colour]);
     const penUp=Buffer.alloc(7);
     penUp.writeUInt16BE(3,0);penUp[2]=140;penUp[3]=1;penUp.writeUIntBE(1,4,3);
     messages.push(penUp);
@@ -46,4 +54,9 @@ export function offlineMarkupRecording(input:RockdevOfflineMarkupV1,style?:{dash
   const headerJson=Buffer.from('{"version":"dp:4.25.1"}',"utf8");
   const header=Buffer.alloc(8);header.write("DPREC\0",0,"ascii");header.writeUInt16BE(headerJson.length,6);
   return Buffer.concat([header,headerJson,...messages]);
+}
+
+export function sourceRecordingChanged(markup:unknown,recordingSha256:string){
+  const bytes=offlineMarkupRecording(RockdevOfflineMarkupV1Schema.parse(markup),{dashed:true});
+  return createHash("sha256").update(bytes).digest("hex")!==recordingSha256;
 }

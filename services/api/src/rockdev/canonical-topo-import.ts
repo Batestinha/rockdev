@@ -3,6 +3,64 @@ import sharp from 'sharp';
 import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
 import {canOverlaySourcePhoto} from '@topomare/rockexplorer/climbing/topo-display';
 import type {DatabasePool} from '../database.js';
+import {sourceRecordingChanged} from './offline-markup-recording.js';
+
+/** Older published photos keep their input and replay receipts. Check small
+ * batches of settled photos and redeliver only when their applied ink differs. */
+async function refreshSourceRecordings(pool:DatabasePool){
+  const pending=(await pool.query<{sequence:string;asset_sha256:string}>(`SELECT h.sequence::text,h.asset_sha256
+    FROM rockdev.canonical_topo_heads h JOIN rockdev.source_topo_inbox i ON i.sequence=h.sequence
+    WHERE h.recording_version<2
+      AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(i.lines) desired WHERE NOT EXISTS(
+        SELECT 1 FROM rockdev.source_topo_inbox_lines done WHERE done.sequence=i.sequence
+          AND done.source_subject_id=desired->>'sourceSubjectId'))
+      AND NOT EXISTS(SELECT 1 FROM rockdev.source_topo_imports w WHERE w.image_sha256=h.asset_sha256 AND w.state='PENDING')
+      AND NOT EXISTS(SELECT 1 FROM rockdev.source_topo_restyles w WHERE w.image_sha256=h.asset_sha256 AND w.state='PENDING')
+    ORDER BY h.sequence LIMIT 8`)).rows;
+  let issued=0;
+  for(const head of pending){
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[`rocksuite:source-view:${head.asset_sha256}`]);
+      const current=await client.query('SELECT 1 FROM rockdev.canonical_topo_heads WHERE sequence=$1 AND recording_version<2 FOR UPDATE',[head.sequence]);
+      if(!current.rowCount){await client.query('ROLLBACK');continue;}
+      const applied=await client.query<{markup:unknown;recording_sha256:string}>(`SELECT material.markup,c.recording_sha256
+        FROM rockdev.source_topo_inbox i CROSS JOIN LATERAL jsonb_array_elements(i.lines) desired
+        JOIN rockdev.topo_lines l ON l.canonical_problem_id=desired->>'canonicalClimbId'
+        JOIN rockdev.drawing_documents d ON d.id=l.drawing_document_id
+        JOIN rockdev.protected_photos p ON p.id=d.photo_id
+        JOIN rockdev.photo_submissions s ON s.id=p.submission_id
+        JOIN rockdev.media_blobs b ON b.id=p.blob_id
+        JOIN rockdev.topo_line_contributions c ON c.line_id=l.id AND c.journal_operation_id=l.mutation_id
+        JOIN LATERAL (SELECT m.markup FROM rockdev.source_topo_import_lines m WHERE m.operation_id=l.mutation_id
+          UNION ALL SELECT m.markup FROM rockdev.source_topo_restyle_lines m WHERE m.operation_id=l.mutation_id) material ON true
+        WHERE i.sequence=$1 AND b.sha256=i.image_sha256 AND s.boulder_id::text=desired->>'mediaOwnerId'
+          AND s.archived_at IS NULL AND p.publication_state='ACTIVE' AND d.archived_at IS NULL
+          AND l.state='ACTIVE' AND l.archived_at IS NULL AND c.source_import AND c.state='APPLIED'
+          AND NOT EXISTS(SELECT 1 FROM rockdev.topo_lines sibling JOIN rockdev.topo_line_contributions human ON human.line_id=sibling.id
+            WHERE sibling.drawing_document_id=d.id AND sibling.archived_at IS NULL AND NOT human.source_import)`,[head.sequence]);
+      let sequence=head.sequence;
+      if(applied.rows.some(line=>sourceRecordingChanged(line.markup,line.recording_sha256))){
+        // The last accepted inbox already contains the verified JPEG. Keep all
+        // previous receipts and send that same accepted source to the drawing owner.
+        const next=await client.query<{sequence:string}>(`INSERT INTO rockdev.canonical_topo_receipts(key,climb_id,revision,asset_sha256)
+          SELECT h.payload_key||':recording-v2:after:'||r.sequence,r.climb_id,r.revision,r.asset_sha256
+          FROM rockdev.canonical_topo_receipts r JOIN rockdev.canonical_topo_heads h USING(sequence)
+          WHERE r.sequence=$1 RETURNING sequence::text`,[sequence]);
+        sequence=next.rows[0]!.sequence;
+        await client.query(`INSERT INTO rockdev.source_topo_inbox
+          (sequence,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes,provisional)
+          SELECT $2,source_id,source_document_id,image_sha256,width,height,page,citation,lines,image_bytes,provisional
+          FROM rockdev.source_topo_inbox WHERE sequence=$1`,[head.sequence,sequence]);
+      }
+      await client.query('UPDATE rockdev.canonical_topo_heads SET sequence=$2,recording_version=2 WHERE sequence=$1',[head.sequence,sequence]);
+      await client.query('COMMIT');
+      if(sequence!==head.sequence)issued++;
+    }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
+  }
+  return issued;
+}
 
 /** Consume the accepted owner record. This adapter transports already prepared
  * photographs and lines; it does not interpret, clean or reassemble a source. */
@@ -30,7 +88,7 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
     LEFT JOIN rockdev.canonical_topo_heads head USING(asset_sha256,place_context)
     WHERE photos.place_context IS NOT NULL AND head.payload_key IS DISTINCT FROM photos.key
     ORDER BY updated_at,key LIMIT 1`)).rows[0];
-  if(!row)return 0;
+  if(!row)return refreshSourceRecordings(pool);
   if(!Array.isArray(row.entries)||!row.entries.length||row.entries.length>500)throw Error('canonical_topo_group_bound');
   const entries=row.entries.map((entry:{record:unknown;media:{id:string}})=>{
     const record=ClimbingRecordSchema.parse(entry.record),media=record.media.find(m=>m.id===entry.media.id);
@@ -79,9 +137,9 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
       [receipt.sequence,source.sourceId,media.preparation!.sourceDocumentId,sha,info.width,info.height,
         media.attribution||[...new Set([source.guide,source.title,source.edition].filter(Boolean))].join(' · ')||'Source document',
         JSON.stringify(lines),bytes,media.preparation!.sourcePages[0]]);
-    await client.query(`INSERT INTO rockdev.canonical_topo_heads(asset_sha256,place_context,payload_key,sequence)
-      VALUES($1,$2,$3,$4) ON CONFLICT(asset_sha256,place_context) DO UPDATE
-        SET payload_key=EXCLUDED.payload_key,sequence=EXCLUDED.sequence`,[sha,row.place_context,row.key,receipt.sequence]);
+    await client.query(`INSERT INTO rockdev.canonical_topo_heads(asset_sha256,place_context,payload_key,sequence,recording_version)
+      VALUES($1,$2,$3,$4,2) ON CONFLICT(asset_sha256,place_context) DO UPDATE
+        SET payload_key=EXCLUDED.payload_key,sequence=EXCLUDED.sequence,recording_version=2`,[sha,row.place_context,row.key,receipt.sequence]);
     await client.query('COMMIT');return 1;
   }catch(error){await client.query('ROLLBACK');throw error;}finally{client.release();}
 }

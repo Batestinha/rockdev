@@ -4,6 +4,7 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {ownerFixture} from './climbing-owner-fixture.js';
 import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
 import {receiveCanonicalTopo} from '../src/rockdev/canonical-topo-import.js';
+import {offlineMarkupRecording} from '../src/rockdev/offline-markup-recording.js';
 
 afterEach(()=>vi.restoreAllMocks());
 async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
@@ -32,6 +33,25 @@ async function fixture(kind:'PROBLEM'|'ROUTE'|'PITCH'='PROBLEM'){
   return {bytes,sha,sourceId,documentId,record,strokes,pool,writes,client,entries,state};
 }
 describe('prepared owner topo transport',()=>{
+  it.each([false,true])('checks a previous brush receipt and requeues only changed ink (changed=%s)',async changed=>{
+    const markup={schemaVersion:1,contract:'topomare.rockdev.offline-markup.v1',image:{sha256:'1'.repeat(64),width:100,height:100},
+      strokes:[{colour:'YELLOW',widthFraction:.04,points:[{x:0,y:.5},{x:1,y:.5}]}]} as const;
+    const sha=createHash('sha256').update(offlineMarkupRecording(markup,{dashed:true})).digest('hex');
+    const client={release:vi.fn(),query:vi.fn(async(sql:string)=>{
+      if(sql.includes('FOR UPDATE'))return {rowCount:1};
+      if(sql.includes('SELECT material.markup'))return {rows:[{markup,recording_sha256:changed?'a'.repeat(64):sha}]};
+      if(sql.includes('RETURNING sequence::text'))return {rows:[{sequence:'-12'}]};
+      return {rows:[]};
+    })};
+    const pool={query:vi.fn(async(sql:string)=>sql.includes('climbing_cache_state')?{rowCount:1}:
+      {rows:sql.includes('WHERE h.recording_version<2')?[{sequence:'-7',asset_sha256:markup.image.sha256}]:[]}),
+      connect:vi.fn(async()=>client)};
+    const fetch=vi.spyOn(globalThis,'fetch');
+    expect(await receiveCanonicalTopo(pool as never,'https://fixture.invalid','token')).toBe(changed?1:0);
+    expect(fetch).not.toHaveBeenCalled();
+    expect(client.query.mock.calls.some(([sql])=>sql.includes('INSERT INTO rockdev.source_topo_inbox'))).toBe(changed);
+    expect(client.query).toHaveBeenCalledWith('UPDATE rockdev.canonical_topo_heads SET sequence=$2,recording_version=2 WHERE sequence=$1',['-7',changed?'-12':'-7']);
+  });
   it('retains three receipts for an original, a correction and a return to the original geometry',async()=>{
     const f=await fixture();
     const download=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(f.bytes));
