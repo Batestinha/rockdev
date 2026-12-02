@@ -447,12 +447,10 @@ export class DrawingRevisionWorker {
         "problem metadata revision"),lineColor:line.line_color,active: line.archived_at === null,
     }));
     const currentNumbering=(await client.query('SELECT boulder_id,revision,number_offset,labels FROM rockdev.working_photo_numbering WHERE drawing_document_id=$1',[request.drawingDocumentId])).rows[0];
-    // Only what the image shows asks for another render: a problem's name, grade or description
-    // (its metadata revision) and the numbering plan's own counter are not drawn (2026-11-09: such
-    // follow-ups rendered identical images).
+    // Text-only problem metadata does not change ink. The publication contract also
+    // verifies the numbering generation, including when its visible labels stayed equal.
     const drawnLines=(lines:readonly {metadataRevision:number}[])=>canonicalJson(lines.map(({metadataRevision:_revision,...line})=>line));
-    const drawnNumbering=(numbering:{revision:number}|null|undefined)=>canonicalJson(numbering?{...numbering,revision:0}:null);
-    const numberingChanged=currentNumbering&&drawnNumbering(numberingContext(currentNumbering))!==drawnNumbering(request.numbering??null);
+    const numberingChanged=currentNumbering&&canonicalJson(numberingContext(currentNumbering))!==canonicalJson(request.numbering??null);
     if (drawnLines(currentRetained) !== drawnLines(request.retainedLines)||numberingChanged) {
       const followupDigest = createHash("sha256").update(canonicalJson(currentRetained)).digest("hex");
       await client.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)

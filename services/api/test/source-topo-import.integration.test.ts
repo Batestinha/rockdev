@@ -265,6 +265,9 @@ describe.skipIf(!file)("source topo import",()=>{
       await owner.query('RESET ROLE');while((await revisions.processNext()).status!=='IDLE');
       await owner.query('SET LOCAL ROLE rockdev_api');await importer.tick();
       expect((await pool.query('SELECT state FROM rockdev.source_topo_imports')).rows).toEqual([{state:'APPLIED'}]);
+      const renders=await pool.query(`SELECT payload->>'idempotencyKey' AS key FROM rockdev.outbox
+        WHERE topic='drawing.revision.reconcile' AND payload->>'reason'='OFFLINE_MARKUP_APPLIED'`);
+      expect(renders.rows.map(row=>row.key)).toEqual([expect.stringMatching(/^drawing-revision:source-import-applied:/)]);
 
       await owner.query('RESET ROLE');
       await owner.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '2 minutes'");
