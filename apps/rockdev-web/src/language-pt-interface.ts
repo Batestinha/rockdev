@@ -1,5 +1,15 @@
 // Portuguese interface text. Authored record names and notes are not translated.
 export const portugueseInterface: Record<string,string> = {
+  "{identified} identified · {received} received by Rockexplorer · {checked} verified in every view":"{identified} identificadas · {received} recebidas no Rockexplorer · {checked} verificadas em todas as vistas",
+  "{count} unresolved source readings":"{count} leituras da fonte por resolver",
+  "Import details by climb":"Detalhes da importação por via",
+  "Source confirms no separate drawing":"A fonte confirma que não há um traçado separado",
+  "Received by Rockexplorer":"Recebida no Rockexplorer",
+  "Awaiting receiver receipt":"À espera de confirmação de receção",
+  "Photo {slot} · route {number}":"Fotografia {slot} · via {number}",
+  "Published drawing verified":"Traçado publicado verificado",
+  "Awaiting publication check":"À espera da verificação da publicação",
+  "Trace verified":"Traçado verificado",
   "Download stored document":"Descarregar documento guardado",
   "Archived source not found":"Fonte arquivada não encontrada",
   "Unable to load the import archive":"Não foi possível carregar o arquivo de importações",

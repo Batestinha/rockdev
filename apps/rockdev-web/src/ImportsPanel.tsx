@@ -1,4 +1,5 @@
 import {ImportArchive} from './ImportArchive.js';
+import {ImportAppearanceProgress} from './ImportAppearanceProgress.js';
 import {ImportCaptureBrowser} from './ImportCaptureBrowser.js';
 import {ImportProposalBatch} from './ImportProposalBatch.js';
 import {ImportLedgerStatus,SourceImportStatus} from './ImportLedgerStatus.js';
@@ -134,6 +135,7 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
     return <Space direction="vertical" className="workspace-panel-content">
       <Segmented value={tab} options={(['climbs','proposals','evidence','history'] as const).map((value,i)=>({value,label:t(['Climbs','Proposals','Evidence','History'][i]!)}))}
         onChange={value=>onChange({...loc,tab:value as ImportTab,page:0})}/>
+      {tab==='climbs'&&source?<ImportAppearanceProgress key={source+'/'+(loc.version??'current')} source={source} version={loc.version} refresh={refresh}/>:null}
       {tab==='climbs'?data?<>{data.sectors.length?<Select aria-label={t('Sector')} value={data.sectorId??undefined} options={data.sectors.map(s=>({value:s.id,label:s.name??t('Unnamed sector')}))}
         onChange={sector=>onChange({...loc,sector,page:0})}/>:null}
         {data.entries.length?data.entries.map(row=><ProblemDetails key={row.id} name={row.name??t('Unnamed climb')} label={row.label??undefined}
