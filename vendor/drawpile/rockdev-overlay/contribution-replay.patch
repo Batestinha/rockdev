@@ -1360,10 +1360,40 @@ diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/
  		}},
  	}}.toJson(QJsonDocument::Compact);
  }
-@@ -103,6 +156,29 @@
+@@ -103,6 +156,59 @@
  class TestTopomareCommandAgentRequest final : public QObject {
  	Q_OBJECT
  private slots:
++	void sourceResetReplayRequiresANativeRouteLayer()
++	{
++		QJsonObject root = QJsonDocument::fromJson(contributionEnvelope()).object();
++		QJsonObject command = root.value(QStringLiteral("request")).toObject();
++		command.insert(QStringLiteral("replayPolicy"),
++			QStringLiteral("SOURCE_IMPORT_EMPTY_ROUTE_LAYER_V1"));
++		root.insert(QStringLiteral("request"), command);
++		topomare::ContributionRequest missingLayer;
++		QString error;
++		QVERIFY(!topomare::parseContributionRequest(
++			QJsonDocument{root}.toJson(QJsonDocument::Compact), missingLayer, error));
++		command.insert(QStringLiteral("targetRouteLayerId"), 257);
++		root.insert(QStringLiteral("request"), command);
++		topomare::ContributionRequest emptyOnly;
++		error.clear();
++		QVERIFY2(topomare::parseContributionRequest(
++			QJsonDocument{root}.toJson(QJsonDocument::Compact), emptyOnly, error),
++			qUtf8Printable(error));
++		QCOMPARE(emptyOnly.targetRouteLayerId, 257);
++		QVERIFY(emptyOnly.requireEmptyRouteLayer);
++		command.insert(QStringLiteral("replayPolicy"),
++			QStringLiteral("SOURCE_IMPORT_ROUTE_LAYER_V1"));
++		root.insert(QStringLiteral("request"), command);
++		topomare::ContributionRequest original;
++		QVERIFY2(topomare::parseContributionRequest(
++			QJsonDocument{root}.toJson(QJsonDocument::Compact), original, error),
++			qUtf8Printable(error));
++		QVERIFY(!original.requireEmptyRouteLayer);
++	}
++
 +	void contributionEnvelopeIsStrictlyBound()
 +	{
 +		topomare::ContributionRequest request;
@@ -1390,7 +1420,7 @@ diff -ruN '--exclude=*.rej' '--exclude=*.orig' topomare-replay-clean.bulWPr/src/
   void renameRetitlesPaintedLayerWithoutChangingArtworkOrAcl()
   {
     drawdance::initCpuSupport(); drawdance::initStaticTiles();
-@@ -228,7 +304,7 @@
+@@ -228,7 +334,7 @@
  				request,
  				QStringLiteral("7:123:01j5a7b8c9d0e1f2g3h4jkmnpq")),
  			QStringLiteral(

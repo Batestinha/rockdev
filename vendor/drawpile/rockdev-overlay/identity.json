@@ -11,7 +11,7 @@
     },
     {
       "path": "contribution-replay.patch",
-      "sha256": "26fc6ee90154c3a974e8c2fa34fb617d81c07eacb55b7204280b8a42d65354d2"
+      "sha256": "6d4ffdae9770311309dc577e821979973d06c414601018e2152da50050726f59"
     },
     {
       "path": "revision-checkpoint.patch",
@@ -91,7 +91,7 @@
     },
     {
       "path": "source-import-route-ink.patch",
-      "sha256": "8e6fa738560984de0f904f022ed42cee9e77eed65aba3f9022ba101ea72f5b93"
+      "sha256": "60a0c884f7558411516a492377341aa6742beb361e2c506471802d04b45812ab"
     },
     {
       "path": "webadmin-high-descriptors.patch",
