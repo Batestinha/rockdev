@@ -8,6 +8,7 @@ import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import type {DatabasePool} from '../database.js';
 import type {RockdevMediaGateway} from './photo-service.js';
 import {catalogTopoPresentation,catalogTopoPublication,hasVisibleTopoInk} from './catalog-topo-presentation.js';
+import {registerClimbingNativeEvidence} from './climbing-native-evidence.js';
 
 const uuid=z.string().uuid(),hash=z.string().regex(/^[a-f0-9]{64}$/u);
 type NativeMedia={place_id:string;photo_id:string;revision_id:string|null;object_key:string;sha256:string;byte_size:string;
@@ -31,6 +32,7 @@ function reference(row:NativeMedia,assetId:string,bindings:ReadonlyMap<string,{i
 export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool:DatabasePool;media?:RockdevMediaGateway},
   authenticate:(request:FastifyRequest)=>Promise<void>){
   const base='/v1/providers/rockdb-explorer',options={onRequest:authenticate};let active=0;
+  registerClimbingNativeEvidence(input.server,input.pool,base+'/climbing-native-evidence',authenticate);
   input.server.get(base+'/climbing-media-changes',options,async(request,reply)=>{
     const query=z.object({after:z.string().regex(/^\d{1,19}$/u),limit:z.coerce.number().int().min(1).max(100).default(20)}).strict().parse(request.query);
     const rows=(await input.pool.query<{sequence:string;place_id:string}>(`SELECT feed.revision::text sequence,feed.place_id
