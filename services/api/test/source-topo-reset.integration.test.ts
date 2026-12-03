@@ -1,4 +1,5 @@
 import {createHash,randomUUID} from "node:crypto";
+import {readFile} from "node:fs/promises";
 import pg,{type PoolClient} from "pg";
 import type {DatabasePool} from "../src/database.js";
 import {describe,expect,it,vi} from "vitest";
@@ -49,7 +50,7 @@ async function rejectedSource(owner:PoolClient,pool:DatabasePool,scenario:string
   const importId=(await owner.query("SELECT id FROM rockdev.source_topo_imports WHERE source_id=$1",[sourceId])).rows[0].id;
   const session="0"+randomUUID().replaceAll("-","").slice(0,25);
   let layer=0, revisionNumber=0;
-  const native={reset:7,painted:false};
+  const native={reset:7,painted:false,occupied:false};
   const agent={
     provisionDocument:async(r:any)=>({schemaVersion:1,status:"succeeded",commandTopic:r.commandTopic,idempotencyKey:r.idempotencyKey,
       payloadSha256:r.payloadSha256,drawingDocumentId:r.drawingDocumentId,sessionAlias:r.bootstrapContract.sessionAlias,
@@ -64,6 +65,7 @@ async function rejectedSource(owner:PoolClient,pool:DatabasePool,scenario:string
       verification:{serverRelease:"2.3.0",protocolVersion:"25.1",layerIdUnique:true,photoLayerUnchanged:true,
         brushPolicy:"AUTHENTICATED_ROUTE_BRUSH_ONLY",structuralWritesOperatorOnly:true,automaticHistoryReset:false}}),
     replayTopoContribution:vi.fn(async(r:any)=>{
+      if(scenario==="misleading failure status")throw new DrawpileCommandAgentRejectedError("contribution_identity_conflict");
       if(r.baseResetStartId!==native.reset)throw new DrawpileCommandAgentRejectedError("session_reset_conflict");
       if(scenario==="occupied after cut"&&r.replayPolicy==="SOURCE_IMPORT_EMPTY_ROUTE_LAYER_V1")
         throw new DrawpileCommandAgentRejectedError("contribution_identity_conflict");
@@ -89,7 +91,7 @@ async function rejectedSource(owner:PoolClient,pool:DatabasePool,scenario:string
     const {numbering,...identity}=request;
     const pngSha=createHash("sha256").update(`fixture revision ${boulder} ${++revisionNumber}`).digest("hex");
     const counts=Object.fromEntries(request.activeLines.map((line:{problemId:string})=>[line.problemId,
-      native.painted||native.reset!==7&&scenario==="occupied cut"?5:0]));
+      native.painted||native.occupied||native.reset!==7&&scenario==="occupied cut"?5:0]));
     return DrawingRevisionResultSchema.parse({...identity,cutResetStartId:native.reset,cutHistoryPosition:20+revisionNumber,
       recordingPrefixSha256:"d".repeat(64),renderedObjectKey:`sha256/${pngSha.slice(0,2)}/${pngSha}`,
       renderedPngSha256:pngSha,renderedPngByteSize:2048,verificationResult:{exactPrefixVerified:true,
@@ -135,7 +137,8 @@ async function rejectedSource(owner:PoolClient,pool:DatabasePool,scenario:string
   const document=(await owner.query("SELECT drawing_document_id FROM rockdev.topo_lines WHERE id=$1",[lines[0].id])).rows[0].drawing_document_id;
   const rejected=async(code:string)=>expect(await run()).toMatchObject({status:"FAILED",failureCode:code,retryable:false});
   native.reset=8;
-  for(const _ of originals)await rejected("agent_rejected_session_reset_conflict");
+  for(const _ of originals)await rejected(scenario==="misleading failure status"
+    ?"agent_rejected_contribution_identity_conflict":"agent_rejected_session_reset_conflict");
   expect(native.painted).toBe(false);
   const view=importer as unknown as {lines(importId:string):Promise<unknown[]>};
   const beforeRecovery=await view.lines(importId);
@@ -149,16 +152,22 @@ async function requestFixtureCut(owner:PoolClient,document:string,key:string){
       'requestedBy',$2::uuid,'reason','OFFLINE_MARKUP_BASE','idempotencyKey',$3::text))`,[document,SOURCE_IMPORT_ACTOR,key]);
 }
 
+async function recoveryKey(owner:PoolClient,contributionId:string){
+  const {rows:[failure]}=await owner.query("SELECT event_id FROM rockdev.source_topo_reset_failure($1)",[contributionId]);
+  return "drawing-revision:source-reset-live:"+contributionId+":"+failure.event_id;
+}
+
 /** The application fixture uses savepoints for initial provisioning. Commit it
  * into a private clone so the later worker polls use real, separate xacts. */
-async function committedResetFixture(file:string,run:(owner:PoolClient,api:pg.Client,seed:DatabasePool)=>Promise<void>){
+async function committedResetFixture(file:string,run:(owner:PoolClient,api:pg.Client,seed:DatabasePool)=>Promise<void>,
+  template:"rockdev"|"rockdev_reset_legacy_424"="rockdev"){
   const url=await discoveryTestDatabaseUrl(file),database="rockdev_reset_"+randomUUID().replaceAll("-","");
   const adminUrl=new URL(url);adminUrl.pathname="/postgres";
   const cloneUrl=new URL(url);cloneUrl.pathname="/"+database;
   const admin=new pg.Client({connectionString:adminUrl.toString()});
   await admin.connect();
   try{
-    await admin.query(`CREATE DATABASE ${database} TEMPLATE rockdev`);
+    await admin.query(`CREATE DATABASE ${database} TEMPLATE ${template}`);
     const pool=new pg.Pool({connectionString:cloneUrl.toString(),max:1});
     const api=new pg.Client({connectionString:cloneUrl.toString()});
     try{
@@ -189,13 +198,19 @@ async function committedResetFixture(file:string,run:(owner:PoolClient,api:pg.Cl
   }finally{await admin.end();}
 }
 
+async function committedTransaction<T>(owner:PoolClient,work:()=>Promise<T>){
+  await owner.query("BEGIN");
+  try{const result=await work();await owner.query("COMMIT");return result;}
+  catch(error){await owner.query("ROLLBACK");throw error;}
+}
+
 describe.skipIf(!file)("source topo session-reset recovery",()=>{
   it("does not lock five waiting rows or block a sixth ready source across ordinary transactions",async()=>{
     await committedResetFixture(file!,async(owner,api,seed)=>{
       await owner.query("BEGIN");
       const waiting=await rejectedSource(owner,seed,"waiting",5);
       const ready=await rejectedSource(owner,seed,"ready",1);
-      await requestFixtureCut(owner,ready.document,"fixture-sixth-fresh-cut");
+      await requestFixtureCut(owner,ready.document,await recoveryKey(owner,ready.originals[0].contribution_id));
       expect(await ready.captureCut()).toMatchObject({status:"SUCCEEDED"});
       const waitingKey="drawing-revision:source-reset:"+waiting.originals[0].contribution_id;
       await requestFixtureCut(owner,waiting.document,waitingKey);
@@ -213,6 +228,20 @@ describe.skipIf(!file)("source topo session-reset recovery",()=>{
         FROM rockdev.outbox WHERE topic='drawing.revision.reconcile' ORDER BY id`)).rows;
       const sourceReplays=async()=> (await owner.query(`SELECT source_reset_replay_of,base_reset_start_id,base_history_position
         FROM rockdev.topo_line_contributions WHERE source_reset_replay_of IS NOT NULL ORDER BY source_reset_replay_of`)).rows;
+      const locks=async()=> (await owner.query(`SELECT line.id,line.xmax::text line_lock,document.xmax::text document_lock,
+        input.xmax::text input_lock,job.xmax::text job_lock
+        FROM rockdev.source_topo_import_lines input JOIN rockdev.source_topo_imports job ON job.id=input.import_id
+        JOIN rockdev.topo_lines line ON line.id=input.line_id
+        JOIN rockdev.drawing_documents document ON document.id=line.drawing_document_id
+        WHERE job.id=$1 ORDER BY line.id`,[waiting.importId])).rows;
+      async function expectIdle(){
+        const before=await locks();
+        const idle=await plan();
+        // A read may set PostgreSQL hint bits and log a full-page image.
+        // The row lock metadata and WAL counters must show no locking poll.
+        expect(idle["WAL Records"]-idle["WAL FPI"]).toBe(0);
+        expect(await locks()).toEqual(before);
+      }
       const pending=await revisions();
 
       await owner.query("UPDATE rockdev.climbing_cache_state SET refreshed_at=clock_timestamp()-interval '2 minutes'");
@@ -224,24 +253,34 @@ describe.skipIf(!file)("source topo session-reset recovery",()=>{
       expect((await plan())["WAL Records"]).toBeGreaterThan(0);
       expect(await sourceReplays()).toMatchObject([{source_reset_replay_of:ready.originals[0].contribution_id,base_reset_start_id:"8"}]);
       expect(await revisions()).toEqual(pending);
-      for(let repeat=0;repeat<2;repeat++)expect((await plan())["WAL Records"]).toBe(0);
+      for(let repeat=0;repeat<2;repeat++)await expectIdle();
       expect(await revisions()).toEqual(pending);
 
       await owner.query("BEGIN");
       expect(await waiting.captureCut()).toMatchObject({status:"SUCCEEDED"});
       await owner.query("COMMIT");
+      // The completed request was from 423. It unblocks the new work but its
+      // checkpoint cannot become a recovery receipt for anyone.
       expect((await plan())["WAL Records"]).toBeGreaterThan(0);
+      expect(await sourceReplays()).toHaveLength(1);
+      for(const _ of waiting.originals){
+        await expectIdle();
+        await owner.query("BEGIN");
+        expect(await waiting.captureCut()).toMatchObject({status:"SUCCEEDED"});
+        await owner.query("COMMIT");
+        expect((await plan())["WAL Records"]).toBeGreaterThan(0);
+      }
       expect((await sourceReplays()).map(row=>row.source_reset_replay_of)).toEqual(
         [...waiting.originals,...ready.originals].map(row=>row.contribution_id).sort());
-      expect((await plan())["WAL Records"]).toBe(0);
+      await expectIdle();
     });
   },30000);
 
-  it.each(["new reset","stored reset","occupied cut","editor lease","changed background","occupied after cut","second reset"])(
+  it.each(["new reset","stored reset","occupied cut","editor lease","changed background","occupied after cut"])(
     "handles a rejected native reset on a source-owned route (%s)",async(scenario)=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const {agent,beforeRecovery,captureCut,document,editing,importId,lines,native,originals,pixel,
-        rejected,run,session,step,tick,view}=await rejectedSource(owner,pool,scenario);
+        rejected,run,session,step,tick,view}=await rejectedSource(owner,pool,scenario,1);
       const prior=(await owner.query("SELECT * FROM rockdev.adapter_command_executions WHERE command_topic='drawpile.topo_contribution.replay' ORDER BY idempotency_key")).rows;
       const state=async()=> (await owner.query("SELECT state,failure_code FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows[0];
       if(scenario==="editor lease"){
@@ -254,13 +293,13 @@ describe.skipIf(!file)("source topo session-reset recovery",()=>{
         }
       }
       if(scenario==="new reset"){
-        await requestFixtureCut(owner,document,"fixture-reset");
+        await requestFixtureCut(owner,document,"drawing-revision:source-reset:"+originals[0].contribution_id);
         expect(await captureCut()).toMatchObject({status:"SUCCEEDED"});
-      }else{
-        await tick();await tick();
-        expect(await state()).toEqual({state:"FAILED",failure_code:"agent_rejected_session_reset_conflict"});
-        if(scenario!=="editor lease")expect(await captureCut()).toMatchObject({status:"SUCCEEDED"});
       }
+      await tick();await tick();
+      expect(await state()).toEqual({state:"FAILED",failure_code:"agent_rejected_session_reset_conflict"});
+      expect(await run()).toEqual({status:"IDLE"});
+      if(scenario!=="editor lease")expect(await captureCut()).toMatchObject({status:"SUCCEEDED"});
       await tick();await tick();
       if(["occupied cut","editor lease","changed background"].includes(scenario)){
         expect(await run()).toEqual({status:"IDLE"});
@@ -287,10 +326,8 @@ describe.skipIf(!file)("source topo session-reset recovery",()=>{
         expect(oldClaim.rows).toEqual([]);
         await expect(editing.launchEditor({userId:SOURCE_IMPORT_ACTOR,displayName:"Editor"},lines[0].id,{mutationId:randomUUID()}))
           .rejects.toMatchObject({code:"drawing_unavailable"});
-        if(scenario==="second reset")native.reset=9;
         for(const _ of originals){
           if(scenario==="occupied after cut")await rejected("agent_rejected_contribution_identity_conflict");
-          else if(scenario==="second reset")await rejected("agent_rejected_session_reset_conflict");
           else expect(await step()).toMatchObject({commandTopic:"drawpile.topo_contribution.replay"});
         }
         expect(await run()).toEqual({status:"IDLE"});
@@ -305,14 +342,160 @@ describe.skipIf(!file)("source topo session-reset recovery",()=>{
           expect(replay.idempotencyKey).not.toBe(original.idempotencyKey);
         }
         await tick();
-        while((await captureCut()).status!=="IDLE");
+        await captureCut();
         await tick();
         expect((await owner.query("SELECT count(*)::int n FROM rockdev.topo_line_contributions")).rows[0].n).toBe(originals.length*2);
-        expect((await state()).state).toBe(["occupied after cut","second reset"].includes(scenario)?"FAILED":"APPLIED");
+        expect((await state()).state).toBe(scenario==="occupied after cut"?"FAILED":"APPLIED");
       }
       expect((await owner.query("SELECT * FROM rockdev.offline_markup_recordings_v9 ORDER BY operation_id")).rows).toEqual(originals);
       expect((await owner.query("SELECT * FROM rockdev.adapter_command_executions WHERE idempotency_key=ANY($1::text[]) ORDER BY idempotency_key",
         [prior.map(command=>command.idempotency_key)])).rows).toEqual(prior);
     });
   });
+
+  it.each(["second replay applies", "third reset exhausts", "occupied live cut", "reused generation"])(
+    "processes a persisted rejected replay with a newer checkpoint (%s)",async(scenario)=>{
+    await committedResetFixture(file!,async(owner,api,seed)=>{
+      await owner.query("BEGIN");
+      const {agent,captureCut,document,importId,native,originals,rejected,run,step,tick}
+        =await rejectedSource(owner,seed,scenario,1);
+      const transaction=<T>(work:()=>Promise<T>)=>committedTransaction(owner,work);
+      const original=originals[0].contribution_id;
+      await requestFixtureCut(owner,document,await recoveryKey(owner,original));
+      expect(await captureCut()).toMatchObject({status:"SUCCEEDED"});
+      await owner.query("COMMIT");
+      const advance=()=>api.query("SELECT rockdev.advance_source_topo_reset_replays()");
+      await advance();
+      const chain=async()=> (await owner.query(`SELECT id,source_reset_replay_of,source_reset_predecessor_id,
+        base_reset_start_id,state FROM rockdev.topo_line_contributions ORDER BY base_history_position,id`)).rows;
+      const [root,first]=await chain();
+      expect(root).toMatchObject({id:original,state:"REJECTED"});
+      expect(first).toMatchObject({source_reset_replay_of:original,source_reset_predecessor_id:null,
+        base_reset_start_id:"8",state:"LAYER_PENDING"});
+
+      // The first verified cut remains in PostgreSQL at generation 8 while the
+      // command fails before ink at generation 9.
+      native.reset=9;
+      await transaction(()=>rejected("agent_rejected_session_reset_conflict"));
+      const commandBefore=(await owner.query("SELECT * FROM rockdev.adapter_command_executions WHERE aggregate_id=$1",[first.id])).rows[0];
+      await requestFixtureCut(owner,document,"fixture-unrelated-cut-after-child-rejected");
+      expect(await transaction(captureCut)).toMatchObject({status:"SUCCEEDED"});
+      await advance();
+      const recoveryRequest=async()=> (await owner.query(`SELECT id,created_at,delivered_at FROM rockdev.outbox
+        WHERE payload->>'idempotencyKey'=$1`,[await recoveryKey(owner,first.id)])).rows;
+      expect(await recoveryRequest()).toHaveLength(1);
+      expect(await chain()).toHaveLength(2);
+      expect(await transaction(run)).toEqual({status:"IDLE"});
+      await advance();
+      expect(await recoveryRequest()).toHaveLength(1);
+
+      if(scenario==="occupied live cut")native.occupied=true;
+      if(scenario==="reused generation")native.reset=7;
+      expect(await transaction(captureCut)).toMatchObject({status:"SUCCEEDED"});
+      await advance();
+      const holds=async()=> (await owner.query(`SELECT target_id,detail->>'reason' reason FROM rockdev.audit_events
+        WHERE action='source_topo_import.reset_replay_held' ORDER BY id`)).rows;
+      if(scenario==="occupied live cut"||scenario==="reused generation"){
+        const reason=scenario==="occupied live cut"?"live_cut_target_layer_nonempty":"live_cut_generation_already_used";
+        expect(await holds()).toEqual([{target_id:first.id,reason}]);
+        expect(await chain()).toHaveLength(2);
+        expect(await transaction(run)).toEqual({status:"IDLE"});
+      }else{
+        const second=(await chain())[2];
+        expect(second).toMatchObject({source_reset_replay_of:original,source_reset_predecessor_id:first.id,
+          base_reset_start_id:"9",state:"LAYER_PENDING"});
+        const read=(await owner.query("SELECT bytes FROM rockdev.recording_provider_objects WHERE contribution_id=$1",[second.id])).rows;
+        expect(read.map(row=>row.bytes)).toEqual([originals[0].bytes]);
+        if(scenario==="third reset exhausts"){
+          native.reset=10;
+          await transaction(()=>rejected("agent_rejected_session_reset_conflict"));
+          await advance();
+          expect(await holds()).toEqual([{target_id:second.id,reason:"reset_replay_limit_reached"}]);
+          expect((await owner.query("SELECT id FROM rockdev.outbox WHERE payload->>'idempotencyKey'=$1",
+            [await recoveryKey(owner,second.id)])).rows)
+            .toEqual([]);
+        }else{
+          expect(await transaction(step)).toMatchObject({commandTopic:"drawpile.topo_contribution.replay"});
+          expect((await chain()).filter(row=>row.state==="APPLIED")).toEqual([{...second,state:"APPLIED"}]);
+          await transaction(tick);
+          expect(await transaction(captureCut)).toMatchObject({status:"SUCCEEDED"});
+          await transaction(tick);
+          expect((await owner.query("SELECT state FROM rockdev.source_topo_imports WHERE id=$1",[importId])).rows)
+            .toEqual([{state:"APPLIED"}]);
+        }
+        expect(await chain()).toHaveLength(3);
+        expect(agent.replayTopoContribution).toHaveBeenCalledTimes(3);
+      }
+      await advance();
+      expect(await transaction(run)).toEqual({status:"IDLE"});
+      expect((await owner.query("SELECT * FROM rockdev.offline_markup_recordings_v9")).rows).toEqual(originals);
+      expect((await owner.query("SELECT * FROM rockdev.adapter_command_executions WHERE aggregate_id=$1",[first.id])).rows)
+        .toEqual([commandBefore]);
+    });
+  },30000);
+
+  it("does not recover a reset label contradicted by the authenticated terminal event",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const {importId,originals,run,tick}=await rejectedSource(owner,pool,"misleading failure status",1);
+      await owner.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',completed_at=clock_timestamp(),
+        failure_code='agent_rejected_session_reset_conflict' WHERE id=$1`,[importId]);
+      await tick();
+      expect(await run()).toEqual({status:"IDLE"});
+      expect((await owner.query("SELECT * FROM rockdev.source_topo_reset_failure($1)",[originals[0].contribution_id])).rows)
+        .toEqual([]);
+      expect((await owner.query(`SELECT id FROM rockdev.outbox
+        WHERE payload->>'idempotencyKey' LIKE 'drawing-revision:source-reset-live:%'`)).rows).toEqual([]);
+    });
+  });
+
+  it.skipIf(process.env.ROCKDEV_SOURCE_RESET_423_UPGRADE!=="1")(
+    "upgrades a terminal 423 child in place after the native generation changes",async()=>{
+    await committedResetFixture(file!,async(owner,api,seed)=>{
+      const advance=()=>api.query("SELECT rockdev.advance_source_topo_reset_replays()");
+      const {native,agent,document,originals,captureCut,rejected,run,step}=await committedTransaction(owner,async()=>{
+        const fixture=await rejectedSource(owner,seed,"deployed 423",1);
+        await requestFixtureCut(owner,fixture.document,"retained-before-native-restart");
+        expect(await fixture.captureCut()).toMatchObject({status:"SUCCEEDED"});
+        return fixture;
+      });
+      await advance();
+      const original=originals[0].contribution_id;
+      const before=(await owner.query(`SELECT id,source_reset_revision_id,base_reset_start_id
+        FROM rockdev.topo_line_contributions WHERE source_reset_replay_of=$1`,[original])).rows[0];
+      expect(before).toMatchObject({base_reset_start_id:"8"});
+      native.reset=9;
+      await committedTransaction(owner,()=>rejected("agent_rejected_session_reset_conflict"));
+      await advance();
+      const legacy=await owner.query("SELECT * FROM rockdev.topo_line_contributions ORDER BY id");
+      expect(legacy.rows.map(row=>row.state)).toEqual(["REJECTED","REJECTED"]);
+      expect(await committedTransaction(owner,run)).toEqual({status:"IDLE"});
+
+      const migration=new URL("../../../db/migrations/424_source_topo_live_reset_recovery.sql",import.meta.url);
+      await committedTransaction(owner,async()=>owner.query(await readFile(migration,"utf8")));
+      const race=()=>Promise.all([advance(),committedTransaction(owner,async()=>{
+        await owner.query("SET LOCAL ROLE rockdev_api");
+        return owner.query("SELECT rockdev.advance_source_topo_reset_replays()");
+      })]);
+      await race();
+      expect(await committedTransaction(owner,run)).toEqual({status:"IDLE"});
+      const key=await recoveryKey(owner,before.id);
+      const request=(await owner.query(`SELECT outbox.id,outbox.created_at>rejection.rejected_at fresh
+        FROM rockdev.outbox outbox CROSS JOIN rockdev.source_topo_reset_failure($1) rejection
+        WHERE outbox.payload->>'idempotencyKey'=$2`,[before.id,key])).rows[0];
+      expect(request.fresh).toBe(true);
+      expect(await committedTransaction(owner,captureCut)).toMatchObject({outboxId:String(request.id),status:"SUCCEEDED"});
+      await race();
+      expect(await committedTransaction(owner,step)).toMatchObject({commandTopic:"drawpile.topo_contribution.replay"});
+      await advance();
+      expect(await committedTransaction(owner,run)).toEqual({status:"IDLE"});
+      const current=(await owner.query("SELECT * FROM rockdev.topo_line_contributions ORDER BY id")).rows;
+      expect(current.filter(row=>row.state==="REJECTED")).toEqual(
+        legacy.rows.map(row=>({...row,source_reset_predecessor_id:null})));
+      const applied=current.filter(row=>row.state==="APPLIED");
+      expect(applied).toMatchObject([{source_reset_replay_of:original,source_reset_predecessor_id:before.id,
+        base_reset_start_id:"9",recording_sha256:legacy.rows[0].recording_sha256}]);
+      expect(applied[0].source_reset_revision_id).not.toBe(before.source_reset_revision_id);
+      expect(agent.replayTopoContribution).toHaveBeenCalledTimes(3);
+    },"rockdev_reset_legacy_424");
+  },30000);
 });

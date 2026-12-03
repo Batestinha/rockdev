@@ -338,8 +338,7 @@ export class SourceTopoImporter{
     return (await this.pool.query<LineRow>(`SELECT line.operation_id,line.batch_id,line.source_problem_id,line.markup,line.line_id,line.contribution_id,
       contribution.state::text contribution_state,contribution.rejection_code
       FROM rockdev.source_topo_import_lines line
-      LEFT JOIN rockdev.topo_line_contributions replay ON replay.source_reset_replay_of=line.contribution_id
-      LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=coalesce(replay.id,line.contribution_id)
+      LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=line.contribution_id
       WHERE line.import_id=$1 ORDER BY line.source_label`,[importId])).rows;
   }
 
