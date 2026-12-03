@@ -40,7 +40,7 @@ FROM cuts cut CROSS JOIN LATERAL (
   JOIN rockdev.topo_line_contributions contribution ON contribution.line_id=line.id
     AND contribution.journal_operation_id=line.mutation_id AND contribution.source_import
     AND contribution.state='APPLIED' AND contribution.applied_at<=revision.verified_at
-  JOIN rockdev.offline_markup_recordings_v9 tape ON tape.contribution_id=contribution.id
+  JOIN rockdev.offline_markup_recordings_v9 tape ON tape.contribution_id=coalesce(contribution.source_reset_replay_of,contribution.id)
     AND tape.operation_id=contribution.journal_operation_id AND tape.line_id=line.id AND tape.photo_id=photo.id
     AND tape.actor_user_id=contribution.actor_user_id AND tape.sha256=contribution.recording_sha256
   JOIN rockdev.offline_sync_batches_v9 batch ON batch.batch_id=tape.batch_id

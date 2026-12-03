@@ -104,7 +104,7 @@ it.skipIf(!socket)('reads native source journals in an isolated database and ref
       CREATE TABLE rockdev.topo_lines(id uuid,drawing_document_id uuid,canonical_problem_id text,semantic_layer_id uuid,
         mutation_id uuid,state text,archived_at timestamptz);
       CREATE TABLE rockdev.topo_line_contributions(id uuid,line_id uuid,journal_operation_id uuid,source_import boolean,
-        state text,applied_at timestamptz,actor_user_id uuid,recording_sha256 text);
+        state text,applied_at timestamptz,actor_user_id uuid,recording_sha256 text,source_reset_replay_of uuid);
       CREATE TABLE rockdev.offline_markup_recordings_v9(contribution_id uuid,operation_id uuid,line_id uuid,photo_id uuid,
         actor_user_id uuid,sha256 text,byte_size bigint,bytes bytea,batch_id uuid);
       CREATE TABLE rockdev.offline_sync_batches_v9(batch_id uuid,actor_user_id uuid,payload jsonb);
@@ -120,7 +120,7 @@ it.skipIf(!socket)('reads native source journals in an isolated database and ref
     await pool.query('INSERT INTO rockdev.media_blobs VALUES($1,$2,NULL)',[blob,cut.background]);
     await pool.query("INSERT INTO rockdev.topo_lines VALUES($1,$2,$3,$4,$5,'ACTIVE',NULL)",
       [row.line,drawing,cut.climb,row.semanticLayer,row.operation]);
-    await pool.query("INSERT INTO rockdev.topo_line_contributions VALUES($1,$2,$3,true,'APPLIED',now()-interval '1 second',$4,$5)",
+    await pool.query("INSERT INTO rockdev.topo_line_contributions VALUES($1,$2,$3,true,'APPLIED',now()-interval '1 second',$4,$5,NULL)",
       [contribution,row.line,row.operation,actor,row.recording]);
     await pool.query('INSERT INTO rockdev.offline_markup_recordings_v9 VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)',
       [contribution,row.operation,row.line,photo,actor,row.recording,row.byteSize,row.bytes,batch]);
@@ -133,6 +133,20 @@ it.skipIf(!socket)('reads native source journals in an isolated database and ref
     const accepted=await ask();
     expect(accepted.statusCode,accepted.body).toBe(200);
     expect(accepted.json().recordings).toEqual([expected]);
+    // The publication's applied contribution is the recovered attempt.
+    // The exact native bytes and markup operation remain in the old journal.
+    const recovery=id();
+    await pool.query("UPDATE rockdev.topo_line_contributions SET state='REJECTED',applied_at=NULL WHERE id=$1",[contribution]);
+    await pool.query(`INSERT INTO rockdev.topo_line_contributions
+      VALUES($1,$2,$3,true,'APPLIED',now()-interval '1 second',$4,$5,$6)`,
+      [recovery,row.line,row.operation,actor,row.recording,contribution]);
+    await pool.query("UPDATE rockdev.source_topo_import_lines SET contribution_id=$1",[recovery]);
+    expect((await ask()).json().recordings).toEqual([expected]);
+    await pool.query("UPDATE rockdev.topo_line_contributions SET source_reset_replay_of=$2 WHERE id=$1",[recovery,id()]);
+    expect((await ask()).statusCode).toBe(404);
+    await pool.query("DELETE FROM rockdev.topo_line_contributions WHERE id=$1",[recovery]);
+    await pool.query("UPDATE rockdev.topo_line_contributions SET state='APPLIED',applied_at=now()-interval '1 second' WHERE id=$1",[contribution]);
+    await pool.query("UPDATE rockdev.source_topo_import_lines SET contribution_id=$1",[contribution]);
     for(const wrong of [{climb:id()},{revision:id()},{png:'c'.repeat(64)},{background:'d'.repeat(64)}])
       expect((await ask({...cut,...wrong})).statusCode).toBe(404);
     await pool.query('UPDATE rockdev.topo_line_contributions SET source_import=false');
