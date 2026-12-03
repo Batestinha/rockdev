@@ -2,9 +2,7 @@ import { readFile } from "node:fs/promises";
 import pg, { type PoolClient } from "pg";
 import type { DatabasePool } from "../src/database.js";
 
-/** All immutable fixtures roll back. Nested service transactions are real SQL
- * savepoints, not mocked successful queries or disabled database guards. */
-export async function discoveryDatabaseFixture(file: string, run: (client: PoolClient, pool: DatabasePool) => Promise<void>) {
+export async function discoveryTestDatabaseUrl(file: string) {
   const url = new URL((await readFile(file, "utf8")).trim());
   const fixturePort = process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_PORT;
   const ports = ["55487", "55488", ...(fixturePort && /^(?:[1-9][0-9]{3,4})$/.test(fixturePort) ? [fixturePort] : [])];
@@ -12,6 +10,13 @@ export async function discoveryDatabaseFixture(file: string, run: (client: PoolC
   const dedicatedContainer = process.env.ROCKDEV_DISCOVERY_TEST_CONTAINER === "1" && url.hostname === "database-test" && url.port === "5432";
   if ((!dedicatedLocal && !dedicatedContainer) || url.pathname !== "/rockdev")
     throw new Error("dedicated discovery PostgreSQL fixture required");
+  return url;
+}
+
+/** All immutable fixtures roll back. Nested service transactions are real SQL
+ * savepoints, not mocked successful queries or disabled database guards. */
+export async function discoveryDatabaseFixture(file: string, run: (client: PoolClient, pool: DatabasePool) => Promise<void>) {
+  const url = await discoveryTestDatabaseUrl(file);
   const pool = new pg.Pool({ connectionString: url.toString(), max: 1 });
   const client = await pool.connect();
   let sequence = 0;

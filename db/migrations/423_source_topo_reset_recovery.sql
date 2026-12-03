@@ -126,6 +126,7 @@ BEGIN
   FOR target IN
     SELECT original.*,line.drawing_document_id,document.latest_verified_revision_id,control.terminal_at,
       job.completed_at previous_completed_at,job.failure_code previous_failure_code,job.id import_id,
+      refresh.exhausted refresh_exhausted,
       (submission.archived_at IS NULL AND photo.deleted_at IS NULL AND blob.purged_at IS NULL
         AND document.state='ACTIVE' AND document.archived_at IS NULL AND document.export_freeze_state='EDITABLE'
         AND document.drawpile_session_ulid=original.base_session_ulid
@@ -148,6 +149,25 @@ BEGIN
       AND event.claim_token=control.current_claim_token AND event.attempt=failed.attempts
       AND event.worker_instance_id=control.current_worker_instance_id AND event.kind='FAILED'
       AND event.terminal AND event.failure_code='agent_rejected_session_reset_conflict'
+    LEFT JOIN rockdev.drawing_revisions latest ON latest.id=document.latest_verified_revision_id
+    LEFT JOIN LATERAL (
+      SELECT o.id,o.created_at,o.settled_at FROM rockdev.outbox o
+      WHERE o.topic='drawing.revision.reconcile' AND o.aggregate_id=document.id
+        AND o.payload->>'idempotencyKey'='drawing-revision:source-reset:'||original.id::text
+      ORDER BY o.id LIMIT 1
+    ) requested ON true
+    LEFT JOIN LATERAL (
+      SELECT o.id,o.created_at FROM rockdev.outbox o
+      WHERE o.topic='drawing.revision.reconcile' AND o.aggregate_id=document.id
+        AND o.delivered_at IS NULL AND o.settled_at IS NULL
+      ORDER BY o.id LIMIT 1
+    ) pending ON true
+    CROSS JOIN LATERAL (VALUES (
+      (requested.id IS NOT NULL AND (requested.settled_at IS NOT NULL
+        OR requested.created_at<statement_timestamp()-interval '30 minutes'))
+      OR (requested.id IS NULL AND pending.id IS NOT NULL
+        AND greatest(pending.created_at,control.terminal_at)<statement_timestamp()-interval '30 minutes')
+    )) refresh(exhausted)
     WHERE original.source_import AND original.source_reset_replay_of IS NULL
       AND original.actor_user_id='5f1c6a10-2b7e-4c3a-9d41-7a0e3c5b1f01'
       AND original.actor_user_id=line.created_by AND original.journal_operation_id=input.operation_id
@@ -157,6 +177,13 @@ BEGIN
       AND failed.state='FAILED' AND failed.last_error=original.rejection_code AND failed.result_payload IS NULL
       AND control.terminal
       AND (job.state='PENDING' OR (job.state='FAILED' AND job.failure_code=original.rejection_code))
+      -- Wait without locking while a healthy renderer owns the cut, or while
+      -- the owner replica cannot answer. These rows must not consume LIMIT.
+      AND EXISTS (SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND
+        (NOT configured OR (ready AND refreshed_at>statement_timestamp()-interval '60 seconds')))
+      AND (refresh.exhausted OR (pending.id IS NULL AND requested.id IS NULL)
+        OR (latest.verified_at>=control.terminal_at AND (latest.requested_at>=control.terminal_at
+          OR rockdev.source_topo_reset_cut(original.id,latest.id))))
       AND NOT EXISTS (SELECT 1 FROM rockdev.audit_events audit WHERE audit.target_type='topo_line_contribution'
         AND audit.target_id=original.id::text AND audit.action='source_topo_import.reset_replay_held')
     ORDER BY control.terminal_at,original.id LIMIT 5 FOR UPDATE OF line,document,input,job SKIP LOCKED
@@ -199,11 +226,7 @@ BEGIN
         VALUES('source-topo-importer','source_topo_import.reset_replayed','source_topo_import',target.import_id::text,
           jsonb_build_object('previousContributionId',target.id,'replayContributionId',recovery,'baseRevisionId',cut.id,
             'previousFailureCode',target.previous_failure_code,'previousCompletedAt',target.previous_completed_at));
-      ELSIF (cut.requested_at>=target.terminal_at AND cut.verified_at>=target.terminal_at) OR EXISTS (
-        SELECT 1 FROM rockdev.outbox WHERE topic='drawing.revision.reconcile' AND aggregate_id=target.drawing_document_id
-          AND payload->>'idempotencyKey'=refresh_key AND (settled_at IS NOT NULL
-            OR created_at<clock_timestamp()-interval '30 minutes')
-      ) THEN
+      ELSIF (cut.requested_at>=target.terminal_at AND cut.verified_at>=target.terminal_at) OR target.refresh_exhausted THEN
         refusal:='fresh_empty_cut_unverified';
       ELSE
         INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
