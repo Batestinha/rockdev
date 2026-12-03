@@ -2,19 +2,22 @@ diff --git a/src/topomare-command-agent-native/provision.cpp b/src/topomare-comm
 index ba1eb9b..7c3509b 100644
 --- a/src/topomare-command-agent-native/provision.cpp
 +++ b/src/topomare-command-agent-native/provision.cpp
-@@ -2613,6 +2613,142 @@ bool runRouteLayer(
+@@ -2613,6 +2613,150 @@ bool runRouteLayer(
  	return true;
  }
  
 +// A source import draws on the problem's ordinary route layer, so people can edit
 +// the result as they would any other line. Rockdev keeps the editor closed until
 +// the import completes, so a retry may replace what an interrupted attempt left.
-+bool isImportableRouteLayer(Document &document, int layerId)
++bool isImportableRouteLayer(
++	Document &document, int layerId, const QString &expectedCode)
 +{
 +	for(const canvas::LayerListItem &layer :
 +		document.canvas()->layerlist()->layerItems()) {
 +		if(layer.id == layerId) {
-+			return isExactLayerPresentation(layer) &&
++			return (expectedCode.isEmpty() || layer.title == expectedCode ||
++				layer.title.startsWith(expectedCode + QLatin1Char(' '))) &&
++				isExactLayerPresentation(layer) &&
 +				isExactRouteAcl(
 +					document.canvas()->aclState()->layerAcl(layer.id));
 +		}
@@ -47,6 +50,7 @@ index ba1eb9b..7c3509b 100644
 +{
 +	libclient::settings::Settings settings;
 +	const int layerId = request.targetRouteLayerId;
++	const QString expectedCode = request.requireEmptyRouteLayer ? request.stableCode : QString{};
 +	{
 +		Document document{
 +			int(libclient::settings::CanvasImplementation::Software), settings};
@@ -71,12 +75,16 @@ index ba1eb9b..7c3509b 100644
 +			error = QStringLiteral("session_reset_conflict");
 +			return false;
 +		}
-+		if(!isImportableRouteLayer(document, layerId)) {
++		if(!isImportableRouteLayer(document, layerId, expectedCode)) {
 +			error = QStringLiteral("contribution_identity_conflict");
 +			return false;
 +		}
 +		const uint8_t contextId = document.client()->myId();
 +		if(!isByteExactEmptyLayer(document, layerId)) {
++			if(request.requireEmptyRouteLayer) {
++				error = QStringLiteral("contribution_identity_conflict");
++				return false;
++			}
 +			const QSize canvasSize = document.canvas()->size();
 +			const net::Message clear = net::makeFillRectMessage(
 +				contextId, uint32_t(layerId), uint8_t(DP_BLEND_MODE_ERASE), 0, 0,
@@ -128,7 +136,7 @@ index ba1eb9b..7c3509b 100644
 +			   true, true, nullptr, nullptr, false, &request)) {
 +			return false;
 +		}
-+		if(!isImportableRouteLayer(verifier, layerId) ||
++		if(!isImportableRouteLayer(verifier, layerId, expectedCode) ||
 +		   isByteExactEmptyLayer(verifier, layerId)) {
 +			error = QStringLiteral("contribution_identity_conflict");
 +			return false;
@@ -145,7 +153,7 @@ index ba1eb9b..7c3509b 100644
  bool runContributionReplay(
  	const ContributionRequest &request, const QByteArray &accountPassword,
  	const QByteArray &operatorPasswordRoot, const QByteArray &recording,
-@@ -2636,6 +2772,11 @@ bool runContributionReplay(
+@@ -2636,6 +2780,11 @@ bool runContributionReplay(
  	if(operatorPassword.isEmpty()) {
  		return false;
  	}
@@ -161,7 +169,7 @@ diff --git a/src/topomare-command-agent-native/request.cpp b/src/topomare-comman
 index 4a36938..62c951a 100644
 --- a/src/topomare-command-agent-native/request.cpp
 +++ b/src/topomare-command-agent-native/request.cpp
-@@ -631,22 +631,46 @@ bool parseContributionRequest(
+@@ -631,22 +631,47 @@ bool parseContributionRequest(
  	}
  
  	const QJsonObject request = root.value(QStringLiteral("request")).toObject();
@@ -173,9 +181,9 @@ index 4a36938..62c951a 100644
 -			"actorUserId", "baseResetStartId", "baseHistoryPosition",
 -			"backgroundPixelSha256", "recordingSha256", "recordingByteSize",
 -			"layerName", "replayPolicy"}) ||
-+	const bool sourceImport =
-+		request.value(QStringLiteral("replayPolicy")).toString() ==
-+		QStringLiteral("SOURCE_IMPORT_ROUTE_LAYER_V1");
++	const QString policy = request.value(QStringLiteral("replayPolicy")).toString();
++	const bool emptyRouteReplay = policy == QStringLiteral("SOURCE_IMPORT_EMPTY_ROUTE_LAYER_V1");
++	const bool sourceImport = emptyRouteReplay || policy == QStringLiteral("SOURCE_IMPORT_ROUTE_LAYER_V1");
 +	if((sourceImport
 +			? !hasExactKeys(
 +				  request,
@@ -214,6 +222,7 @@ index 4a36938..62c951a 100644
 +			return false;
 +		}
 +		out.targetRouteLayerId = int(target);
++		out.requireEmptyRouteLayer = emptyRouteReplay;
 +	}
  	out.idempotencyKey = request.value(QStringLiteral("idempotencyKey")).toString();
  	out.payloadSha256 = request.value(QStringLiteral("payloadSha256")).toString();
@@ -222,12 +231,57 @@ diff --git a/src/topomare-command-agent-native/request.h b/src/topomare-command-
 index a290cbd..ff269ae 100644
 --- a/src/topomare-command-agent-native/request.h
 +++ b/src/topomare-command-agent-native/request.h
-@@ -83,6 +83,8 @@ struct ContributionRequest final {
+@@ -83,6 +83,9 @@ struct ContributionRequest final {
  	int photoLayerId;
  	QString adminDescriptionSha256;
  	QString bootstrapContractSha256;
-+	// Non-zero only for SOURCE_IMPORT_ROUTE_LAYER_V1: ink goes on this route layer.
++	// Non-zero only for source imports: ink goes on this route layer.
 +	int targetRouteLayerId = 0;
++	bool requireEmptyRouteLayer = false;
  };
  
  struct ExportLineMapping final {
+diff --git a/src/topomare-command-agent-native/tests/request.cpp b/src/topomare-command-agent-native/tests/request.cpp
+--- a/src/topomare-command-agent-native/tests/request.cpp
++++ b/src/topomare-command-agent-native/tests/request.cpp
+@@ -156,6 +156,36 @@
+ class TestTopomareCommandAgentRequest final : public QObject {
+-	Q_OBJECT
++	Q_OBJECT
+ private slots:
++	void sourceResetReplayRequiresANativeRouteLayer()
++	{
++		QJsonObject root = QJsonDocument::fromJson(contributionEnvelope()).object();
++		QJsonObject command = root.value(QStringLiteral("request")).toObject();
++		command.insert(QStringLiteral("replayPolicy"),
++			QStringLiteral("SOURCE_IMPORT_EMPTY_ROUTE_LAYER_V1"));
++		root.insert(QStringLiteral("request"), command);
++		topomare::ContributionRequest missingLayer;
++		QString error;
++		QVERIFY(!topomare::parseContributionRequest(
++			QJsonDocument{root}.toJson(QJsonDocument::Compact), missingLayer, error));
++		command.insert(QStringLiteral("targetRouteLayerId"), 257);
++		root.insert(QStringLiteral("request"), command);
++		topomare::ContributionRequest emptyOnly;
++		error.clear();
++		QVERIFY2(topomare::parseContributionRequest(
++			QJsonDocument{root}.toJson(QJsonDocument::Compact), emptyOnly, error),
++			qUtf8Printable(error));
++		QCOMPARE(emptyOnly.targetRouteLayerId, 257);
++		QVERIFY(emptyOnly.requireEmptyRouteLayer);
++		command.insert(QStringLiteral("replayPolicy"),
++			QStringLiteral("SOURCE_IMPORT_ROUTE_LAYER_V1"));
++		root.insert(QStringLiteral("request"), command);
++		topomare::ContributionRequest original;
++		QVERIFY2(topomare::parseContributionRequest(
++			QJsonDocument{root}.toJson(QJsonDocument::Compact), original, error),
++			qUtf8Printable(error));
++		QVERIFY(!original.requireEmptyRouteLayer);
++	}
++
+-	void contributionEnvelopeIsStrictlyBound()
++	void contributionEnvelopeIsStrictlyBound()
+-	{
++	{
+-		topomare::ContributionRequest request;
++		topomare::ContributionRequest request;

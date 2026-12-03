@@ -20,7 +20,8 @@ describe.skipIf(!url)('source topo queue admission against PostgreSQL',()=>{
    CREATE TABLE rockdev.audit_events(actor_service text,action text,target_type text,target_id text,detail jsonb);
    CREATE TABLE rockdev.drawing_documents(photo_id uuid,state text);
    CREATE TABLE rockdev.source_topo_import_lines(import_id uuid,contribution_id uuid);
-   CREATE TABLE rockdev.topo_line_contributions(id uuid,state text);`);
+   CREATE TABLE rockdev.topo_line_contributions(id uuid,state text);
+   CREATE FUNCTION rockdev.advance_source_topo_reset_replays() RETURNS void LANGUAGE sql AS 'SELECT NULL::void';`);
  });
  beforeEach(async()=>{
   await pool.query(`TRUNCATE rockdev.source_topo_imports,rockdev.climbing_cache,rockdev.climbing_cache_state,rockdev.audit_events;

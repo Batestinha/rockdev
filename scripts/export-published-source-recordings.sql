@@ -17,7 +17,8 @@ JOIN LATERAL jsonb_array_elements(r.active_line_mapping) mapping ON mapping->>'p
   AND l.semantic_layer_id=(mapping->>'semanticLayerId')::uuid
 JOIN rockdev.topo_line_contributions c ON c.line_id=l.id AND c.journal_operation_id=l.mutation_id
   AND c.source_import AND c.state='APPLIED' AND c.applied_at<=r.verified_at
-JOIN rockdev.offline_markup_recordings_v9 t ON t.contribution_id=c.id AND t.operation_id=c.journal_operation_id
+JOIN rockdev.offline_markup_recordings_v9 t ON t.contribution_id=coalesce(c.source_reset_replay_of,c.id)
+  AND t.operation_id=c.journal_operation_id
   AND t.line_id=l.id AND t.sha256=c.recording_sha256
 JOIN LATERAL (SELECT markup FROM rockdev.source_topo_import_lines WHERE operation_id=l.mutation_id
   UNION ALL SELECT markup FROM rockdev.source_topo_restyle_lines WHERE operation_id=l.mutation_id) m ON true

@@ -327,7 +327,7 @@ export const DrawpileTopoContributionAgentRequestSchema = CommandEnvelopeSchema.
   recordingSha256: Sha256Schema,
   recordingByteSize: z.number().int().min(1).max(33_554_432),
   layerName: DrawpileLayerNameSchema,
-  replayPolicy: z.enum(["ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1", "SOURCE_IMPORT_ROUTE_LAYER_V1"]),
+  replayPolicy: z.enum(["ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1", "SOURCE_IMPORT_ROUTE_LAYER_V1", "SOURCE_IMPORT_EMPTY_ROUTE_LAYER_V1"]),
   targetRouteLayerId: DrawpileLayerIdSchema.optional(),
   recordingReadAuthorization: z
     .object({
@@ -343,7 +343,7 @@ export const DrawpileTopoContributionAgentRequestSchema = CommandEnvelopeSchema.
   .superRefine((value, context) => {
     if (
       value.idempotencyKey !== `drawpile-contribution:${value.contributionId}` ||
-      (value.replayPolicy === "SOURCE_IMPORT_ROUTE_LAYER_V1") !== (value.targetRouteLayerId !== undefined) ||
+      (value.replayPolicy !== "ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1") !== (value.targetRouteLayerId !== undefined) ||
       value.layerName !== drawpileContributionLayerName(
         value.stableCode,
         value.actorUserId,

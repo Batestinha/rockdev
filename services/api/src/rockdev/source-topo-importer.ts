@@ -54,6 +54,7 @@ export class SourceTopoImporter{
     private readonly upload:{controlOrigin:string;rockdevOrigin:string},private readonly replacements?:RockdevPhotoReplacementService){}
 
   async tick(){
+    await this.pool.query("SELECT rockdev.advance_source_topo_reset_replays()");
     // A cache gap or a media outage is recoverable. Reopen only retained
     // transient failures whose physical owner is present in a fresh replica;
     // keep the exact upload/line identities and audit the previous failure.
@@ -267,7 +268,9 @@ export class SourceTopoImporter{
     if(lines.some(line=>line.contribution_state==="RECEIVED"||line.contribution_state==="LAYER_PENDING"))return;
     const rejected=lines.find(line=>line.contribution_state==="REJECTED");
     if(rejected){
-      await this.pool.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code=$2,completed_at=clock_timestamp() WHERE id=$1`,[row.id,rejected.rejection_code??"native_replay_rejected"]);
+      await this.pool.query(`UPDATE rockdev.source_topo_imports SET state='FAILED',failure_code=$2,completed_at=clock_timestamp()
+        WHERE id=$1 AND state='PENDING' AND EXISTS (SELECT 1 FROM rockdev.source_topo_import_lines
+          WHERE import_id=$1 AND contribution_id=$3 FOR UPDATE)`,[row.id,rejected.rejection_code??"native_replay_rejected",rejected.contribution_id]);
       return;
     }
     await this.finish(row.id,lines[0]!.line_id!,restyled?`late:${lines.length}`:lines.length);
@@ -335,7 +338,8 @@ export class SourceTopoImporter{
     return (await this.pool.query<LineRow>(`SELECT line.operation_id,line.batch_id,line.source_problem_id,line.markup,line.line_id,line.contribution_id,
       contribution.state::text contribution_state,contribution.rejection_code
       FROM rockdev.source_topo_import_lines line
-      LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=line.contribution_id
+      LEFT JOIN rockdev.topo_line_contributions replay ON replay.source_reset_replay_of=line.contribution_id
+      LEFT JOIN rockdev.topo_line_contributions contribution ON contribution.id=coalesce(replay.id,line.contribution_id)
       WHERE line.import_id=$1 ORDER BY line.source_label`,[importId])).rows;
   }
 

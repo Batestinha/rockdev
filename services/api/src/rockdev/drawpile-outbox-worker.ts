@@ -140,6 +140,7 @@ const RenameContextSchema = RouteLayerContextSchema.extend({
 const ContributionContextSchema = z.object({
   contribution_id: UuidSchema,
   source_import: z.boolean(),
+  source_reset_replay: z.boolean().default(false),
   route_layer_id: z.string().nullable(),
   contribution_state: z.enum(["RECEIVED", "LAYER_PENDING", "APPLIED", "REJECTED"]),
   actor_user_id: UuidSchema,
@@ -665,6 +666,7 @@ export class DrawpileOutboxWorker {
              line.semantic_layer_id,
              line.stable_code,
              contribution.source_import,
+             contribution.source_reset_replay_of IS NOT NULL AS source_reset_replay,
              line.drawpile_layer_id::text AS route_layer_id,
              submission.archived_at IS NOT NULL AS submission_archived,
              NOT rockdev.lock_current_media_boulder(boulder.id) AS boulder_unavailable,
@@ -676,7 +678,8 @@ export class DrawpileOutboxWorker {
        AND object.object_id = contribution.recording_object_id
       LEFT JOIN rockdev.offline_markup_recordings_v9 journal
         ON journal.actor_user_id=contribution.actor_user_id AND journal.operation_id=contribution.journal_operation_id
-       AND journal.contribution_id=contribution.id AND journal.sha256=contribution.recording_sha256
+       AND journal.contribution_id=coalesce(contribution.source_reset_replay_of,contribution.id)
+       AND journal.sha256=contribution.recording_sha256
       JOIN rockdev.topo_lines AS line ON line.id = contribution.line_id
       JOIN rockdev.drawing_documents AS document ON document.id = line.drawing_document_id
       JOIN rockdev.protected_photos AS photo ON photo.id = document.photo_id
@@ -747,7 +750,8 @@ export class DrawpileOutboxWorker {
       recordingByteSize,
       layerName,
       ...(context.source_import
-        ? { replayPolicy: "SOURCE_IMPORT_ROUTE_LAYER_V1", targetRouteLayerId: Number(context.route_layer_id) }
+        ? { replayPolicy: context.source_reset_replay ? "SOURCE_IMPORT_EMPTY_ROUTE_LAYER_V1" : "SOURCE_IMPORT_ROUTE_LAYER_V1",
+            targetRouteLayerId: Number(context.route_layer_id) }
         : { replayPolicy: "ATTRIBUTED_IMMUTABLE_BRUSH_BRANCH_V1" }),
       recordingReadAuthorization: authorization,
     });
