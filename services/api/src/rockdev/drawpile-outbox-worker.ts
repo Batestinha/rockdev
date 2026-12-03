@@ -291,7 +291,7 @@ export class DrawpileOutboxWorker {
     );
     const contributionResult = result.rows[0] === undefined
       ? await this.pool.query(
-        `SELECT * FROM rockdev.claim_next_drawpile_contribution_command($1, $2, $3, $4, $5)`,
+        `SELECT * FROM rockdev.claim_next_drawpile_contribution_command_v2($1, $2, $3, $4, $5)`,
         [
           this.#options.workerInstanceId,
           this.#options.recoveryAfterSeconds,

@@ -117,7 +117,21 @@ BEGIN
     'recording.contribution_id = coalesce(contribution.source_reset_replay_of,contribution.id)');
   IF revised=definition THEN RAISE EXCEPTION 'Source reset replay recording provider binding missing'; END IF;
   EXECUTE 'CREATE OR REPLACE VIEW rockdev.recording_provider_objects WITH(security_barrier=true) AS '||revised;
+
+  -- An incumbent worker does not know the empty-only native policy. Leave
+  -- its claim entry point available for ordinary contributions only.
+  SELECT pg_get_functiondef('rockdev.claim_next_drawpile_contribution_command(text,integer,integer,integer,integer)'::regprocedure) INTO definition;
+  revised:=replace(definition,'FUNCTION rockdev.claim_next_drawpile_contribution_command(',
+    'FUNCTION rockdev.claim_next_drawpile_contribution_command_v2(');
+  IF revised=definition THEN RAISE EXCEPTION 'Source reset replay claim procedure missing'; END IF;
+  EXECUTE revised;
+  revised:=replace(definition,'AND contribution.state = ''LAYER_PENDING''',
+    'AND contribution.state = ''LAYER_PENDING'' AND contribution.source_reset_replay_of IS NULL');
+  IF revised=definition THEN RAISE EXCEPTION 'Legacy Drawpile claim filter missing'; END IF;
+  EXECUTE revised;
 END $migration$;
+REVOKE ALL ON FUNCTION rockdev.claim_next_drawpile_contribution_command_v2(text,integer,integer,integer,integer) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION rockdev.claim_next_drawpile_contribution_command_v2(text,integer,integer,integer,integer) TO rockdev_drawpile_worker;
 
 CREATE FUNCTION rockdev.advance_source_topo_reset_replays() RETURNS void
 LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog AS $$

@@ -281,6 +281,10 @@ describe.skipIf(!file)("source topo session-reset recovery",()=>{
         expect(reads).toHaveLength(originals.length);
         for(const recording of reads)
           expect(originals.some(original=>original.contribution_id!==recording.contribution_id&&original.bytes.equals(recording.bytes))).toBe(true);
+        await owner.query("SET LOCAL ROLE rockdev_drawpile_worker");
+        const oldClaim=await owner.query("SELECT * FROM rockdev.claim_next_drawpile_contribution_command('legacy-worker',30,3,1,10)");
+        await owner.query("RESET ROLE");
+        expect(oldClaim.rows).toEqual([]);
         await expect(editing.launchEditor({userId:SOURCE_IMPORT_ACTOR,displayName:"Editor"},lines[0].id,{mutationId:randomUUID()}))
           .rejects.toMatchObject({code:"drawing_unavailable"});
         if(scenario==="second reset")native.reset=9;

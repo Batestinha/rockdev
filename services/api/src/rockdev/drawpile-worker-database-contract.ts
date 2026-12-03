@@ -22,6 +22,7 @@ const EXPECTED_FUNCTIONS = [
   "rockdev.media_boulder(uuid)",
   "rockdev.claim_next_drawpile_command(text,integer,integer,integer,integer)",
   "rockdev.claim_next_drawpile_contribution_command(text,integer,integer,integer,integer)",
+  "rockdev.claim_next_drawpile_contribution_command_v2(text,integer,integer,integer,integer)",
   "rockdev.claim_next_drawpile_session_retirement(text,integer,integer,integer,integer,integer)",
   "rockdev.complete_drawpile_session_retirement(uuid,uuid,integer,jsonb)",
   "rockdev.fail_drawpile_session_retirement(uuid,uuid,integer,text,text,integer,integer)",
