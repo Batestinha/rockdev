@@ -58,7 +58,7 @@ export class ClimbingRenderSync{
       const planned=await renderManifest(c,id,false);
       const state=planned&&(await c.query('SELECT manifest FROM rockdev.climbing_render_states WHERE place_id=$1',[id])).rows[0];
       const same=planned===null||Boolean(state&&canonicalValue(planned)===canonicalValue(state.manifest)&&
-        !(await c.query<{due:boolean}>('SELECT rockdev.climbing_render_promotion_due($1) due',[id])).rows[0]!.due);
+        !(await c.query<{due:boolean}>(`SELECT rockdev.climbing_render_promotion_due($1) OR EXISTS(${MISSING_RENDER_JOBS}) due`,[id])).rows[0]!.due);
       await c.query('COMMIT');return same;
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
@@ -74,16 +74,30 @@ export class ClimbingRenderSync{
         const revision=BigInt(state.revision)+1n;
         await c.query('INSERT INTO rockdev.climbing_render_generations(place_id,revision,manifest) VALUES($1,$2,$3)',[id,revision.toString(),JSON.stringify(manifest)]);
         await c.query('UPDATE rockdev.climbing_render_states SET revision=$2,manifest=$3 WHERE place_id=$1',[id,revision.toString(),JSON.stringify(manifest)]);
-        for(const photo of manifest.photos.filter(photo=>photo.drawingId&&photo.problemIds.length))await c.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
-          SELECT 'drawing.revision.reconcile',d.id,jsonb_build_object('drawingDocumentId',d.id,'requestedBy',d.started_by,'reason','PRESENTATION_UPGRADED',
-            'idempotencyKey','climbing-numbering:'||$2::text||':'||$3::text||':'||d.id) FROM rockdev.drawing_documents d WHERE d.id=$1
-           AND NOT EXISTS(SELECT 1 FROM rockdev.outbox pending WHERE pending.aggregate_id=d.id AND pending.topic='drawing.revision.reconcile' AND pending.delivered_at IS NULL AND pending.settled_at IS NULL)`,
-          [photo.drawingId,id,revision.toString()]);
       }
+      // An older render can still own the pending job when the generation advances.
+      // Its verified result changes the fingerprint and brings this place back here.
+      await c.query(`INSERT INTO rockdev.outbox(topic,aggregate_id,payload)
+        SELECT 'drawing.revision.reconcile',missing.id,jsonb_build_object('drawingDocumentId',missing.id,
+          'requestedBy',missing.started_by,'reason','PRESENTATION_UPGRADED','idempotencyKey',missing.key)
+        FROM (${MISSING_RENDER_JOBS}) missing`,[id]);
       await c.query('SELECT rockdev.promote_climbing_render($1)',[id]);await c.query('COMMIT');return true;
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
 }
+// A current verified cut already satisfies this generation. An outstanding job owns
+// the drawing until it settles. Leave an exhausted job to the normal failure policy.
+const MISSING_RENDER_JOBS=`SELECT d.id,d.started_by,wanted.key FROM rockdev.climbing_render_states state
+  CROSS JOIN LATERAL jsonb_array_elements(state.manifest->'photos') photo
+  JOIN rockdev.drawing_documents d ON d.id=(photo->>'drawingId')::uuid
+  LEFT JOIN rockdev.drawing_revisions r ON r.id=d.latest_verified_revision_id AND r.verified
+  CROSS JOIN LATERAL (SELECT 'climbing-numbering:'||state.place_id||':'||state.revision||':'||d.id AS key) wanted
+  WHERE state.place_id=$1 AND jsonb_array_length(photo->'problemIds')>0
+    AND (r.verification_result#>>'{presentation,numbering,boulderId}' IS DISTINCT FROM state.place_id OR
+         r.verification_result#>>'{presentation,numbering,revision}' IS DISTINCT FROM state.revision::text)
+    AND NOT EXISTS(SELECT 1 FROM rockdev.outbox j WHERE j.aggregate_id=d.id AND j.topic='drawing.revision.reconcile'
+      AND ((j.delivered_at IS NULL AND j.settled_at IS NULL) OR j.payload->>'idempotencyKey'=wanted.key))`;
+
 /** The native render manifest of a place from the owner replica and its photos, drawings and lines, or null when the
  * place is not in the replica. `lock` holds the place's cache row (FOR SHARE) for a render about to be committed. */
 async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean){

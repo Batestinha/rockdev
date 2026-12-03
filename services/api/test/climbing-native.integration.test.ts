@@ -186,6 +186,16 @@ describe.skipIf(!file)('native workflows with the climbing owner enabled',()=>{
           // A proof that no longer matches the plan holds promotion back in both.
           await c.query(`UPDATE rockdev.climbing_render_states SET revision=revision+1 WHERE place_id=$1`,[place]);
           expect(await due()).toBe(false);
+          // The previous cut finished after the plan moved. With the manifest already
+          // current, the next poll must enqueue exactly one cut for the new generation.
+          const reconcile="topic='drawing.revision.reconcile' AND delivered_at IS NULL AND settled_at IS NULL";
+          await c.query(`UPDATE rockdev.outbox SET delivered_at=clock_timestamp() WHERE aggregate_id=$1 AND ${reconcile}`,[drawn.drawingId]);
+          await sync.poll(start+4*RENDER_RECHECK_MS);
+          const pending=async()=>(await c.query(`SELECT payload->>'idempotencyKey' key FROM rockdev.outbox
+            WHERE aggregate_id=$1 AND ${reconcile}`,[drawn.drawingId])).rows;
+          expect(await pending()).toEqual([{key:`climbing-numbering:${place}:${BigInt(state.revision)+1n}:${drawn.drawingId}`}]);
+          await sync.poll(start+5*RENDER_RECHECK_MS);
+          expect(await pending()).toHaveLength(1);
         }
         await c.query('ROLLBACK TO SAVEPOINT lock_free_recheck');await c.query('RELEASE SAVEPOINT lock_free_recheck');
         const server=Fastify();registerClimbingMediaProvider({server,pool},async()=>{});
