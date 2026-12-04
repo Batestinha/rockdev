@@ -69,7 +69,7 @@ if (mode === "build") {
     "apps/rockdev-web/test/browser-workspace-discovery.tsx", "apps/rockdev-web/test/label-browser-proof.ts", "scripts/tests/workspace-discovery-fixtures.mjs",
     "scripts/tests/workspace-discovery-browser.mjs", "scripts/tests/workspace-scan-grid-fixtures.json", "scripts/tests/workspace-grid-background.png",
     "apps/rockdev-web/src/discovery-coverage-layer.ts", "apps/rockdev-web/src/useDiscoveryProgress.ts",
-    "apps/rockdev-web/src/priority-selection.ts", "apps/rockdev-web/src/use-priority-selection.ts", "apps/rockdev-web/src/DiscoveryScanControls.tsx", "apps/rockdev-web/src/PriorityRulesPanel.tsx",
+    "apps/rockdev-web/src/priority-selection.ts", "apps/rockdev-web/src/use-priority-selection.ts",
     "apps/rockdev-web/src/LiveDetectionActivity.tsx", "apps/rockdev-web/src/DiscoveryProgressPanel.tsx", "apps/rockdev-web/src/DownloadLifecycle.tsx", "apps/rockdev-web/src/MapLegend.tsx", "apps/rockdev-web/src/map-vector-filter.ts", "apps/rockdev-web/src/styles.css"];
   const sources = await Promise.all(sourceFiles.map(async path => ({ path, sha256: hash(await readFile(join(repository, path))) })));
   for(const path of ['scripts/tests/workspace-phone-checks.mjs','scripts/tests/workspace-phone-fixtures.mjs',

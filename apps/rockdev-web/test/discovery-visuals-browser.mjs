@@ -53,7 +53,7 @@ if (mode === "build") {
   const sourceFiles = ["apps/rockdev-web/src/RockdevWorkspace.tsx", "apps/rockdev-web/src/MapLayerControl.tsx",
     "apps/rockdev-web/src/PlaceMap.tsx", "apps/rockdev-web/src/MapLegend.tsx", "apps/rockdev-web/src/styles.css",
     "apps/rockdev-web/src/DiscoveryCandidateSymbol.tsx", "apps/rockdev-web/src/discovery-marker.ts", "apps/rockdev-web/src/detector-map-policy.ts",
-    "apps/rockdev-web/src/NationalCoveragePanel.tsx", "apps/rockdev-web/src/discovery-coverage-presentation.ts", "apps/rockdev-web/src/presentation-registry.ts",
+    "apps/rockdev-web/src/discovery-coverage-presentation.ts", "apps/rockdev-web/src/presentation-registry.ts",
     "apps/rockdev-web/src/DetectorReviewPanel.tsx", "apps/rockdev-web/src/discovery-review-presentation.ts",
     "apps/rockdev-web/src/WorkspaceMap.tsx", "apps/rockdev-web/src/GooglePlaceMap.tsx", "apps/rockdev-web/src/map-view-policy.ts",
     "apps/rockdev-web/src/google-map-session.ts", "apps/rockdev-web/src/google-maps-loader.ts",
