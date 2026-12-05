@@ -1,6 +1,7 @@
 import {useRopedSource} from './roped-source.js';
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
-import type {ProblemReference} from '@topomare/rockexplorer';
+import {UnverifiedTag,type ProblemReference} from '@topomare/rockexplorer';
+import type {VerificationEntry} from '@topomare/rockexplorer/climbing/unverified';
 import {useLanguage} from './language.js';
 import {FontGradeSelect} from "./FontGradeSelect.js";
 import {canonicalJson,ROCKDEV_LINE_COLORS,ROCKDEV_DEFAULT_LINE_COLOR,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
@@ -37,7 +38,7 @@ function characteristic(key:"LANDING"|"HIGHBALL"|"TIDE_DEPENDENT",value:unknown)
 /** `roped` marks a route or pitch line: its grade is the owner record's original grade, edited in the route editor,
  * never a Font grade, and boulder-only characteristics (landing, highball) do not apply to it. */
 export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=false,references=[],roped}:{references?:readonly ProblemReference[]|undefined;problem:EditableProblem;onActivity:()=>void;metadataOnly?:boolean;
-  roped?:{grade?:string|undefined;onEdit?:(()=>void)|undefined}|undefined}){
+  roped?:{grade?:string|undefined;gradeVerification?:VerificationEntry|undefined;onEdit?:(()=>void)|undefined}|undefined}){
   const {t}=useLanguage();
   const offline=useRockdevOffline();
   const {loadRecord}=useRopedSource();
@@ -293,7 +294,7 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
   return <Space direction="vertical" style={{width:"100%"}}>
     <Typography.Text type="secondary">{t("Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.")}</Typography.Text>
     {scalar("PROBLEM_NAME")}{roped?<div className="collaboration-field"><span>{t("Grade")}</span>
-      <Typography.Text>{roped.grade??t("Not recorded")}</Typography.Text>
+      <Typography.Text>{roped.grade??t("Not recorded")}</Typography.Text>{roped.grade?<UnverifiedTag entry={roped.gradeVerification} subject={t("Grade")}/>:null}
       {roped.onEdit?<Button size="small" onClick={roped.onEdit}>{t("Edit grade, protection and pitches")}</Button>:
         <Typography.Text type="secondary">{t("Grades, protection and pitches are edited in the route editor.")}</Typography.Text>}</div>:!rating.editable?<div className="collaboration-field"><span>{t("Grade")}</span><Typography.Text>{rating.value??t("Not recorded")}</Typography.Text><Typography.Text type="secondary">{t("Grade is resolved from source evidence and community votes.")}</Typography.Text></div>:scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
     {!metadataOnly&&<><div className="collaboration-field"><span id={`line-color-${problem.id}`}>{t("Line color")}</span>

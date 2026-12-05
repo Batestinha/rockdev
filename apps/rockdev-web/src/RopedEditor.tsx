@@ -3,7 +3,7 @@ import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
 import {SourceAssessmentStatus,sourceAssessmentPending,GradeChip,RopedDetails,RopedSymbol,ClimbLinePending,climbLinePendingReason,UnverifiedTag,fieldVerification,unverifiedAccessibleName} from '@topomare/rockexplorer';
-import type {VerificationEntry} from '@topomare/rockexplorer/climbing/unverified';
+import {VerificationSchema,type VerificationEntry} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -17,6 +17,7 @@ import {ropedEditorBatch,type RopedDraft as Draft} from './roped-editor-batch.js
 import {RockdevMediaPanel} from './DeferredMediaPanel.js';
 import {useLanguage} from './language.js';
 import {useRopedMapPick} from './roped-map-pick.js';
+import {ropedGradeVerification} from './roped-grade-verification.js';
 import {PendingReviewButton} from './PendingReviewButton.js';
 
 export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;create?:{kind:'CLIFF'|'ROUTE';parentId:string}|undefined;onClose:()=>void;onSaved:()=>void}){
@@ -87,7 +88,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
    {climbField('Grade',<Space.Compact style={{width:'100%'}}><Select disabled={!gradeEditable} aria-label={t('Grade system')} value={grade?.system??'FRENCH'} style={{minWidth:150}}
     options={ROUTE_GRADE_SYSTEMS.map(value=>({value,label:value}))} onChange={system=>change({grade:{system,value:grade?.value??''}})}/>
     <Input disabled={!gradeEditable} aria-label={t('Source grade')} value={grade?.value??''} maxLength={100} onChange={e=>change({grade:e.target.value?{system:grade?.system??'FRENCH',value:e.target.value}:null})}/></Space.Compact>)}
-   {converted?<Typography.Paragraph type="secondary">{converted.french?`${t('French')}: ${converted.french.value}`:t('Conversion unavailable')}</Typography.Paragraph>:null}
+   {converted?<><Typography.Paragraph type="secondary">{converted.french?`${t('French')}: ${converted.french.value}`:t('Conversion unavailable')}</Typography.Paragraph><UnverifiedTag entry={fieldVerification(record,'grade')} subject={t('Source grade')}/></>:null}
    {climbField('Length (m)',<InputNumber<number> aria-label={t('Length (m)')} min={0.1} max={100000} value={v.lengthMetres} onChange={lengthMetres=>set({lengthMetres})}/>)}
    {climbField('Bolts',<InputNumber<number> aria-label={t('Bolts')} min={0} max={10000} precision={0} value={v.boltCount} onChange={boltCount=>set({boltCount})}/>)}
    <Space wrap>{climbField('Quickdraws',<InputNumber<number> aria-label={t('Quickdraws')} min={0} max={200} precision={0} value={v.quickdrawCount??null} onChange={quickdrawCount=>set({quickdrawCount})}/>)}
@@ -213,11 +214,11 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
    {kind==='SECTOR'?<Button disabled={!canCliff} onClick={()=>online&&onAddCliff?onAddCliff():setEditor({create:{kind:'CLIFF',parentId:placeId}})}>{t('Add cliff')}</Button>:kind==='CLIFF'?<Button disabled={!canCliff} onClick={()=>setEditor({id:placeId})}>{t('Edit cliff')}</Button>:null}</Space>
   {!online?<Typography.Paragraph type="secondary">{t('Offline: changes are saved on this device and sent when you reconnect.')}</Typography.Paragraph>:null}
   {items.filter(i=>i.kind==='ROUTE').map(i=>{const point=pointOf(i),record=i.view?.record;
-   const verification=record?.verification,nameMark=fieldVerification({verification},'name');return <div key={i.id}><Space wrap>
+   const verification=(record?record.verification:VerificationSchema.safeParse(i.details.verification).data),nameMark=fieldVerification({verification},'name');return <div key={i.id}><Space wrap>
    <Button type="link" aria-label={unverifiedAccessibleName(i.name,nameMark,t)} onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
    <UnverifiedTag entry={nameMark}/>
    {/* The route's shown grade (a project reads "Proj"; a2, 2026-11-20), as on every row that lists a climb. */}
-   {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<><GradeChip grade={i.details.gradeValue}/> <UnverifiedTag entry={fieldVerification({verification},'grade')}/></>:null}
+   {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<><GradeChip grade={i.details.gradeValue}/> <UnverifiedTag entry={ropedGradeVerification(i)}/></>:null}
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
    <ClimbLinePending reason={climbLinePendingReason(record?.climb)}/><SourceAssessmentStatus items={sourceAssessmentPending(record??{...i.details,id:i.id,kind:i.kind},i.view?.ancestors??i.path??[])}/>
    <UnverifiedTag entry={fieldVerification({verification},'climb','rockId')} subject={t('Physical cliff placement')}/>

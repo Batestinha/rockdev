@@ -5,6 +5,7 @@ import {TopoCard,MediaGroups,ClimbLinePending,climbPendingLines,pendingLinesForP
 import {groupProblemVariants} from '@topomare/rockexplorer/climbing/problem-variants';
 import {ExistingProblemPicker} from './ExistingProblemPicker.js';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
+import {ropedGradeVerification} from './roped-grade-verification.js';
 import {loadRopedChildren} from './roped-api.js';
 import {addPitchLineOnPhoto,addRouteOnPhoto,ropedTopoGrade,ropedTopoProtection,type RopedPhotoPending} from './roped-topo-actions.js';
 import {PhotoOrderEditor} from './PhotoOrderEditor.js';
@@ -96,7 +97,7 @@ function problemDetails({problem,variant=false,references,onReference,busy,onEdi
     label:problem.archiveState==='ACTIVE'?problem.label:undefined,
     grade:roped?.item?ropedTopoGrade(roped.item.details):problem.gradeValue??undefined,description:problem.description,
     ...(ropedProtection?{protectionStyle:ropedProtection}:{}),
-    verification:roped?.item?.view?.record.verification??VerificationSchema.safeParse(roped?.item?.details.verification).data,
+    verification:(roped?.item?.view?roped.item.view.record.verification:VerificationSchema.safeParse(roped?.item?.details.verification).data),
 
     references,onReference,characteristics:problem.characteristics,
     badges:<>{variant?<Tag>{t('Variant')}</Tag>:null}{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
@@ -548,6 +549,7 @@ export function RockdevMediaPanel({
       </>:null}
       {editorProblem?<ImportedClimbDetails key={editorProblem.id} id={editorProblem.id} online={offline.online} sources={<CatalogSourceDetails recordId={editorProblem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={editorProblem} references={referencesForPhoto(editorPhoto?.id)} onActivity={reload}
         roped={editorProblem.climb&&editorProblem.climb.kind!=='PROBLEM'?{grade:(()=>{const item=ropedItems.get(editorProblem.climb?.id??editorProblem.id);return item?ropedTopoGrade(item.details):undefined;})(),
+          gradeVerification:ropedGradeVerification(ropedItems.get(editorProblem.climb?.id??editorProblem.id)),
           onEdit:onEditClimb?()=>onEditClimb(editorProblem.climb?.id??editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton active/>}
       <Typography.Text type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</Typography.Text>
       {error?<Alert type="warning" message={tm(error)}/>:null}
@@ -562,6 +564,7 @@ export function RockdevMediaPanel({
       onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
       {problemTarget?.problem?<ImportedClimbDetails id={problemTarget.problem.id} online={offline.online} sources={<CatalogSourceDetails recordId={problemTarget.problem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={problemTarget.problem} references={referencesForPhoto(problemTarget.photoId)} onActivity={reload}
         roped={problemTarget.problem.climb&&problemTarget.problem.climb.kind!=='PROBLEM'?{grade:(()=>{const item=ropedItems.get(problemTarget.problem!.climb!.id);return item?ropedTopoGrade(item.details):undefined;})(),
+          gradeVerification:ropedGradeVerification(ropedItems.get(problemTarget.problem!.climb!.id)),
           onEdit:onEditClimb?()=>onEditClimb(problemTarget.problem!.climb!.id):undefined}:undefined}/></ImportedClimbDetails>:
         <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields draft references={referencesForPhoto(problemTarget?.photoId)} /></Form>}
     </Modal>
