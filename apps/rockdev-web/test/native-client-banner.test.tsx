@@ -18,8 +18,14 @@ const render=(status:unknown)=>renderToStaticMarkup(
 
 
 describe('ordinary native client operator alert',()=>{
-  it('does not warn before installation, while healthy, or for a quiet freeze',()=>{
-    expect(render({...base,state:'unknown',checkedAt:null})).toBe('');
+  it('distinguishes explicit no recorded check from absent legacy status',()=>{
+    const html=render({...base,state:'unknown',checkedAt:null});
+    expect(html).toContain('Estado da atualização dos clientes dos fornecedores indisponível');
+    expect(html).toContain('Ainda não foi registada nenhuma verificação');
+    expect(html).not.toContain('bloqueada');
+    expect(renderToStaticMarkup(<NativeClientUpdateBanner now={now}/>)).toBe('');
+  });
+  it('does not warn while healthy or for a quiet freeze',()=>{
     expect(render(base)).toBe('');
     expect(render({...base,state:'frozen'})).toBe('');
     expect(render({...base,signals:[{provider:'xai',role:'pipeline',code:'no_enabled_subscription'}]})).toContain('Sem subscrição ativa: Grok');

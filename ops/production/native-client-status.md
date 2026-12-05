@@ -8,8 +8,9 @@ grant access to provider accounts, model dispatch, deployment or source writes.
 While that panel is visible, its existing settings refresh also updates the
 notice (bounded to a 15-minute interval). Portuguese notices distinguish a
 blocked or stale updater, a specific provider/model catalogue discrepancy, and
-an otherwise inactive/unavailable state. Unknown before installation and a
-clean frozen state do not generate an alert by themselves. A previous signal is
+an otherwise inactive/unavailable state. An explicit unknown status before the first recorded check produces a
+localized informational notice, not a release-failure alert; an absent
+legacy status and a clean frozen state do not generate notices by themselves. A previous signal is
 not suppressed merely because a subsequent catalogue is incomplete.
 
 The status field is optional for rolling compatibility with older deployments.

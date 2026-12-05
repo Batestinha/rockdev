@@ -21,9 +21,12 @@ function reasonText(reason:string) {
 /** Only rendered in the already authorized import administration surface. */
 export function NativeClientUpdateBanner({status,now=Date.now()}:{status?:Status|undefined;now?:number}) {
   const {t,dateLocale}=useLanguage();
-  // No installed status before the timer first runs: don't alarm operators
-  // because a separately released reader arrived before installer admission.
-  if(!status||!status.checkedAt)return null;
+  // Older APIs have no status object. An explicit unavailable response
+  // from the released API is honest operational information, not failure.
+  if(!status)return null;
+  if(!status.checkedAt)return <Alert type="info" showIcon role="status"
+    message={t('Provider client update status unavailable')}
+    description={t('No provider-client check has been recorded yet.')}/>;
   const checked=Date.parse(status.checkedAt);
   const stale=!Number.isFinite(checked)||now-checked>36*3600*1000;
   const issues=status.signals.filter(s=>affected.has(s.code));

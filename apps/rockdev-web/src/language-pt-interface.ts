@@ -1885,6 +1885,8 @@ export const portugueseInterface: Record<string,string> = {
   "Retire source": "Retirar fonte",
   "Future checks will stop and the source’s climb contributions will enter withdrawal. Its evidence and history are kept.": "As verificações futuras serão suspensas e as contribuições de escalada desta fonte serão retiradas. As evidências e o histórico são preservados.",
   "Could not confirm retirement. Retry to recover the receipt.": "Não foi possível confirmar a retirada. Tente novamente para obter o comprovativo.",
+  "Provider client update status unavailable": "Estado da atualização dos clientes dos fornecedores indisponível",
+  "No provider-client check has been recorded yet.": "Ainda não foi registada nenhuma verificação dos clientes dos fornecedores.",
   "Provider client update blocked": "Atualização dos clientes dos fornecedores bloqueada",
   "Provider client check is stale": "Verificação dos clientes dos fornecedores desatualizada",
   "Provider client or model visibility differs": "Diferença na versão do cliente ou nos modelos disponíveis",
