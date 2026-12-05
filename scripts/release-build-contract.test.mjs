@@ -59,6 +59,29 @@ test("both image build paths bind embedded-editor metadata to their explicit bui
   }
 });
 
+test("protected hosted web hotfix has the reviewed UI heap without changing the shared-host default", async () => {
+  const dockerfile = await readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8");
+  const webStage = dockerfile.split("FROM build-source AS web-build\n")[1]?.split("\nFROM ")[0];
+  assert.ok(webStage, "web build stage must exist");
+  assert.match(webStage, /ARG ROCKDEV_WEB_BUILD_HEAP_MB=1280\n/u);
+  assert.match(webStage, /case "\$ROCKDEV_WEB_BUILD_HEAP_MB" in 1280\|4096\)/u);
+  assert.match(webStage, /export NODE_OPTIONS="--max-old-space-size=\$ROCKDEV_WEB_BUILD_HEAP_MB"/u);
+  assert.match(webStage, /npm --workspace @topomare\/rockdev-contracts run build/u);
+  assert.match(webStage, /npm --workspace @topomare\/rockdev-web-ui run build/u);
+  assert.match(webStage, /npm --workspace @topomare\/rockdev-web run build/u);
+  assert.match(webStage, /node scripts\/verify-web-release\.mjs apps\/rockdev-web\/dist/u);
+  assert.equal(dockerfile.split("ROCKDEV_WEB_BUILD_HEAP_MB").length, 4);
+  const workflow = await readFile(resolve(repositoryRoot, ".github/workflows/protected-rockdev-web-hotfix.yml"), "utf8");
+  assert.match(workflow, /runs-on: ubuntu-24\.04/u);
+  assert.match(workflow, /environment: protected-geospatial-builder/u);
+  assert.match(workflow, /--target web/u);
+  assert.match(workflow, /--build-arg "ROCKDEV_WEB_BUILD_HEAP_MB=4096"/u);
+  for (const gate of ["npm run typecheck", "npm --workspace @topomare/rockdev-web test",
+    "npm run test:release-policies", "npm run test:drawpile-browser"]) assert.ok(workflow.includes(gate));
+  const uiWorkflow = await readFile(resolve(repositoryRoot, ".github/workflows/ui-qualification.yml"), "utf8");
+  assert.match(uiWorkflow, /browser:[\s\S]*?NODE_OPTIONS: --max-old-space-size=4096/u);
+});
+
 test("compiled web releases reject development mode and missing offline shell registration", async () => {
   const directory = await mkdtemp(resolve(tmpdir(), "rockdev-web-release-"));
   try {

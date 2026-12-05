@@ -37,3 +37,11 @@ English retains its supplied description. The notice's typed diagnostic code
 remains intact. Run the existing full-source language coverage and focused
 banner render regressions together; no change to API access or account action
 semantics.
+
+The protected hosted web hotfix's optimized web build uses the same
+4096 MiB Node heap as the hosted UI browser qualification. The generic
+Dockerfile web target retains its 1280 MiB shared-host default; the only
+supported override in that stage is the protected 4096 MiB build value.
+The complete source typecheck, web tests, release policy tests, Drawpile
+browser test, production compilation and compiled-web validator remain
+required. No application runtime or host memory limit is modified.

@@ -123,7 +123,11 @@ COPY db db
 ENV NODE_ENV=production
 RUN node -e 'for (const key of ["VITE_DRAWPILE_EXTAUTH_GROUP","VITE_ROCKDEV_MERGIN_URL","VITE_ROCKDEV_DRAWPILE_CLIENT_URL","VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE","VITE_ROCKDEV_MAP_TILE_ATTRIBUTION","VITE_ROCKDEV_MAP_PMTILES_URL","VITE_ROCKDEV_MAP_SOURCE_VERSION"]) { if (!process.env[key]) throw new Error(`missing required release build input ${key}`); }'
 FROM build-source AS web-build
-RUN export NODE_OPTIONS=--max-old-space-size=1280 \
+# Keep the shared-host default small; the protected hosted hotfix may use
+# the same 4 GiB heap as the hosted optimized UI browser qualification.
+ARG ROCKDEV_WEB_BUILD_HEAP_MB=1280
+RUN case "$ROCKDEV_WEB_BUILD_HEAP_MB" in 1280|4096) ;; *) echo 'invalid web build heap' >&2; exit 1;; esac \
+    && export NODE_OPTIONS="--max-old-space-size=$ROCKDEV_WEB_BUILD_HEAP_MB" \
     && npm --workspace @topomare/rockdev-contracts run build \
     && npm --workspace @topomare/rockdev-web-ui run build \
     && npm --workspace @topomare/rockdev-web run build \

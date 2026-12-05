@@ -115,6 +115,7 @@ jobs:
             --tag "$image_tag" \
             --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
             --metadata-file "$metadata_path" \
+            --build-arg "ROCKDEV_WEB_BUILD_HEAP_MB=4096" \
             --build-arg "ROCKDEV_NODE_IMAGE=$ROCKDEV_NODE_IMAGE" \
             --build-arg "ROCKDEV_NGINX_IMAGE=$ROCKDEV_NGINX_IMAGE" \
             --build-arg "ROCKDEV_MERGIN_BACKEND_IMAGE=$ROCKDEV_MERGIN_BACKEND_IMAGE" \
