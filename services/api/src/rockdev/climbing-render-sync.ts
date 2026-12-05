@@ -129,18 +129,18 @@ export async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:b
   // exactly superseded view from the next verified presentation; historical
   // native assets and source imports remain untouched. Do not read image_bytes.
   const sourcePhotos=photos.filter(photo=>photo.source_owned);
-  const sourceIds=[...new Set(problems.flatMap(record=>record.sources.map(source=>source.sourceId)))];
-  const imports=sourcePhotos.length<2||!sourceIds.length?[]:(await c.query<SourceImportLine>(`SELECT i.photo_id,i.boulder_id,i.source_id,i.source_page,i.image_sha256,l.line_id,l.source_problem_id,
+  const imports=sourcePhotos.length<2?[]:(await c.query<SourceImportLine>(`SELECT i.photo_id,i.boulder_id,i.source_id,i.source_page,i.image_sha256,i.state,i.provisional,l.line_id,l.source_problem_id,
       (l.line_id IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM rockdev.topo_line_contributions owned WHERE owned.id=l.contribution_id AND owned.line_id=l.line_id AND owned.source_import AND owned.state='APPLIED')
        OR EXISTS(SELECT 1 FROM rockdev.topo_line_contributions ink WHERE ink.line_id=l.line_id AND NOT ink.source_import)
        OR EXISTS(SELECT 1 FROM rockdev.audit_events edited WHERE edited.target_type IN ('rockdev.media_workflow','topo.problem')
-          AND edited.target_id=l.line_id::text AND edited.actor_user_id IS NOT NULL AND edited.actor_user_id<>$4::uuid
+          AND edited.target_id=l.line_id::text AND edited.actor_user_id IS NOT NULL AND edited.actor_user_id<>$2::uuid
           AND edited.action NOT IN ('drawpile.scoped_editor.launch_issued','drawpile.scoped_editor.disconnected')))) human_ink
       FROM rockdev.source_topo_imports i LEFT JOIN rockdev.source_topo_import_lines l ON l.import_id=i.id
-      WHERE i.source_id=ANY($2::text[]) AND i.image_sha256=ANY($3::text[]) AND i.photo_id=ANY($1::uuid[]) AND i.state='APPLIED' ORDER BY i.photo_id,i.id,l.line_id LIMIT 8193`,
-    [sourcePhotos.map(photo=>photo.photo_id),sourceIds,sourcePhotos.map(photo=>photo.image_sha256),SOURCE_IMPORT_ACTOR])).rows;
-  if(imports.length>8192)throw Error('Native source supersession exceeds its proof bound');
-  const obsolete=supersededCanonicalSourcePhotos(photos,lines,imports,problems,id);
+      WHERE i.photo_id IS NOT NULL AND i.photo_id=ANY($1::uuid[]) ORDER BY i.photo_id,i.id,l.line_id LIMIT 8193`,
+    [sourcePhotos.map(photo=>photo.photo_id),SOURCE_IMPORT_ACTOR])).rows;
+  // All associations must fit the proof bound. A truncated roster cannot
+  // suppress any pane, but the established presentation path still works.
+  const obsolete=imports.length>8192?new Set<string>():supersededCanonicalSourcePhotos(photos,lines,imports,problems,id);
   const inputs:NativeTopoPhoto[]=photos.filter(photo=>!obsolete.has(photo.photo_id)).map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
     lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id&&shown.has(line.canonical_problem_id!)).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
       stableCode:line.stable_code,revision:Number(line.metadata_revision)}))}));

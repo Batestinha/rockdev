@@ -9,7 +9,7 @@ function fixture(){
     id:photo.photo_id+'-'+route,drawing_document_id:photo.drawing_id!,canonical_problem_id:route,source_owned:photo.source_owned})));
   const imports:SourceImportLine[]=photos.slice(0,2).flatMap(photo=>lines.filter(line=>line.drawing_document_id===photo.drawing_id).map(line=>({
     photo_id:photo.photo_id,boulder_id:'holder',source_id:'source',source_page:8,image_sha256:photo.image_sha256,
-    line_id:line.id,source_problem_id:line.canonical_problem_id,human_ink:false})));
+    line_id:line.id,source_problem_id:line.canonical_problem_id,state:'APPLIED',provisional:false,human_ink:false})));
   imports.push({...imports[0]!,line_id:null,source_problem_id:null});
   const problems=['one','two'].map(id=>({id,parentId:'owner-holder',stage:'PUBLISHED',sources:[{sourceId:'source',subjectId:id+'-subject'}],
     media:[{id:'new-media',provider:'CATALOG',kind:'PHOTO',status:'READY',sha256:'new',
@@ -31,6 +31,12 @@ describe('source-owned topo presentation',()=>{
       (f:ReturnType<typeof fixture>)=>{f.photos[0]!.source_owned=false;},
       (f:ReturnType<typeof fixture>)=>{f.lines[0]!.source_owned=false;},
       (f:ReturnType<typeof fixture>)=>{f.imports[0]!.human_ink=true;},
+      (f:ReturnType<typeof fixture>)=>{f.imports.push({...f.imports[0]!,source_id:'other-source'});},
+      (f:ReturnType<typeof fixture>)=>{f.imports.push({...f.imports[0]!,image_sha256:'different-body'});},
+      (f:ReturnType<typeof fixture>)=>{f.imports.push({...f.imports[0]!,state:'PENDING',line_id:null,source_problem_id:null});},
+      (f:ReturnType<typeof fixture>)=>{f.imports.push({...f.imports[0]!,state:'APPLIED',line_id:null});},
+      (f:ReturnType<typeof fixture>)=>{f.imports.push({...f.imports[0]!,state:'FAILED'});},
+      (f:ReturnType<typeof fixture>)=>{f.imports.push({...f.imports[0]!,provisional:true});},
       (f:ReturnType<typeof fixture>)=>{f.imports[0]!.source_problem_id='other';},
       (f:ReturnType<typeof fixture>)=>{f.imports.splice(1,1);},
       (f:ReturnType<typeof fixture>)=>{f.imports[2]!.source_page=9;},
@@ -63,6 +69,7 @@ describe('source-owned topo presentation',()=>{
   });
   it.runIf(Boolean(process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_CASE))('reopens the independently archived current owner and native evidence projection',()=>{
     const f=JSON.parse(readFileSync(process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_CASE!,'utf8'));
+    expect(f.imports.every((r:SourceImportLine)=>typeof r.provisional==='boolean'&&r.state==='APPLIED')).toBe(true);
     expect([...supersededCanonicalSourcePhotos(f.photos,f.lines,f.imports,f.problems,f.ownerPlaceId)]).toEqual(f.expected);
   });
 });
@@ -90,5 +97,13 @@ it.runIf(Boolean(process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_CASE&&process.en
     const result=await renderManifest({query:q} as unknown as Parameters<typeof renderManifest>[0],f.ownerPlaceId,false);
     expect(result!.photos.map(p=>p.photoId)).toEqual(f.photos.filter((p:{photo_id:string})=>!f.expected.includes(p.photo_id)).map((p:{photo_id:string})=>p.photo_id));
     expect(result!.photos[0]!.problemIds).toHaveLength(5);
-    expect(calls.some(sql=>sql.includes('linked')||sql.includes('source_import'))).toBe(true);
+    const associations=calls.find(sql=>sql.includes('FROM rockdev.source_topo_imports'))!;
+    // The actual ordinary SQL must bring back every association by candidate
+    // photo ID, not pre-discard the source/bytes/state we are trying to prove.
+    const where=associations.slice(associations.lastIndexOf('WHERE i.photo_id'));
+    expect(where).toContain('i.photo_id=ANY($1::uuid[])');
+    expect(where).not.toMatch(/i\.(source_id|image_sha256|state|provisional)\s*(=|IN)/u);
+    f.imports.push({...f.imports.find((x:SourceImportLine)=>x.photo_id===f.expected[0]),source_id:'unrelated-source',image_sha256:'conflicting-bytes',state:'PENDING'});
+    const crossed=await renderManifest({query:q} as unknown as Parameters<typeof renderManifest>[0],f.ownerPlaceId,false);
+    expect(crossed!.photos.map(p=>p.photoId).sort()).toEqual(f.photos.map((p:{photo_id:string})=>p.photo_id).sort());
   });

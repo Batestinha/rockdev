@@ -8,8 +8,14 @@ one coherent native/owner-cache snapshot, before ordinary shared numbering.
 
 It requires two actual native photos from the same source, page and holder with
 the same complete active canonical route roster; every native line must bind
-its exact source-import row and an applied source ink contribution. System
-upload/line provenance and the absence of independent ink or authored metadata
+its exact source-import row and an applied source ink contribution. Every association for a candidate photo is looked up by photo ID, not
+filtered by a candidate source/image/state. A same-scope APPLIED header with
+no line is harmless; a pending, provisional, failed or unresolved source
+line, inconsistent source/page/image or duplicate crossed relation prevents
+suppression. Migration 421 supplies the exact photo-ID index; no image body
+read or broad tuple scan. If the complete association roster exceeds its
+proof bound, the ordinary renderer keeps the photos.
+System upload/line provenance and the absence of independent ink or authored metadata
 changes are required. The unique replacement must appear in every current
 owner route as an explicitly prepared, READY Catalog PHOTO, from that source
 and page, with an exact verified drawing reference. A retained old digest,
