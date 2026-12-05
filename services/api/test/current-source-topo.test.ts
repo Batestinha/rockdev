@@ -90,7 +90,7 @@ it.runIf(Boolean(process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_CASE&&process.en
       if(sql.includes('SELECT record FROM rockdev.climbing_cache WHERE id'))return {rows:[{record:place}]};
       if(sql.includes('FROM rockdev.climbing_media_bindings binding'))return {rows:f.photos};
       if(sql.includes('FROM rockdev.topo_lines'))return {rows:f.lines.map((r:unknown,i:number)=>({...r as object,stable_code:String(i+1),metadata_revision:'1'}))};
-      if(sql.includes('SELECT record FROM rockdev.climbing_cache'))return {rows:f.problems.map((r:object)=>({record:{...r,revision:7}}))};
+      if(sql.includes('SELECT record FROM rockdev.climbing_cache'))return {rows:f.problems.map((r:{id:string})=>({record:{...r,revision:f.rootRevisions?.[r.id]??4}}))};
       if(sql.includes('FROM rockdev.source_topo_imports'))return {rows:f.imports};
       throw Error('unexpected SQL');
     };
