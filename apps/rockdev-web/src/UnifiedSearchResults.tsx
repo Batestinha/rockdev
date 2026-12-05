@@ -1,3 +1,4 @@
+import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbLinePending,climbLinePendingReason,fieldVerification,GradeChip,UnverifiedTag,unverifiedAccessibleName} from '@topomare/rockexplorer';
 import {useCallback,useMemo} from "react";
 import {Alert,Button,List,Space,Tag,Typography} from "antd";
@@ -39,7 +40,11 @@ export function UnifiedSearchResults({q,kind,stage,includeBusted=false,archive,f
         <Button type="link" aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)}
           onClick={()=>open(node)}>{node.name} <Tag>{t(node.kind.toLowerCase())}</Tag></Button>
         <UnverifiedTag entry={fieldVerification(node,'name')}/>
-        <Typography.Text type="secondary">{node.path.slice(0,-1).map(part=>part.name).join(" › ")}</Typography.Text>
+        <Typography.Text type="secondary">{node.path.slice(0,-1).map((part,index)=>{
+          const verification='verification' in part?VerificationSchema.safeParse(part.verification).data:undefined;
+          return <span key={part.nodeId}>{index?' › ':null}{part.name}
+            <UnverifiedTag entry={fieldVerification({verification},'name')??fieldVerification({verification},'printedLabel')} subject={t('Name')}/></span>;
+        })}</Typography.Text>
         <UnverifiedTag entry={fieldVerification(node,'climb','rockId')} subject={t('Physical cliff placement')}/>
         {node.grade?<><GradeChip grade={node.grade}/><UnverifiedTag entry={fieldVerification(node,'grade')}/></>:null}
         <ClimbLinePending reason={climbLinePendingReason(node)}/>

@@ -1,3 +1,4 @@
+import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
 import {approachDisplayName,useExplorerLanguage,ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
@@ -427,7 +428,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location?:GeoJSON.Geometry|undefined;node?:Extract<AncestorFrame,{node:unknown}>['node']|undefined}>();
   // A selected parking is marked on the map as RockDB marks it (e7, 11-21), even when no live sector's access lists it (its
   // sectors archived): only the selected one, never added to the general parking layer.
-  const [cliffPlacement,setCliffPlacement]=useState<{routeId:string;cliffName:string;mark:NonNullable<ReturnType<typeof fieldVerification>>}>();
+  const [cliffPlacement,setCliffPlacement]=useState<{routeId:string;cliffName:string;mark:NonNullable<ReturnType<typeof fieldVerification>>;nameMark?:ReturnType<typeof fieldVerification>}>();
   const frameObservation=useRef(0);
   const [selectedParking,setSelectedParking]=useState<WorkspaceAccessOverlay['parkings'][number]>();
   const onCanonicalView=useCallback((view:RecordViewV2,item?:ClimbingExplorerItem)=>{
@@ -441,7 +442,9 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       else setRecordFrame(current=>current?.id===record.id?current:{id:record.id,node:found.node});return;}};
     const markedPlacement=fieldVerification(record,'climb','rockId');
     const cliff=markedPlacement&&record.parentId===record.climb?.rockId?view.ancestors.find(a=>a.id===record.parentId&&a.kind==='CLIFF'):undefined;
-    setCliffPlacement(cliff&&markedPlacement?{routeId:record.id,cliffName:cliff.name,mark:markedPlacement}:undefined);
+    const cliffNameVerification=cliff&&'verification' in cliff?VerificationSchema.safeParse(cliff.verification).data:undefined;
+    setCliffPlacement(cliff&&markedPlacement?{routeId:record.id,cliffName:cliff.name,mark:markedPlacement,
+      nameMark:fieldVerification({verification:cliffNameVerification},'name')}:undefined);
     const upward=[...view.ancestors].reverse().filter(ancestor=>!['ROUTE','PITCH'].includes(ancestor.kind)&&
       !(markedPlacement&&ancestor.id===record.climb?.rockId)).map(ancestor=>ancestor.id);
     if(record.kind==='PARKING')setSelectedParking(selectedParkingMarker(view,item));
@@ -2456,7 +2459,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {navigationAvailable?<NavigationPanel {...route.panel} searchSelection={geographicSelection}/>:null}
                 {navigationAvailable?<NavigationView {...route.view}/>:null}
                 <div className="workspace-map-notices">
-                  {cliffPlacement&&cliffPlacement.routeId===selectedPlaceId?<div role="status">{t('Physical cliff placement')} · {cliffPlacement.cliffName} <UnverifiedTag entry={cliffPlacement.mark}/></div>:null}
+                  {cliffPlacement&&cliffPlacement.routeId===selectedPlaceId?<div role="status">{t('Physical cliff placement')} · {cliffPlacement.cliffName} <UnverifiedTag entry={cliffPlacement.nameMark} subject={t('Name')}/><UnverifiedTag entry={cliffPlacement.mark}/></div>:null}
                   {!compactLayout&&mainView==='map'?globalNotices:null}
                   {mapInteractionNotices}
                   {connectivityAlert}

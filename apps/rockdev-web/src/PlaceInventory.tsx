@@ -60,7 +60,8 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
     if(!shouldIncludeBusted(props.includeBusted,props.stage)&&chain.some(item=>item.lifecycle==="BUSTED"))continue;
     const prefix=root?.kind==="REGION"?[]:[{nodeId:"branch:ungrouped",name:"Ungrouped",kind:"BRANCH" as const}];
     const identity=(item:RockdevPlaceV5)=>(item.kind==='PLACE'?'landmark:':'place:')+item.placeId;
-    const path=[...prefix,...chain.map(item=>({nodeId:identity(item),name:item.name,kind:item.kind==='PLACE'?'LANDMARK' as const:item.kind}))];
+    const path=[...prefix,...chain.map(item=>({nodeId:identity(item),name:item.name,kind:item.kind==='PLACE'?'LANDMARK' as const:item.kind,
+      ...('record' in item&&item.record.verification?{verification:item.record.verification}:{})}))];
     const archiveState=chain.some(item=>item.lifecycle==='ARCHIVED')?'ARCHIVED' as const:'ACTIVE' as const;
     if(props.archive!=="ALL"&&props.archive!==archiveState)continue;
     if(props.kind&&props.kind!==place.kind&&(place.kind!=="BOULDER"||place.featureKind!==props.kind))continue;
@@ -97,7 +98,7 @@ export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:Readonl
   return {id:node.nodeId,parentId:node.parentNodeId,name:node.name,kind:node.kind,
     // The owner's unverified marks (core 2.6.1): the shared list tags the row's name and grade.
     ...(node.verification?{verification:node.verification}:{}),
-    path:node.path.map(part=>({id:part.nodeId,name:part.name,kind:part.kind})),updatedAt:node.lastEditedAt,
+    path:node.path.map(({nodeId,...part})=>({id:nodeId,...part})),updatedAt:node.lastEditedAt,
     facility:node.facility,grade:node.grade,description:node.description??undefined,mapTargetId:relatedClimb??node.mapPlaceId,
     mediaTargetId:relatedClimb??(['BOULDER','PHOTO','PROBLEM'].includes(node.kind)?node.mapPlaceId:null),hasChildren:node.hasChildren,matched:node.matched,
     linePendingReason,review,
