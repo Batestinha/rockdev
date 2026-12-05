@@ -66,3 +66,29 @@ describe('source-owned topo presentation',()=>{
     expect([...supersededCanonicalSourcePhotos(f.photos,f.lines,f.imports,f.problems,f.ownerPlaceId)]).toEqual(f.expected);
   });
 });
+
+it.runIf(Boolean(process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_CASE&&process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_PLACE))
+  ('runs the ordinary manifest compiler with five genuine current owner roots and the historical native roster',async()=>{
+    const path=process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_CASE!;
+    const f=JSON.parse(readFileSync(path,'utf8'));
+    const owner=JSON.parse(readFileSync(process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_PLACE!,'utf8'));
+    const place=owner.ownerRocks.find((r:{id:string})=>r.id===f.ownerPlaceId).state.record;
+    const {renderManifest}=await import('../src/rockdev/climbing-render-sync.js');
+    // SQL projection double only: owner/line identities and source proof are
+    // the archived originals; ordinal metadata needed by the stock compiler
+    // is synthetic. The private operator exercises the actual SQL separately.
+    const calls:string[]=[];
+    const q=async(sql:string)=>{
+      calls.push(sql);
+      if(sql.includes('SELECT record FROM rockdev.climbing_cache WHERE id'))return {rows:[{record:place}]};
+      if(sql.includes('FROM rockdev.climbing_media_bindings binding'))return {rows:f.photos};
+      if(sql.includes('FROM rockdev.topo_lines'))return {rows:f.lines.map((r:unknown,i:number)=>({...r as object,stable_code:String(i+1),metadata_revision:'1'}))};
+      if(sql.includes('SELECT record FROM rockdev.climbing_cache'))return {rows:f.problems.map((r:object)=>({record:{...r,revision:7}}))};
+      if(sql.includes('FROM rockdev.source_topo_imports'))return {rows:f.imports};
+      throw Error('unexpected SQL');
+    };
+    const result=await renderManifest({query:q} as unknown as Parameters<typeof renderManifest>[0],f.ownerPlaceId,false);
+    expect(result!.photos.map(p=>p.photoId)).toEqual(f.photos.filter((p:{photo_id:string})=>!f.expected.includes(p.photo_id)).map((p:{photo_id:string})=>p.photo_id));
+    expect(result!.photos[0]!.problemIds).toHaveLength(5);
+    expect(calls.some(sql=>sql.includes('linked')||sql.includes('source_import'))).toBe(true);
+  });
