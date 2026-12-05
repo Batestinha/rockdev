@@ -90,7 +90,7 @@ const productionMigrationTargets = new Set([
   "275_published_imagery_overviews.sql",
   "276_container_boundary_colors.sql",
   "277_actor_map_preferences.sql", "278_map_pack_v12_navigation.sql",
-  "312_local_cadastral_context.sql", "313_vector_overlay_display.sql", "314_authority_route_map_pack_v13.sql", "315_vector_overlay_build_statistics.sql", "326_shared_path_network.sql","327_automatic_path_names.sql","328_acquisition_frontier_halo.sql","329_publication_readiness.sql","330_branching_trails.sql","331_osm_object_edits.sql","344_candidate_source_class_index.sql","415_opportunity_consumption.sql","416_current_presented_media.sql","417_contract_v2_topo_publication.sql","418_climbing_trail_bindings.sql",
+  "312_local_cadastral_context.sql", "313_vector_overlay_display.sql", "314_authority_route_map_pack_v13.sql", "315_vector_overlay_build_statistics.sql", "326_shared_path_network.sql","327_automatic_path_names.sql","328_acquisition_frontier_halo.sql","329_publication_readiness.sql","330_branching_trails.sql","331_osm_object_edits.sql","344_candidate_source_class_index.sql","415_opportunity_consumption.sql","416_current_presented_media.sql","417_contract_v2_topo_publication.sql","418_climbing_trail_bindings.sql","419_owner_bound_unnamed_topo_lines.sql","420_discovery_import_evidence_object_index.sql",
 ]);
 const operatorServices = [
   "mergin-init", "mergin-data-init", "mergin-bootstrap-operator",
@@ -404,7 +404,7 @@ export function validateReleaseEnvironment(environment, { allowExample = false }
     "271_regrouping_association_retirement_origin.sql","272_cesium_3d_runtime_accounts.sql","273_map_3d_provider_budgets.sql",
     "274_map_pack_v11_imagery_provenance.sql","275_published_imagery_overviews.sql","276_container_boundary_colors.sql",
     "277_actor_map_preferences.sql","278_map_pack_v12_navigation.sql",
-    "312_local_cadastral_context.sql","313_vector_overlay_display.sql","314_authority_route_map_pack_v13.sql","315_vector_overlay_build_statistics.sql","326_shared_path_network.sql","327_automatic_path_names.sql","328_acquisition_frontier_halo.sql","329_publication_readiness.sql","330_branching_trails.sql","331_osm_object_edits.sql","344_candidate_source_class_index.sql","415_opportunity_consumption.sql","416_current_presented_media.sql","417_contract_v2_topo_publication.sql","418_climbing_trail_bindings.sql"].includes(migrationTarget),
+    "312_local_cadastral_context.sql","313_vector_overlay_display.sql","314_authority_route_map_pack_v13.sql","315_vector_overlay_build_statistics.sql","326_shared_path_network.sql","327_automatic_path_names.sql","328_acquisition_frontier_halo.sql","329_publication_readiness.sql","330_branching_trails.sql","331_osm_object_edits.sql","344_candidate_source_class_index.sql","415_opportunity_consumption.sql","416_current_presented_media.sql","417_contract_v2_topo_publication.sql","418_climbing_trail_bindings.sql","419_owner_bound_unnamed_topo_lines.sql","420_discovery_import_evidence_object_index.sql"].includes(migrationTarget),
     "migration_target_offline_sync_flag_mismatch");
   if (requireEnvironment(environment,"ROCKDEV_MERGIN_PLACE_COMMANDS_ENABLED")==="true") {
     invariant(requireEnvironment(environment,"ROCKDEV_SPATIAL_EPOCH_ENABLED")==="true","migration_target_command_flag_mismatch");
@@ -1068,7 +1068,29 @@ export function validateMerginProvisioningManifest(manifest, environment, creden
   return activeAccount;
 }
 
-export async function validateHostSecretFiles(model, environment) {
+export // Two commissioned, non-rotating bearer files are consumed only by the API's
+// read-only secret mounts. Accept its existing owner-read-only host mode; no
+// category, path, ownership, link or other secret-mode exceptions are added.
+const readOnlyNodeTokens = Object.freeze({
+  rockdb_projection_token: ["rockdb-projection-token", "ROCKDEV_PROJECTION_TOKEN_FILE"],
+  reviewed_delivery_token: ["reviewed-delivery-token", "ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE"],
+});
+export function validHostSecretMode(name, relativePath, metadata, model) {
+  const mode = metadata.mode & 0o7777;
+  if (mode === 0o600) return true;
+  if (mode !== 0o400 || !Object.hasOwn(readOnlyNodeTokens,name)) return false;
+  const [filename, envKey] = readOnlyNodeTokens[name];
+  if (relativePath !== "node/"+filename || metadata.nlink !== 1) return false;
+  const api = model.services?.api;
+  const bindings=(api?.secrets??[]).filter(mount=>mount.source===name);
+  return api?.environment?.[envKey]==="/run/secrets/"+filename && bindings.length===1 &&
+    bindings[0].target===filename && String(bindings[0].uid)==="62004" &&
+    String(bindings[0].gid)==="62004" && [384,"0600"].includes(bindings[0].mode) &&
+    Object.entries(model.services??{}).every(([service,v])=>service==="api"||
+      !(v.secrets??[]).some(mount=>mount.source===name));
+}
+
+async function validateHostSecretFiles(model, environment) {
   const secretRoot = requireEnvironment(environment, "ROCKDEV_PRODUCTION_SECRET_ROOT");
   let rootMetadata;
   try {
@@ -1106,7 +1128,7 @@ export async function validateHostSecretFiles(model, environment) {
       handle = await open(secret.file, constants.O_RDONLY | constants.O_NOFOLLOW);
       const metadata = await handle.stat();
       invariant(metadata.isFile() && metadata.uid === ownership.uid && metadata.gid === ownership.gid &&
-        (metadata.mode & 0o7777) === 0o600 && metadata.size > 0 &&
+        validHostSecretMode(name,relativePath,metadata,model) && metadata.size > 0 &&
         metadata.size <= protectedFileMaximumBytes(name),
       `secret_file_metadata_invalid:${name}`);
       secretFiles.set(name, await handle.readFile());

@@ -720,3 +720,16 @@ hosted reader qualification and obtain the artifacts with matching image/source
 labels; never relabel a prior qualification. Retain the previous signed release
 set and its immutable images and use the normal signed rollback if activation
 is unsuccessful.
+
+The reviewed production/offline migration target list includes the repository's
+exact 419/420 migrations. The two read-only API credentials for automatic
+RockDB projection and reviewed delivery may retain owner-read-only 0400
+instead of 0600 when the exact node path, one link, UID/GID and isolated
+read-only API secret binding are proven. Other token paths, ownership,
+protection and provisioning requirements remain unchanged.
+
+The discovery worker artifact digest remains independently accountable even
+when its heavy profile is dormant. Validate it against the exact signed
+terrain image; do not substitute a different digest to make a reader cutover
+pass until the actual discovery execution and its prior provenance are
+reconciled.

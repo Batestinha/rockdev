@@ -71,3 +71,42 @@ test("actual installed signed role references and accepted reader candidates ret
 
 });
 
+
+test("actual reviewed 419/420 migration targets retain the offline compatibility flag", async () => {
+  const {readFile} = await import("node:fs/promises");
+  const {parseEnvironment,validateReleaseEnvironment}=await import("./validate-deployment.mjs");
+  const env=parseEnvironment(await readFile(new URL("./release.env.example",import.meta.url),"utf8"));
+  env.set("ROCKDEV_OFFLINE_SYNC_V9_ENABLED","true");
+  for(const target of ["419_owner_bound_unnamed_topo_lines.sql","420_discovery_import_evidence_object_index.sql"]){
+    env.set("ROCKDEV_MIGRATION_TARGET",target);
+    await readFile(new URL("../../db/migrations/"+target,import.meta.url));
+    assert.doesNotThrow(()=>validateReleaseEnvironment(env,{allowExample:true}));
+  }
+  env.set("ROCKDEV_MIGRATION_TARGET","421_unreviewed.sql");
+  assert.throws(()=>validateReleaseEnvironment(env,{allowExample:true}),/migration_target_invalid/u);
+  env.set("ROCKDEV_MIGRATION_TARGET","194_geology_frozen_membership_guard.sql");
+  assert.throws(()=>validateReleaseEnvironment(env,{allowExample:true}),/migration_target_offline_sync_flag_mismatch/u);
+});
+
+test("read-only two token modes and mount authority are narrowly scoped",async()=>{
+  const {validHostSecretMode}=await import("./validate-deployment.mjs");
+  for(const [name,filename,key] of [
+    ["rockdb_projection_token","rockdb-projection-token","ROCKDEV_PROJECTION_TOKEN_FILE"],
+    ["reviewed_delivery_token","reviewed-delivery-token","ROCKDEV_REVIEWED_DELIVERY_TOKEN_FILE"],
+  ]){
+    const model={services:{api:{secrets:[{source:name,target:filename,uid:"62004",gid:"62004",mode:384}],
+      environment:{[key]:"/run/secrets/"+filename}},worker:{secrets:[]}}};
+    const path="node/"+filename;
+    const stat={mode:0o400,nlink:1};
+    assert.equal(validHostSecretMode(name,path,stat,model),true);
+    assert.equal(validHostSecretMode(name,path,{...stat,mode:0o600},model),true);
+    for(const mode of [0o440,0o644,0o444,0o200,0o1400])assert.equal(validHostSecretMode(name,path,{...stat,mode},model),false);
+    assert.equal(validHostSecretMode(name,path,{...stat,nlink:2},model),false);
+    assert.equal(validHostSecretMode(name,"node/foreign",stat,model),false);
+    assert.equal(validHostSecretMode("other_secret",path,stat,model),false);
+    const shared=structuredClone(model);shared.services.worker.secrets=[{source:name}];
+    assert.equal(validHostSecretMode(name,path,stat,shared),false);
+    const wrong=structuredClone(model);wrong.services.api.environment[key]="/run/secrets/wrong";
+    assert.equal(validHostSecretMode(name,path,stat,wrong),false);
+  }
+});
