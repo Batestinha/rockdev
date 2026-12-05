@@ -11,9 +11,8 @@ import {climbingCacheConfigured} from './climbing-editor-fields.js';
 import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {receiveCanonicalTopo} from './canonical-topo-import.js';
 
-/** Every photo, problem and line written here carries this actor, so a source
- * import can never be mistaken for something a person drew. */
-export const SOURCE_IMPORT_ACTOR="5f1c6a10-2b7e-4c3a-9d41-7a0e3c5b1f01";
+import {SOURCE_IMPORT_ACTOR} from './source-topo-actor.js';
+export {SOURCE_IMPORT_ACTOR} from './source-topo-actor.js';
 export const SOURCE_IMPORT_DEVICE="5f1c6a10-2b7e-4c3a-9d41-7a0e3c5b1f02";
 
 /** A fresh owner replica shows the holder, by its id or as a merged alias, visible and not archived (2026-11-20). Two

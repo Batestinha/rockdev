@@ -3,6 +3,8 @@ import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import {topoNumberingPlan,type NativeTopoPhoto} from '@topomare/rockexplorer/climbing/topo-numbering';
 import type {PoolClient} from 'pg';
 import type {DatabasePool} from '../database.js';
+import {SOURCE_IMPORT_ACTOR} from './source-topo-actor.js';
+import {supersededCanonicalSourcePhotos,type NativeSourcePhoto,type NativeSourceLine,type SourceImportLine} from './current-source-topo.js';
 
 /** Compile the owner's shared layout into native rendering jobs. Promote a
  * complete immutable presentation only after every drawing verifies it. */
@@ -62,11 +64,20 @@ export class ClimbingRenderSync{
       await c.query('COMMIT');return same;
     }catch(error){await c.query('ROLLBACK').catch(()=>undefined);throw error;}finally{c.release();}
   }
-  private async place(id:string){
+  /** A bounded operational reconciliation uses the same writer as poll, after
+   * an independently reviewed read-only plan. No HTTP/actor surface. */
+  async reconcilePlace(id:string,expected:ReturnType<typeof topoNumberingPlan>){
+    return this.place(id,expected);
+  }
+  private async place(id:string,expected?:ReturnType<typeof topoNumberingPlan>){
     const c=await this.pool.connect();try{
-      await c.query('BEGIN');await c.query("SET LOCAL statement_timeout='30s'");
+      await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');await c.query("SET LOCAL statement_timeout='30s'");
       if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+id])).rows[0].locked){await c.query('ROLLBACK');return false;}
+      if(expected&&!(await c.query<{current:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND configured AND ready
+        AND refreshed_at>clock_timestamp()-interval '60 seconds') current`)).rows[0].current)
+        throw Error('Native owner cache is not current');
       const manifest=await renderManifest(c,id,true);
+      if(expected&&(!manifest||canonicalValue(manifest)!==canonicalValue(expected)))throw Error('Native reviewed plan changed');
       if(!manifest){await c.query('ROLLBACK');return true;}
       await c.query('INSERT INTO rockdev.climbing_render_states(place_id) VALUES($1) ON CONFLICT DO NOTHING',[id]);
       const state=(await c.query('SELECT revision::text,manifest FROM rockdev.climbing_render_states WHERE place_id=$1 FOR UPDATE',[id])).rows[0];
@@ -86,19 +97,23 @@ export class ClimbingRenderSync{
 }
 /** The native render manifest of a place from the owner replica and its photos, drawings and lines, or null when the
  * place is not in the replica. `lock` holds the place's cache row (FOR SHARE) for a render about to be committed. */
-async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean){
+export async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean){
   const core=(await c.query(`SELECT record FROM rockdev.climbing_cache WHERE id=$1${lock?' FOR SHARE':''}`,[id])).rows[0];
   if(!core)return null;
   const place=ClimbingRecordSchema.parse(core.record);
-  const photos=(await c.query<{photo_id:string;drawing_id:string|null}>(`SELECT p.id photo_id,d.id drawing_id FROM rockdev.climbing_media_bindings binding
+  const photos=(await c.query<NativeSourcePhoto>(`SELECT p.id photo_id,d.id drawing_id,b.sha256 image_sha256,
+    (p.uploader_user_id=$2::uuid AND s.uploader_user_id=$2::uuid
+      AND NOT EXISTS(SELECT 1 FROM rockdev.audit_events edited WHERE edited.target_type IN ('rockdev.media_workflow','drawing.document')
+        AND edited.target_id IN (p.id::text,d.id::text) AND edited.actor_user_id IS NOT NULL AND edited.actor_user_id<>$2::uuid
+        AND edited.action NOT IN ('rockdev.photo.read_authorization.issued','rockdev.drawing.revision.verified'))) source_owned FROM rockdev.climbing_media_bindings binding
     JOIN rockdev.photo_submissions s ON s.boulder_id=binding.id JOIN rockdev.protected_photos p ON p.submission_id=s.id
     JOIN rockdev.media_blobs b ON b.id=p.blob_id LEFT JOIN rockdev.drawing_documents d ON d.photo_id=p.id AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
     WHERE binding.canonical_id=$1 AND p.deleted_at IS NULL AND p.publication_state='ACTIVE' AND s.archived_at IS NULL AND b.purged_at IS NULL
-    ORDER BY p.id LIMIT 4097`,[id])).rows;
+    ORDER BY p.id LIMIT 4097`,[id,SOURCE_IMPORT_ACTOR])).rows;
   if(photos.length>4096)throw Error('Native render exceeds its photo bound');
-  const lines=(await c.query<{id:string;drawing_document_id:string;canonical_problem_id:string|null;stable_code:string;metadata_revision:string}>(`
-    SELECT id,drawing_document_id,canonical_problem_id,stable_code,metadata_revision::text FROM rockdev.topo_lines
-    WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY stable_code,id LIMIT 4097`,[photos.flatMap(p=>p.drawing_id?[p.drawing_id]:[])])).rows;
+  const lines=(await c.query<NativeSourceLine&{stable_code:string;metadata_revision:string}>(`
+    SELECT id,drawing_document_id,canonical_problem_id,stable_code,metadata_revision::text,(created_by=$2::uuid) source_owned FROM rockdev.topo_lines
+    WHERE drawing_document_id=ANY($1::uuid[]) AND state='ACTIVE' AND archived_at IS NULL ORDER BY stable_code,id LIMIT 4097`,[photos.flatMap(p=>p.drawing_id?[p.drawing_id]:[]),SOURCE_IMPORT_ACTOR])).rows;
   if(lines.length>4096||lines.some(line=>!line.canonical_problem_id))throw Error('Native render awaits its owner problem bindings');
   const problems=(await c.query(`SELECT record FROM rockdev.climbing_cache
     WHERE available AND record->>'stage'<>'ARCHIVED' AND record->>'kind' IN ('PROBLEM','ROUTE','PITCH')
@@ -109,7 +124,24 @@ async function renderManifest(c:Pick<PoolClient,'query'>,id:string,lock:boolean)
   // replica then marks it unavailable. Its drawn line stays in the drawing but leaves the published render until the
   // owner shows the climb again, which changes its revision and so this place's render fingerprint.
   const shown=new Set(problems.map(problem=>problem.id));
-  const inputs:NativeTopoPhoto[]=photos.map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
+  // Current owner preparations can replace a source import without a
+  // destructive photo replacement. Exclude only a fully source-managed,
+  // exactly superseded view from the next verified presentation; historical
+  // native assets and source imports remain untouched. Do not read image_bytes.
+  const sourcePhotos=photos.filter(photo=>photo.source_owned);
+  const sourceIds=[...new Set(problems.flatMap(record=>record.sources.map(source=>source.sourceId)))];
+  const imports=sourcePhotos.length<2||!sourceIds.length?[]:(await c.query<SourceImportLine>(`SELECT i.photo_id,i.boulder_id,i.source_id,i.source_page,i.image_sha256,l.line_id,l.source_problem_id,
+      (l.line_id IS NOT NULL AND (NOT EXISTS(SELECT 1 FROM rockdev.topo_line_contributions owned WHERE owned.id=l.contribution_id AND owned.line_id=l.line_id AND owned.source_import AND owned.state='APPLIED')
+       OR EXISTS(SELECT 1 FROM rockdev.topo_line_contributions ink WHERE ink.line_id=l.line_id AND NOT ink.source_import)
+       OR EXISTS(SELECT 1 FROM rockdev.audit_events edited WHERE edited.target_type IN ('rockdev.media_workflow','topo.problem')
+          AND edited.target_id=l.line_id::text AND edited.actor_user_id IS NOT NULL AND edited.actor_user_id<>$4::uuid
+          AND edited.action NOT IN ('drawpile.scoped_editor.launch_issued','drawpile.scoped_editor.disconnected')))) human_ink
+      FROM rockdev.source_topo_imports i LEFT JOIN rockdev.source_topo_import_lines l ON l.import_id=i.id
+      WHERE i.source_id=ANY($2::text[]) AND i.image_sha256=ANY($3::text[]) AND i.photo_id=ANY($1::uuid[]) AND i.state='APPLIED' ORDER BY i.photo_id,i.id,l.line_id LIMIT 8193`,
+    [sourcePhotos.map(photo=>photo.photo_id),sourceIds,sourcePhotos.map(photo=>photo.image_sha256),SOURCE_IMPORT_ACTOR])).rows;
+  if(imports.length>8192)throw Error('Native source supersession exceeds its proof bound');
+  const obsolete=supersededCanonicalSourcePhotos(photos,lines,imports,problems,id);
+  const inputs:NativeTopoPhoto[]=photos.filter(photo=>!obsolete.has(photo.photo_id)).map(photo=>({photoId:photo.photo_id,drawingId:photo.drawing_id,
     lines:lines.filter(line=>line.drawing_document_id===photo.drawing_id&&shown.has(line.canonical_problem_id!)).map(line=>({lineId:line.id,problemId:line.canonical_problem_id!,
       stableCode:line.stable_code,revision:Number(line.metadata_revision)}))}));
   return topoNumberingPlan(place,inputs,problems);
