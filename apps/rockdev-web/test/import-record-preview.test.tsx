@@ -55,6 +55,18 @@ describe('provisional record presentation',()=>{
     expect(html).toContain('Older guide');
     expect(html).not.toContain('Place hierarchy');
   });
+  it('labels and credits documentary photos in the read-only proposal preview without topo processing status',()=>{
+    const id='67fd6754-5a7b-4144-8efa-119f8a71173d';
+    const html=renderToStaticMarkup(<LanguageProvider><ProposedPhotos name="Copper Step" proposal={proposal} records={[{fields:{media:[
+      {id,assetId:id,kind:'PHOTO',provider:'CATALOG',status:'READY',revision:1,problemIds:[],sha256:sha,
+        byteSize:123,mimeType:'image/jpeg',attribution:'Original caption credit',
+        documentaryPhoto:{sourceId:id,sourceDocumentId:id,sourceSubjectId:id,evidenceId:id,evidenceSha256:sha,originalSha256:sha}}
+    ]}}]}/></LanguageProvider>);
+    expect(html).toContain('Documentary photo');
+    expect(html).toContain('Original caption credit');
+    expect(html).not.toContain('processing incomplete');
+    expect(html.match(new RegExp('/media/'+id,'gu'))).toHaveLength(1);
+  });
   it('displays a proposal-bound topo with the shared renderer and omits archived source images',()=>{
     const old='24796541-c0ff-462e-ac87-e00612b9fa16';
     const html=renderToStaticMarkup(<LanguageProvider><ProposedPhotos name="Copper Step" proposal={proposal} records={[{fields:{media:[

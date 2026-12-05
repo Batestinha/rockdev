@@ -52,12 +52,15 @@ export function ProposedPhotos({records,proposal,name}:{records:readonly {fields
       if(parsed.data.kind!=='TOPO')images.set(parsed.data.kind+':'+parsed.data.assetId,parsed.data);
     }
   }
+  const documentary=media.filter(item=>item.documentaryPhoto);
+  // Keep typed, separately cited photos out of topo grouping and generic fallbacks.
+  const documentaryIds=new Set(documentary.map(item=>item.assetId));
   const topos=mediaViews(media).filter(group=>group.members.some(item=>item.kind==='TOPO')).flatMap(group=>group.members);
   const shownPhotos=new Set(topos.filter(item=>item.kind==='PHOTO').map(item=>item.assetId));
   const url=(assetId:string)=>'/api'+importsPath+'/climb-proposals/'+proposal+'/media/'+assetId;
-  return <>{topos.length?<PublishedTopos media={topos} name={name} imageUrl={item=>url(item.assetId)}/>:null}
+  return <>{documentary.length?<PublishedTopos media={documentary} name={name} imageUrl={item=>url(item.assetId)}/>:null}{topos.length?<PublishedTopos media={topos} name={name} imageUrl={item=>url(item.assetId)}/>:null}
   {Array.from(images,([key,media])=>{
-    if(media.kind==='PHOTO'&&shownPhotos.has(media.assetId))return null;
+    if(media.kind==='PHOTO'&&(shownPhotos.has(media.assetId)||documentaryIds.has(media.assetId)))return null;
     const title=t(media.kind==='GUIDE_DRAWING'?'Guide drawing':media.kind==='SOURCE_MAP'?'Source map':'Climb photograph');
     const caption=media.kind==='PHOTO'?media.attribution:[title,media.attribution].filter(Boolean).join(' · ');
     return <TopoCard key={key} attribution={caption} preview={<TopoViewer

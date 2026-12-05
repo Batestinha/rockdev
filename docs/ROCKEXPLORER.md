@@ -70,3 +70,16 @@ late parents, conflict handling, photo attachment/replay, paginated restart,
 withdrawal, real point-feature capture and geographic holdouts against PostGIS.
 The shared repository's browser fixture checks both adapters together on desktop
 and mobile. This release does not move the separate 3D engines into the package.
+
+### Documentary source photo readers (shared 2.15.3)
+The full record, short strict Explorer item and offline snapshot retain the
+same source/document/subject/evidence identities and original hash of a
+documentary photo. The shared public and editor detail cards distinguish the
+captioned original from a topo, display its original attribution, and grant
+no editing or drawing operation based on it. The import-proposal photo
+preview likewise renders a typed documentary photo read-only, with its credit
+and accessibility label. Live and offline genuine topo and line processing
+remain unchanged. The native drawing import and map geometry/gap contracts
+are not changed. Install the new reader across the app/API/export worker
+before new strict owner projections; stop the projection on any rollback to
+an old strict reader. This does not activate new writer permissions.
