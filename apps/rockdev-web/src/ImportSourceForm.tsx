@@ -14,7 +14,7 @@ type Item={key:string;file?:File;url?:string;labels:SourceLabels;scope:Scope;min
 const emptyLabels:SourceLabels={displayName:'',edition:null,publicationDate:null};
 
 export function ImportSourceForm({actor,onAdded,onChanged}:{actor:string;onAdded:(id:string,name:string)=>void;onChanged:()=>void}) {
-  const {t}=useLanguage(),[kind,setKind]=useState<'web'|'file'>('web'),[urls,setUrls]=useState('');
+  const {t,tm}=useLanguage(),[kind,setKind]=useState<'web'|'file'>('web'),[urls,setUrls]=useState('');
   const [categoryIds,setCategoryIds]=useState<string[]>([]);
   const [labels,setLabels]=useState<SourceLabels>(emptyLabels),[scope,setScope]=useState<Scope>(),[minutes,setMinutes]=useState<number>();
   const [items,setItems]=useState<Item[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -117,7 +117,7 @@ export function ImportSourceForm({actor,onAdded,onChanged}:{actor:string;onAdded
         <SourceLabelFields value={item.labels} onChange={value=>update(item.key,{labels:value})}/>
         {catalog?.data?<SourceCategoryPicker catalog={catalog.data.items} value={item.categories} onChange={categories=>update(item.key,{categories})}/>:null}
         <Button disabled={busy} onClick={()=>setItems(rows=>rows.filter(row=>row.key!==item.key))}>{t('Remove from batch')}</Button></>}))}/>:null}
-    {error?<Alert type="error" message={t(error)}/>:null}
+    {error?<Alert type="error" message={tm(error)}/>:null}
     {progress?<div role="status">{progress.name} · {t(progress.phase)}<Progress percent={progress.percent}/></div>:null}
     <Space><Button htmlType="submit" type="primary" loading={busy} disabled={!items.some(row=>!row.done&&!row.conflict)&&!urls.trim()}>{t('Add source')}</Button>
       {items.some(row=>row.done)?<Button onClick={()=>setItems(rows=>rows.filter(row=>!row.done))}>{t('Clear finished')}</Button>:null}</Space>

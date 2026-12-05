@@ -74,7 +74,7 @@ export function SourceDetailsEditor({source,editable,onSaved}:{source:string;edi
 }
 
 export function ImportCategoryManager({onSaved}:{onSaved:()=>void}) {
-  const {t}=useLanguage(),[reload,setReload]=useState(0),[edit,setEdit]=useState<Category>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const {t,tm}=useLanguage(),[reload,setReload]=useState(0),[edit,setEdit]=useState<Category>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const data=useImportData('/source-categories',categoryList,reload);
   const reset=()=>{setError('');setEdit(undefined);setReload(n=>n+1);};
   async function save(){
@@ -88,7 +88,7 @@ export function ImportCategoryManager({onSaved}:{onSaved:()=>void}) {
     finally{setBusy(false);}
   }
   return <Space direction="vertical">
-    {data?.error||error?<Alert type="error" message={t(error||'Unable to load source information.')} action={<Button onClick={reset}>{t('Reload')}</Button>}/>:null}
+    {data?.error||error?<Alert type="error" message={tm(error||'Unable to load source information.')} action={<Button onClick={reset}>{t('Reload')}</Button>}/>:null}
     {!data?.data?null:<Space wrap><Select aria-label={t('Edit category')} placeholder={t('Edit category')} value={edit?.revision?edit.id:undefined} disabled={busy}
       options={data.data.items.map(c=>({value:c.id,label:c.name+(c.archived?' · '+t('Archived'):'')}))}
       onChange={id=>{setEdit(data.data?.items.find(c=>c.id===id));setError('');}}/>

@@ -12,7 +12,7 @@ const units=[{value:1440,label:'Days'},{value:60,label:'Hours'},{value:1,label:'
 const naturalUnit=(minutes:number)=>units.find(unit=>minutes%unit.value===0)!.value;
 
 export function ImportSettings({source,active=true,editable=true,canReview=false,sourceName,onRetired}:{source?:string;active?:boolean;editable?:boolean;canReview?:boolean;sourceName?:string|undefined;onRetired?:()=>void}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [withdrawal,setWithdrawal]=useState<string>(),[confirm,setConfirm]=useState(false),[withdrawError,setWithdrawError]=useState(false);
   const [saved,setSaved]=useState<Schedule>(),[detail,setDetail]=useState<z.infer<typeof monitoring>>();
   const [quantity,setQuantity]=useState<number|null>(1),[unit,setUnit]=useState(1440),[enabled,setEnabled]=useState(true);
@@ -73,7 +73,7 @@ export function ImportSettings({source,active=true,editable=true,canReview=false
       setConfirm(false);setDetail(previous=>previous&&({...previous,retired:true}));onRetired?.();
     } catch {setWithdrawError(true);} finally {setBusy(false);}
   }
-  const feedback=<>{error?<Alert type="error" showIcon message={t(error)} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>}/>:null}
+  const feedback=<>{error?<Alert type="error" showIcon message={tm(error)} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>}/>:null}
     {notice?<Typography.Text role="status">{t(notice)}</Typography.Text>:null}</>;
   if(!saved)return error?feedback:<Spin/>;
   if(detail?.retired)return <Typography.Text>{t('Source retired')}</Typography.Text>;

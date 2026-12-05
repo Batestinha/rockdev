@@ -18,7 +18,7 @@ const states:Record<string,string>={disabled:'Disabled',reauth_required:'Sign-in
 const waiting=(state:string)=>['queued','running','awaiting_user'].includes(state);
 
 function ProviderSignIn({id,onClose}:{id:string;onClose:()=>void}) {
-  const {t}=useLanguage(),path='/agent-connections/'+id+'/login';
+  const {t,tm}=useLanguage(),path='/agent-connections/'+id+'/login';
   const [status,setStatus]=useState<z.infer<typeof session>>(),[code,setCode]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
@@ -46,7 +46,7 @@ function ProviderSignIn({id,onClose}:{id:string;onClose:()=>void}) {
   }
   const uri=status?.verificationUri?.startsWith('https://')?status.verificationUri:null;
   return <Space direction="vertical" className="workspace-panel-content">
-    {error?<Alert type="error" message={t(error)} action={<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>}/>:null}
+    {error?<Alert type="error" message={tm(error)} action={<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>}/>:null}
     {!status&&!error?<Spin/>:null}
     {status&&waiting(status.state)?<>
       <Typography.Text role="status">{t(uri?'Complete sign-in with the provider.':'Waiting for the provider sign-in page.')}</Typography.Text>
@@ -96,7 +96,7 @@ export function ImportProcessingSettings({active,canOperate=false}:{active:boole
             <Typography.Text type="secondary">{t(states[row.connectionState??row.state]??'Verification pending')}</Typography.Text>
             <Button aria-expanded={selected===row.id} onClick={()=>setSelected(selected===row.id?undefined:row.id)}>{t(row.accessType==='subscription'?'Manage sign-in':'Manage account')}</Button></Space>
             {selected===row.id&&row.accessType==='subscription'?<ProviderSignIn key={row.id} id={row.id} onClose={()=>{setSelected(undefined);setReload(n=>n+1);}}/>:null}
-            {row.cooldown?<Typography.Text type="secondary">{t('Temporarily unavailable')} · {t('Retry in')} {Math.ceil(row.cooldown.seconds/60)} {t('minutes')}</Typography.Text>:null}
+            {row.cooldown?<Typography.Text type="secondary">{t('Temporarily unavailable')} · {t(Math.ceil(row.cooldown.seconds/60)===1?'Retry in {count} minute':'Retry in {count} minutes',{count:Math.ceil(row.cooldown.seconds/60)})}</Typography.Text>:null}
             {selected===row.id?<><ImportProviderBudget key={row.id+'-'+data.revision} account={row} revision={data.revision} onChanged={reloadData}/>
               <ImportAccountControls key={row.id} account={row} data={data} onChanged={reloadData}/></>:null}</Space>
         </List.Item>}/>}

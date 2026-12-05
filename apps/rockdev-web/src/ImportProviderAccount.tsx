@@ -25,7 +25,7 @@ export function ImportProviderIdentity({account}:{account:ProviderAccount}){
 }
 
 export function ImportProviderBudget({account,revision,onChanged}:{account:ProviderAccount;revision:number;onChanged:()=>void}){
-  const {t}=useLanguage(),budget=account.budget;
+  const {t,tm}=useLanguage(),budget=account.budget;
   const [limit,setLimit]=useState(budget?.monthlyLimit??75),[busy,setBusy]=useState(false),[error,setError]=useState('');
   async function save(){
     setBusy(true);setError('');
@@ -44,6 +44,6 @@ export function ImportProviderBudget({account,revision,onChanged}:{account:Provi
     <Form layout="inline" onFinish={()=>void save()}><Form.Item label={t('Monthly limit (USD)')}>
       <InputNumber aria-label={t('Monthly limit (USD)')} min={0} max={1000000} precision={2} value={limit} disabled={busy} onChange={v=>{if(v!==null)setLimit(v);}}/>
     </Form.Item><Button htmlType="submit" loading={busy} disabled={limit===budget?.monthlyLimit}>{t('Save monthly limit')}</Button></Form>
-    {error?<Alert type="error" message={t(error)} action={<Button onClick={onChanged}>{t('Reload')}</Button>}/>:null}
+    {error?<Alert type="error" message={tm(error)} action={<Button onClick={onChanged}>{t('Reload')}</Button>}/>:null}
   </Space>;
 }

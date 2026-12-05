@@ -26,7 +26,7 @@ function message(e:unknown){
 }
 
 export function ImportAutomation({canOperate,onChanged}:{canOperate:boolean;onChanged:()=>void}){
-  const {t}=useLanguage(),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const {t,tm}=useLanguage(),[refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const data=useImportData('/automation-control',automation,refresh);
   const current=data?.data,paused=current?.state==='suspended';
   async function change(){
@@ -39,12 +39,12 @@ export function ImportAutomation({canOperate,onChanged}:{canOperate:boolean;onCh
     {current?<Space wrap><Typography.Text strong role="status">{t(paused?'Import processing is paused':'Import processing is active')}</Typography.Text>
       {canOperate?<Popconfirm title={t(paused?'Resume processing for all sources?':'Pause processing for all sources?')} onConfirm={change} okText={t('Confirm')} cancelText={t('Cancel')}>
         <Button loading={busy}>{t(paused?'Resume processing':'Pause processing')}</Button></Popconfirm>:null}</Space>:data?.error?null:<Spin/>}
-    {error||data?.error?<Alert type="error" message={t(error||'Unable to load source information.')} action={<Button onClick={()=>{setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>}/>:null}
+    {error||data?.error?<Alert type="error" message={tm(error||'Unable to load source information.')} action={<Button onClick={()=>{setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>}/>:null}
   </WorkflowSection>;
 }
 
 export function ImportNotices({account}:{account?:string}){
-  const {t}=useLanguage(),path=account?'/agent-connections/'+account+'/notifications':'/notification-preferences/ai-agent-unavailable';
+  const {t,tm}=useLanguage(),path=account?'/agent-connections/'+account+'/notifications':'/notification-preferences/ai-agent-unavailable';
   const [refresh,setRefresh]=useState(0),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const result=useImportData(path,channels,refresh),[saved,setSaved]=useState<z.infer<typeof channels>>();
   const current=saved??result?.data;
@@ -57,12 +57,12 @@ export function ImportNotices({account}:{account?:string}){
   return <Space direction="vertical" size={4}><Typography.Text>{t(account?'Notify me when this account needs sign-in':'Notify me when no provider account can process a task')}</Typography.Text>
     <Space><Checkbox disabled={!current||busy} checked={!!current?.email} onChange={e=>void change('email',e.target.checked)}>{t('Email')}</Checkbox>
       <Checkbox disabled={!current||busy} checked={!!current?.whatsapp} onChange={e=>void change('whatsapp',e.target.checked)}>WhatsApp</Checkbox></Space>
-    {error||result?.error?<Alert type="error" message={t(error||'Unable to load source information.')} action={<Button onClick={()=>{setSaved(undefined);setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>}/>:null}
+    {error||result?.error?<Alert type="error" message={tm(error||'Unable to load source information.')} action={<Button onClick={()=>{setSaved(undefined);setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>}/>:null}
   </Space>;
 }
 
 export function AddImportAccount({revision,onAdded,onCancel,onReload}:{revision:number;onAdded:(id:string)=>void;onCancel:()=>void;onReload:()=>void}){
-  const {t}=useLanguage(),[provider,setProvider]=useState('openai'),[access,setAccess]=useState<'subscription'|'api'>('subscription');
+  const {t,tm}=useLanguage(),[provider,setProvider]=useState('openai'),[access,setAccess]=useState<'subscription'|'api'>('subscription');
   const [name,setName]=useState(''),[email,setEmail]=useState(''),[secret,setSecret]=useState(''),[endpoint,setEndpoint]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const requestId=useMemo(()=>crypto.randomUUID(),[name,email,secret,endpoint,access,provider]);
@@ -85,14 +85,14 @@ export function AddImportAccount({revision,onAdded,onCancel,onReload}:{revision:
     {api?<><Form.Item label={t('Account email')}><Input aria-label={t('Account email')} type="email" autoComplete="off" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></Form.Item>
       <Form.Item label={t('API credential')}><Input.Password aria-label={t('API credential')} autoComplete="new-password" maxLength={16384} value={secret} onChange={e=>setSecret(e.target.value)}/></Form.Item>
       <Form.Item label={t('API endpoint')}><Input aria-label={t('API endpoint')} type="url" maxLength={1000} value={endpoint} onChange={e=>setEndpoint(e.target.value)}/></Form.Item></>:null}
-    {error?<Alert type="error" message={t(error)} action={error===stale?<Button onClick={onReload}>{t('Reload')}</Button>:null}/>:null}
+    {error?<Alert type="error" message={tm(error)} action={error===stale?<Button onClick={onReload}>{t('Reload')}</Button>:null}/>:null}
     <Space><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||(api&&(!compatible&&!secret||!!secret&&!email.trim()||compatible&&!endpoint.trim()))}>{t('Add provider account')}</Button>
       <Button onClick={()=>{setSecret('');onCancel();}}>{t('Cancel')}</Button></Space>
   </Form>;
 }
 
 function VerifyAccount({account,data,onVerified}:{account:ProviderAccount;data:ProviderSettings;onVerified:()=>void}){
-  const {t}=useLanguage(),[model,setModel]=useState(''),[option,setOption]=useState<string>(),[test,setTest]=useState<z.infer<typeof testResult>>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const {t,tm}=useLanguage(),[model,setModel]=useState(''),[option,setOption]=useState<string>(),[test,setTest]=useState<z.infer<typeof testResult>>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const retry=useRef<{model:string;option:string|undefined;id:string}|undefined>(undefined);
   const options=data.options.filter(v=>v.provider===account.provider&&v.accessType===account.accessType);
   const [attempt,setAttempt]=useState(0),pending=test&&['queued','running'].includes(test.state);
@@ -126,12 +126,12 @@ function VerifyAccount({account,data,onVerified}:{account:ProviderAccount;data:P
       <Button htmlType="submit" disabled={!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(model.trim())} loading={busy}>{t('Verify model access')}</Button>
     </Form>
     {test?<Typography.Text role="status">{t('Model verification')} · {t(test.state)}{test.errorCode?' · '+test.errorCode.replace(/_/g,' '):''}</Typography.Text>:null}
-    {error?<Alert type="error" message={t(error)} action={pending?<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>:null}/>:null}
+    {error?<Alert type="error" message={tm(error)} action={pending?<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>:null}/>:null}
   </Space>;
 }
 
 export function ImportAccountControls({account,data,onChanged}:{account:ProviderAccount;data:ProviderSettings;onChanged:()=>void}){
-  const {t}=useLanguage(),[replacement,setReplacement]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const {t,tm}=useLanguage(),[replacement,setReplacement]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const path='/agent-connections/'+account.id,enabled=account.enabled??account.state!=='disabled';
   const others=data.accounts.filter(v=>v.id!==account.id&&v.provider===account.provider&&v.accessType===account.accessType&&(v.enabled??v.state!=='disabled'));
   async function apply(method:string,suffix:string,body:Record<string,unknown>){
@@ -151,6 +151,6 @@ export function ImportAccountControls({account,data,onChanged}:{account:Provider
         <Button disabled={!replacement||busy}>{t('Use replacement account')}</Button></Popconfirm>
     </Space></Form.Item>
     <ImportNotices account={account.id}/>
-    {error?<Alert type="error" message={t(error)} action={error===stale?<Button onClick={onChanged}>{t('Reload')}</Button>:null}/>:null}
+    {error?<Alert type="error" message={tm(error)} action={error===stale?<Button onClick={onChanged}>{t('Reload')}</Button>:null}/>:null}
   </Space>;
 }

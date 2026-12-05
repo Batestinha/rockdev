@@ -26,3 +26,14 @@ The normal protected web hotfix also passes and verifies the already-live shared
 approaches setting. A standalone image built with its default-off value must
 not replace the current public configuration. The signed cutover must compare
 all inherited frontend labels, not just this one.
+
+The existing Imports administration controls (account enable/disable, cooldown
+retry time, routing model, source category) also localize in Portuguese and
+retain English when selected. A retry count uses one translated singular or
+plural message rather than joining English fragments. Dynamic operation errors
+use the existing localized `tm` fallback: a known detail is translated,
+an unrecognized detail receives the ordinary safe Portuguese failure message;
+English retains its supplied description. The notice's typed diagnostic code
+remains intact. Run the existing full-source language coverage and focused
+banner render regressions together; no change to API access or account action
+semantics.

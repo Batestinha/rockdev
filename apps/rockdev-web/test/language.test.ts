@@ -39,6 +39,25 @@ describe("RockDev language preference",()=>{
       .toBe("Unexpected provider failure in English");
   });
 
+  it("localizes import administration controls, cooldowns and error fallbacks",()=>{
+    const labels:Record<string,string>={
+      "Disable account":"Desativar conta",
+      "Temporarily unavailable":"Temporariamente indisponível",
+      "Model":"Modelo",
+      "Add category":"Adicionar categoria",
+    };
+    for(const [en,pt] of Object.entries(labels)){
+      expect(translate("pt",en)).toBe(pt);
+      expect(translate("en",en)).toBe(en);
+    }
+    expect(translate("pt","Retry in {count} minute",{count:1})).toBe("Tentar novamente dentro de 1 minuto");
+    expect(translate("pt","Retry in {count} minutes",{count:2})).toBe("Tentar novamente dentro de 2 minutos");
+    expect(translate("en","Retry in {count} minute",{count:1})).toBe("Retry in 1 minute");
+    expect(translateMessage("pt","Could not save settings.")).toBe("Não foi possível guardar as definições.");
+    expect(translateMessage("pt","Unexpected provider failure")).toBe("Não foi possível concluir esta ação.");
+    expect(translateMessage("en","Unexpected provider failure")).toBe("Unexpected provider failure");
+  });
+
   it("covers direct UI translation calls",async()=>{
     const source=path.resolve(import.meta.dirname,"../src");
     const files=(await readdir(source)).filter(file=>file.endsWith(".tsx")&&file!=="language.tsx");
@@ -109,7 +128,7 @@ describe("RockDev language preference",()=>{
       const inspect=(node:ts.Node):void=>{
         if(ts.isCallExpression(node)&&ts.isIdentifier(node.expression)&&node.expression.text==="t"&&node.arguments[0]){
           const expression=node.arguments[0].getText(parsed);
-          if(errorExpression.test(expression))unsafe.push(`${file}: ${expression}`);
+          if(errorExpression.test(expression)||/^error\s*\|\|/u.test(expression))unsafe.push(`${file}: ${expression}`);
         }
         ts.forEachChild(node,inspect);
       };
