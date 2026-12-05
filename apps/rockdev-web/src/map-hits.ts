@@ -13,7 +13,9 @@ export function placeNameVerification(place:RockdevPlaceV4|RockdevPlaceBrowseEnt
   return fieldVerification({verification:placeVerification(place)},'name');
 }
 export function placeMapHit(place:RockdevPlaceV4,activate?:()=>void,parentName?:string):MapHit|undefined {
-  const geometry=place.kind==='BOULDER'?place.location:place.kind==='CLIMBING_FACILITY'?place.labelPoint:place.footprint??('location' in place?place.location:place.labelPoint);if(!geometry)return;
+  const geometry=place.kind==='BOULDER'?place.location:
+    place.kind==='CLIMBING_FACILITY'?place.labelPoint:place.footprint??place.labelPoint;
+  if(!geometry)return;
   const nameMark=placeNameVerification(place);
   return {key:'place:'+place.placeId,kind:'PLACE',id:place.placeId,name:place.name,objectType:place.kind==='BOULDER'?place.featureKind:place.kind,
     ...(place.kind!=='CLIMBING_FACILITY'?{stage:lifecyclePresentation[place.lifecycle].label}:{}),...(parentName?{context:parentName}:{}),geometry,
