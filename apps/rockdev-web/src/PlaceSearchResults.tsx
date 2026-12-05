@@ -29,6 +29,10 @@ export function geographicResultContext(entry: GeographicEntry, t:(english:strin
     ? (entry.localityRelation === "NEAR" ? `${t("near")} ` : "") + entry.locality : undefined, entry.regionLabel??entry.countryCode??t(savedGeographyProfile()?.regions.find(r=>r.id===entry.territory)?.label??entry.territory??'')].filter(Boolean).join(" · ");
 }
 
+export function PlaceSearchAssessmentStatus({place}:{place:RockdevPlaceBrowseEntry}){
+  return <SourceAssessmentStatus items={sourceAssessmentPending(place,place.breadcrumbs)}/>;
+}
+
 export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includeBusted=false, online, offlinePlaces, refreshVersion,
   onSelectPlace, onSelectGeographic, ancestorPlaceId, description, limit = 25, initialScope, proximity,
   characteristicFilters=EMPTY_CHARACTERISTIC_FILTERS,
@@ -116,7 +120,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
               </Fragment>):t("Region")}</Typography.Text>
               <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag>
                 <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{t(lifecyclePresentation[place.lifecycle].label)}</AccessibleTag>
-                {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}<SourceAssessmentStatus items={sourceAssessmentPending(place,place.breadcrumbs)}/></Space><MarkedCharacteristicTags values={place.characteristics}
+                {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}<PlaceSearchAssessmentStatus place={place}/></Space><MarkedCharacteristicTags values={place.characteristics}
                   verification={placeVerification(place)}/></Space>}/>
         </List.Item>}/>
       {pagination("rockdev")}

@@ -13,3 +13,12 @@ In the details editor, guide classifications and printed grade readings retain t
 ## Reader-first release
 
 Pin the same reviewed Rockexplorer artifact used by the owner and RockDB. Record its digest, the RockDev app revision and image identity, and desktop/mobile qualification receipts. Exercise marked search/browse, direct cliff and climb links, a pending photo with a verified sibling photo, and the revision-checked edit workflow. A source-served browser run is useful during development. Use the actual build for release acceptance. Keep new producer delivery disabled until the compatible reader cohort is independently confirmed. To roll back, first stop new deliveries. Keep a compatible reader for already published marks until the owner verifies that the older interface receives safe compatible projections.
+
+Rules 9 / shared package 2.15.1: the older connected RockDev place-search
+panel uses the authenticated current editor-place list (the ordinary
+/v5/rockdev/places/search endpoint) for RockDev-only queries. The selected
+sector's exact map-hold reason and each owner's opaque revision-bound
+cursor survive the response and breadcrumb; an unrelated result does not
+inherit a map hold. Historical search and offline stored rows remain
+compatible. No position or absence is inferred. Import preview also
+preserves the pending state of its actual proposed ancestor.
