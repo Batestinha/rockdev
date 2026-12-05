@@ -107,3 +107,24 @@ it.runIf(Boolean(process.env.ROCKDEV_NATIVE_SOURCE_SUPERSESSION_CASE&&process.en
     const crossed=await renderManifest({query:q} as unknown as Parameters<typeof renderManifest>[0],f.ownerPlaceId,false);
     expect(crossed!.photos.map(p=>p.photoId).sort()).toEqual(f.photos.map((p:{photo_id:string})=>p.photo_id).sort());
   });
+
+
+describe('reviewed native render cache admission',()=>{
+  it('fails closed before compiler or writes if the current owner cache proof is absent or false',async()=>{
+    const {ClimbingRenderSync}=await import('../src/rockdev/climbing-render-sync.js');
+    for(const evidence of [[],[{current:false}]]){
+      const calls:string[]=[];let released=false;
+      const client={query:async(sql:string)=>{
+        calls.push(sql);
+        if(sql.includes('pg_try_advisory_xact_lock'))return {rows:[{locked:true}]};
+        if(sql.includes('SELECT EXISTS(SELECT 1 FROM rockdev.climbing_cache_state'))return {rows:evidence};
+        if(sql.startsWith('BEGIN')||sql.startsWith('SET LOCAL')||sql==='ROLLBACK')return {rows:[]};
+        throw Error('unexpected compiler or write');
+      },release:()=>{released=true;}};
+      const sync=new ClimbingRenderSync({connect:async()=>client} as never);
+      const reviewed={} as Parameters<ClimbingRenderSync['reconcilePlace']>[1];
+      await expect(sync.reconcilePlace('fixture',reviewed)).rejects.toThrow('Native owner cache is not current');
+      expect(calls).toHaveLength(5);expect(calls.at(-1)).toBe('ROLLBACK');expect(released).toBe(true);
+    }
+  });
+});

@@ -73,8 +73,8 @@ export class ClimbingRenderSync{
     const c=await this.pool.connect();try{
       await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');await c.query("SET LOCAL statement_timeout='30s'");
       if(!(await c.query('SELECT pg_try_advisory_xact_lock(hashtextextended($1,0)) locked',['rockdev:render:'+id])).rows[0].locked){await c.query('ROLLBACK');return false;}
-      if(expected&&!(await c.query<{current:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND configured AND ready
-        AND refreshed_at>clock_timestamp()-interval '60 seconds') current`)).rows[0].current)
+      if(expected&&(await c.query<{current:boolean}>(`SELECT EXISTS(SELECT 1 FROM rockdev.climbing_cache_state WHERE singleton AND configured AND ready
+        AND refreshed_at>clock_timestamp()-interval '60 seconds') current`)).rows[0]?.current!==true)
         throw Error('Native owner cache is not current');
       const manifest=await renderManifest(c,id,true);
       if(expected&&(!manifest||canonicalValue(manifest)!==canonicalValue(expected)))throw Error('Native reviewed plan changed');
