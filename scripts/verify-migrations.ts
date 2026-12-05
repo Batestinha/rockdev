@@ -4,6 +4,8 @@ import { open } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import { migrationsThroughTarget,readMigrationFiles } from "./migration-files.js";
 
+import {inspectSourceTopoPhotoIndex,SOURCE_TOPO_INDEX_MIGRATION} from './source-topo-photo-index.js';
+
 const { Client } = pg;
 const databaseUrlFile = process.env.ROCKDEV_DATABASE_URL_FILE;
 if (!databaseUrlFile || !isAbsolute(databaseUrlFile)) {
@@ -43,6 +45,8 @@ try {
     throw new Error(`database contains unknown migrations: ${[...actual.keys()].join(", ")}`);
   }
 
+  if(expected.some(m=>m.version===SOURCE_TOPO_INDEX_MIGRATION)&&await inspectSourceTopoPhotoIndex(client)!=='VALID')
+    throw Error('source_topo_index_applied_but_not_valid');
   process.stdout.write(`verified ${expected.length} immutable migrations\n`);
 } finally {
   await client.end().catch(() => undefined);

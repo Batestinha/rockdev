@@ -72,12 +72,12 @@ test("actual installed signed role references and accepted reader candidates ret
 });
 
 
-test("actual reviewed 419/420 migration targets retain the offline compatibility flag", async () => {
+test("actual reviewed 419/420/421 migration targets retain the offline compatibility flag", async () => {
   const {readFile} = await import("node:fs/promises");
   const {parseEnvironment,validateReleaseEnvironment}=await import("./validate-deployment.mjs");
   const env=parseEnvironment(await readFile(new URL("./release.env.example",import.meta.url),"utf8"));
   env.set("ROCKDEV_OFFLINE_SYNC_V9_ENABLED","true");
-  for(const target of ["419_owner_bound_unnamed_topo_lines.sql","420_discovery_import_evidence_object_index.sql"]){
+  for(const target of ["419_owner_bound_unnamed_topo_lines.sql","420_discovery_import_evidence_object_index.sql","421_source_topo_import_photo_index.sql"]){
     env.set("ROCKDEV_MIGRATION_TARGET",target);
     await readFile(new URL("../../db/migrations/"+target,import.meta.url));
     assert.doesNotThrow(()=>validateReleaseEnvironment(env,{allowExample:true}));

@@ -12,6 +12,8 @@ import {
   ProductionReadinessSnapshotSchema,
 } from "./lib/production-readiness.js";
 
+import {inspectSourceTopoPhotoIndex,SOURCE_TOPO_INDEX_MIGRATION} from './source-topo-photo-index.js';
+
 const { Client } = pg;
 const MigrationRowSchema = z.object({
   version: z.string().min(1),
@@ -76,7 +78,9 @@ try {
   );
   const expectedMigrations = new Map(expectedMigrationFiles
     .map((migration) => [migration.version, migration.sha256] as const));
+  const sourceTopoIndex=expectedMigrations.has(SOURCE_TOPO_INDEX_MIGRATION)?await inspectSourceTopoPhotoIndex(client):null;
   const blockers = [
+    ...(sourceTopoIndex&&sourceTopoIndex!=='VALID'?['source_topo_index_not_valid:'+sourceTopoIndex]:[]),
     ...migrationLedgerBlockers(expectedMigrations, actualMigrations),
     ...productionReadinessBacklogBlockers(snapshot),
     ...mapPackCutoverBlockers(snapshot, requireMapPackIdle),
@@ -86,6 +90,7 @@ try {
     status: blockers.length === 0 ? "ready" : "not_ready",
     checks: {
       migrationCount: actualMigrations.size,
+      ...(sourceTopoIndex?{sourceTopoIndex}:{}),
       migrationTarget: expectedMigrationFiles.at(-1)?.version,
       merginSourceReconciliationBacklog: snapshot.mergin_source_reconciliation_backlog,
       drawpileExportPublicationBacklog: snapshot.drawpile_export_publication_backlog,

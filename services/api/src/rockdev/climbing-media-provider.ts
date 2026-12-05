@@ -87,12 +87,14 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
       JOIN rockdev.protected_photos p ON p.id=d.photo_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
       WHERE d.id=$1 AND r.id=$2 AND r.verified AND p.deleted_at IS NULL AND
       (NOT $3::boolean OR (p.publication_state='ACTIVE' AND s.archived_at IS NULL AND d.archived_at IS NULL AND d.state<>'ARCHIVED'
-        AND EXISTS(SELECT 1 FROM rockdev.presented_drawing_revisions shown WHERE shown.drawing_document_id=d.id AND shown.revision_id=r.id)))`,[asset,version,current]):
+        AND EXISTS(SELECT 1 FROM rockdev.presented_drawing_revisions shown WHERE shown.drawing_document_id=d.id AND shown.revision_id=r.id)
+        AND EXISTS(SELECT 1 FROM rockdev.climbing_presented_photos shown WHERE shown.photo_id=p.id)))`,[asset,version,current]):
       await input.pool.query(`SELECT s.boulder_id place_id,p.id photo_id,NULL::uuid revision_id,b.object_key,b.sha256,b.byte_size,b.mime_type,
         1 revision_number,NULL::jsonb verification_result,s.captured_at FROM rockdev.protected_photos p
         JOIN rockdev.media_blobs b ON b.id=p.blob_id JOIN rockdev.photo_submissions s ON s.id=p.submission_id
         WHERE p.id=$1 AND p.deleted_at IS NULL AND b.purged_at IS NULL
-        AND (NOT $2::boolean OR (p.publication_state='ACTIVE' AND s.archived_at IS NULL))`,[asset,current]);
+        AND (NOT $2::boolean OR (p.publication_state='ACTIVE' AND s.archived_at IS NULL
+          AND EXISTS(SELECT 1 FROM rockdev.climbing_presented_photos shown WHERE shown.photo_id=p.id)))`,[asset,current]);
     const row=result.rows[0] as NativeMedia|undefined;
     return row&&row.place_id&&row.object_key&&hash.safeParse(row.sha256).success&&Number(row.byte_size)>0&&Number(row.byte_size)<=64*1024*1024?row:undefined;
   };
