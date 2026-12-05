@@ -39,6 +39,8 @@ jobs:
       ROCKDEV_DRAWPILE_BUILD_TOOLCHAIN_IMAGE: ghcr.io/batestinha/rockdev-drawpile-build-toolchain@sha256:ffba865b21088516aaa60ba1dc64d9c6cfb6ec7e81ecc1db6c382b50cc3d5dce
       ROCKDEV_DRAWPILE_RUNTIME_BASE_IMAGE: ghcr.io/batestinha/rockdev-drawpile-runtime@sha256:e2f966e93db97494e260cd03b0f6c32b081c531e54b67207aa088a2d394231a3
       ROCKDEV_GEOSPATIAL_IMAGE: ghcr.io/batestinha/rockdev-geospatial@sha256:c173718ae96ab96a1b4e8457e1526f042f0a3dde2e4d69c905ac9aa8eb3eb8f7
+      # Match the current signed production frontend, not the default-off build.
+      VITE_ROCKDEV_SHARED_APPROACHES_ENABLED: "true"
       VITE_DRAWPILE_EXTAUTH_GROUP: rockdev-drawers
       VITE_ROCKDEV_MERGIN_URL: https://rockdevmap.topomare.de/projects/topomare/rockdev
       VITE_ROCKDEV_DRAWPILE_CLIENT_URL: https://rockdevdraw.topomare.de
@@ -126,6 +128,7 @@ jobs:
             --build-arg "VITE_ROCKDEV_MERGIN_URL=$VITE_ROCKDEV_MERGIN_URL" \
             --build-arg "VITE_ROCKDEV_DRAWPILE_CLIENT_URL=$VITE_ROCKDEV_DRAWPILE_CLIENT_URL" \
             --build-arg "VITE_ROCKDEV_DRAWPILE_MODAL_ENABLED=true" \
+            --build-arg "VITE_ROCKDEV_SHARED_APPROACHES_ENABLED=$VITE_ROCKDEV_SHARED_APPROACHES_ENABLED" \
             --build-arg "VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE=$VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE" \
             --build-arg "VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE=$VITE_ROCKDEV_MAP_TILE_URL_TEMPLATE" \
             --build-arg "VITE_ROCKDEV_MAP_TILE_ATTRIBUTION=$VITE_ROCKDEV_MAP_TILE_ATTRIBUTION" \
@@ -145,6 +148,10 @@ jobs:
             "$source_tree"
           test "$(docker image inspect "$image_reference" \
             --format '{{index .Config.Labels "de.topomare.rockdev.frontend.drawpile-modal-enabled"}}')" = true
+
+          test "$(docker image inspect "$image_reference" \
+            --format '{{index .Config.Labels "de.topomare.rockdev.frontend.shared-approaches-enabled"}}')" = \
+            "$VITE_ROCKDEV_SHARED_APPROACHES_ENABLED"
 
           receipt="$RUNNER_TEMP/rockdev-web-hotfix-$short_commit.receipt.json"
           export IMAGE_REFERENCE="$image_reference" SOURCE_TREE="$source_tree" RECEIPT="$receipt"

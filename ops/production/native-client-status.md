@@ -20,3 +20,8 @@ Regression: `npx vitest run apps/rockdev-web/test/native-client-banner.test.tsx`
 in the normal RockDev dependency context. Deployment should separately witness
 the actual authorized admin response and rendering in a hosted compiled browser,
 including healthy/blocked, stale, and denied unprivileged requests.
+
+The normal protected web hotfix also passes and verifies the already-live shared
+approaches setting. A standalone image built with its default-off value must
+not replace the current public configuration. The signed cutover must compare
+all inherited frontend labels, not just this one.
