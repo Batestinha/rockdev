@@ -67,7 +67,7 @@ export async function loadSearch(raw:unknown,signal?:AbortSignal):Promise<Rockde
   return result;
 }
 export async function loadOfflineSearch(raw:unknown,places:RockdevPlaceV5[]|undefined):Promise<RockdevSearchResponseV6>{
-  const query=RockdevSearchQueryV6Schema.parse(raw);
+  const ownerQuery=OwnerPlaceSearchQuery.safeParse(raw),query=ownerQuery.success?ownerQuery.data:RockdevSearchQueryV6Schema.parse(raw);
   const result:RockdevSearchResponseV6={schemaVersion:6,contract:"topomare.rockdev.search.v6",query,
     rockdev: { state: "NOT_REQUESTED", entries: [], nextCursor: null, message: null },
     geographic: { state: "NOT_REQUESTED", entries: [], nextCursor: null, message: null, snapshot: null, coverage: "UNAVAILABLE" } };
