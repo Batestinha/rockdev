@@ -65,7 +65,8 @@ describe('provisional record presentation',()=>{
     expect(html).toContain('Documentary photo');
     expect(html).toContain('Original caption credit');
     expect(html).not.toContain('processing incomplete');
-    expect(html.match(new RegExp('/media/'+id,'gu'))).toHaveLength(1);
+    expect(html.match(/class="rockexplorer-topo-card"/gu)).toHaveLength(1);
+    expect(html).toContain('alt="Copper Step · Documentary photo"');
   });
   it('displays a proposal-bound topo with the shared renderer and omits archived source images',()=>{
     const old='24796541-c0ff-462e-ac87-e00612b9fa16';
