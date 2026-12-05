@@ -374,6 +374,7 @@ RUN set -eu; \
     cp /etc/nginx/conf.d/default.conf /tmp/default.conf; \
     sed -i \
       -e 's#http://api:3300#http://127.0.0.1:3300#g' \
+      -e 's#http://rockdev-explorer-api:3300#http://127.0.0.1:3300#g' \
       -e 's#http://map-acquisition:8080#http://127.0.0.1:8080#g' \
       /etc/nginx/conf.d/default.conf; \
     nginx -t; \

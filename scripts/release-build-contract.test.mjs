@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, resolve } from "node:path";
@@ -80,6 +81,36 @@ test("protected hosted web hotfix has the reviewed UI heap without changing the 
     "npm run test:release-policies", "npm run test:drawpile-browser"]) assert.ok(workflow.includes(gate));
   const uiWorkflow = await readFile(resolve(repositoryRoot, ".github/workflows/ui-qualification.yml"), "utf8");
   assert.match(uiWorkflow, /browser:[\s\S]*?NODE_OPTIONS: --max-old-space-size=4096/u);
+});
+
+test("offline web nginx validation covers every static upstream and restores exact runtime config", async () => {
+  const [dockerfile, nginx] = await Promise.all([
+    readFile(resolve(repositoryRoot, "ops/images/Dockerfile"), "utf8"),
+    readFile(resolve(repositoryRoot, "ops/images/nginx.conf"), "utf8"),
+  ]);
+  const web = dockerfile.split("FROM ${ROCKDEV_NGINX_IMAGE} AS web\n")[1]?.split("\nFROM ")[0];
+  assert.ok(web);
+  const validation = web.slice(web.indexOf("RUN set -eu;"), web.indexOf("\nUSER 101:101"));
+  assert.match(validation, /^RUN set -eu;[\s\S]*?nginx -t;[\s\S]*?mv \/tmp\/default.conf \/etc\/nginx\/conf.d\/default.conf$/u);
+  const staticHosts = [...nginx.matchAll(/proxy_pass http:\/\/([a-z][a-z0-9-]*:\d+)/gu)].map(match=>match[1]);
+  assert.deepEqual([...new Set(staticHosts)].sort(), ["api:3300", "map-acquisition:8080", "rockdev-explorer-api:3300"]);
+  const directory = await mkdtemp(resolve(tmpdir(), "rockdev-nginx-validation-"));
+  try {
+    const runtime = resolve(directory, "runtime.conf"), saved = resolve(directory, "saved.conf"), observed = resolve(directory, "observed.conf");
+    await writeFile(runtime, nginx);
+    // Run the real Dockerfile copy/sed/restore block against a task-owned
+    // directory. The fixture captures what nginx -t receives; hosted
+    // image build independently executes the actual nginx binary.
+    const script = validation.slice(4).replaceAll("/etc/nginx/conf.d/default.conf",runtime)
+      .replaceAll("/tmp/default.conf",saved).replace("nginx -t;",'cp "'+runtime+'" "'+observed+'";');
+    execFileSync("sh",["-c",script],{timeout:5000});
+    const tested = await readFile(observed,"utf8");
+    let expected=nginx;
+    for(const host of staticHosts)expected=expected.replaceAll("http://"+host,"http://127.0.0.1:"+host.split(":")[1]);
+    assert.equal(tested,expected);
+    assert.match(tested,/proxy_pass http:\/\/\$ingestion_service\$request_uri;/u);
+    assert.equal(await readFile(runtime,"utf8"),nginx);
+  }finally{await rm(directory,{recursive:true,force:true});}
 });
 
 test("compiled web releases reject development mode and missing offline shell registration", async () => {
