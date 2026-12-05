@@ -1,0 +1,22 @@
+# Native client updater notice in Imports
+
+The ordinary RockDev Imports administration workspace displays the optional
+`nativeClientStatus` projection from its existing authorized Rockingest
+provider-settings GET. This uses the existing configure capability and does not
+grant access to provider accounts, model dispatch, deployment or source writes.
+
+While that panel is visible, its existing settings refresh also updates the
+notice (bounded to a 15-minute interval). Portuguese notices distinguish a
+blocked or stale updater, a specific provider/model catalogue discrepancy, and
+an otherwise inactive/unavailable state. Unknown before installation and a
+clean frozen state do not generate an alert by themselves. A previous signal is
+not suppressed merely because a subsequent catalogue is incomplete.
+
+The status field is optional for rolling compatibility with older deployments.
+The Rockingest web remains retired. No automatic import admissions or provider
+assignments are changed by this frontend.
+
+Regression: `npx vitest run apps/rockdev-web/test/native-client-banner.test.tsx`
+in the normal RockDev dependency context. Deployment should separately witness
+the actual authorized admin response and rendering in a hosted compiled browser,
+including healthy/blocked, stale, and denied unprivileged requests.
