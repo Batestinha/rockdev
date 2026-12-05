@@ -22,3 +22,15 @@ cursor survive the response and breadcrumb; an unrelated result does not
 inherit a map hold. Historical search and offline stored rows remain
 compatible. No position or absence is inferred. Import preview also
 preserves the pending state of its actual proposed ancestor.
+
+The 2.15.1 editor list can carry either a current owner row or an older saved
+place schema. Both strict codecs still validate their original wire values;
+the RockDev hierarchy and search now normalize into a single in-memory
+projection, omitting only absent optional fields (including explicit
+undefined). The current opaque cursor, exact mark and scoped map assessment
+survive on the place and each genuine breadcrumb. Offline characteristic
+filters restrict matching rows, not ancestry: a filtered-out sector's actual
+pending map and name mark remain visible on its matching child. A null point
+does not create a pending diagnosis, and a legacy row without an assessment
+does not acquire one. The same shared status widget is available in the
+hierarchy and old search panel.

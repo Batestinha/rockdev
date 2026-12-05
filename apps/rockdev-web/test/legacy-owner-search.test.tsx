@@ -6,6 +6,8 @@ import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/c
 import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
 import {ClimbingEditorPlacesIndex} from '@topomare/rockexplorer/climbing/editor-places';
 import {loadSearch,loadOfflineSearch} from '../src/search-api.js';
+import {loadPlaceChildren} from '../src/place-api.js';
+import {RockdevPlacePageResponseSchema} from '../src/current-places.js';
 import {fieldVerification} from '@topomare/rockexplorer';
 import {placeNameVerification} from '../src/map-hits.js';
 import {PlaceSearchAssessmentStatus} from '../src/PlaceSearchResults.js';
@@ -62,4 +64,47 @@ it('reads current owner place search and breadcrumbs, including an opaque next c
  expect(saved.breadcrumbs.find(p=>p.placeId===sector.id)?.guideMaps).toEqual(guideMaps);
  expect(renderToStaticMarkup(createElement(PlaceSearchAssessmentStatus,{place:saved}))).toContain('Sector guide map under review');
  expect(api).toHaveBeenCalledTimes(2);
+});
+
+it('normalizes current and legacy hierarchy pages, retains source marks and filters downloaded rows without losing their parent',async()=>{
+ const root=record('root','Root','REGION',null),area=record('area','Area','AREA',root.id),sector=record('sector','Marked sector','SECTOR',area.id);
+ const guideMaps={status:'PENDING' as const,reason:'Original map uncertain',source:{
+   sourceDocumentId:'00000000-0000-4000-8000-000000000011',sourceSha256:'a'.repeat(64),scopeSha256:'b'.repeat(64),
+   questionKey:'c'.repeat(64),originalsSha256:'d'.repeat(64),sectorId:sector.id,evidenceIds:['e']}};
+ const mark={field:'name' as const,reason:'DOUBTFUL' as const,sourceIds:['source-a'],since:date};
+ sector.container={schemaVersion:1,neighbourEvidenceIds:['guide'],boundary:{basis:'UNKNOWN',evidenceIds:[]},guideMaps};
+ sector.verification={unverified:[mark]};
+ const tidal=ClimbingRecordSchema.parse({...record('rock:a','Tidal block','BOULDER',sector.id),
+   characteristics:[{key:'TIDE_DEPENDENT',valueSchemaVersion:1,value:{}}]});
+ const plain=record('rock:b','Plain block','BOULDER',sector.id);
+ const index=new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([root,area,sector,tidal,plain].map(record=>({record,updatedAt:date})),new Map(),'epoch'));
+ const page=index.list({view:'CHILDREN',parent:sector.id,archive:'ACTIVE',limit:1},hash);
+ const first=page.places[0]!;
+ const parsed=RockdevPlacePageResponseSchema.parse({...page,places:[{...first,verification:undefined,guideMaps:undefined,
+   breadcrumbs:first.breadcrumbs.map(parent=>parent.placeId===sector.id?parent:{...parent,verification:undefined,guideMaps:undefined})}]});
+ expect(parsed.places[0]).not.toHaveProperty('verification');
+ expect(parsed.places[0]).not.toHaveProperty('guideMaps');
+ expect(parsed.places[0]!.breadcrumbs.find(p=>p.placeId===area.id)).not.toHaveProperty('guideMaps');
+ const crumb=parsed.places[0]!.breadcrumbs.find(p=>p.placeId===sector.id)!;
+ expect(crumb.guideMaps).toEqual(guideMaps);expect(fieldVerification(crumb,'name')).toEqual(mark);
+ expect(parsed.nextCursor).toBe(page.nextCursor);
+ api.mockResolvedValueOnce(Response.json(page));
+ const live=await loadPlaceChildren({parentPlaceId:sector.id,limit:1});
+ expect(live.places[0]!.breadcrumbs.find(p=>p.placeId===sector.id)).toEqual(crumb);
+ expect(renderToStaticMarkup(createElement(PlaceSearchAssessmentStatus,{place:live.places[0]!}))).toContain('Sector guide map under review');
+ api.mockResolvedValueOnce(Response.json(page));
+ await expect(loadPlaceChildren({parentPlaceId:area.id,limit:1})).rejects.toThrow(/different view/);
+ const downloaded=index.page({view:'INVENTORY'},hash).places;
+ const offline=await loadOfflineSearch({q:'block',scope:'ROCKDEV',kind:'BOULDER',ancestorPlaceId:sector.id,characteristicFilters:[{key:'TIDE_DEPENDENT'}]},downloaded);
+ expect(offline.rockdev.entries.map(entry=>entry.place.placeId)).toEqual(['rock:a']);
+ expect(offline.rockdev.entries[0]!.place.breadcrumbs.find(p=>p.placeId===sector.id)).toEqual(crumb);
+ expect(renderToStaticMarkup(createElement(PlaceSearchAssessmentStatus,{place:offline.rockdev.entries[0]!.place}))).toContain('Sector guide map under review');
+ // A legacy page stays valid; no absent mark/map is fabricated by normalization.
+ const id='00000000-0000-4000-8000-000000000012';
+ const old=RockdevPlacePageResponseSchema.parse({schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
+  scope:{mode:'CHILDREN',parentPlaceId:null,ancestorPlaceId:null,q:'',kind:null,lifecycle:null,includeArchived:false,cursor:null,limit:2},
+  places:[{placeId:id,name:'Historic region',kind:'REGION',source:'DIRECT',lifecycle:'DEVELOPMENT_STARTED',
+    parentPlaceId:null,depth:0,location:{type:'Point',coordinates:[-9,38]},hasChildren:false,breadcrumbs:[]}],nextCursor:null});
+ expect(old.places[0]).not.toHaveProperty('guideMaps');
+ expect(old.places[0]).not.toHaveProperty('verification');
 });

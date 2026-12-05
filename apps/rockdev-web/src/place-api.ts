@@ -42,7 +42,13 @@ export async function loadPlaceChildren(input:unknown,signal?:AbortSignal) {
   if(scope.ancestorPlaceId)parameters.set("ancestorPlaceId",scope.ancestorPlaceId);
   const response=await request(`/v4/rockdev/places/children?${parameters}`,signal?{signal}:{});
   const result=RockdevPlacePageResponseSchema.parse(await placeResponseJson(response));
-  if("scope" in result&&canonicalJson(result.scope)!==canonicalJson(rockdevPlacePageScope("CHILDREN",input)))throw new Error("The place page belongs to a different view");
+  if("scope" in result){
+    if(canonicalJson(result.scope)!==canonicalJson(rockdevPlacePageScope("CHILDREN",input)))throw new Error("The place page belongs to a different view");
+  }else if(result.parentPlaceId!==scope.parentPlaceId||result.places.length>scope.limit||
+    new Set(result.places.map(place=>place.placeId)).size!==result.places.length||
+    result.places.some(place=>place.parentPlaceId!==scope.parentPlaceId)){
+    throw new Error("The place page belongs to a different view");
+  }
   return result;
 }
 

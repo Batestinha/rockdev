@@ -3,7 +3,7 @@ import type {Verification} from '@topomare/rockexplorer';
 import {PendingGuideMapsSchema} from '@topomare/rockexplorer/climbing/ingestion-preparation';
 type PendingGuideMaps=z.infer<typeof PendingGuideMapsSchema>;
 import {ClimbingEditorPlaceSchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,
-  ClimbingEditorAncestorSchema,ClimbingEditorPlaceKindSchema,ClimbingEditorPlaceMutationSchema,ClimbingEditorPlaceListSchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
+  ClimbingEditorAncestorSchema,ClimbingEditorPlaceKindSchema,ClimbingEditorPlaceMutationSchema,ClimbingEditorPlaceListSchema,ClimbingEditorPlaceListEntrySchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
 import {ParentCandidatesQuerySchema,ParentCandidatesSchema} from '@topomare/rockexplorer/climbing/parent-candidates';
 import {DevelopmentStageSchema,RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
 import {RockdevPlaceV4Schema as HistoricalV4,RockdevPlaceV5Schema as HistoricalV5,
@@ -38,7 +38,8 @@ export const RockdevPlaceTreeQuerySchema=HistoricalTree.extend({rootPlaceId:Reco
 export const RockdevParentCandidateQuerySchema=ParentCandidatesQuerySchema;
 export const RockdevParentCandidatesResponseSchema=z.union([ParentCandidatesSchema,HistoricalParents]);
 export type RockdevParentCandidatesResponse=z.infer<typeof RockdevParentCandidatesResponseSchema>;
-export const RockdevPlacePageResponseSchema=z.union([ClimbingEditorPlaceListSchema,HistoricalPage]);
+const PlacePageWire=z.union([ClimbingEditorPlaceListSchema,HistoricalPage]);
+export const RockdevPlacePageResponseSchema=PlacePageWire.transform(normalizePlacePage);
 export const RockdevPlaceChildrenQuerySchema=HistoricalChildrenPage.extend({parentPlaceId:RecordIdSchema.optional(),cursor:z.string().max(512).optional()});
 const SearchPage=HistoricalSearchPage.extend({ancestorPlaceId:RecordIdSchema.optional(),cursor:z.string().max(512).optional(),
   kind:ClimbingEditorPlaceKindSchema.optional(),lifecycle:DevelopmentStageSchema.optional()});
@@ -71,9 +72,39 @@ export type {MapNodeV1} from '@topomare/rockexplorer/map/hierarchy';
 // contracts and never replace validation of a downloaded historical snapshot.
 type Trail={placeId:string;name:string;kind:Exclude<RockdevPlaceKind,'BOULDER'>;verification?:Verification;guideMaps?:PendingGuideMaps}[];
 export type RockdevPlaceBrowseEntry=Omit<SavedEntry,'source'|'kind'|'lifecycle'|'breadcrumbs'>&{
-  source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail;verification?:Verification;guideMaps?:PendingGuideMaps};
-export type RockdevPlacePageResponse=SavedPage|(Omit<SavedPage,'places'|'scope'>&{scope:ReturnType<typeof currentPlacePageScope>;places:RockdevPlaceBrowseEntry[]})|
-  z.infer<typeof ClimbingEditorPlaceListSchema>;
+  source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail;verification?:Verification;guideMaps?:PendingGuideMaps;
+  characteristics?:RockdevPlaceV5['characteristics']};
+type OwnerPlacePage=z.infer<typeof ClimbingEditorPlaceListSchema>;
+type OwnerBrowseEntry=z.infer<typeof ClimbingEditorPlaceListEntrySchema>;
+type WireTrailEntry=SavedEntry['breadcrumbs'][number]|OwnerBrowseEntry['breadcrumbs'][number]|Trail[number];
+export type RockdevPlacePageResponse=(Omit<SavedPage,'places'|'scope'>&{scope:SavedPage['scope']|ReturnType<typeof currentPlacePageScope>;places:RockdevPlaceBrowseEntry[]})|
+  (Omit<OwnerPlacePage,'places'>&{places:RockdevPlaceBrowseEntry[]});
+
+/** Both codecs validate their own wire format before this view is constructed.
+ * Zod optional members can be explicitly undefined in the current SDK. The
+ * in-memory view omits only absent members; every supplied mark, map assessment,
+ * identity and location survives unchanged, including a real null point. */
+export function normalizePlaceBrowseEntry(entry:SavedEntry|OwnerBrowseEntry|RockdevPlaceBrowseEntry):RockdevPlaceBrowseEntry{
+  const verification='verification' in entry?entry.verification:undefined;
+  const guideMaps='guideMaps' in entry?entry.guideMaps:undefined;
+  const characteristics='characteristics' in entry?entry.characteristics:undefined;
+  const parents:readonly WireTrailEntry[]=entry.breadcrumbs;
+  const breadcrumbs:Trail=parents.map(parent=>{
+    const mark='verification' in parent?parent.verification:undefined;
+    const maps='guideMaps' in parent?parent.guideMaps:undefined;
+    return {placeId:parent.placeId,kind:parent.kind,name:parent.name,...(mark!==undefined?{verification:mark}:{}),...(maps!==undefined?{guideMaps:maps}:{})};
+  });
+  return {placeId:entry.placeId,name:entry.name,kind:entry.kind,source:entry.source,lifecycle:entry.lifecycle,
+    parentPlaceId:entry.parentPlaceId,depth:entry.depth,location:entry.location,hasChildren:entry.hasChildren,
+    ...(entry.featureKind!==undefined?{featureKind:entry.featureKind}:{}),breadcrumbs,
+    ...(verification!==undefined?{verification}:{}),...(guideMaps!==undefined?{guideMaps}:{}),
+    ...(characteristics!==undefined?{characteristics}:{})};
+}
+
+function normalizePlacePage(page:z.infer<typeof PlacePageWire>):RockdevPlacePageResponse{
+  const places=page.places.map(normalizePlaceBrowseEntry);
+  return 'scope' in page?{...page,places}:{...page,places};
+}
 export type RockdevPlaceInventoryItem=Extract<SavedInventory,{recordType:'CANDIDATE'}>|
   Omit<Extract<SavedInventory,{recordType:'PLACE'}>,'source'|'kind'|'lifecycle'|'breadcrumbs'>&{
     source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail};

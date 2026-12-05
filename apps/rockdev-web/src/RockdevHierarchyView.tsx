@@ -1,4 +1,6 @@
 import {AccessibleTag} from './AccessibleTag.js';
+import {SourceAssessmentStatus,sourceAssessmentPending,UnverifiedTag,unverifiedAccessibleName} from '@topomare/rockexplorer';
+import {placeNameVerification} from './map-hits.js';
 import {useLanguage} from './language.js';
 import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
@@ -51,7 +53,7 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
       const result:TreeDataNode[]=(branch?.places??[]).flatMap(place=>{
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>
-          <PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><Typography.Text strong>{place.name}</Typography.Text>
+          <PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><Typography.Text strong aria-label={unverifiedAccessibleName(place.name,placeNameVerification(place),t)}>{place.name}</Typography.Text><UnverifiedTag entry={placeNameVerification(place)}/><SourceAssessmentStatus items={sourceAssessmentPending(place,place.breadcrumbs)}/>
           <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</AccessibleTag>
         </Space>,...(place.hasChildren?{children:nodes(place.placeId,depth+1)}:{})}];
       });

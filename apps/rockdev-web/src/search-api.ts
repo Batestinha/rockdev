@@ -3,7 +3,7 @@ import {canonicalJson,GeographicOfflineRegionSchema,GeographicOfflineRequestSche
 import {z} from 'zod';
 import {ClimbingEditorPlaceListSchema,ClimbingEditorPlaceKindSchema} from '@topomare/rockexplorer/climbing/editor-places';
 import {RecordIdSchema,DevelopmentStageSchema} from '@topomare/rockexplorer/climbing/model';
-import {type RockdevSearchResponseV6} from './current-places.js';
+import {normalizePlaceBrowseEntry,type RockdevSearchResponseV6} from './current-places.js';
 import {type RockdevPlaceV5} from './current-places.js';
 import { offlinePlacePage } from "./hierarchy-model.js";
 import { MAXIMUM_GEOGRAPHIC_PACK_BYTES, storeGeographicSearchRegion } from "./geographic-search-offline.js";
@@ -53,7 +53,7 @@ export async function loadSearch(raw:unknown,signal?:AbortSignal):Promise<Rockde
         (query.ancestorPlaceId!==undefined&&query.ancestorPlaceId!==place.placeId&&!place.breadcrumbs.some(parent=>parent.placeId===query.ancestorPlaceId))))
       throw new Error('Search response belongs to a different query');
     return {schemaVersion:6,contract:'topomare.rockdev.search.v6',query,
-      rockdev:{state:'READY',entries:page.places.map(place=>({origin:'ROCKDEV',place})),nextCursor:page.nextCursor,message:null},
+      rockdev:{state:'READY',entries:page.places.map(place=>({origin:'ROCKDEV',place:{...normalizePlaceBrowseEntry(place),characteristics:place.characteristics}})),nextCursor:page.nextCursor,message:null},
       geographic:{state:'NOT_REQUESTED',entries:[],nextCursor:null,message:null,snapshot:null,coverage:'UNAVAILABLE'}};
   }
   const query=RockdevSearchQueryV6Schema.parse(raw),parameters=new URLSearchParams();
@@ -64,7 +64,7 @@ export async function loadSearch(raw:unknown,signal?:AbortSignal):Promise<Rockde
     signal: signal ? AbortSignal.any([signal, deadline]) : deadline });
   const result=RockdevSearchResponseV6Schema.parse(await readJson(response,4*1024**2));
   if (canonicalJson(result.query) !== canonicalJson(query)) throw new Error("Search response belongs to a different query");
-  return result;
+  return {...result,rockdev:{...result.rockdev,entries:result.rockdev.entries.map(({origin,place})=>({origin,place:{...normalizePlaceBrowseEntry(place),characteristics:place.characteristics}}))}};
 }
 export async function loadOfflineSearch(raw:unknown,places:RockdevPlaceV5[]|undefined):Promise<RockdevSearchResponseV6>{
   const ownerQuery=OwnerPlaceSearchQuery.safeParse(raw),query=ownerQuery.success?ownerQuery.data:RockdevSearchQueryV6Schema.parse(raw);
@@ -74,12 +74,15 @@ export async function loadOfflineSearch(raw:unknown,places:RockdevPlaceV5[]|unde
   if (query.scope !== "GEOGRAPHIC") {
     if (!places) result.rockdev = { state: "UNAVAILABLE", entries: [], nextCursor: null, message: "Download a field workspace to search Rockdev places offline." };
     else {
-      const matching=places.filter(place=>matchesCharacteristicFilters(place.characteristics,query.characteristicFilters));
-      const page = offlinePlacePage(matching, "SEARCH", { q: query.q, includeArchived: query.includeArchived, limit: query.limit,
+      // Filtering result rows must not discard their actual ancestors. In
+      // particular a sector may carry pending guide-map work even when only
+      // its child satisfies a characteristic filter.
+      const page = offlinePlacePage(places, "SEARCH", { q: query.q, includeArchived: query.includeArchived, limit: query.limit,
         ...(query.includeBusted!==undefined?{includeBusted:query.includeBusted}:{}),
         ...(query.kind ? { kind: query.kind } : {}), ...(query.lifecycle ? { lifecycle: query.lifecycle } : {}),
-        ...(query.ancestorPlaceId ? { ancestorPlaceId: query.ancestorPlaceId } : {}), ...(query.rockdevCursor ? { cursor: query.rockdevCursor } : {}) });
-      const byId=new Map(matching.map(place=>[place.placeId,place] as const));
+        ...(query.ancestorPlaceId ? { ancestorPlaceId: query.ancestorPlaceId } : {}), ...(query.rockdevCursor ? { cursor: query.rockdevCursor } : {}) },
+        place=>matchesCharacteristicFilters(place.characteristics,query.characteristicFilters));
+      const byId=new Map(places.map(place=>[place.placeId,place] as const));
       result.rockdev={state:"READY",entries:page.places.map(place=>({origin:"ROCKDEV",place:{...place,
         characteristics:byId.get(place.placeId)?.characteristics??[]}})),nextCursor:page.nextCursor,
         message: "Searching Rockdev places in the downloaded field workspace." };
