@@ -212,11 +212,125 @@ function composeProfileArguments(dgtEnabled, collaborationEnabled = false, legac
   ];
 }
 
+// A local repository name is structural evidence, not a signature. The caller
+// authenticates its release set and supplies the exact immutable role references
+// in the rendered environment. Bind each known Compose service to its input.
+// Older signed sets include release-namespaced repositories for the same roles.
+const imageRoleByEnvironment = Object.freeze({
+  "ROCKDEV_POSTGRES_IMAGE": "database",
+  "ROCKDEV_API_IMAGE": "api",
+  "ROCKDEV_WEB_IMAGE": "web",
+  "ROCKDEV_MAP_ACQUISITION_IMAGE": "map-acquisition",
+  "ROCKDEV_MAP_PACK_WORKER_IMAGE": "map-pack-worker",
+  "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE": "dgt-acquisition-agent",
+  "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE": "terrain-detector-worker",
+  "ROCKDEV_RECORDING_PROVIDER_IMAGE": "recording-provider",
+  "ROCKDEV_MEDIA_GATEWAY_IMAGE": "media-gateway",
+  "ROCKDEV_MEDIA_RETENTION_IMAGE": "media-retention-worker",
+  "ROCKDEV_MERGIN_SERVER_IMAGE": "mergin-server",
+  "ROCKDEV_MERGIN_WEB_IMAGE": "mergin-web",
+  "ROCKDEV_MERGIN_POSTGRES_IMAGE": "mergin-database",
+  "ROCKDEV_MERGIN_REDIS_IMAGE": "mergin-redis",
+  "ROCKDEV_MERGIN_INTAKE_IMAGE": "mergin-intake-worker",
+  "ROCKDEV_MERGIN_ATTACHMENT_IMAGE": "mergin-attachment-worker",
+  "ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE": "mergin-offline-publisher",
+  "ROCKDEV_DRAWPILE_SERVER_IMAGE": "drawpile-server",
+  "ROCKDEV_DRAWPILE_WEB_IMAGE": "drawpile-web",
+  "ROCKDEV_DRAWPILE_COMMAND_AGENT_IMAGE": "drawpile-command-agent",
+  "ROCKDEV_DRAWPILE_WORKER_IMAGE": "drawpile-outbox-worker",
+  "ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE": "drawpile-export-worker",
+  "ROCKDEV_OPERATOR_IMAGE": "operator",
+  "ROCKDEV_NAVIGATION_IMAGE": "navigation",
+});
+const imageEnvironmentByService = Object.freeze({
+  "database": "ROCKDEV_POSTGRES_IMAGE",
+  "api": "ROCKDEV_API_IMAGE",
+  "web": "ROCKDEV_WEB_IMAGE",
+  "map-acquisition": "ROCKDEV_MAP_ACQUISITION_IMAGE",
+  "map-acquisition-bootstrap": "ROCKDEV_MAP_ACQUISITION_IMAGE",
+  "map-data-init": "ROCKDEV_OPERATOR_IMAGE",
+  "map-pack-worker": "ROCKDEV_MAP_PACK_WORKER_IMAGE",
+  "map-pack-data-init": "ROCKDEV_OPERATOR_IMAGE",
+  "dgt-acquisition-agent": "ROCKDEV_DGT_ACQUISITION_AGENT_IMAGE",
+  "dgt-acquisition-data-init": "ROCKDEV_OPERATOR_IMAGE",
+  "terrain-detector-worker": "ROCKDEV_TERRAIN_DETECTOR_WORKER_IMAGE",
+  "detector-data-init": "ROCKDEV_OPERATOR_IMAGE",
+  "media-data-init": "ROCKDEV_MEDIA_GATEWAY_IMAGE",
+  "media-gateway": "ROCKDEV_MEDIA_GATEWAY_IMAGE",
+  "media-retention-worker": "ROCKDEV_MEDIA_RETENTION_IMAGE",
+  "mergin-database": "ROCKDEV_MERGIN_POSTGRES_IMAGE",
+  "mergin-redis": "ROCKDEV_MERGIN_REDIS_IMAGE",
+  "mergin-web": "ROCKDEV_MERGIN_WEB_IMAGE",
+  "mergin-intake-worker": "ROCKDEV_MERGIN_INTAKE_IMAGE",
+  "mergin-attachment-worker": "ROCKDEV_MERGIN_ATTACHMENT_IMAGE",
+  "mergin-offline-publisher": "ROCKDEV_MERGIN_OFFLINE_PUBLISHER_IMAGE",
+  "mergin-service-writer-provision": "ROCKDEV_OPERATOR_IMAGE",
+  "drawpile-web": "ROCKDEV_DRAWPILE_WEB_IMAGE",
+  "drawpile-server": "ROCKDEV_DRAWPILE_SERVER_IMAGE",
+  "drawpile-data-init": "ROCKDEV_DRAWPILE_SERVER_IMAGE",
+  "drawpile-bootstrap": "ROCKDEV_DRAWPILE_SERVER_IMAGE",
+  "drawpile-command-agent": "ROCKDEV_DRAWPILE_COMMAND_AGENT_IMAGE",
+  "recording-provider": "ROCKDEV_RECORDING_PROVIDER_IMAGE",
+  "drawpile-outbox-worker": "ROCKDEV_DRAWPILE_WORKER_IMAGE",
+  "drawpile-export-worker": "ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE",
+  "drawing-revision-producer": "ROCKDEV_DRAWPILE_EXPORT_WORKER_IMAGE",
+  "bootstrap-roles": "ROCKDEV_OPERATOR_IMAGE",
+  "migrate": "ROCKDEV_OPERATOR_IMAGE",
+  "mergin-bootstrap-audit-role": "ROCKDEV_OPERATOR_IMAGE",
+  "provision-mergin": "ROCKDEV_OPERATOR_IMAGE",
+  "release-readiness": "ROCKDEV_OPERATOR_IMAGE",
+  "navigation": "ROCKDEV_NAVIGATION_IMAGE",
+  "mergin-init": "ROCKDEV_MERGIN_SERVER_IMAGE",
+  "mergin-data-init": "ROCKDEV_MERGIN_SERVER_IMAGE",
+  "mergin-bootstrap-operator": "ROCKDEV_MERGIN_SERVER_IMAGE",
+  "mergin-server": "ROCKDEV_MERGIN_SERVER_IMAGE",
+  "mergin-compatibility-check": "ROCKDEV_MERGIN_SERVER_IMAGE",
+  "mergin-celery-worker": "ROCKDEV_MERGIN_SERVER_IMAGE",
+  "mergin-celery-beat": "ROCKDEV_MERGIN_SERVER_IMAGE",
+});
+const legacyLocalImageNames = Object.freeze({
+  "drawpile-server": ["rx-ownership-20261106-native-poll-server"],
+  "drawpile-web": ["boulder-numbering-20261024-wasm-drawpile-web"],
+  "map-acquisition": ["rockdev-via-ferrata-20261015-map-acquisition"],
+  "terrain-detector-worker": ["rocksuite-climb-release-20261114-1208-preparation-rd-terrain"],
+  "navigation": ["outdoor-navigation-rockdev-navigation-image"],
+});
+function localRole(key) {
+  const service = key.replace(/\.image$/u, "");
+  if (Object.hasOwn(imageRoleByEnvironment, key)) return imageRoleByEnvironment[key];
+  if (Object.hasOwn(imageEnvironmentByService, service)) return imageRoleByEnvironment[imageEnvironmentByService[service]];
+  return Object.values(imageRoleByEnvironment).includes(service) ? service : undefined;
+}
+function admittedLocalRepository(repository, key) {
+  const m = /^(169\.254\.74\.1):5055\/topomare\/([a-z0-9][a-z0-9-]{0,127})$/u.exec(repository);
+  const role = localRole(key);
+  if (m === null || role === undefined) return false;
+  const [, host, name] = m;
+  const canonical = "rockdev-" + role;
+  const prefix = name.endsWith("-" + canonical) ? name.slice(0, -(canonical.length + 1)) : "";
+  return name === canonical || /^[a-z0-9](?:[a-z0-9-]{0,95}[a-z0-9])?$/u.test(prefix) ||
+    (legacyLocalImageNames[role] ?? []).includes(name);
+}
+export function validateLocalImageBindings(model, environment, allowExample = false) {
+  for (const [serviceName, service] of Object.entries(model.services ?? {})) {
+    if (!Object.hasOwn(imageEnvironmentByService, serviceName)) continue;
+    const key = imageEnvironmentByService[serviceName];
+    const expected = environment.get(key);
+    // A locally retained signed role must not be replaced in Compose by any
+    // other digest/reference, even another valid repository for that role.
+    if ([service.image, expected].some(v => typeof v === "string" && v.split("@", 1)[0].includes(":"))) {
+      validateImageReference(service.image, `${serviceName}.image`, allowExample);
+      validateImageReference(expected, key, allowExample);
+      invariant(service.image === expected, `local_image_role_binding_invalid:${serviceName}`);
+    }
+  }
+}
+
 export function validateImageReference(value, key, allowExample = false) {
   invariant(typeof value === "string", `image_missing:${key}`);
   const match = /^([^\s@]+)@sha256:([a-f0-9]{64})$/u.exec(value);
   if (allowExample && /^([^\s@]+)@sha256:[A-Z0-9_]+$/u.test(value)) return value;
-  invariant(match !== null && !match[1].includes(":"), `image_not_digest_pinned:${key}`);
+  invariant(match !== null && (!match[1].includes(":") || admittedLocalRepository(match[1], key)), `image_not_digest_pinned:${key}`);
   invariant(!match[1].includes(".invalid"), `image_documentation_only:${key}`);
   return value;
 }
@@ -405,6 +519,7 @@ export function validateRenderedCompose(
   invariant(["rockdev", "rockdev-restore-rehearsal"].includes(projectName),
     "compose_project_invalid");
   invariant(model?.name === projectName, "compose_project_invalid");
+  validateLocalImageBindings(model, environment, allowExample);
   const dgtEnabled = dgtAcquisitionEnabled(environment);
   validateNavigationBoundary(model, environment);
   invariant(!model.services?.["national-data-seed"] && !model.services?.["national-detector-bootstrap"] &&
