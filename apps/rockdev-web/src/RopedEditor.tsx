@@ -2,7 +2,7 @@ import {developmentStageLabel} from './presentation-registry.js';
 import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
-import {GradeChip,RopedDetails,RopedSymbol,ClimbLinePending,climbLinePendingReason,UnverifiedTag,fieldVerification,unverifiedAccessibleName} from '@topomare/rockexplorer';
+import {SourceAssessmentStatus,sourceAssessmentPending,GradeChip,RopedDetails,RopedSymbol,ClimbLinePending,climbLinePendingReason,UnverifiedTag,fieldVerification,unverifiedAccessibleName} from '@topomare/rockexplorer';
 import type {VerificationEntry} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
@@ -219,7 +219,7 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
    {/* The route's shown grade (a project reads "Proj"; a2, 2026-11-20), as on every row that lists a climb. */}
    {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<><GradeChip grade={i.details.gradeValue}/> <UnverifiedTag entry={fieldVerification({verification},'grade')}/></>:null}
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
-   <ClimbLinePending reason={climbLinePendingReason(record?.climb)}/>
+   <ClimbLinePending reason={climbLinePendingReason(record?.climb)}/><SourceAssessmentStatus items={sourceAssessmentPending(record??{...i.details,id:i.id,kind:i.kind},i.view?.ancestors??i.path??[])}/>
    <UnverifiedTag entry={fieldVerification({verification},'climb','rockId')} subject={t('Physical cliff placement')}/>
    {String(record?.review)==='MARKED_PENDING'?<Tag color="gold">{t('Awaiting human review')}</Tag>:null}
    {i.view?.record.review==='PENDING'?<Tag color="gold">{t('Pending review')}</Tag>:null}

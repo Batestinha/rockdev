@@ -78,3 +78,22 @@ empty climbing results to keep geographic results visible on mobile.
 The pinned 1.14.0 owner artifact adds cliffs, routes and pitches. Sector and cliff overview panels create routes; the route editor saves an ordered pitch sequence and its changes as one optimistic owner batch. Shared pitches are references to their original route. The editor retains source grades, French conversion ranges, protection, gear, length, belays, walking segments and rappel steps. Cliff and route media use native drawing bindings to the same owner identities.
 
 Native migration 405 extends media bindings to cliffs/routes and line bindings to routes/pitches while retaining lifecycle, replacement and immutable render proof checks. Topos containing roped lines publish typed V2 references; boulder presentations remain V1. Reader upgrades precede new writers. Legacy Mergin field schemas keep their established meaning; roped authoring uses the owner editor.
+
+### Pending source geography (Rules 9 reader qualification)
+
+The owner may have a verified named physical cliff, while the original
+cliff position or sector guide map still needs review. RockDev shows the
+separate typed pending status and its retained reason on the shared detail,
+map, browse/search, editor and supported saved-record paths. A route with
+position processing opens its own record rather than relabelling its
+parent location. Adjacent records share only the sector's map status from
+the owner projection, not another route's position work. Independent
+parking, paths, photographs, drawings and existing geometry remain visible.
+A missing point or map alone does not mean pending work or verified absence.
+The UI does not clear the status merely because a person opens an editor,
+and does not mutate owner review or acceptance rules.
+
+This is a private reader qualification requiring the matching immutable
+Rockexplorer package. Both consumers must read the new shape before any
+owner/producer gate is enabled; offline status is limited to downloaded
+owner evidence, never reconstructed from missing local data.

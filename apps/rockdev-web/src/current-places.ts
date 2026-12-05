@@ -1,5 +1,7 @@
 import {z} from 'zod';
 import type {Verification} from '@topomare/rockexplorer';
+import {PendingGuideMapsSchema} from '@topomare/rockexplorer/climbing/ingestion-preparation';
+type PendingGuideMaps=z.infer<typeof PendingGuideMapsSchema>;
 import {ClimbingEditorPlaceSchema,ClimbingEditorPlacesPageSchema,ClimbingEditorPlaceDetailSchema,
   ClimbingEditorAncestorSchema,ClimbingEditorPlaceKindSchema,ClimbingEditorPlaceMutationSchema,ClimbingEditorPlaceListSchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
 import {ParentCandidatesQuerySchema,ParentCandidatesSchema} from '@topomare/rockexplorer/climbing/parent-candidates';
@@ -67,9 +69,9 @@ export type {MapNodeV1} from '@topomare/rockexplorer/map/hierarchy';
 
 // In-memory views used by historical offline screens. These are not new wire
 // contracts and never replace validation of a downloaded historical snapshot.
-type Trail={placeId:string;name:string;kind:Exclude<RockdevPlaceKind,'BOULDER'>;verification?:Verification}[];
+type Trail={placeId:string;name:string;kind:Exclude<RockdevPlaceKind,'BOULDER'>;verification?:Verification;guideMaps?:PendingGuideMaps}[];
 export type RockdevPlaceBrowseEntry=Omit<SavedEntry,'source'|'kind'|'lifecycle'|'breadcrumbs'>&{
-  source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail;verification?:Verification};
+  source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail;verification?:Verification;guideMaps?:PendingGuideMaps};
 export type RockdevPlacePageResponse=SavedPage|(Omit<SavedPage,'places'|'scope'>&{scope:ReturnType<typeof currentPlacePageScope>;places:RockdevPlaceBrowseEntry[]})|
   z.infer<typeof ClimbingEditorPlaceListSchema>;
 export type RockdevPlaceInventoryItem=Extract<SavedInventory,{recordType:'CANDIDATE'}>|

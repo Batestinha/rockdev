@@ -11,7 +11,7 @@ import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadGeographicSearch, loadOfflineSearch, loadSearch } from "./search-api.js";
 import { loadGeographicSearchRegions } from "./geographic-search-offline.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
-import {MarkedCharacteristicTags,UnverifiedTag,fieldVerification,unverifiedAccessibleName} from "@topomare/rockexplorer";
+import {MarkedCharacteristicTags,UnverifiedTag,fieldVerification,unverifiedAccessibleName,SourceAssessmentStatus,sourceAssessmentPending} from "@topomare/rockexplorer";
 import {useLanguage} from "./language.js";
 import {placeNameVerification,placeVerification} from './map-hits.js';
 
@@ -116,7 +116,7 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
               </Fragment>):t("Region")}</Typography.Text>
               <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag>
                 <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{t(lifecyclePresentation[place.lifecycle].label)}</AccessibleTag>
-                {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}</Space><MarkedCharacteristicTags values={place.characteristics}
+                {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}<SourceAssessmentStatus items={sourceAssessmentPending(place,place.breadcrumbs)}/></Space><MarkedCharacteristicTags values={place.characteristics}
                   verification={placeVerification(place)}/></Space>}/>
         </List.Item>}/>
       {pagination("rockdev")}

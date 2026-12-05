@@ -44,13 +44,15 @@ export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH
     const breadcrumbs:RockdevPlaceBrowseEntry["breadcrumbs"]=[];const seen=new Set<string>();let parent=place.parentPlaceId?byId.get(place.parentPlaceId):undefined;
     while(parent&&parent.kind!=="BOULDER"&&!seen.has(parent.placeId)&&breadcrumbs.length<34){seen.add(parent.placeId);
       const mark='record' in parent?fieldVerification(parent.record,'name'):undefined;
-      breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind,...(mark?{verification:{unverified:[mark]}}:{})});
+      const guideMaps='record' in parent&&parent.record.container?.guideMaps.status==='PENDING'?parent.record.container.guideMaps:undefined;
+      breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind,...(mark?{verification:{unverified:[mark]}}:{}),...(guideMaps?{guideMaps}:{})});
       parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
     const verification='record' in place?place.record.verification:undefined;
+    const guideMaps='record' in place&&place.record.container?.guideMaps.status==='PENDING'?place.record.container.guideMaps:undefined;
     return {placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,parentPlaceId:place.parentPlaceId,depth:place.depth,
       ...(place.kind==="BOULDER"?{featureKind:place.featureKind}:{}),lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,
       hasChildren:place.kind!=="BOULDER"&&visible.some(child=>child.parentPlaceId===place.placeId),
-      ...(verification?{verification}:{})};
+      ...(verification?{verification}:{}),...(guideMaps?{guideMaps}:{})};
   });
   return {schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places:entries,
     nextCursor:start+scope.limit<matched.length?selected.at(-1)!.placeId:null};

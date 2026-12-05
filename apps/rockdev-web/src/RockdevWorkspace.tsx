@@ -1,7 +1,7 @@
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
-import {approachDisplayName,useExplorerLanguage,ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
+import {SourceAssessmentStatus,sourceAssessmentPending,type PendingSourceAssessment,approachDisplayName,useExplorerLanguage,ClimbingInformation,normalizePlaceSection,DiscoveryProvenance,fieldVerification} from '@topomare/rockexplorer';
 import {allowedPlaceStages} from '@topomare/rockexplorer/climbing/place-domain';
 import {discoverySummaryRetry,discoverySummaryTimer} from './discovery-summary-refresh.js';
 import {discoveryCandidateArtworks,discoverySummaryFilterKey} from './discovery-summary-filters.js';
@@ -428,6 +428,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location?:GeoJSON.Geometry|undefined;node?:Extract<AncestorFrame,{node:unknown}>['node']|undefined}>();
   // A selected parking is marked on the map as RockDB marks it (e7, 11-21), even when no live sector's access lists it (its
   // sectors archived): only the selected one, never added to the general parking layer.
+  const [sourceAssessments,setSourceAssessments]=useState<{id:string;items:PendingSourceAssessment[]}>();
   const [cliffPlacement,setCliffPlacement]=useState<{routeId:string;cliffName:string;mark:NonNullable<ReturnType<typeof fieldVerification>>;nameMark?:ReturnType<typeof fieldVerification>}>();
   const frameObservation=useRef(0);
   const [selectedParking,setSelectedParking]=useState<WorkspaceAccessOverlay['parkings'][number]>();
@@ -440,6 +441,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       if(observation!==frameObservation.current)return;
       if(!found)continue;if('geometry' in found)frame(found.geometry);
       else setRecordFrame(current=>current?.id===record.id?current:{id:record.id,node:found.node});return;}};
+    const assessments=sourceAssessmentPending(record,view.ancestors);
+    setSourceAssessments({id:record.id,items:assessments});
     const markedPlacement=fieldVerification(record,'climb','rockId');
     const cliff=markedPlacement&&record.parentId===record.climb?.rockId?view.ancestors.find(a=>a.id===record.parentId&&a.kind==='CLIFF'):undefined;
     const cliffNameVerification=cliff&&'verification' in cliff?VerificationSchema.safeParse(cliff.verification).data:undefined;
@@ -453,7 +456,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       else if(item&&!ownerPlacesItself(item))void nearest(upward);
       return;}
     climbIds.current.add(record.id);
-    if(markedPlacement)setRecordFrame(current=>current?.id===record.id?undefined:current);
+    if(markedPlacement||assessments.some(p=>p.element==='location'))setRecordFrame(current=>current?.id===record.id?undefined:current);
     // A climb frames its rock (2.8.2); with no placed rock (a sector's own climb), the nearest located container.
     void nearest(upward);
   },[]);
@@ -2459,6 +2462,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {navigationAvailable?<NavigationPanel {...route.panel} searchSelection={geographicSelection}/>:null}
                 {navigationAvailable?<NavigationView {...route.view}/>:null}
                 <div className="workspace-map-notices">
+                  {sourceAssessments&&sourceAssessments.id===selectedPlaceId&&sourceAssessments.items.length?<div role="status"><SourceAssessmentStatus items={sourceAssessments.items}/></div>:null}
                   {cliffPlacement&&cliffPlacement.routeId===selectedPlaceId?<div role="status">{t('Physical cliff placement')} · {cliffPlacement.cliffName} <UnverifiedTag entry={cliffPlacement.nameMark} subject={t('Name')}/><UnverifiedTag entry={cliffPlacement.mark}/></div>:null}
                   {!compactLayout&&mainView==='map'?globalNotices:null}
                   {mapInteractionNotices}

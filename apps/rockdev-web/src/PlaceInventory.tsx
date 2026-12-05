@@ -4,7 +4,7 @@ import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
 import {Alert,Button,Modal,Space,Typography} from "antd";
-import {climbLinePendingReason,fieldVerification,ExplorerProvider,ListView,useExplorerBrowse,explorerTree,type ExplorerDataSource,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
+import {sourceAssessmentPending,climbLinePendingReason,fieldVerification,ExplorerProvider,ListView,useExplorerBrowse,explorerTree,type ExplorerDataSource,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
 import "@topomare/rockexplorer/styles.css";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
 import {type RockdevPlaceV5} from './current-places.js';
@@ -62,8 +62,9 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
     const identity=(item:RockdevPlaceV5)=>(item.kind==='PLACE'?'landmark:':'place:')+item.placeId;
     const path=[...prefix,...chain.map(item=>{
       const mark='record' in item?fieldVerification(item.record,'name'):undefined;
+      const guideMaps='record' in item&&item.record?.container?.guideMaps.status==='PENDING'?item.record.container.guideMaps:undefined;
       return {nodeId:identity(item),name:item.name,kind:item.kind==='PLACE'?'LANDMARK' as const:item.kind,
-        ...(mark?{verification:{unverified:[mark]}}:{})};
+        ...(mark?{verification:{unverified:[mark]}}:{}),...(guideMaps?{guideMaps}:{})};
     })];
     const archiveState=chain.some(item=>item.lifecycle==='ARCHIVED')?'ARCHIVED' as const:'ACTIVE' as const;
     if(props.archive!=="ALL"&&props.archive!==archiveState)continue;
@@ -77,7 +78,7 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
       name:place.name,path,placeId:place.placeId,candidateId:null,photoId:null,problemId:null,mapPlaceId:place.placeId,
       facility,stage:place.lifecycle,archiveState,lastEditedAt:place.updatedAt,grade:null,description:null,
       characteristics:place.characteristics,matched:true,hasChildren:parentIds.has(place.placeId),
-      ...(record?.verification?{verification:record.verification}:{}),...(record?.review==='MARKED_PENDING'?{review:record.review}:{}),
+      ...(record?.verification?{verification:record.verification}:{}),...(record?.container?.guideMaps.status==='PENDING'?{guideMaps:record.container.guideMaps}:{}),...(record?.review==='MARKED_PENDING'?{review:record.review}:{}),
       ...(placePendingReview(place)?{pendingReview:true as const}:{})});
   }
   const pendingIds=props.pendingReview?new Set(nodes.filter(item=>item.pendingReview).flatMap(item=>item.path.map(part=>part.nodeId))):undefined;
@@ -97,14 +98,15 @@ export function browseTreeFromMatches(nodes:readonly RockdevBrowseNodeV2[]):Tree
 export function explorerInventoryNode(node:RockdevBrowseNodeV2,draftIds?:ReadonlySet<string>):ExplorerNode {
   const review='review' in node&&typeof node.review==='string'?node.review:undefined;
   const linePendingReason=climbLinePendingReason(node);
-  const relatedClimb=fieldVerification(node,'climb','rockId')?node.problemId:undefined;
+  const sourceAssessments=sourceAssessmentPending(node,node.path);
+  const relatedClimb=fieldVerification(node,'climb','rockId')||sourceAssessments.some(p=>p.element==='location')?node.problemId:undefined;
   return {id:node.nodeId,parentId:node.parentNodeId,name:node.name,kind:node.kind,
     // The owner's unverified marks (core 2.6.1): the shared list tags the row's name and grade.
     ...(node.verification?{verification:node.verification}:{}),
-    path:node.path.map(({nodeId,...part})=>({id:nodeId,...part})),updatedAt:node.lastEditedAt,
+    path:node.path.map(part=>({id:part.nodeId,...part,sourceAssessments:sourceAssessmentPending(part)})),updatedAt:node.lastEditedAt,
     facility:node.facility,grade:node.grade,description:node.description??undefined,mapTargetId:relatedClimb??node.mapPlaceId,
     mediaTargetId:relatedClimb??(['BOULDER','PHOTO','PROBLEM'].includes(node.kind)?node.mapPlaceId:null),hasChildren:node.hasChildren,matched:node.matched,
-    linePendingReason,review,
+    linePendingReason,sourceAssessments,review,
     badges:[...(node.placeId&&draftIds?.has(node.placeId)?[{label:'Device draft',color:'orange'}]:[]),
       ...(node.pendingReview&&review!=='MARKED_PENDING'?[{label:'Pending review',color:'gold'}]:[]),
       ...(node.archiveState==='ARCHIVED'?[{label:'Archived'}]:[])]};

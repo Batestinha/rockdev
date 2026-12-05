@@ -2,7 +2,7 @@ import {describe,expect,it} from "vitest";
 import {CharacteristicFilterQueryV2Schema,type RockdevPlaceV5,type RockdevBrowseNodeV2} from "@topomare/rockdev-contracts";
 import {ClimbingEditorPlaceSchema,type ClimbingEditorPlace} from '@topomare/rockexplorer/climbing/editor-places';
 import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
-import type {VerificationEntry} from '@topomare/rockexplorer';
+import {sourceAssessmentPending,type VerificationEntry} from '@topomare/rockexplorer';
 import {loadOfflineSearch} from '../src/search-api.js';
 import {placeMapHit,placeNameVerification} from '../src/map-hits.js';
 import {browseTreeFromMatches,explorerInventoryNode,offlineBrowseNodes} from "../src/PlaceInventory.js";
@@ -87,4 +87,37 @@ it('carries exact downloaded search marks and uses only actual map geometry',asy
   expect(placeNameVerification(own.rockdev.entries[0]!.place)).toEqual(nameMark);
   expect(placeMapHit(marked)).toMatchObject({geometry:anchor,properties:{nameUnverifiedReason:'DOUBTFUL'}});
   expect(placeMapHit(ownerPlace('MARKED_PENDING',false,false))).toBeUndefined();
+});
+
+it('keeps exact source-pending route and adjacent sector-map on the authoritative browse surface',()=>{
+ const scope={sourceDocumentId:'00000000-0000-4000-8000-000000000011',sourceSha256:'a'.repeat(64),scopeSha256:'b'.repeat(64),
+  questionKey:'c'.repeat(64),originalsSha256:'d'.repeat(64),sectorId:'sector',evidenceIds:['e']};
+ const guideMaps={status:'PENDING' as const,reason:'Read guide originals',source:{...scope,questionKey:'e'.repeat(64)}};
+ const location={key:'location',element:'location' as const,status:'PENDING' as const,reason:'Read cliff position',sourceAssessment:scope};
+ const record:RockdevBrowseNodeV2={...offlineBrowseNodes({...base,characteristicFilters:[]})[0]!,
+   nodeId:'problem:route',kind:'ROUTE',problemId:'route',mapPlaceId:'cliff',
+   path:[{nodeId:'place:sector',kind:'SECTOR',name:'Sector',guideMaps},{nodeId:'place:cliff',kind:'CLIFF',name:'Cliff'},
+     {nodeId:'problem:route',kind:'ROUTE',name:'Route'}],processing:[location]};
+ const child=explorerInventoryNode(record);
+ expect(child.mapTargetId).toBe('route');
+ expect(child.sourceAssessments?.map(p=>p.element)).toEqual(['location','container_maps']);
+ expect(child.path[0]?.sourceAssessments?.map(p=>p.element)).toEqual(['container_maps']);
+ expect(explorerInventoryNode({...record,processing:[]}).sourceAssessments?.map(p=>p.element)).toEqual(['container_maps']);
+ expect(explorerInventoryNode({...record,path:record.path.slice(1),processing:[]}).sourceAssessments).toEqual([]);
+});
+
+it('retains downloaded sector assessment in ordinary offline browse and search without inventing a position',async()=>{
+ const owner=ownerPlace('ACCEPTED'),child=ownerPlace('ACCEPTED',true);
+ owner.record.container={schemaVersion:1,neighbourEvidenceIds:['guide'],boundary:{basis:'UNKNOWN',evidenceIds:[]},
+   guideMaps:{status:'PENDING',reason:'Read guide originals',source:{
+     sourceDocumentId:'00000000-0000-4000-8000-000000000011',sourceSha256:'a'.repeat(64),scopeSha256:'b'.repeat(64),
+     questionKey:'c'.repeat(64),originalsSha256:'d'.repeat(64),sectorId:markedId,evidenceIds:['e']}}};
+ const offlinePlaces=[owner,child];
+ const nodes=offlineBrowseNodes({...base,offlinePlaces,characteristicFilters:[]});
+ const listed=nodes.find(node=>node.placeId===childId)!;
+ expect(explorerInventoryNode(listed).sourceAssessments?.map(p=>p.element)).toEqual(['container_maps']);
+ const search=await loadOfflineSearch({q:'boulder',scope:'ROCKDEV'},offlinePlaces);
+ const result=search.rockdev.entries[0]!.place;
+ expect(sourceAssessmentPending(result,result.breadcrumbs).map(p=>p.element)).toEqual(['container_maps']);
+ expect(result.location).toEqual(anchor);
 });

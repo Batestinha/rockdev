@@ -1,5 +1,5 @@
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
-import {ClimbLinePending,climbLinePendingReason,fieldVerification,GradeChip,UnverifiedTag,unverifiedAccessibleName} from '@topomare/rockexplorer';
+import {ClimbLinePending,SourceAssessmentStatus,sourceAssessmentPending,climbLinePendingReason,fieldVerification,GradeChip,UnverifiedTag,unverifiedAccessibleName} from '@topomare/rockexplorer';
 import {useCallback,useMemo} from "react";
 import {Alert,Button,List,Space,Tag,Typography} from "antd";
 import {characteristicFiltersRequireRemoteSubjects,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
@@ -27,7 +27,7 @@ export function UnifiedSearchResults({q,kind,stage,includeBusted=false,archive,f
   const results=online?items:offlineItems;
   const open=(node:RockdevBrowseNodeV2)=>{
     if(node.candidateId)return onCandidate(node.candidateId);
-    const target=fieldVerification(node,'climb','rockId')?node.problemId:node.mapPlaceId;
+    const target=fieldVerification(node,'climb','rockId')||sourceAssessmentPending(node,node.path).some(p=>p.element==='location')?node.problemId:node.mapPlaceId;
     if(target)onPlace(target);
   };
   return <section aria-label={t("Matching Rockdev records")}>
@@ -47,7 +47,7 @@ export function UnifiedSearchResults({q,kind,stage,includeBusted=false,archive,f
         })}</Typography.Text>
         <UnverifiedTag entry={fieldVerification(node,'climb','rockId')} subject={t('Physical cliff placement')}/>
         {node.grade?<><GradeChip grade={node.grade}/><UnverifiedTag entry={fieldVerification(node,'grade')}/></>:null}
-        <ClimbLinePending reason={climbLinePendingReason(node)}/>
+        <ClimbLinePending reason={climbLinePendingReason(node)}/><SourceAssessmentStatus items={sourceAssessmentPending(node,node.path)}/>
         {'review' in node&&node.review==='MARKED_PENDING'?<Tag>{t('Awaiting human review')}</Tag>:null}
       </Space></List.Item>}/>
     {next?<Button loading={loading} onClick={loadMore}>{t("Load more matches")}</Button>:null}

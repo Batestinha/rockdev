@@ -1,6 +1,6 @@
 import {useState} from 'react';
 import {Alert,Button,Select,Space,Typography} from 'antd';
-import {AccessCard,AccessSummary,AscentHistory,ClimbingInformation,PlaceBreadcrumb,ProblemDetails,RopedDetails} from '@topomare/rockexplorer';
+import {SourceAssessmentStatus,sourceAssessmentPending,AccessCard,AccessSummary,AscentHistory,ClimbingInformation,PlaceBreadcrumb,ProblemDetails,RopedDetails} from '@topomare/rockexplorer';
 import {ClimbDetailsSchema,locationHintOrigin} from '@topomare/rockexplorer/climbing/climb-details';
 import {SpatialEvidenceSchema} from '@topomare/rockexplorer/climbing/model';
 import {SourceAccessEstimateSchema} from '@topomare/rockexplorer/climbing/access-notes';
@@ -90,8 +90,9 @@ export function ImportRecordPreview({records,proposal}:{records:ProposedRecord[]
       {details}</>}
     {climb?.omissions?.length?<Alert type="info" message={t('Verified source omissions')} description={<ul>
       {climb.omissions.map(omission=><li key={omission.element}><strong>{t(elements[omission.element])}</strong> · {omission.reason}</li>)}</ul>}/>:null}
-    {climb?.processing?.length?<Alert type="warning" message={t('Processing incomplete')} description={<ul>
-      {climb.processing.map(work=><li key={work.key}><strong>{t(work.status==='FAILED'?'Failed':'Pending')}</strong> · {work.reason}</li>)}</ul>}/>:null}
+    <SourceAssessmentStatus items={sourceAssessmentPending({...fields,id:record.id})} expanded/>
+    {climb?.processing?.some(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason))?<Alert type="warning" message={t('Processing incomplete')} description={<ul>
+      {climb.processing.filter(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason)).map(work=><li key={work.key}><strong>{t(work.status==='FAILED'?'Failed':'Pending')}</strong> · {work.reason}</li>)}</ul>}/>:null}
     <Button type="link" onClick={()=>downloadFile(proposedRecordsFile(proposal,records))}>{t('Download proposed records')}</Button>
   </Space>;
 }
