@@ -953,3 +953,13 @@ test('climbing owner transport is required and uses distinct editor and replica 
     assert.throws(()=>validateRenderedCompose(broken,environment,{allowExample:true}),/shared_climbing_boundary_invalid/);
   }
 });
+
+test('rollback-compatible old reader explicitly admits only its retained 420 and exact additive 421 target',()=>{
+  for (const target of ['420_discovery_import_evidence_object_index.sql','421_source_topo_import_photo_index.sql']){
+    const candidate=new Map(environment);candidate.set('ROCKDEV_MIGRATION_TARGET',target);
+    candidate.set('ROCKDEV_OFFLINE_SYNC_V9_ENABLED','true');
+    assert.doesNotThrow(()=>validateReleaseEnvironment(candidate,{allowExample:true}));
+  }
+  const bad=new Map(environment);bad.set('ROCKDEV_MIGRATION_TARGET','422_unknown.sql');
+  assert.throws(()=>validateReleaseEnvironment(bad,{allowExample:true}),/migration_target_invalid/u);
+});

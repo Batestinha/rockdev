@@ -115,6 +115,13 @@ ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
   ROCKDEV_MIGRATION_TARGET=267_map_pack_v10_entry_free_workspace.sql npm run db:migrate
 db_exec psql --username rockdev_owner --dbname postgres --no-psqlrc --set ON_ERROR_STOP=1 \
   --command 'CREATE DATABASE rockdev_integration_upgrade_267 OWNER rockdev_owner TEMPLATE rockdev;'
+# Migration 421 is a live-safe, exact concurrent prebuild on the deployed
+# chain. Exercise the same operator boundary in this isolated full schema;
+# the normal transactional migration then verifies/adopts the exact index.
+ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
+  ROCKDEV_MIGRATION_TARGET=420_discovery_import_evidence_object_index.sql npm run db:migrate
+ROCKDEV_DATABASE_URL_FILE="$database_url_file" node --import tsx scripts/prebuild-source-topo-photo-index.ts plan
+ROCKDEV_DATABASE_URL_FILE="$database_url_file" node --import tsx scripts/prebuild-source-topo-photo-index.ts build
 ROCKDEV_DATABASE_URL_FILE="$database_url_file" npm run db:migrate
 if ROCKDEV_DATABASE_URL_FILE="$database_url_file" \
   ROCKDEV_MIGRATION_TARGET=037_dgt_acquisition.sql npm run db:migrate; then
