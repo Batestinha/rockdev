@@ -60,8 +60,11 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
     if(!shouldIncludeBusted(props.includeBusted,props.stage)&&chain.some(item=>item.lifecycle==="BUSTED"))continue;
     const prefix=root?.kind==="REGION"?[]:[{nodeId:"branch:ungrouped",name:"Ungrouped",kind:"BRANCH" as const}];
     const identity=(item:RockdevPlaceV5)=>(item.kind==='PLACE'?'landmark:':'place:')+item.placeId;
-    const path=[...prefix,...chain.map(item=>({nodeId:identity(item),name:item.name,kind:item.kind==='PLACE'?'LANDMARK' as const:item.kind,
-      ...('record' in item&&item.record.verification?{verification:item.record.verification}:{})}))];
+    const path=[...prefix,...chain.map(item=>{
+      const mark='record' in item?fieldVerification(item.record,'name'):undefined;
+      return {nodeId:identity(item),name:item.name,kind:item.kind==='PLACE'?'LANDMARK' as const:item.kind,
+        ...(mark?{verification:{unverified:[mark]}}:{})};
+    })];
     const archiveState=chain.some(item=>item.lifecycle==='ARCHIVED')?'ARCHIVED' as const:'ACTIVE' as const;
     if(props.archive!=="ALL"&&props.archive!==archiveState)continue;
     if(props.kind&&props.kind!==place.kind&&(place.kind!=="BOULDER"||place.featureKind!==props.kind))continue;
@@ -74,7 +77,7 @@ export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kin
       name:place.name,path,placeId:place.placeId,candidateId:null,photoId:null,problemId:null,mapPlaceId:place.placeId,
       facility,stage:place.lifecycle,archiveState,lastEditedAt:place.updatedAt,grade:null,description:null,
       characteristics:place.characteristics,matched:true,hasChildren:parentIds.has(place.placeId),
-      ...(record?.verification?{verification:record.verification}:{}),...(record?.review?{review:record.review}:{}),
+      ...(record?.verification?{verification:record.verification}:{}),...(record?.review==='MARKED_PENDING'?{review:record.review}:{}),
       ...(placePendingReview(place)?{pendingReview:true as const}:{})});
   }
   const pendingIds=props.pendingReview?new Set(nodes.filter(item=>item.pendingReview).flatMap(item=>item.path.map(part=>part.nodeId))):undefined;

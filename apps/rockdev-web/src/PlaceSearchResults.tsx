@@ -7,13 +7,13 @@ import type {RockdevPlaceBrowseEntry,RockdevSearchResponseV6} from './current-pl
 import type {RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from './current-places.js';
 import { Alert, Button, List, Segmented, Space, Tag, Typography } from "antd";
 import { MapPin, Mountain } from "lucide-react";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadGeographicSearch, loadOfflineSearch, loadSearch } from "./search-api.js";
 import { loadGeographicSearchRegions } from "./geographic-search-offline.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
-import {MarkedCharacteristicTags,UnverifiedTag,unverifiedAccessibleName} from "@topomare/rockexplorer";
+import {MarkedCharacteristicTags,UnverifiedTag,fieldVerification,unverifiedAccessibleName} from "@topomare/rockexplorer";
 import {useLanguage} from "./language.js";
-import {placeNameVerification} from './map-hits.js';
+import {placeNameVerification,placeVerification} from './map-hits.js';
 
 import {savedGeographyProfile} from './geography-profile.js';
 const EMPTY_CHARACTERISTIC_FILTERS:PlaceCharacteristicFilter[]=[];
@@ -111,11 +111,13 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
         renderItem={({ place }) => <List.Item key={place.placeId}>
           <List.Item.Meta title={<><Button type="link" aria-label={unverifiedAccessibleName(place.name,placeNameVerification(place),t)}
             onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button><UnverifiedTag entry={placeNameVerification(place)}/></>}
-            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.map(parent => parent.name).join(" / ") || t("Region")}</Typography.Text>
+            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.length?place.breadcrumbs.map((parent,index)=><Fragment key={parent.placeId}>
+                {index?' / ':null}{parent.name}<UnverifiedTag entry={fieldVerification(parent,'name')}/>
+              </Fragment>):t("Region")}</Typography.Text>
               <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag>
                 <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{t(lifecyclePresentation[place.lifecycle].label)}</AccessibleTag>
                 {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}</Space><MarkedCharacteristicTags values={place.characteristics}
-                  verification={'record' in place?place.record.verification:undefined}/></Space>}/>
+                  verification={placeVerification(place)}/></Space>}/>
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}

@@ -22,8 +22,12 @@ const choices:Record<string,readonly string[]>={
  START_POSITION:['SIT','CROUCH','STAND','HANG','LYING'],FINISH_RULE:['TOP_OUT','DROP_OFF','MATCH','JOIN_CLIMB','ELIMINATE'],
  accessRules:['CLOSURE','CAPACITY_LIMIT','PERMISSION','SITE_PRACTICE'],history:['FIRST_ASCENT','OPENED','EQUIPPED','FIRST_FREE_ASCENT','REBOLTED','DEVELOPMENT'],
  equipment:['BOLTS','BELAY','ANCHOR','OTHER'],descents:['DOWNCLIMB','WALK','RAPPEL','LOWER_OFF'],
+ classifications:['STYLE','TYPE'],gradeReadings:['TABLE','PHOTO_CAPTION'],
 };
-const headings:Record<RecordInformationField,string>={accessRules:'Access restrictions and site rules',history:'Ascent and development history',equipment:'Equipment observations',descents:'Descent / Downclimb'};
+const headings:Record<RecordInformationField,string>={
+ accessRules:'Access restrictions and site rules',history:'Ascent and development history',equipment:'Equipment observations',descents:'Descent / Downclimb',
+ classifications:'Guide classifications',gradeReadings:'Grades as printed',
+};
 type Target=Extract<FieldTarget,{field:'CHARACTERISTIC'|'INFORMATION'}>;
 type Row=Record<string,unknown>;
 function optionalValues(value:unknown):unknown{
@@ -44,7 +48,7 @@ const sectionCharacteristics=(section:EditorSection,approachElsewhere:boolean):r
   [...CLIMBING_CHARACTERISTICS,...ACCESS_CHARACTERISTICS.filter(key=>!(approachElsewhere&&APPROACH_CHARACTERISTICS.includes(key)))]:
   section==='approach'?APPROACH_CHARACTERISTICS:section==='climbing'?CLIMBING_CHARACTERISTICS:section==='access'?ACCESS_CHARACTERISTICS:[];
 const sectionFields=(section:EditorSection,approachElsewhere:boolean):readonly RecordInformationField[]=>section==='details'?
-  ['equipment','descents','history',...(approachElsewhere?[]:['accessRules' as const])]:section==='approach'?['accessRules']:
+  ['gradeReadings','classifications','equipment','descents','history',...(approachElsewhere?[]:['accessRules' as const])]:section==='approach'?['accessRules']:
   section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:[];
 export function ClimbingInformationEditor({record,section,online,onChanged,onDraftChange,omitCharacteristics=[],approachElsewhere=false,cliffPlacementName}:{record:ClimbingRecord;section:EditorSection;
  /** With "details": a sector edits how it is reached in its approach section. */
@@ -121,8 +125,10 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
   }catch(caught){setError(caught instanceof Error?caught.message:String(caught));}finally{setBusy(false);}
  };
  const shownMarks=marked(current);
- const publicReview=String(current.review)==='MARKED_PENDING';
- const key=target?.key??'',isInfo=target?.field==='INFORMATION',label=target?(isInfo?headings[key as RecordInformationField]:characteristicLabels[key as keyof typeof characteristicLabels]):'';
+ const publicReview=current.review==='MARKED_PENDING';
+ const key=target?.key??'',isInfo=target?.field==='INFORMATION';
+ const label=target?.field==='INFORMATION'?headings[target.key]:target?characteristicLabels[target.key]:'';
+ const maxTextLength=key==='ROCK_TYPE'||key==='classifications'?240:key==='gradeReadings'?2000:4000;
  const options=(items:readonly string[])=>items.map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}));
  const text=(index:number,name:string,label:string)=> <Form.Item name={[index,name]} label={t(label)}><Input maxLength={2000}/></Form.Item>;
  const available:Target[]=[...sectionCharacteristics(section,approachElsewhere)
@@ -171,9 +177,9 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
    <Form form={form} layout="vertical"><Form.List name="entries">{(fields,{add,remove})=><>
     {fields.map(field=><section key={field.key} style={{borderBottom:'1px solid var(--rd-border)',marginBottom:16}}>
      {isInfo?<Form.Item name={[field.name,'id']} hidden><Input/></Form.Item>:null}
-     {choices[key]?<Form.Item name={[field.name,isInfo?(key==='equipment'?'component':'kind'):key==='START_POSITION'?'position':key==='FINISH_RULE'?'kind':'types']} label={t('Type')} rules={isInfo&&['accessRules','history'].includes(key)?[{required:true}]:[]}>
+     {choices[key]?<Form.Item name={[field.name,isInfo?(key==='equipment'?'component':'kind'):key==='START_POSITION'?'position':key==='FINISH_RULE'?'kind':'types']} label={t('Type')} rules={isInfo&&['accessRules','history','classifications','gradeReadings'].includes(key)?[{required:true}]:[]}>
       <Select allowClear {...(!isInfo&&!['START_POSITION','FINISH_RULE'].includes(key)?{mode:'multiple' as const}:{})} options={options(choices[key]!)}/></Form.Item>:null}
-     <Form.Item name={[field.name,'text']} label={t(key==='ROCK_TYPE'?'Rock type':'Description')} rules={[{required:key!=='ROCK_TYPE',whitespace:true,max:key==='ROCK_TYPE'?240:4000}]}><Input.TextArea rows={3} maxLength={key==='ROCK_TYPE'?240:4000}/></Form.Item>
+     <Form.Item name={[field.name,'text']} label={t(key==='ROCK_TYPE'?'Rock type':'Description')} rules={[{required:key!=='ROCK_TYPE',whitespace:true,max:maxTextLength}]}><Input.TextArea rows={3} maxLength={maxTextLength}/></Form.Item>
      {key==='ROCK_TYPE'?<Form.Item name={[field.name,'rockTypeIds']} label={t('Rock types')}><Select mode="multiple" maxCount={8} options={ROCK_TYPE_LEAVES.map(leaf=>({value:leaf.id,label:dateLocale.startsWith('pt')?leaf.portuguese:leaf.name}))}/></Form.Item>:null}
      {['START_POSITION','FINISH_RULE'].includes(key)?<Form.Item name={[field.name,'relatedClimbId']} label={t('Related problem')}><Select allowClear options={related}/></Form.Item>:null}
      {['history','equipment'].includes(key)&&belays.length?<Form.Item name={[field.name,'belayId']} label={t('Belay')}><Select allowClear options={belays}/></Form.Item>:null}

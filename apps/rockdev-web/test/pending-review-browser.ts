@@ -1,27 +1,46 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import {readFile,readdir} from 'node:fs/promises';
-import {fileURLToPath} from 'node:url';
+import {createRequire} from 'node:module';
+import {resolve} from 'node:path';
+import {fileURLToPath,pathToFileURL} from 'node:url';
 import pg from 'pg';
 import {createServer} from 'vite';
 import {chromium} from 'playwright-core';
-import {ClimbingStore} from '../../../../rockexplorer/services/climbing-api/src/store.ts';
-import {emptySourceFields} from '../../../../rockexplorer/services/climbing-api/src/source-record.ts';
-import type {ClimbingKind} from '../../../../rockexplorer/src/climbing/model.ts';
+import type {ClimbingKind,ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import type {ClimbingCommandBatch,Edit} from '@topomare/rockexplorer/climbing/record-state';
+
+type FixtureActor={id:string;decisionId:string};
+type FixtureStore={
+  create(actor:FixtureActor,mutationId:string,record:unknown):Promise<{record:ClimbingRecord}>;
+  edit(actor:FixtureActor,id:string,command:Edit):Promise<unknown>;
+  batch(actor:FixtureActor,command:ClimbingCommandBatch):Promise<unknown>;
+  record(id:string,audiences:['PUBLIC'],includePending?:true):Promise<ClimbingRecord>;
+  explorer(audiences:['PUBLIC'],includePending:false):Promise<{records:ReadonlyMap<string,ClimbingRecord>}>;
+};
 
 const connectionString=process.env.CLIMBING_TEST_DATABASE_URL;
 if(!connectionString)throw new Error('CLIMBING_TEST_DATABASE_URL is required');
 const url=new URL(connectionString);
 if(!['127.0.0.1','localhost'].includes(url.hostname)||url.pathname!=='/climbing_test')throw new Error('An isolated climbing_test database is required');
-const sqlDirectory=new URL('../../../../rockexplorer/db/climbing/',import.meta.url);
+const ownerRoot=process.env.ROCKEXPLORER_CHECKOUT
+  ?pathToFileURL(resolve(process.env.ROCKEXPLORER_CHECKOUT)+'/'):new URL('../../../../rockexplorer/',import.meta.url);
+const ownerService=new URL('services/climbing-api/',ownerRoot);
+const {ClimbingStore}=await import(new URL('src/store.ts',ownerService).href) as {ClimbingStore:new(pool:pg.Pool)=>FixtureStore};
+const {emptySourceFields}=await import(new URL('src/source-record.ts',ownerService).href) as {
+  emptySourceFields(kind:ClimbingKind,name:string):Partial<ClimbingRecord>;
+};
+const {Pool:OwnerPool}=createRequire(new URL('package.json',ownerService))('pg') as Pick<typeof pg,'Pool'>;
+const sqlDirectory=new URL('db/climbing/',ownerRoot);
 const actor={id:randomUUID(),decisionId:'pending-review-browser'};
 const admin=new pg.Pool({connectionString});
 const database='pending_browser_'+randomUUID().replaceAll('-','');
-let pool:pg.Pool|undefined,server:Awaited<ReturnType<typeof createServer>>|undefined,browser:Awaited<ReturnType<typeof chromium.launch>>|undefined;
+let cleanupPool:pg.Pool|undefined,server:Awaited<ReturnType<typeof createServer>>|undefined,browser:Awaited<ReturnType<typeof chromium.launch>>|undefined;
 try{
   await admin.query(`CREATE DATABASE ${database}`);
   url.pathname='/'+database;
-  pool=new pg.Pool({connectionString:url.href,options:'-c jit=off'});
+  const pool=new OwnerPool({connectionString:url.href,options:'-c jit=off'});
+  cleanupPool=pool;
   await pool.query('CREATE EXTENSION postgis');
   for(const name of (await readdir(sqlDirectory)).filter(entry=>/^\d+_.*\.sql$/u.test(entry)).sort())
     await pool.query(await readFile(new URL(name,sqlDirectory),'utf8'));
@@ -49,10 +68,10 @@ try{
       publicVisible:publicRecord!==null,publicNames:[...viewer.records.values()].map(record=>record.name).sort()};
   };
   const root=fileURLToPath(new URL('./fixtures/pending-review/',import.meta.url));
-  const styles=fileURLToPath(new URL('../../../../rockexplorer/dist/styles.css',import.meta.url));
+  const styles=fileURLToPath(new URL('dist/styles.css',ownerRoot));
   server=await createServer({root,configFile:false,esbuild:{jsx:'automatic'},
     resolve:{alias:[{find:'@topomare/rockexplorer/styles.css',replacement:styles}]},
-    server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../../../..',import.meta.url)),fileURLToPath(new URL('../../../../rockexplorer/',import.meta.url))]}}});
+    server:{host:'127.0.0.1',port:0,fs:{allow:[fileURLToPath(new URL('../../../..',import.meta.url)),fileURLToPath(ownerRoot)]}}});
   await server.listen();
   browser=await chromium.launch({executablePath:process.env.CHROMIUM_BINARY??'/home/sidecar/.local/bin/chromium',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
   const page=await browser.newPage({viewport:{width:1280,height:800}}),errors:string[]=[];
@@ -112,7 +131,7 @@ try{
 }finally{
   await browser?.close();
   await server?.close();
-  await pool?.end();
+  await cleanupPool?.end();
   await admin.query(`DROP DATABASE IF EXISTS ${database}`);
   await admin.end();
 }

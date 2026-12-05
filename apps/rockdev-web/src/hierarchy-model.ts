@@ -1,3 +1,4 @@
+import {fieldVerification} from '@topomare/rockexplorer';
 import {normalizeSearchText,geographicTextScore,shouldIncludeBusted} from '@topomare/rockdev-contracts';
 import {currentPlacePageScope,type RockdevPlaceBrowseEntry,type RockdevPlacePageResponse} from './current-places.js';
 import {type RockdevPlaceV4} from './current-places.js';
@@ -42,10 +43,14 @@ export function offlinePlacePage(places:RockdevPlaceV4[],mode:"CHILDREN"|"SEARCH
   const entries:RockdevPlaceBrowseEntry[]=selected.map(place=>{
     const breadcrumbs:RockdevPlaceBrowseEntry["breadcrumbs"]=[];const seen=new Set<string>();let parent=place.parentPlaceId?byId.get(place.parentPlaceId):undefined;
     while(parent&&parent.kind!=="BOULDER"&&!seen.has(parent.placeId)&&breadcrumbs.length<34){seen.add(parent.placeId);
-      breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind});parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
+      const mark='record' in parent?fieldVerification(parent.record,'name'):undefined;
+      breadcrumbs.unshift({placeId:parent.placeId,name:parent.name,kind:parent.kind,...(mark?{verification:{unverified:[mark]}}:{})});
+      parent=parent.parentPlaceId?byId.get(parent.parentPlaceId):undefined;}
+    const verification='record' in place?place.record.verification:undefined;
     return {placeId:place.placeId,name:place.name,kind:place.kind,source:place.source,parentPlaceId:place.parentPlaceId,depth:place.depth,
       ...(place.kind==="BOULDER"?{featureKind:place.featureKind}:{}),lifecycle:place.lifecycle,location:place.kind==="BOULDER"?place.location??null:place.labelPoint,breadcrumbs,
-      hasChildren:place.kind!=="BOULDER"&&visible.some(child=>child.parentPlaceId===place.placeId)};
+      hasChildren:place.kind!=="BOULDER"&&visible.some(child=>child.parentPlaceId===place.placeId),
+      ...(verification?{verification}:{})};
   });
   return {schemaVersion:2,contract:"topomare.rockdev.place-page.v2",scope,places:entries,
     nextCursor:start+scope.limit<matched.length?selected.at(-1)!.placeId:null};
