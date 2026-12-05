@@ -698,3 +698,38 @@ The callback must remain no-store/no-referrer with query logging disabled.
 Reference contracts: [OSM API](https://wiki.openstreetmap.org/wiki/API_v0.6),
 [OAuth](https://wiki.openstreetmap.org/wiki/OAuth), and
 [climbing tags](https://wiki.openstreetmap.org/wiki/Key:climbing).
+
+### Installed signed local-registry image references
+
+The normal deployment validator understands digest-pinned images from the
+installed 169.254.74.1:5055/topomare/ release registry. A local repository
+must identify the exact image role: canonical rockdev-<role> or a bounded
+release-name prefix ending in that same role. Existing irregular historical role names (native Drawpile server/browser, map acquisition, terrain and navigation) are explicitly enumerated in the validator, not accepted as a general wildcard.
+
+Authenticate the Platform-signed release set and verify the release/environment
+digest before supplying a release environment. The application validator
+checks image reference syntax and equality between each rendered local service
+image and its exact environment role, including dormant roles, and continues
+to enforce the rest of the deployment boundary. This check is not a replacement
+for Platform signature/source verification. No floating tags, alternate local
+registry/namespace, another application or image role, or silently substituted
+digest is admitted.
+
+A validator source change has its own source-tree identity. Re-run the normal
+hosted reader qualification and obtain the artifacts with matching image/source
+labels; never relabel a prior qualification. Retain the previous signed release
+set and its immutable images and use the normal signed rollback if activation
+is unsuccessful.
+
+The reviewed production/offline migration target list includes the repository's
+exact 419/420 migrations. The two read-only API credentials for automatic
+RockDB projection and reviewed delivery may retain owner-read-only 0400
+instead of 0600 when the exact node path, one link, UID/GID and isolated
+read-only API secret binding are proven. Other token paths, ownership,
+protection and provisioning requirements remain unchanged.
+
+The discovery worker artifact digest remains independently accountable even
+when its heavy profile is dormant. Validate it against the exact signed
+terrain image; do not substitute a different digest to make a reader cutover
+pass until the actual discovery execution and its prior provenance are
+reconciled.
