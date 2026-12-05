@@ -4,11 +4,17 @@ import {outdoorPoiCategory,outdoorPoiIcon,isViaFerrata} from '@topomare/rockdev-
 import {candidateDisplay,candidateStageLabel,lifecyclePresentation} from './presentation-registry.js';
 import type {WorkspaceAccessOverlay} from './workspace-approach-map.js';
 import {type MapHit} from '@topomare/rockexplorer/map/map-hits';
+import {fieldVerification} from '@topomare/rockexplorer';
 export * from '@topomare/rockexplorer/map/map-hits';
+export function placeNameVerification(place:RockdevPlaceV4|undefined){
+  return place&&'record' in place?fieldVerification(place.record,'name'):undefined;
+}
 export function placeMapHit(place:RockdevPlaceV4,activate?:()=>void,parentName?:string):MapHit|undefined {
-  const geometry=place.kind==='BOULDER'?place.location:place.kind==='CLIMBING_FACILITY'?place.labelPoint:place.footprint;if(!geometry)return;
+  const geometry=place.kind==='BOULDER'?place.location:place.kind==='CLIMBING_FACILITY'?place.labelPoint:place.footprint??place.location;if(!geometry)return;
+  const nameMark=placeNameVerification(place);
   return {key:'place:'+place.placeId,kind:'PLACE',id:place.placeId,name:place.name,objectType:place.kind==='BOULDER'?place.featureKind:place.kind,
-    ...(place.kind!=='CLIMBING_FACILITY'?{stage:lifecyclePresentation[place.lifecycle].label}:{}),...(parentName?{context:parentName}:{}),geometry,...(activate?{activate}:{})};
+    ...(place.kind!=='CLIMBING_FACILITY'?{stage:lifecyclePresentation[place.lifecycle].label}:{}),...(parentName?{context:parentName}:{}),geometry,
+    ...(nameMark?{properties:{unverified:true,nameUnverifiedReason:nameMark.reason,nameUnverifiedNote:nameMark.note}}:{}),...(activate?{activate}:{})};
 }
 export function candidateMapHit(candidate:DiscoveryMapMarker,activate?:()=>void):MapHit {
   return {key:'candidate:'+candidate.candidateId,kind:'CANDIDATE',id:candidate.candidateId,name:candidateDisplay(candidate).label,

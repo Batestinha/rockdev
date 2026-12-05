@@ -2,7 +2,8 @@ import {accessSelection} from '@topomare/rockexplorer/map/selection-camera';
 import {useDiscoveryMapModel} from './discovery-map.js';
 import {Minus,Navigation2,Plus} from 'lucide-react';
 import {authoredTrailHit} from './trail-map.js';
-import {authorityRouteHit} from './map-hits.js';
+import {authorityRouteHit,placeNameVerification} from './map-hits.js';
+import {unverifiedAccessibleName} from '@topomare/rockexplorer';
 import {attachGoogleLocation} from './google-location-overlay.js';
 import {useMapPickInput} from './use-map-pick-input.js';
 import {attach3DZoomInput,MAP_3D_ZOOM_STEP} from './map-3d-zoom.js';
@@ -539,7 +540,7 @@ export function GooglePlaceMap(input: Props) {
       for(const rings of parts){
       const {polygon,casing}=createGoogleContainerPolygons(sdk,rings,place.kind,active,props.containerColors,faded);
       if(casing){instance.append(casing.element);selectedPolygons.current.push(casing.element);}
-      polygon.element.setAttribute('aria-label',`${place.name} footprint`);
+      polygon.element.setAttribute('aria-label',`${unverifiedAccessibleName(place.name,placeNameVerification(place),t)} footprint`);
       if(interactive&&polygon.interactive)polygon.element.addEventListener('gmp-click',event=>{
         event.stopPropagation();if(latest.current.onMapHits)dispatchGoogleHits(event,[markerHit(placeMapHit(place)!)],place.labelPoint?.coordinates??rings[0]?.[0]);
         else latest.current.onSelect(place.placeId);});
@@ -693,7 +694,7 @@ export function GooglePlaceMap(input: Props) {
       const selected=selectedAncestors.has(place.placeId);
       items.push({id:`place:${place.placeId}`,coordinate:node.point,selected,
         hits:()=>[markerHit(placeMapHit(place,undefined,place.parentPlaceId?placesById.get(place.parentPlaceId)?.name:undefined)!)],
-        title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}${placePendingReview(place)?' · Pending review':''}`,
+        title:`${unverifiedAccessibleName(place.name,placeNameVerification(place),t)} · ${lifecyclePresentation[place.lifecycle].label}${placePendingReview(place)?' · Pending review':''}`,
         ...(placeNameOnMap(place.kind,zoom,props.labelsEnabled)?{label:place.name}:{}),
         icon:`${placeIcon(place,mixes).id}:${artworkRevision()}`,
         image:placeIcon(place,mixes).image,size:markerDisplaySize(zoom,selected),sizePreserved:true,
@@ -721,7 +722,7 @@ export function GooglePlaceMap(input: Props) {
       if(opportunity.kind==='PLACE'){
         const place=opportunity.place,selected=place.placeId===props.selectedPlaceId;
         items.push({id:opportunity.key,coordinate:opportunity.coordinate,selected,hits:()=>[opportunityHit(opportunity)],
-          title:`${place.name} · ${lifecyclePresentation[place.lifecycle].label}${placePendingReview(place)?' · Pending review':''}`,
+          title:`${unverifiedAccessibleName(place.name,placeNameVerification(place),t)} · ${lifecyclePresentation[place.lifecycle].label}${placePendingReview(place)?' · Pending review':''}`,
           ...(placeNameOnMap(place.kind,zoom,props.labelsEnabled)?{label:place.name}:{}),
           icon:`place:${placeMarkerKey(place)}:${place.lifecycle}:${artworkRevision()}`,
           image:()=>markerImage(placeMarkerKey(place),place.lifecycle),size:markerDisplaySize(zoom,selected),sizePreserved:true,
@@ -755,7 +756,7 @@ export function GooglePlaceMap(input: Props) {
         const place=placesById.get(child.placeId);
         const markerKind=placeMarkerKey(place??{kind:child.kind});
         const lifecycle=place?.lifecycle??'DEVELOPMENT_STARTED';
-        items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:child.name,
+        items.push({id:`fan:${child.placeId}`,coordinate,selected:true,title:unverifiedAccessibleName(child.name,placeNameVerification(place),t),
           ...(place?{hits:()=>[markerHit(placeMapHit(place)!)]}:{}),
           icon:`fan:${markerKind}:${lifecycle}:${artworkRevision()}`,image:()=>markerImage(markerKind,lifecycle),size:markerDisplaySize(zoom),sizePreserved:true,
           collisionBehavior:'REQUIRED_AND_HIDES_OPTIONAL',zIndex:600,

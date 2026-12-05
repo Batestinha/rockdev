@@ -1,5 +1,7 @@
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import type {ProblemReference,TopoProblemDetails} from '@topomare/rockexplorer';
-import {TopoCard,MediaGroups} from '@topomare/rockexplorer';
+import {TopoCard,MediaGroups,ClimbLinePending,climbPendingLines,pendingLinesForPhoto} from '@topomare/rockexplorer';
 import {groupProblemVariants} from '@topomare/rockexplorer/climbing/problem-variants';
 import {ExistingProblemPicker} from './ExistingProblemPicker.js';
 import type {ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
@@ -94,6 +96,8 @@ function problemDetails({problem,variant=false,references,onReference,busy,onEdi
     label:problem.archiveState==='ACTIVE'?problem.label:undefined,
     grade:roped?.item?ropedTopoGrade(roped.item.details):problem.gradeValue??undefined,description:problem.description,
     ...(ropedProtection?{protectionStyle:ropedProtection}:{}),
+    verification:roped?.item?.view?.record.verification??VerificationSchema.safeParse(roped?.item?.details.verification).data,
+
     references,onReference,characteristics:problem.characteristics,
     badges:<>{variant?<Tag>{t('Variant')}</Tag>:null}{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
       {problem.archiveState==='ACTIVE'&&!problem.complete?<Tag color="warning">{t('Draft')}</Tag>:null}
@@ -109,12 +113,12 @@ function problemDetails({problem,variant=false,references,onReference,busy,onEdi
 }
 
 export function RockdevMediaPanel({
-  placeId, refreshVersion = 0, compact = false, includeArchived = false,active=true,roped=false,placeKind,onEditClimb,
+  placeId, refreshVersion = 0, compact = false, includeArchived = false,active=true,roped=false,placeKind,onEditClimb,ownerRecord,
 }: {
   placeId: string; compact?: boolean; refreshVersion?: number; drawpileClientOrigin?: string;active?:boolean;
   drawpileConfigurationError?: string; includeArchived?: boolean;roped?:boolean;
   /** The selected place's kind. A cliff's photos take routes, a route's photos take its pitches. */
-  placeKind?:string;onEditClimb?:(id:string)=>void;
+  placeKind?:string;ownerRecord?:ClimbingRecord|undefined;onEditClimb?:(id:string)=>void;
 }) {
   const {t,tm}=useLanguage();
   const [media, setMedia] = useState<RockdevPlaceMediaResponseV5>();
@@ -430,7 +434,20 @@ export function RockdevMediaPanel({
     </Space>;
   }
 
+  const ownStatus=climbPendingLines(ownerRecord?.climb);
+  const pendingForPhoto=(photo:RockdevPlaceMediaResponseV5['boulders'][number]['photos'][number])=>{
+    const candidates=[...photo.drawing?.problems.flatMap(problem=>{
+      const item=ropedItems.get(problem.climb?.id??problem.id);
+      return item?[{details:item.view?.record.climb??item.details.climb,media:item.view?.media??item.media}]:[];
+    })??[],{details:ownerRecord?.climb,media:ownerRecord?.media??[]}];
+    return [...new Set(candidates.flatMap(candidate=>{
+      const photoRef=candidate.media.find(ref=>ref.id===photo.id||ref.assetId===photo.id);
+      const original=photoRef?.preparation?.originalSha256??photoRef?.publication?.originalSha256??photoRef?.imageView?.originalSha256??photoRef?.sha256??undefined;
+      return pendingLinesForPhoto(climbPendingLines(candidate.details),original).map(line=>line.reason);
+    }))];
+  };
   return <Space direction="vertical" size="middle" className="site-detail-stack">
+    {[...new Set(ownStatus.map(line=>line.reason))].map(reason=><ClimbLinePending key={reason} reason={reason} expanded/>)}
     {!compact ? <WorkflowHeading title={t("Photos & Topos")} description={t("Upload photographs, author topos and develop problems.")}/> : null}
     {error ? <Alert type="error" showIcon message={t("Photo and topo request failed")} description={tm(error)}
       action={<Button onClick={reload} disabled={!offline.online} loading={loading}>{t("Retry")}</Button>} /> : null}
@@ -452,10 +469,13 @@ export function RockdevMediaPanel({
               available={media.acceptsNewBoulderMedia} photos={[]} />
             {media.capabilities.canDrawTopo&&boulder.photos.length>1?<PhotoOrderEditor boulderId={boulder.id} disabled={busy} onChanged={reload}/>:null}
             {boulder.photos.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No photos yet.")} /> :
-              boulder.photos.map((photo) => <TopoCard key={photo.id} preview={<>
-                  {"provisional" in photo&&photo.provisional?<Alert type="info" showIcon message={t("Original guide topo")}
+              boulder.photos.map((photo) => {
+              const pending=pendingForPhoto(photo);
+              const withholdPreview=pending.length>0&&(photo.previewKind==='COMPOSITE'||photo.provisional===true);
+              return <TopoCard key={photo.id} preview={<>
+                  {!withholdPreview&&photo.provisional?<Alert type="info" showIcon message={t("Original guide topo")}
                     description={t("Shown as printed until its cleaned photo is ready. Its lines can be edited then.")}/>:null}
-                  <TopoPreview photoId={photo.id} alt={t("Topo preview for {name}",{name:boulder.name})}
+                  <TopoPreview photoId={photo.id} pendingReasons={pending} withholdPreview={withholdPreview} alt={t("Topo preview for {name}",{name:boulder.name})}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
                     problems={groupProblemVariants((photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[])
                       .map(problem=>({...problem,variantOfId:problem.variantOfId??null}))).flatMap(({problem,variant})=>[problemDetails({
@@ -469,7 +489,7 @@ export function RockdevMediaPanel({
                       ...(photo.drawing?.undrawnVariants??[]).filter(other=>other.variantOfId===problem.id).map(other=>({id:other.id,name:other.name,
                         ...(other.grade?{grade:other.grade}:{}),badges:<><Tag>{t('Variant')}</Tag><Tag>{t('No line of its own')}</Tag></>}))])}
                     updating={photo.drawing?.previewUpdating ?? false}
-                    lineMissing={!!photo.hasTopo && !!photo.drawing?.problems.length &&
+                    lineMissing={!pending.length&&!!photo.hasTopo && !!photo.drawing?.problems.length &&
                       photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")}
                     actions={<>
                   {photo.canAddProblem && kindsReady && groupKind(boulder.id)!=='ROUTE' ?
@@ -499,11 +519,11 @@ export function RockdevMediaPanel({
                       onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}/>: null}
                 </>}/>
                 </>} problems={<>
-                    {photo.drawing?<Space wrap><Tag color="green">{t('{count} completed problems',{count:photo.drawing.completedProblemCount})}</Tag>
+                    {photo.drawing&&!pending.length?<Space wrap><Tag color="green">{t('{count} completed problems',{count:photo.drawing.completedProblemCount})}</Tag>
                       <Tag>{t('{count} drafts',{count:photo.drawing.draftProblemCount})}</Tag></Space>:null}
                     {photo.drawing && !photo.hasTopo ? <Typography.Text type="secondary">{t("No active problems yet.")}</Typography.Text> : null}
                     {photo.drawing?.state === "PENDING_PROVISION" ? <Typography.Text type="secondary">{t("Preparing topo…")}</Typography.Text> : null}
-                  </>}/>)}
+                  </>}/>;})}
           </Space>,
         }))} />}
 

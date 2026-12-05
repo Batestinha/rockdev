@@ -59,7 +59,7 @@ export function ImportedClimbDetails({id,record,online=true,children,sources,onD
   {value&&active==='details'?<ClimbingInformationEditor record={value} online={online} section="details" onDraftChange={onDraftChange} onChanged={()=>setVersion(v=>v+1)}/>:null}
   {active==='sources'?<>{sources}{value?<><IngestionDetails topos={value.media.flatMap(m=>m.preparation?[m.preparation]:[])}/>
    {value.sources.map(source=><p key={source.sourceId+source.subjectId}>{source.url&&/^https?:/u.test(source.url)?<a href={source.url} target="_blank" rel="noreferrer">{source.title??source.url}</a>:source.title}</p>)}</>:null}</>:null}
-  {active==='climbing'&&value?.climb?<ClimbDeliveryDetails nameKnown={Boolean(value.name)} name={value.name} details={value.climb} media={value.media} sources={value.sources} locationKnown={Boolean(value.spatial.point&&['PRECISE','APPROXIMATE'].includes(value.spatial.precision))}
+  {active==='climbing'&&value?.climb?<ClimbDeliveryDetails nameKnown={Boolean(value.name)} name={value.name} details={value.climb} media={value.media} sources={value.sources} verification={value.verification} locationKnown={Boolean(value.spatial.point&&['PRECISE','APPROXIMATE'].includes(value.spatial.precision))}
   lineKnown={value.media.some(m=>m.kind==='TOPO'&&m.status==='READY'&&m.presentation?.sha256===m.sha256&&m.presentation?.routes.some(r=>r.problemId===value.id))}
   imageUrl={photo=>{const ref=value.media.find(m=>m.id===photo.id&&m.sha256===photo.sha256);return ref?
    `/api/v1/rockdev/places/${encodeURIComponent(value.id)}/source-maps/${encodeURIComponent(ref.assetId)}/${photo.sha256}`:undefined;}}/>:null}

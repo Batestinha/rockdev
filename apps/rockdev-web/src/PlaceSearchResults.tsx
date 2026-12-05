@@ -11,8 +11,9 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadGeographicSearch, loadOfflineSearch, loadSearch } from "./search-api.js";
 import { loadGeographicSearchRegions } from "./geographic-search-offline.js";
 import { lifecyclePresentation, placeKindPresentation } from "./presentation-registry.js";
-import {CharacteristicTags} from "@topomare/rockexplorer";
+import {MarkedCharacteristicTags,UnverifiedTag,unverifiedAccessibleName} from "@topomare/rockexplorer";
 import {useLanguage} from "./language.js";
+import {placeNameVerification} from './map-hits.js';
 
 import {savedGeographyProfile} from './geography-profile.js';
 const EMPTY_CHARACTERISTIC_FILTERS:PlaceCharacteristicFilter[]=[];
@@ -108,11 +109,13 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
       <List loading={loading} dataSource={result?.rockdev.entries ?? []} style={{ maxHeight: 280, overflowY: "auto" }}
         locale={{ emptyText: result?.rockdev.state === "UNAVAILABLE" ? t("Rockdev search unavailable.") : t("No Rockdev places match.") }}
         renderItem={({ place }) => <List.Item key={place.placeId}>
-          <List.Item.Meta title={<Button type="link" onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button>}
+          <List.Item.Meta title={<><Button type="link" aria-label={unverifiedAccessibleName(place.name,placeNameVerification(place),t)}
+            onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button><UnverifiedTag entry={placeNameVerification(place)}/></>}
             description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.map(parent => parent.name).join(" / ") || t("Region")}</Typography.Text>
               <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag>
                 <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{t(lifecyclePresentation[place.lifecycle].label)}</AccessibleTag>
-                {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}</Space><CharacteristicTags values={place.characteristics}/></Space>}/>
+                {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}</Space><MarkedCharacteristicTags values={place.characteristics}
+                  verification={'record' in place?place.record.verification:undefined}/></Space>}/>
         </List.Item>}/>
       {pagination("rockdev")}
     </section> : null}

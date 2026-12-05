@@ -2,7 +2,8 @@ import {developmentStageLabel} from './presentation-registry.js';
 import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {useEffect,useRef,useState} from 'react';
 import {Alert,Button,Checkbox,Form,Input,InputNumber,Modal,Select,Space,Tag,Typography} from 'antd';
-import {GradeChip,RopedDetails,RopedSymbol} from '@topomare/rockexplorer';
+import {GradeChip,RopedDetails,RopedSymbol,ClimbLinePending,climbLinePendingReason,UnverifiedTag,fieldVerification,unverifiedAccessibleName} from '@topomare/rockexplorer';
+import type {VerificationEntry} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {type ClimbingExplorerItem} from '@topomare/rockexplorer/climbing/explorer';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -54,7 +55,8 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
   const bases=[draft,...pitches].flatMap(d=>d.original?[d.original]:[]);
   if(batch.commands.length)await source.save(batch,bases.filter(base=>batch.commands.some(c=>c.operation==='EDIT'&&c.id===base.id)));onSaved();onClose();
  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- const field=(label:string,control:React.ReactNode)=><Form.Item label={t(label)}>{control}</Form.Item>;
+ const field=(label:string,control:React.ReactNode,mark?:VerificationEntry)=>
+  <Form.Item label={<>{t(label)} {mark?<UnverifiedTag entry={mark}/>:null}</>}>{control}</Form.Item>;
  // A climb's rating and rock are shared characteristics: stars on the author's scale, and the rock in words
  // and/or the shared rock-type taxonomy. Clearing a value removes the characteristic.
  const qualityAndRock=(record:ClimbingRecord,change:(patch:Partial<ClimbingRecord>)=>void)=>{
@@ -63,32 +65,39 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
   const rock=record.characteristics.find(c=>c.key==='ROCK_TYPE')?.value as {printed?:string;rockTypeIds?:string[]}|undefined;
   const setRock=(next:{printed?:string;rockTypeIds?:string[]})=>{const printed=next.printed?.trim(),ids=next.rockTypeIds?.length?next.rockTypeIds:undefined;
    change({characteristics:[...others('ROCK_TYPE'),...(printed||ids?[{key:'ROCK_TYPE' as const,valueSchemaVersion:1 as const,value:{...(printed?{printed}:{}),...(ids?{rockTypeIds:ids}:{})}}]:[])]});};
+  const traits:Record<string,string>={'Quality (stars)':'QUALITY','Rock type':'ROCK_TYPE','Rock type (shared taxonomy)':'ROCK_TYPE'};
+  const trait=(label:string,control:React.ReactNode)=>field(label,control,fieldVerification(record,'characteristics',traits[label]));
   return <Space wrap align="start">
-   {field('Quality (stars)',<Typography.Text>{quality?`${quality.stars}${quality.outOf?` / ${quality.outOf}`:t(' · scale unknown')}`:t('Not recorded')}</Typography.Text>)}
-   {field('Rock type',<Input aria-label={t('Rock type')} value={rock?.printed??''} maxLength={240} onChange={e=>setRock({...rock,printed:e.target.value})}/>)}
-   {field('Rock type (shared taxonomy)',<Select mode="multiple" allowClear aria-label={t('Rock type (shared taxonomy)')} style={{minWidth:220}} value={rock?.rockTypeIds??[]} maxCount={8}
+   {trait('Quality (stars)',<Typography.Text>{quality?`${quality.stars}${quality.outOf?` / ${quality.outOf}`:t(' · scale unknown')}`:t('Not recorded')}</Typography.Text>)}
+   {trait('Rock type',<Input aria-label={t('Rock type')} value={rock?.printed??''} maxLength={240} onChange={e=>setRock({...rock,printed:e.target.value})}/>)}
+   {trait('Rock type (shared taxonomy)',<Select mode="multiple" allowClear aria-label={t('Rock type (shared taxonomy)')} style={{minWidth:220}} value={rock?.rockTypeIds??[]} maxCount={8}
     optionFilterProp="label" options={ROCK_TYPE_LEAVES.map(leaf=>({value:leaf.id,label:language==='pt'?leaf.portuguese:leaf.name}))} onChange={rockTypeIds=>setRock({...rock,rockTypeIds})}/>)}
   </Space>;
  };
  const climbFields=(record:ClimbingRecord,change:(patch:Partial<ClimbingRecord>)=>void)=>{
   const v=record.roped??emptyRopedClimb(),set=(patch:Partial<typeof v>)=>change({roped:{...v,...patch}}),grade=record.grade,converted=grade?convertRouteGrade(grade):null;
   const gradeEditable=![draft,...pitches].find(d=>d?.record.id===record.id)?.original||record.ratings?.grade.editableInRockDev===true;
+  const keys:Record<string,string>={'Protection':'protectionStyle','Length (m)':'lengthMetres','Bolts':'boltCount',
+   'Quickdraws':'quickdrawCount','Rope length (m)':'ropeLengthMetres','Gear':'gearNotes','Obligatory grade (French)':'obligatoryGrade',
+   'Aid grade':'aidGrade','Seriousness / commitment':'seriousness','Equipment observation':'equipmentObservations'};
+  const climbField=(label:string,control:React.ReactNode)=>field(label,control,label==='Grade'?fieldVerification(record,'grade'):fieldVerification(record,'roped',keys[label]));
   return <>
-   {field('Protection',<Select aria-label={t('Protection')} value={v.protectionStyle} onChange={protectionStyle=>set({protectionStyle})}
+   {climbField('Protection',<Select aria-label={t('Protection')} value={v.protectionStyle} onChange={protectionStyle=>set({protectionStyle})}
     options={['SPORT','TRAD','MIXED','UNKNOWN'].map(value=>({value,label:<Space><RopedSymbol protectionStyle={value} size={32}/>{t({SPORT:'Sport',TRAD:'Traditional',MIXED:'Mixed protection',UNKNOWN:'Not recorded'}[value]!)}</Space>}))}/>)}
-   {field('Grade',<Space.Compact style={{width:'100%'}}><Select disabled={!gradeEditable} aria-label={t('Grade system')} value={grade?.system??'FRENCH'} style={{minWidth:150}}
+   {climbField('Grade',<Space.Compact style={{width:'100%'}}><Select disabled={!gradeEditable} aria-label={t('Grade system')} value={grade?.system??'FRENCH'} style={{minWidth:150}}
     options={ROUTE_GRADE_SYSTEMS.map(value=>({value,label:value}))} onChange={system=>change({grade:{system,value:grade?.value??''}})}/>
     <Input disabled={!gradeEditable} aria-label={t('Source grade')} value={grade?.value??''} maxLength={100} onChange={e=>change({grade:e.target.value?{system:grade?.system??'FRENCH',value:e.target.value}:null})}/></Space.Compact>)}
    {converted?<Typography.Paragraph type="secondary">{converted.french?`${t('French')}: ${converted.french.value}`:t('Conversion unavailable')}</Typography.Paragraph>:null}
-   {field('Length (m)',<InputNumber<number> aria-label={t('Length (m)')} min={0.1} max={100000} value={v.lengthMetres} onChange={lengthMetres=>set({lengthMetres})}/>)}
-   {field('Bolts',<InputNumber<number> aria-label={t('Bolts')} min={0} max={10000} precision={0} value={v.boltCount} onChange={boltCount=>set({boltCount})}/>)}
-   <Space wrap>{field('Quickdraws',<InputNumber<number> aria-label={t('Quickdraws')} min={0} max={200} precision={0} value={v.quickdrawCount??null} onChange={quickdrawCount=>set({quickdrawCount})}/>)}
-    {field('Rope length (m)',<InputNumber<number> aria-label={t('Rope length (m)')} min={1} max={200} value={v.ropeLengthMetres??null} onChange={ropeLengthMetres=>set({ropeLengthMetres})}/>)}</Space>
+   {climbField('Length (m)',<InputNumber<number> aria-label={t('Length (m)')} min={0.1} max={100000} value={v.lengthMetres} onChange={lengthMetres=>set({lengthMetres})}/>)}
+   {climbField('Bolts',<InputNumber<number> aria-label={t('Bolts')} min={0} max={10000} precision={0} value={v.boltCount} onChange={boltCount=>set({boltCount})}/>)}
+   <Space wrap>{climbField('Quickdraws',<InputNumber<number> aria-label={t('Quickdraws')} min={0} max={200} precision={0} value={v.quickdrawCount??null} onChange={quickdrawCount=>set({quickdrawCount})}/>)}
+    {climbField('Rope length (m)',<InputNumber<number> aria-label={t('Rope length (m)')} min={1} max={200} value={v.ropeLengthMetres??null} onChange={ropeLengthMetres=>set({ropeLengthMetres})}/>)}</Space>
    {qualityAndRock(record,change)}
-   {field('Gear',<Input.TextArea aria-label={t('Gear')} value={v.gearNotes} maxLength={10000} onChange={e=>set({gearNotes:e.target.value})}/>)}
-   {field('Obligatory grade (French)',<Input aria-label={t('Obligatory grade (French)')} value={v.obligatoryGrade?.value??''} maxLength={100} onChange={e=>set({obligatoryGrade:e.target.value?{system:'French',value:e.target.value}:null})}/>)}
-   {field('Aid grade',<Input aria-label={t('Aid grade')} value={v.aidGrade??''} maxLength={100} onChange={e=>set({aidGrade:e.target.value||null})}/>)}
-   {field('Seriousness / commitment',<Input aria-label={t('Seriousness / commitment')} value={v.seriousness??''} maxLength={2000} onChange={e=>set({seriousness:e.target.value||null})}/>)}
+   {climbField('Gear',<Input.TextArea aria-label={t('Gear')} value={v.gearNotes} maxLength={10000} onChange={e=>set({gearNotes:e.target.value})}/>)}
+   {climbField('Obligatory grade (French)',<Input aria-label={t('Obligatory grade (French)')} value={v.obligatoryGrade?.value??''} maxLength={100} onChange={e=>set({obligatoryGrade:e.target.value?{system:'French',value:e.target.value}:null})}/>)}
+   {climbField('Aid grade',<Input aria-label={t('Aid grade')} value={v.aidGrade??''} maxLength={100} onChange={e=>set({aidGrade:e.target.value||null})}/>)}
+   {climbField('Seriousness / commitment',<Input aria-label={t('Seriousness / commitment')} value={v.seriousness??''} maxLength={2000} onChange={e=>set({seriousness:e.target.value||null})}/>)}
+   {v.equipmentObservations.length?<UnverifiedTag entry={fieldVerification(record,'roped','equipmentObservations')} subject={t('Equipment observation')}/>:null}
    {v.equipmentObservations.map((o,i)=><Space key={i} align="start" wrap><Input type="date" aria-label={t('Observation date')} value={o.observedAt.slice(0,10)} onChange={e=>{if(e.target.value)set({equipmentObservations:v.equipmentObservations.map((x,j)=>j===i?{...x,observedAt:e.target.value+'T12:00:00Z'}:x)});}}/>
     <Input.TextArea aria-label={t('Equipment observation')} value={o.note} onChange={e=>set({equipmentObservations:v.equipmentObservations.map((x,j)=>j===i?{...x,note:e.target.value}:x)})}/></Space>)}
    <Button onClick={()=>set({equipmentObservations:[...v.equipmentObservations,{observedAt:new Date().toISOString(),note:''}]})} disabled={v.equipmentObservations.length>=100}>{t('Add equipment observation')}</Button>
@@ -99,8 +108,8 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
   {r?<Form component="div" layout="vertical">
    <ImportedClimbDetails id={r.id} record={r} online={source.online} onDraftChange={patch=>update(ClimbingRecordSchema.parse({...r,...patch}))}>{section=><>
    {section==='details'?<>
-   {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
-   {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>)}
+   {field('Name',<Input aria-label={t('Name')} value={r.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>,fieldVerification(r,'name'))}
+   {field('Description',<Input.TextArea aria-label={t('Description')} value={r.description} autoSize={{minRows:2,maxRows:8}} onChange={e=>update({description:e.target.value})}/>,fieldVerification(r,'description'))}
    {field('Development stage',<Select aria-label={t('Development stage')} value={r.stage} options={['DEVELOPMENT_STARTED','DEVELOPMENT_ADVANCED','ARCHIVED'].map(value=>({value,label:t(developmentStageLabel(value))}))} onChange={stage=>update({stage})}/>)}
    <Space wrap>{field('Latitude',<InputNumber<number> aria-label={t('Latitude')} min={-90} max={90} value={latitude} onChange={setLatitude}/>)}
      {field('Longitude',<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude}/>)}
@@ -109,9 +118,9 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
    </>:null}
    {section==='climbing'?<>
    {r.kind==='CLIFF'?<>
-    {field('Height (m)',<InputNumber<number> aria-label={t('Height (m)')} min={0.1} value={r.cliff?.heightMetres??null} onChange={heightMetres=>update({cliff:{schemaVersion:1,heightMetres,aspectDegrees:r.cliff?.aspectDegrees??null,notes:r.cliff?.notes??''}})}/>)}
-    {field('Aspect (degrees)',<InputNumber<number> aria-label={t('Aspect (degrees)')} min={0} max={359.99} value={r.cliff?.aspectDegrees??null} onChange={aspectDegrees=>update({cliff:{schemaVersion:1,heightMetres:r.cliff?.heightMetres??null,aspectDegrees,notes:r.cliff?.notes??''}})}/>)}
-    {field('Cliff notes',<Input.TextArea aria-label={t('Cliff notes')} value={r.cliff?.notes??''} maxLength={10000} onChange={e=>update({cliff:{schemaVersion:1,heightMetres:r.cliff?.heightMetres??null,aspectDegrees:r.cliff?.aspectDegrees??null,notes:e.target.value}})}/>)}
+    {field('Height (m)',<InputNumber<number> aria-label={t('Height (m)')} min={0.1} value={r.cliff?.heightMetres??null} onChange={heightMetres=>update({cliff:{schemaVersion:1,heightMetres,aspectDegrees:r.cliff?.aspectDegrees??null,notes:r.cliff?.notes??''}})}/>,fieldVerification(r,'cliff','heightMetres'))}
+    {field('Aspect (degrees)',<InputNumber<number> aria-label={t('Aspect (degrees)')} min={0} max={359.99} value={r.cliff?.aspectDegrees??null} onChange={aspectDegrees=>update({cliff:{schemaVersion:1,heightMetres:r.cliff?.heightMetres??null,aspectDegrees,notes:r.cliff?.notes??''}})}/>,fieldVerification(r,'cliff','aspectDegrees'))}
+    {field('Cliff notes',<Input.TextArea aria-label={t('Cliff notes')} value={r.cliff?.notes??''} maxLength={10000} onChange={e=>update({cliff:{schemaVersion:1,heightMetres:r.cliff?.heightMetres??null,aspectDegrees:r.cliff?.aspectDegrees??null,notes:e.target.value}})}/>,fieldVerification(r,'cliff','notes'))}
    </>:climbFields(r,update)}
    {structure?<>
     {field('Variant of',<Select allowClear aria-label={t('Variant of')} value={structure.variantOfId} options={siblings.filter(i=>!(i.details.route as {variantOfId?:string}|undefined)?.variantOfId).map(i=>({value:i.id,label:i.name}))} onChange={variantOfId=>update({route:{...structure,variantOfId:variantOfId??null}})}/>)}
@@ -128,11 +137,11 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
     {structure.pitchIds.map((id,index)=>{const p=pitches.find(p=>p.record.id===id);if(!p)return null;const owned=p.record.parentId===r.id;
      const set=(patch:Partial<ClimbingRecord>)=>setPitches(items=>items.map(x=>x.record.id===id?{...x,record:{...x.record,...patch}}:x));
      const move=(offset:number)=>{const ids=[...structure.pitchIds];[ids[index],ids[index+offset]]=[ids[index+offset]!,ids[index]!];update({route:{...structure,pitchIds:ids}});};
-     return <details key={id}><summary>{index+1}. {p.record.name}{owned?'':` · ${t('Shared pitch')}`}</summary><Space wrap>
+     return <details key={id}><summary>{index+1}. {p.record.name} <UnverifiedTag entry={fieldVerification(p.record,'name')}/>{owned?'':` · ${t('Shared pitch')}`}</summary><Space wrap>
       <Button disabled={index===0} onClick={()=>move(-1)}>{t('Move up')}</Button><Button disabled={index===structure.pitchIds.length-1} onClick={()=>move(1)}>{t('Move down')}</Button>
       <Button onClick={()=>update({route:{...structure,pitchIds:structure.pitchIds.filter(p=>p!==id),pitchSequenceComplete:false}})}>{t('Remove from sequence')}</Button></Space>
-      {owned?<>{field('Pitch name',<Input aria-label={t('Pitch name')} value={p.record.name} onChange={e=>set({name:e.target.value})}/>)}
-       {field('Pitch description',<Input.TextArea aria-label={t('Pitch description')} value={p.record.description} onChange={e=>set({description:e.target.value})}/>)}{climbFields(p.record,set)}
+      {owned?<>{field('Pitch name',<Input aria-label={t('Pitch name')} value={p.record.name} onChange={e=>set({name:e.target.value})}/>,fieldVerification(p.record,'name'))}
+       {field('Pitch description',<Input.TextArea aria-label={t('Pitch description')} value={p.record.description} onChange={e=>set({description:e.target.value})}/>,fieldVerification(p.record,'description'))}{climbFields(p.record,set)}
        {(['startBelayId','endBelayId'] as const).map(key=>field(key==='startBelayId'?'Start belay':'End belay',<Select key={key} allowClear aria-label={t(key==='startBelayId'?'Start belay':'End belay')} value={p.record.pitch?.[key]??null}
          options={structure.belays.map(b=>({value:b.id,label:b.name}))} onChange={value=>set({pitch:{schemaVersion:1,startBelayId:p.record.pitch?.startBelayId??null,endBelayId:p.record.pitch?.endBelayId??null,[key]:value??null}})}/>))}</>:<Typography.Paragraph>{t('Edit shared pitches on their owning route.')}</Typography.Paragraph>}
      </details>;})}
@@ -158,7 +167,7 @@ export function RopedEditor({id,create,onClose,onSaved}:{id?:string|undefined;cr
     </div>)}
     <Button onClick={()=>update({route:{...structure,descents:[...structure.descents,{id:crypto.randomUUID(),name:t('Descent'),steps:[{kind:'WALK',directions:'',segmentIds:[],lengthMetres:null}]}]}})}>{t('Add descent')}</Button>
    </>:null}
-  {draft?.original&&['CLIFF','ROUTE'].includes(r.kind)?<details onToggle={event=>setMediaOpen(event.currentTarget.open)}><summary>{t('Photos & Topos')}</summary>{mediaOpen?<RockdevMediaPanel placeId={r.id} roped placeKind={r.kind}/>:null}</details>:null}
+  {draft?.original&&['CLIFF','ROUTE'].includes(r.kind)?<details onToggle={event=>setMediaOpen(event.currentTarget.open)}><summary>{t('Photos & Topos')}</summary>{mediaOpen?<RockdevMediaPanel placeId={r.id} roped placeKind={r.kind} ownerRecord={draft.original}/>:null}</details>:null}
   </>:null}
   {/* The ascent history sits in Details (2.7.0). */}
   {section==='details'?<>
@@ -203,11 +212,16 @@ export function RopedRoutesPanel({placeId,kind,online,onChanged,onPosition,onAdd
   <Space wrap><Button disabled={!canRoute} onClick={()=>setEditor({create:{kind:'ROUTE',parentId:placeId}})}>{t('Add route')}</Button>
    {kind==='SECTOR'?<Button disabled={!canCliff} onClick={()=>online&&onAddCliff?onAddCliff():setEditor({create:{kind:'CLIFF',parentId:placeId}})}>{t('Add cliff')}</Button>:kind==='CLIFF'?<Button disabled={!canCliff} onClick={()=>setEditor({id:placeId})}>{t('Edit cliff')}</Button>:null}</Space>
   {!online?<Typography.Paragraph type="secondary">{t('Offline: changes are saved on this device and sent when you reconnect.')}</Typography.Paragraph>:null}
-  {items.filter(i=>i.kind==='ROUTE').map(i=>{const point=pointOf(i);return <div key={i.id}><Space wrap>
-   <Button type="link" onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
+  {items.filter(i=>i.kind==='ROUTE').map(i=>{const point=pointOf(i),record=i.view?.record;
+   const verification=record?.verification,nameMark=fieldVerification({verification},'name');return <div key={i.id}><Space wrap>
+   <Button type="link" aria-label={unverifiedAccessibleName(i.name,nameMark,t)} onClick={()=>setEditor({id:i.id})}>{i.name}</Button>
+   <UnverifiedTag entry={nameMark}/>
    {/* The route's shown grade (a project reads "Proj"; a2, 2026-11-20), as on every row that lists a climb. */}
-   {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<GradeChip grade={i.details.gradeValue}/>:null}
+   {typeof i.details.gradeValue==='string'&&i.details.gradeValue?<><GradeChip grade={i.details.gradeValue}/> <UnverifiedTag entry={fieldVerification({verification},'grade')}/></>:null}
    {status.get(i.id)==='ON_DEVICE'?<Tag color="gold">{t('Saved on this device')}</Tag>:status.get(i.id)==='NEEDS_REVIEW'?<Tag color="red">{t('Needs review in Offline & Sync')}</Tag>:null}
+   <ClimbLinePending reason={climbLinePendingReason(record?.climb)}/>
+   <UnverifiedTag entry={fieldVerification({verification},'climb','rockId')} subject={t('Physical cliff placement')}/>
+   {String(record?.review)==='MARKED_PENDING'?<Tag color="gold">{t('Awaiting human review')}</Tag>:null}
    {i.view?.record.review==='PENDING'?<Tag color="gold">{t('Pending review')}</Tag>:null}
    {i.view?.record.review==='PENDING'?<PendingReviewButton id={i.id} revision={i.view.record.revision} onAccepted={changed}/>:null}
    <Select size="small" aria-label={t('Stage of {value1}',{value1:i.name})} value={i.lifecycle} disabled={!canRoute||busy!==undefined||status.get(i.id)!==undefined&&status.get(i.id)!=='SAVED'} style={{minWidth:170}}

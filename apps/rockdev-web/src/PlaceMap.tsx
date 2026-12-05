@@ -25,6 +25,7 @@ import {updateRasterLayers} from "./map-raster-layers.js";
 import {rockTypeProtocol,retainRockTypeRenderer} from './rock-type-protocol.js';
 import type {DiscoveryMapMarker,RockdevMapCatalog,RockdevMapSource,MapNodeViewportBoundsV1,MapHierarchyExpansion} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV4} from './current-places.js';
+import {placeNameVerification} from './map-hits.js';
 import {viaFerrataExpression} from '@topomare/rockdev-contracts';
 import maplibregl,{type ExpressionSpecification,type GeoJSONSource,type Map as MapLibreMap,type Marker,type StyleSpecification} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
@@ -85,7 +86,9 @@ function applyLayerSelection(catalog:RockdevMapCatalog|undefined,instance:MapLib
 
 export function mapPointsGeoJson(places:RockdevPlaceV4[],selectedPlaceId:string|undefined,zoom:number,selectedNodeKey?:string,
   viewport?:MapNodeViewportBoundsV1,selectedNodePlaceIds:readonly string[]=[],expansion?:MapHierarchyExpansion,options?:MapNodeOptionsV1):GeoJSON.FeatureCollection {
-  return hierarchyFeatures(places,selectedPlaceId,zoom,(place,selected)=>({priority:mapPlacePriority(place,selected),color:lifecyclePresentation[place.lifecycle].color,iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),selectedNodeKey,viewport,selectedNodePlaceIds,expansion,options);
+  return hierarchyFeatures(places.map(place=>({...place,nameVerification:placeNameVerification(place)})),selectedPlaceId,zoom,
+    (place,selected)=>({priority:mapPlacePriority(place,selected),color:lifecyclePresentation[place.lifecycle].color,
+      iconId:mapMarkerImageId(placeMarkerKey(place),place.lifecycle)}),selectedNodeKey,viewport,selectedNodePlaceIds,expansion,options);
 }
 
 function installDiscoveryImages(instance:MapLibreMap){

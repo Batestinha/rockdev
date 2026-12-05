@@ -42,9 +42,13 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
       if(!abort.signal.aborted){setLoaded({id,view:item.view,item});void offline.cacheRecordView(item.view).catch(()=>undefined);}}).catch(e=>{if(!abort.signal.aborted)setError(e instanceof Error?e.message:String(e));});
     return()=>abort.abort();},[id,online,revision,retry,offline.cacheRecordView]);
   const pending=view?.record.review==='PENDING'&&onReviewChange;
-  const climbEditor=pending&&view&&online&&canEditClimb&&['PROBLEM','ROUTE','PITCH'].includes(view.record.kind)?
+  const marked=String(view?.record.review)==='MARKED_PENDING';
+  const reviewEdit=(pending||marked)&&onReviewChange;
+  const cliff=view?.record.parentId===view?.record.climb?.rockId?
+    view?.ancestors.find(place=>place.id===view.record.parentId&&place.kind==='CLIFF'):undefined;
+  const climbEditor=reviewEdit&&view&&online&&canEditClimb&&['PROBLEM','ROUTE','PITCH'].includes(view.record.kind)?
     <details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
-      <ClimbingInformationEditor record={view.record} section="details" online onChanged={pending}/></details>:null;
+      <ClimbingInformationEditor record={view.record} section="details" online onChanged={reviewEdit} cliffPlacementName={cliff?.name}/></details>:null;
   const sections=climbEditor?{...content,details:<>{content?.details}{climbEditor}</>}:content;
   const filled=Object.entries(sections??{}).flatMap(([key,node])=>node?[key as RecordSection]:[]);
   const shown=view?normalizeRecordSection(section,view,{filled}):undefined;

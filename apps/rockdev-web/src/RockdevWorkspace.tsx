@@ -15,7 +15,7 @@ import type {CliffRouteKind} from '@topomare/rockexplorer/climbing/roped-model';
 import {ropedEditorBatch} from './roped-editor-batch.js';
 import {saveRopedBatch} from './roped-api.js';
 import {ropedPlaceSpatial} from './roped-place-spatial.js';
-import {IngestionDetails,AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews} from '@topomare/rockexplorer';
+import {IngestionDetails,AccessCard,UnmappedAccessCards,SearchResults,SourceMaps,sourceMapViews,markedMapName,UnverifiedTag} from '@topomare/rockexplorer';
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
@@ -427,22 +427,30 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const climbIds=useRef(new Set<string>()),[recordFrame,setRecordFrame]=useState<{id:string;location?:GeoJSON.Geometry|undefined;node?:Extract<AncestorFrame,{node:unknown}>['node']|undefined}>();
   // A selected parking is marked on the map as RockDB marks it (e7, 11-21), even when no live sector's access lists it (its
   // sectors archived): only the selected one, never added to the general parking layer.
+  const [cliffPlacement,setCliffPlacement]=useState<{routeId:string;cliffName:string;mark:NonNullable<ReturnType<typeof fieldVerification>>}>();
+  const frameObservation=useRef(0);
   const [selectedParking,setSelectedParking]=useState<WorkspaceAccessOverlay['parkings'][number]>();
   const onCanonicalView=useCallback((view:RecordViewV2,item?:ClimbingExplorerItem)=>{
-    const record=view.record,frame=(location:GeoJSON.Geometry|undefined)=>{
-      if(location)setRecordFrame(current=>current?.id===record.id?current:{id:record.id,location});};
+    const record=view.record,observation=++frameObservation.current,frame=(location:GeoJSON.Geometry|undefined)=>{
+      if(location&&observation===frameObservation.current)setRecordFrame(current=>current?.id===record.id?current:{id:record.id,location});};
     // A record nothing places (core 2.9.0 "Por localizar"; e7 for the user, 2026-11-21) opens on its nearest located ancestor,
     // never at world zoom and with no pin: a rock by its geometry, a container by its own opening rule (ancestorFrame).
     const nearest=async(ids:readonly string[])=>{for(const id of ids){const found=ancestorFrame(await loadClimbingAttribution(id).catch(()=>undefined));
+      if(observation!==frameObservation.current)return;
       if(!found)continue;if('geometry' in found)frame(found.geometry);
       else setRecordFrame(current=>current?.id===record.id?current:{id:record.id,node:found.node});return;}};
-    const upward=[...view.ancestors].reverse().filter(ancestor=>!['ROUTE','PITCH'].includes(ancestor.kind)).map(ancestor=>ancestor.id);
+    const markedPlacement=fieldVerification(record,'climb','rockId');
+    const cliff=markedPlacement&&record.parentId===record.climb?.rockId?view.ancestors.find(a=>a.id===record.parentId&&a.kind==='CLIFF'):undefined;
+    setCliffPlacement(cliff&&markedPlacement?{routeId:record.id,cliffName:cliff.name,mark:markedPlacement}:undefined);
+    const upward=[...view.ancestors].reverse().filter(ancestor=>!['ROUTE','PITCH'].includes(ancestor.kind)&&
+      !(markedPlacement&&ancestor.id===record.climb?.rockId)).map(ancestor=>ancestor.id);
     if(record.kind==='PARKING')setSelectedParking(selectedParkingMarker(view,item));
     if(!['PROBLEM','ROUTE','PITCH'].includes(record.kind)){if(OWNER_FRAMED_KINDS.has(record.kind))frame(ownerFrameGeometry(item));
       // A rock or container the owner places keeps the hierarchy's framing (Mastodonte, Placa Central); only one nothing places walks up.
       else if(item&&!ownerPlacesItself(item))void nearest(upward);
       return;}
     climbIds.current.add(record.id);
+    if(markedPlacement)setRecordFrame(current=>current?.id===record.id?undefined:current);
     // A climb frames its rock (2.8.2); with no placed rock (a sector's own climb), the nearest located container.
     void nearest(upward);
   },[]);
@@ -2448,6 +2456,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {navigationAvailable?<NavigationPanel {...route.panel} searchSelection={geographicSelection}/>:null}
                 {navigationAvailable?<NavigationView {...route.view}/>:null}
                 <div className="workspace-map-notices">
+                  {cliffPlacement&&cliffPlacement.routeId===selectedPlaceId?<div role="status">{t('Physical cliff placement')} · {cliffPlacement.cliffName} <UnverifiedTag entry={cliffPlacement.mark}/></div>:null}
                   {!compactLayout&&mainView==='map'?globalNotices:null}
                   {mapInteractionNotices}
                   {connectivityAlert}
@@ -2806,14 +2815,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         compact={compactLayout&&sheetDetent==='peek'} {...selectionBack} onClose={closeMapSelection}>
         {mapHits?<MapHitChooser collection={mapHits} onSelect={selectMapHit} onHighlight={setHighlightedHit} onZoom={zoomToMapHits}/>:null}
       </WorkspacePanel>
-      <WorkspacePanel title={mapHitDetail?.name??t('Object details')} open={!offlinePanelOpen&&!!mapHitDetail&&mainView==='map'}
+      <WorkspacePanel title={mapHitDetail?markedMapName(mapHitDetail.name,mapHitDetail.properties,t):t('Object details')} open={!offlinePanelOpen&&!!mapHitDetail&&mainView==='map'}
         compact={compactLayout&&sheetDetent==='peek'} {...selectionBack} onClose={closeMapSelection}>
         {mapHitDetail?<Space direction="vertical"><Typography.Text>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</Typography.Text>
           {mapHitDetail.context?<Typography.Text type="secondary">{mapHitDetail.context}</Typography.Text>:null}
           {mapHitDetail.kind==='AUTHORITY_ROUTE'?<AuthorityRouteDetails value={mapHitDetail.properties?.authorityRoute}/>:mapHitDetail.kind==='TRAIL'||mapHitDetail.kind==='ROAD'?<Typography.Text>{t('Authority status: unverified')}</Typography.Text>:null}
           {mapHitDetail.objectType==='Via ferrata'?<Typography.Text>{mapHitDetail.properties?.via_ferrata_scale!==undefined?
             t('Via ferrata difficulty: {grade}',{grade:String(mapHitDetail.properties.via_ferrata_scale)}):t('Via ferrata difficulty not recorded')}</Typography.Text>:null}
-          {Object.entries(mapHitDetail.properties??{}).filter(([key,value])=>!key.startsWith('rd_')&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean')).slice(0,64)
+          {Object.entries(mapHitDetail.properties??{}).filter(([key,value])=>!key.startsWith('rd_')&&!['unverified','unverifiedName','nameUnverifiedReason','nameUnverifiedNote'].includes(key)&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean')).slice(0,64)
             .map(([key,value])=><Typography.Text key={key}>{key}: {String(value).slice(0,300)}</Typography.Text>)}
           {mapHitDetail.activate?<Button onClick={()=>{const hit=mapHitDetail;setMapHitDetail(undefined);setDetailsOpen(!!selectedPlaceId);hit.activate?.();}}>{t('Open details')}</Button>:null}
           {(()=>{const target=mapHitDetail.context==='OpenStreetMap'&&canEditTrails&&offline.online?parseOsmObjectReference(mapHitDetail.id,mapHitDetail.kind==='POI'?'node':'way'):undefined;

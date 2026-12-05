@@ -1,12 +1,12 @@
 import {useLanguage} from './language.js';
 import {useEffect,useState,type ReactNode} from "react";
 import {Typography} from "antd";
-import {ExplorerProvider,TopoViewer,type TopoPresentation,type TopoProblemDetails} from '@topomare/rockexplorer';
+import {ExplorerProvider,TopoViewer,ClimbLinePending,type TopoPresentation,type TopoProblemDetails} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {authorizeTopoPreview} from "./media-api.js";
 
-export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing, problems, actions }: {
-  actions?:ReactNode;
+export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing, problems, actions, pendingReasons=[],withholdPreview=false }: {
+  actions?:ReactNode;pendingReasons?:readonly string[];withholdPreview?:boolean;
   problems?:readonly TopoProblemDetails[]|undefined;photoId: string; alt: string; revisionId?: string; updating: boolean; lineMissing: boolean;
 }) {
   const {t,tm}=useLanguage();
@@ -15,6 +15,7 @@ export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing, p
   const [error, setError] = useState<string>();
   const [retry, setRetry] = useState(0);
   useEffect(() => {
+    if(withholdPreview)return;
     const controller=new AbortController();
     let pending:HTMLImageElement|undefined;
     let timeout:number|undefined;
@@ -40,8 +41,12 @@ export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing, p
       controller.abort();window.clearTimeout(timeout);
       if(pending){pending.onload=null;pending.onerror=null;pending.src="";}
     };
-  }, [photoId, revisionId, retry]);
+  }, [photoId, revisionId, retry,withholdPreview]);
+  if(withholdPreview)return <div className="topo-preview"><ExplorerProvider t={t}>
+    {pendingReasons.map(reason=><ClimbLinePending key={reason} reason={reason} expanded/>)}{actions}
+  </ExplorerProvider></div>;
   return <div className="topo-preview">
+    <ExplorerProvider t={t}>{pendingReasons.map(reason=><ClimbLinePending key={reason} reason={reason}/>)}</ExplorerProvider>
     <ExplorerProvider t={t}><TopoViewer url={url} alt={alt} error={error?tm(error):undefined}
       problems={problems} actions={actions} presentation={image?.photoId===photoId?image.presentation:undefined} pending={updating} onRetry={()=>setRetry(value=>value+1)}/></ExplorerProvider>
     {lineMissing ? <Typography.Text type="secondary">{t("No route line is visible yet. Open topo editor to draw it.")}</Typography.Text> : null}

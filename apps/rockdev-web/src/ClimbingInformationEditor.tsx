@@ -1,7 +1,7 @@
 import {useEffect,useState} from 'react';
-import {Alert,Button,Dropdown,Form,Input,InputNumber,Modal,Select,Space} from 'antd';
+import {Alert,Button,Dropdown,Form,Input,InputNumber,Modal,Select,Space,Typography} from 'antd';
 import {apiRequest} from '@topomare/rockdev-web-ui';
-import {ApproachWalkSummary,ClimbingInformation,UnverifiedSummary,UnverifiedTag,approachDisplayCharacteristics,characteristicLabels,ACCESS_CHARACTERISTICS,APPROACH_CHARACTERISTICS,CLIMBING_CHARACTERISTICS,type VerificationEntry} from '@topomare/rockexplorer';
+import {ApproachWalkSummary,ClimbingInformation,UnverifiedSummary,UnverifiedTag,unverifiedFieldLabel,approachDisplayCharacteristics,characteristicLabels,ACCESS_CHARACTERISTICS,APPROACH_CHARACTERISTICS,CLIMBING_CHARACTERISTICS,type VerificationEntry} from '@topomare/rockexplorer';
 import {ClimbingCommandBatchSchema} from '@topomare/rockexplorer/climbing/record-state';
 import {ClimbingRecordSchema,type ClimbingRecord,type RecordPatch} from '@topomare/rockexplorer/climbing/model';
 import {FieldEditSchema,fieldPatch,type FieldTarget} from '@topomare/rockexplorer/climbing/fields';
@@ -46,9 +46,10 @@ const sectionCharacteristics=(section:EditorSection,approachElsewhere:boolean):r
 const sectionFields=(section:EditorSection,approachElsewhere:boolean):readonly RecordInformationField[]=>section==='details'?
   ['equipment','descents','history',...(approachElsewhere?[]:['accessRules' as const])]:section==='approach'?['accessRules']:
   section==='climbing'?['equipment','descents']:section==='access'?['accessRules']:section==='history'?['history']:[];
-export function ClimbingInformationEditor({record,section,online,onChanged,onDraftChange,omitCharacteristics=[],approachElsewhere=false}:{record:ClimbingRecord;section:EditorSection;
+export function ClimbingInformationEditor({record,section,online,onChanged,onDraftChange,omitCharacteristics=[],approachElsewhere=false,cliffPlacementName}:{record:ClimbingRecord;section:EditorSection;
  /** With "details": a sector edits how it is reached in its approach section. */
- approachElsewhere?:boolean;online:boolean;onChanged:()=>void;onDraftChange?:((patch:RecordPatch)=>void)|undefined;omitCharacteristics?:readonly string[]}){
+ approachElsewhere?:boolean;online:boolean;onChanged:()=>void;onDraftChange?:((patch:RecordPatch)=>void)|undefined;omitCharacteristics?:readonly string[];
+ cliffPlacementName?:string|undefined}){
  const {t,tm,dateLocale}=useLanguage(),[current,setCurrent]=useState(record),[target,setTarget]=useState<Target>(),[basis,setBasis]=useState<ClimbingRecord>(),
   [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[form]=Form.useForm<{entries:Row[]}>();
  const [related,setRelated]=useState<{value:string;label:string}[]>([]),[belays,setBelays]=useState<{value:string;label:string}[]>([]);
@@ -103,9 +104,13 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
  const sectionInformation=new Set<string>(sectionFields(section,approachElsewhere));
  const marked=(record:ClimbingRecord):VerificationEntry[]=>(record.verification?.unverified??[]).filter(entry=>
   entry.field==='characteristics'?sectionKeys.has(entry.key??''):entry.field==='information'?sectionInformation.has(entry.key??''):section==='climbing'||section==='details');
- const confirm=async()=>{
+ const confirm=async(selected?:VerificationEntry)=>{
   setBusy(true);setError(undefined);
-  try{const fresh=await loadClimbingRecord(current.id),paths=marked(fresh);
+  try{const fresh=await loadClimbingRecord(current.id);
+   if(fresh.revision!==current.revision)throw Error(t('This record changed. Refresh before saving.'));
+   const paths=marked(fresh).filter(entry=>!selected||entry.field===selected.field&&entry.key===selected.key);
+   if(selected&&!paths.some(entry=>canonicalValue(entry)===canonicalValue(selected)))
+     throw Error(t('This record changed. Refresh before saving.'));
    if(paths.length){
     const batch=ClimbingCommandBatchSchema.parse({mutationId:crypto.randomUUID(),commands:[{operation:'CONFIRM',id:fresh.id,expectedRevision:fresh.revision,
      paths:paths.map(entry=>entry.key===undefined?{field:entry.field}:{field:entry.field,key:entry.key})}]});
@@ -116,6 +121,7 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
   }catch(caught){setError(caught instanceof Error?caught.message:String(caught));}finally{setBusy(false);}
  };
  const shownMarks=marked(current);
+ const publicReview=String(current.review)==='MARKED_PENDING';
  const key=target?.key??'',isInfo=target?.field==='INFORMATION',label=target?(isInfo?headings[key as RecordInformationField]:characteristicLabels[key as keyof typeof characteristicLabels]):'';
  const options=(items:readonly string[])=>items.map(value=>({value,label:t(value.toLowerCase().replaceAll('_',' '))}));
  const text=(index:number,name:string,label:string)=> <Form.Item name={[index,name]} label={t(label)}><Input maxLength={2000}/></Form.Item>;
@@ -133,8 +139,23 @@ export function ClimbingInformationEditor({record,section,online,onChanged,onDra
   </Dropdown>:null}
   {shownMarks.length?<div className="unverified-confirm" data-unverified-section={section}>
    <UnverifiedSummary record={{verification:{unverified:shownMarks as [VerificationEntry,...VerificationEntry[]]}}}/>
-   <Space wrap>{shownMarks.map(entry=><UnverifiedTag key={entry.field+':'+(entry.key??'')} entry={entry}/>)}
-    {!onDraftChange?<Button size="small" disabled={busy||!online} title={online?undefined:t('Confirming needs a connection')} onClick={()=>void confirm()}>{t('Confirm shown values')}</Button>:null}</Space>
+   <Space wrap>{shownMarks.map(entry=>{
+      const placement=entry.field==='climb'&&entry.key==='rockId';
+      const exactCliff=placement&&cliffPlacementName&&current.climb?.rockId===current.parentId;
+      const literal=entry.field==='name'?current.name:entry.field==='description'?current.description:
+        entry.field==='grade'&&current.grade?`${current.grade.value} (${current.grade.system})`:
+        entry.field==='printedLabel'?current.printedLabel:undefined;
+      const canShowValue=Boolean(exactCliff||literal||entry.field==='characteristics'||entry.field==='information');
+      return <Space key={entry.field+':'+(entry.key??'')}>
+        {exactCliff?<Typography.Text>{t('Physical cliff placement')} · {cliffPlacementName}</Typography.Text>:null}
+        {literal?<Typography.Text>{literal}</Typography.Text>:null}
+        <UnverifiedTag entry={entry} subject={exactCliff?undefined:t(unverifiedFieldLabel(entry))}/>
+        {publicReview&&!onDraftChange&&canShowValue?<Button size="small" disabled={busy||!online}
+          aria-label={t('Confirm {field}',{field:t(unverifiedFieldLabel(entry))})} onClick={()=>void confirm(entry)}>
+          {t('Confirm {field}',{field:t(unverifiedFieldLabel(entry))})}
+        </Button>:null}
+      </Space>;})}
+    {!onDraftChange&&!publicReview?<Button size="small" disabled={busy||!online} title={online?undefined:t('Confirming needs a connection')} onClick={()=>void confirm()}>{t('Confirm shown values')}</Button>:null}</Space>
   </div>:null}
   {shown?.walk&&(section==='access'||section==='approach'||section==='details')?<ApproachWalkSummary walk={shown.walk}/>:null}
   <ClimbingInformation kind={current.kind} characteristics={(shown?.characteristics??current.characteristics).filter(value=>!omitCharacteristics.includes(value.key))}
