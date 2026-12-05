@@ -77,5 +77,5 @@ export type RockdevPlacePageResponse=SavedPage|(Omit<SavedPage,'places'|'scope'>
 export type RockdevPlaceInventoryItem=Extract<SavedInventory,{recordType:'CANDIDATE'}>|
   Omit<Extract<SavedInventory,{recordType:'PLACE'}>,'source'|'kind'|'lifecycle'|'breadcrumbs'>&{
     source:RockdevPlaceV5['source'];kind:RockdevPlaceKind;lifecycle:RockdevPlaceLifecycle;breadcrumbs:Trail};
-export type RockdevSearchResponseV6=Omit<SavedSearch,'rockdev'>&{rockdev:Omit<SavedSearch['rockdev'],'entries'>&{
+export type RockdevSearchResponseV6=Omit<SavedSearch,'rockdev'|'query'>&{query:Omit<SavedSearch['query'],'kind'|'lifecycle'>&{kind?:RockdevPlaceKind|undefined;lifecycle?:RockdevPlaceLifecycle|undefined};rockdev:Omit<SavedSearch['rockdev'],'entries'>&{
   entries:{origin:'ROCKDEV';place:RockdevPlaceBrowseEntry&{characteristics:RockdevPlaceV5['characteristics']}}[]}};

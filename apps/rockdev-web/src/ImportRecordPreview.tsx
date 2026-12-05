@@ -90,7 +90,7 @@ export function ImportRecordPreview({records,proposal}:{records:ProposedRecord[]
       {details}</>}
     {climb?.omissions?.length?<Alert type="info" message={t('Verified source omissions')} description={<ul>
       {climb.omissions.map(omission=><li key={omission.element}><strong>{t(elements[omission.element])}</strong> · {omission.reason}</li>)}</ul>}/>:null}
-    <SourceAssessmentStatus items={sourceAssessmentPending({...fields,id:record.id})} expanded/>
+    <SourceAssessmentStatus items={sourceAssessmentPending({...fields,id:record.id},ancestors.map(parent=>({...parent.details,id:parent.id})))} expanded/>
     {climb?.processing?.some(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason))?<Alert type="warning" message={t('Processing incomplete')} description={<ul>
       {climb.processing.filter(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason)).map(work=><li key={work.key}><strong>{t(work.status==='FAILED'?'Failed':'Pending')}</strong> · {work.reason}</li>)}</ul>}/>:null}
     <Button type="link" onClick={()=>downloadFile(proposedRecordsFile(proposal,records))}>{t('Download proposed records')}</Button>

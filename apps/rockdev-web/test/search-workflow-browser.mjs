@@ -6,7 +6,7 @@ import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
 import {chromium,firefox} from 'playwright-core';
-import {RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema} from '@topomare/rockdev-contracts';
+import {RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,rockdevPlacePageScopeV3,RockdevPlacePageResponseV3Schema} from '@topomare/rockdev-contracts';
 
 const repository=path.resolve(import.meta.dirname,'../../..');
 const engine=process.env.ROCKDEV_BROWSER_ENGINE??'chromium';
@@ -60,6 +60,13 @@ try{
   page.on('pageerror',error=>errors.push(String(error)));
   page.on('console',message=>{if(message.type()==='error')errors.push(message.text());});
   let connected=true;
+  await page.route('**/api/v5/rockdev/places/search?*',async route=>{
+    const url=new URL(route.request().url());requests.push(url.toString());
+    if(!connected){await route.abort('internetdisconnected');return;}
+    const scope=rockdevPlacePageScopeV3('SEARCH',Object.fromEntries(url.searchParams));
+    await route.fulfill({json:RockdevPlacePageResponseV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.place-page.v3',
+      scope,places:scope.q.toLowerCase().includes('test')?[place]:[],nextCursor:null})});
+  });
   await page.route('**/api/v6/rockdev/search?*',async route=>{
     try{
     const url=new URL(route.request().url());requests.push(url.toString());

@@ -1,5 +1,8 @@
 import { apiRequest } from "@topomare/rockdev-web-ui";
-import {canonicalJson,GeographicOfflineRegionSchema,GeographicOfflineRequestSchema,matchesCharacteristicFilters,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,type GeographicOfflineRegion} from '@topomare/rockdev-contracts';
+import {canonicalJson,GeographicOfflineRegionSchema,GeographicOfflineRequestSchema,matchesCharacteristicFilters,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,RockdevPlacePageResponseV3Schema,rockdevPlacePageScopeV3,type GeographicOfflineRegion} from '@topomare/rockdev-contracts';
+import {z} from 'zod';
+import {ClimbingEditorPlaceListSchema,ClimbingEditorPlaceKindSchema} from '@topomare/rockexplorer/climbing/editor-places';
+import {RecordIdSchema,DevelopmentStageSchema} from '@topomare/rockexplorer/climbing/model';
 import {type RockdevSearchResponseV6} from './current-places.js';
 import {type RockdevPlaceV5} from './current-places.js';
 import { offlinePlacePage } from "./hierarchy-model.js";
@@ -25,7 +28,34 @@ async function readJson(response: Response, maximum: number): Promise<unknown> {
     return JSON.parse(text + decoder.decode()) as unknown;
   } finally { await reader.cancel().catch(() => undefined); reader.releaseLock(); }
 }
+// The shared editor-place list uses a revision-bound opaque cursor and
+// canonical owner identities. Keep those intact instead of converting to an
+// old local UUID cursor. Combined historical search remains unchanged.
+const OwnerPlaceSearchQuery=RockdevSearchQueryV6Schema.innerType().extend({
+  scope:z.literal('ROCKDEV'),ancestorPlaceId:RecordIdSchema.optional(),kind:ClimbingEditorPlaceKindSchema.optional(),lifecycle:DevelopmentStageSchema.optional(),
+  rockdevCursor:z.string().min(1).max(512).optional(),
+}).strict().refine(q=>(q.longitude===undefined)===(q.latitude===undefined),'Search proximity requires both coordinates');
+
 export async function loadSearch(raw:unknown,signal?:AbortSignal):Promise<RockdevSearchResponseV6>{
+  const ownerQuery=OwnerPlaceSearchQuery.safeParse(raw);
+  if(ownerQuery.success){
+    const query=ownerQuery.data,{scope:_scope,rockdevCursor,geographicCursor:_geo,longitude:_lon,latitude:_lat,...filters}=query;
+    const requestQuery={...filters,...(rockdevCursor?{cursor:rockdevCursor}:{})},parameters=new URLSearchParams();
+    for(const [key,value] of Object.entries(requestQuery))if(value!==undefined)parameters.set(key,key==='characteristicFilters'?JSON.stringify(value):String(value));
+    const deadline=AbortSignal.timeout(30_000);
+    const response=await apiRequest('/v5/rockdev/places/search?'+parameters,{cache:'no-store',redirect:'error',
+      signal:signal?AbortSignal.any([signal,deadline]):deadline});
+    const page=z.union([ClimbingEditorPlaceListSchema,RockdevPlacePageResponseV3Schema]).parse(await readJson(response,4*1024**2));
+    if('scope' in page&&canonicalJson(page.scope)!==canonicalJson(rockdevPlacePageScopeV3('SEARCH',requestQuery)))
+      throw new Error('Search response belongs to a different query');
+    if(page.places.length>query.limit||new Set(page.places.map(place=>place.placeId)).size!==page.places.length||
+      page.places.some(place=>(query.kind!==undefined&&query.kind!==place.kind)||(query.lifecycle!==undefined&&query.lifecycle!==place.lifecycle)||
+        (query.ancestorPlaceId!==undefined&&query.ancestorPlaceId!==place.placeId&&!place.breadcrumbs.some(parent=>parent.placeId===query.ancestorPlaceId))))
+      throw new Error('Search response belongs to a different query');
+    return {schemaVersion:6,contract:'topomare.rockdev.search.v6',query,
+      rockdev:{state:'READY',entries:page.places.map(place=>({origin:'ROCKDEV',place})),nextCursor:page.nextCursor,message:null},
+      geographic:{state:'NOT_REQUESTED',entries:[],nextCursor:null,message:null,snapshot:null,coverage:'UNAVAILABLE'}};
+  }
   const query=RockdevSearchQueryV6Schema.parse(raw),parameters=new URLSearchParams();
   for(const [key,value] of Object.entries(query))if(value!==undefined)parameters.set(key,
     key==="characteristicFilters"?JSON.stringify(value):String(value));
