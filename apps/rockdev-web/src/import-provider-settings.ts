@@ -9,6 +9,16 @@ export const routingChoice=z.object({id:z.string(),model:z.string(),provider:z.s
 export const adaptive=z.object({enabled:z.boolean(),discoverModels:z.boolean(),explorationEvery:z.number(),maxDailyExplorations:z.number(),minIndependentCases:z.number(),minSources:z.number(),halfLifeDays:z.number()});
 const task=z.object({task:z.string(),primary:z.array(z.string()),backups:z.array(z.string()),adaptive:adaptive.optional(),profiles:z.array(z.object({profile:z.enum(['routine','reasoning']),revision:z.number(),
   models:z.array(z.object({choiceId:z.string(),cases:z.number(),sources:z.number(),qualified:z.boolean(),passed:z.number(),failed:z.number()}))})).optional()});
-export const providerSettings=z.object({revision:z.number().int().positive(),accounts:z.array(providerAccount),options:z.array(routingChoice),tasks:z.array(task),preferredAccountId:z.string().uuid().nullable().optional()});
+export const nativeClientStatusSchema=z.object({
+  state:z.enum(['unknown','no_change','current','candidate_required','qualifying','activating','blocked','frozen']),
+  checkedAt:z.string().datetime({offset:true}).nullable(),reason:z.string().regex(/^[a-z0-9_;:-]{1,240}$/),
+  signals:z.array(z.object({provider:z.enum(['openai','anthropic','google','xai']),
+    role:z.enum(['host','engine','auto_patch','source','pipeline']),code:z.string().regex(/^[A-Za-z0-9_-]{1,80}$/),
+    model:z.string().regex(/^[A-Za-z0-9._:/-]{1,160}$/).optional()})).max(512),
+  catalogStatus:z.object({registeredAccounts:z.number().int().min(0).max(32),disabledAccounts:z.number().int().min(0).max(32),
+    engineObserved:z.number().int().min(0).max(32),engineAliasesOnly:z.number().int().min(0).max(32),
+    engineUnavailable:z.number().int().min(0).max(32),observedAt:z.string().datetime({offset:true})}).nullable()
+});
+export const providerSettings=z.object({revision:z.number().int().positive(),accounts:z.array(providerAccount),options:z.array(routingChoice),tasks:z.array(task),preferredAccountId:z.string().uuid().nullable().optional(),nativeClientStatus:nativeClientStatusSchema.optional()});
 export type ProviderSettings=z.infer<typeof providerSettings>;
 export type ProviderAccount=z.infer<typeof providerAccount>;

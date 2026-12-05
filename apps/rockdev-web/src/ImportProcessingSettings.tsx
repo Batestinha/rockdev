@@ -9,6 +9,7 @@ import {useLanguage} from './language.js';
 import {WorkflowSection} from './WorkflowSurface.js';
 import {ImportSettings} from './ImportSettings.js';
 import {ImportProviderIdentity,ImportProviderBudget} from './ImportProviderAccount.js';
+import {NativeClientUpdateBanner} from './NativeClientUpdateBanner.js';
 
 const session=z.object({state:z.string(),sessionId:z.string().uuid().nullable(),verificationUri:z.string().url().nullable(),
   userCode:z.string().nullable(),needsCode:z.boolean(),errorCode:z.string().nullable()});
@@ -72,8 +73,16 @@ export function ImportProcessingSettings({active,canOperate=false}:{active:boole
       .catch(()=>{if(!controller.signal.aborted){setError(true);setData(undefined);}});
     return ()=>controller.abort();
   },[active,reload]);
+  // Read the already-authorized settings projection only while its panel
+  // is active, then at most once per 15 minutes in a visible tab.
+  useEffect(()=>{
+    if(!active)return;
+    const timer=window.setInterval(()=>{if(document.visibilityState==='visible')reloadData();},15*60*1000);
+    return ()=>window.clearInterval(timer);
+  },[active,reloadData]);
   if(!active)return null;
   return <Space direction="vertical" className="workspace-panel-content">
+    <NativeClientUpdateBanner status={data?.nativeClientStatus}/>
     <ImportAutomation canOperate={canOperate} onChanged={reloadData}/>
     <WorkflowSection title={t('New web sources')} description={t('These defaults apply when someone adds a website.')}>
       <ImportSettings active={active}/>
