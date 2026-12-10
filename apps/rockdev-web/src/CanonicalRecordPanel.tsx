@@ -58,5 +58,6 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
   if(!view)return <div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
   return <><RecordNavigation view={view} section={section} onSection={key=>onSection(key,view.record.kind)} onSelect={onPlace} actions={pending?<Space wrap><Tag color="gold">{t('Pending review')}</Tag>
       <PendingReviewButton key={view.record.id} id={view.record.id} revision={view.record.revision} onAccepted={()=>pending(true)}/>{actions}</Space>:actions} content={sections}/>
-    <RecordDetails onRoute={onRoute} view={view} section={section} onSelect={onPlace} imageUrl={imageUrl} content={sections}/></>;
+    <RecordDetails onRoute={onRoute} view={view} section={section} onSelect={onPlace} imageUrl={imageUrl} content={sections}
+      guideOriginalPath={online?'/api/v1/rockdev/climbing/explorer/guide-original':undefined}/></>;
 }

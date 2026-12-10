@@ -41,7 +41,8 @@ export function ImportedClimbDetails({id,record,online=true,children,sources,onD
   const content:RecordSectionContent|undefined=selected!==id||!children?undefined:typeof children==='function'?{[shown]:children(shown)}:{details:children};
   return <ExplorerProvider t={t} locale={dateLocale}>
    <RecordNavigation view={view} section={section} onSection={setSection} onSelect={next=>{setSelected(next);setSection(undefined);}} content={content}/>
-   <RecordDetails view={view} section={section} imageUrl={imageUrl} onSelect={next=>{setSelected(next);setSection(undefined);}} content={content}/>
+   <RecordDetails view={view} section={section} imageUrl={imageUrl} onSelect={next=>{setSelected(next);setSection(undefined);}} content={content}
+     guideOriginalPath={online?'/api/v1/rockdev/climbing/explorer/guide-original':undefined}/>
   </ExplorerProvider>;
  }
  if(!onDraftChange)return error?<Alert type="warning" message={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>}/>:<div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;

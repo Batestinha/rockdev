@@ -38,6 +38,10 @@ export function registerClimbingEditorRoutes(server:FastifyInstance,client:Climb
       records:[...workspace.places.filter(place=>place.kind==='CLIFF').map(place=>({record:place.record,updatedAt:place.updatedAt})),...workspace.ropedClimbs],
       segments:workspace.access.filter(record=>record.kind==='PATH_SEGMENT')});});
   route('GET','/explorer/detail',(credential,request)=>client.explorerDetail(credential,z.object({id:RecordIdSchema}).strict().parse(request.query).id));
+  route('GET','/explorer/guide-original',(credential,request)=>{
+    const q=z.object({id:RecordIdSchema,documentId:z.string().uuid(),sha256:z.string().regex(/^[a-f0-9]{64}$/u)}).strict().parse(request.query);
+    return client.guideOriginal(credential,q.id,q.documentId,q.sha256,request.headers.range);
+  });
   route('POST','/records',(credential,request)=>{const body=z.object({mutationId:z.string().uuid(),record:ClimbingRecordSchema}).strict().parse(request.body);
     return client.create(credential,body.mutationId,body.record);});
   route('PATCH','/records/:id',(credential,request)=>client.edit(credential,id(request),EditSchema.parse(request.body)));
