@@ -27,7 +27,7 @@ export function UnifiedSearchResults({q,kind,stage,includeBusted=false,archive,f
   const results=online?items:offlineItems;
   const open=(node:RockdevBrowseNodeV2)=>{
     if(node.candidateId)return onCandidate(node.candidateId);
-    const target=fieldVerification(node,'climb','rockId')||sourceAssessmentPending(node,node.path).some(p=>p.element==='location')?node.problemId:node.mapPlaceId;
+    const target=node.problemId??node.mapPlaceId;
     if(target)onPlace(target);
   };
   return <section aria-label={t("Matching Rockdev records")}>
