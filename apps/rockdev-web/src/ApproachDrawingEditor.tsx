@@ -1,3 +1,4 @@
+import { Alert, BodyText, Button, Checkbox, ComboBox, Segmented, Space, Tag } from "@topomare/ui";
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {editSharedPaths} from './path-network-api.js';
 import {SharedPathPicker} from './SharedPathPicker.js';
@@ -5,7 +6,7 @@ import {PathEvidenceForm} from './PathEvidenceForm.js';
 import {PathTrackPanel} from './PathTrackPanel.js';
 import {useLanguage} from './language.js';
 import {useContext,useEffect,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Segmented,Select,Space,Tag,Typography} from 'antd';
+
 import {approachComponentIdentity,canonicalJson,ApproachSnapError,approachLength,approachReachesSector,nearestSectorBorder,type PathSectionMetadata,type ApproachCoordinate,type ApproachNetworkBindingSchema,type ApproachSection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
 import {ApproachMap} from './ApproachMap.js';
@@ -199,25 +200,21 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
   const reachedSector=sectorBoundary&&coordinates.length>0&&approachReachesSector(sectorBoundary.footprint,coordinates.at(-1)!);
   const parkingEditable=history.present.sections.length===0||history.present.sections.length===1&&history.present.directParking;
   return <Space direction="vertical" className="approach-drawing-editor" style={{width:'100%'}}>
-    {error||localizedError?<Alert className="approach-drawing-error" type="warning" showIcon message={localizedError??tm(error!)} action={mode==='FOLLOW'&&!review?<Space wrap>
+    {error||localizedError?<Alert className="approach-drawing-error" tone="warning" withIcon title={localizedError??tm(error!)} action={mode==='FOLLOW'&&!review?<Space wrap>
       <Button size="small" disabled={routing||busy} onClick={()=>setRetry(value=>value+1)}>{t('Retry path matching')}</Button>
       {matchFailure?<Button size="small" disabled={routing||busy} onClick={()=>void switchMode('FREE')}>{t('Draw missing section')}</Button>:null}
-    </Space>:undefined}/>:null}
+    </Space>:undefined} />:null}
     <div className="approach-drawing-status" aria-live="polite">
       <strong>{t(review?'3. Review and save':coordinates.length?'2. Draw the walking path':'1. Choose the starting point')}</strong>
       <span>{t(review?'Check the orange path on the map. Nothing is saved until you confirm.':insert?'Click the map to insert a point after the selected number.':initialSections.length?'Drag a numbered point to adjust the route. Existing paths are matched again. Parking stays fixed.':mode==='FOLLOW'?'Click along the paths you want to use. Points on a path follow it; points away from paths start new trail.':'Each click adds the next numbered point. Drag a point to adjust it.')}</span>
     </div>
     {!review?<>
-      {start&&purpose==='approach'?<div className="approach-parking-connection"><Checkbox checked={history.present.directParking===true} disabled={busy||!parkingEditable}
-        onChange={event=>change(h=>setDirectParkingConnection(h,event.target.checked))}>{t('Straight connection from parking')}</Checkbox>
+      {start&&purpose==='approach'?<div className="approach-parking-connection"><Checkbox checked={history.present.directParking===true} disabled={busy||!parkingEditable} onChange={event=>change(h=>setDirectParkingConnection(h,event.target.checked))}>{t('Straight connection from parking')}</Checkbox>
         <span>{t('Dashed: parking to your first point. Path matching starts there; the internal route is not mapped.')}</span></div>:null}
-      <Segmented block aria-label={t('Drawing mode')} value={mode} disabled={busy}
-        options={[{value:'FOLLOW',label:t('Follow paths')},{value:'FREE',label:t('Draw points')}]}
-        onChange={value=>void switchMode(value as 'FREE'|'FOLLOW')}/>
+      <Segmented block aria-label={t('Drawing mode')} value={mode} disabled={busy} options={[{value:'FOLLOW',label:t('Follow paths')},{value:'FREE',label:t('Draw points')}]} onChange={value=>void switchMode(value as 'FREE'|'FOLLOW')} />
       <span className="approach-drawing-legend"><i aria-hidden="true"/>{t('Orange: approach · dotted: parking connection')}</span>
       {mode==='FOLLOW'?<label className="approach-snap-distance">{t('Match paths within')}
-        <Select aria-label={t('Path matching distance')} value={radius} disabled={busy} options={[...new Set([10,25,50,100,radius])].sort((a,b)=>a-b).map(value=>({value,label:`${value} m`}))}
-          onChange={value=>{setRadius(value);void onRadiusSave?.(value).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));}}/>
+        <ComboBox aria-label={t('Path matching distance')} value={radius} disabled={busy} options={[...new Set([10,25,50,100,radius])].sort((a,b)=>a-b).map(value=>({value,label:`${value} m`}))} onChange={value=>{setRadius(value);void onRadiusSave?.(value).catch(cause=>setError(cause instanceof Error?cause.message:String(cause)));}} />
       </label>:null}
       <Space wrap><Button disabled={!history.past.length||busy} onClick={()=>{setInsert(false);change(undoApproachDrawing);}}>{t('Undo')}</Button>
         <Button disabled={!history.future.length||busy} onClick={()=>{setInsert(false);change(redoApproachDrawing);}}>{t('Redo')}</Button></Space>
@@ -235,26 +232,22 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
         }}return next;
       });}}/>
     {!review&&selectedChoice?<details className="approach-point-tools"><summary>{t('Edit numbered points')}</summary><Space wrap>
-      <Select aria-label={t('Selected path point')} disabled={busy} value={selectedChoice.value} onChange={value=>{const p=pointChoices.find(p=>p.value===value)!;selectPoint(p.vertex,p.section);}}
-        options={pointChoices}/>
-      <Button disabled={busy||selectedChoice.section>=0&&selectedChoice.vertex===selectedChoice.last} type={insert?'primary':'default'} onClick={()=>setInsert(!insert)}>{t(insert?'Cancel insert':'Insert after point')}</Button>
+      <ComboBox aria-label={t('Selected path point')} disabled={busy} value={selectedChoice.value} onChange={value=>{const p=pointChoices.find(p=>p.value===value)!;selectPoint(p.vertex,p.section);}} options={pointChoices} />
+      <Button disabled={busy||selectedChoice.section>=0&&selectedChoice.vertex===selectedChoice.last} variant={insert?'primary':'default'} onClick={()=>setInsert(!insert)}>{t(insert?'Cancel insert':'Insert after point')}</Button>
       <Button disabled={busy||(selectedChoice.section>=0?!savedPointRemovable(history.present,selectedChoice.section,selectedChoice.vertex,!start,!end):numbering.count<=2||(!!start||!!history.present.sections.length)&&selectedChoice.vertex===0)} onClick={()=>{
         if(selectedChoice.section>=0){void editSaved({...selectedChoice,kind:'remove'});return;}
         change(h=>changeApproachDrawing(h,d=>{const index=selectedChoice.vertex;d.anchors.splice(index,1);d.anchorNodeIds!.splice(index,1);d.activeOsm?.nodeIds.splice(index,1);if(d.activePath)d.activePath=revisedPath(d.activePath);}));
       }}>{t('Remove point')}</Button>
-      {mode==='FOLLOW'&&selectedChoice.section<0?<Select aria-label={t('Point behaviour')} disabled={busy} style={{minWidth:200}}
-        value={history.present.anchorOverrides?.[history.present.anchorNodeIds?.[selectedChoice.vertex]??'']??'AUTO'}
-        onChange={(value:'AUTO'|'SNAP'|'NEW')=>change(h=>changeApproachDrawing(h,d=>{const id=d.anchorNodeIds?.[selectedChoice.vertex];if(!id)return;
+      {mode==='FOLLOW'&&selectedChoice.section<0?<ComboBox aria-label={t('Point behaviour')} disabled={busy} style={{minWidth:200}} value={history.present.anchorOverrides?.[history.present.anchorNodeIds?.[selectedChoice.vertex]??'']??'AUTO'} onChange={(value:'AUTO'|'SNAP'|'NEW')=>change(h=>changeApproachDrawing(h,d=>{const id=d.anchorNodeIds?.[selectedChoice.vertex];if(!id)return;
           const overrides={...d.anchorOverrides};if(value==='AUTO')delete overrides[id];else overrides[id]=value;
-          if(Object.keys(overrides).length)d.anchorOverrides=overrides;else delete d.anchorOverrides;}))}
-        options={[{value:'AUTO',label:t(matched?.anchorKinds?.[selectedChoice.vertex]==='NEW'?'Automatic (new trail)':matched?.anchorKinds?.[selectedChoice.vertex]==='SNAP'?'Automatic (snaps to path)':'Automatic')},
-          {value:'SNAP',label:t('Snap to path')},{value:'NEW',label:t('New trail')}]}/>:null}
+          if(Object.keys(overrides).length)d.anchorOverrides=overrides;else delete d.anchorOverrides;}))} options={[{value:'AUTO',label:t(matched?.anchorKinds?.[selectedChoice.vertex]==='NEW'?'Automatic (new trail)':matched?.anchorKinds?.[selectedChoice.vertex]==='SNAP'?'Automatic (snaps to path)':'Automatic')},
+          {value:'SNAP',label:t('Snap to path')},{value:'NEW',label:t('New trail')}]} />:null}
       {purpose==='trail'?<Button disabled={active.length<3} onClick={()=>{if(active.at(-1)?.[0]===coordinates[0]?.[0]&&active.at(-1)?.[1]===coordinates[0]?.[1])change(h=>changeApproachDrawing(h,d=>{d.anchors.pop();d.anchorNodeIds!.pop();d.activeOsm?.nodeIds.pop();if(d.activePath)d.activePath=revisedPath(d.activePath);}));else pick(coordinates[0]!);}}>{t(active.at(-1)?.[0]===coordinates[0]?.[0]&&active.at(-1)?.[1]===coordinates[0]?.[1]?'Open loop':'Close loop')}</Button>:null}
     </Space></details>:null}
-    {insert?<Typography.Text role="status">{t('Click the map to insert the next point.')}</Typography.Text>:null}
-    {routing||classifying?<Typography.Text role="status">{t('Finding the mapped path…')}</Typography.Text>:null}
-    <Typography.Text role="status" className="drawing-summary">{t('{followed} on existing paths · {fresh} new',{followed:metresLabel(summary.followed),fresh:metresLabel(summary.fresh)})}</Typography.Text>
-    {summary.connectors>0?<Typography.Text type="secondary">{t('{distance} of diagrammatic connections · internal route not mapped',{distance:metresLabel(summary.connectors)})}</Typography.Text>:null}
+    {insert?<BodyText role="status">{t('Click the map to insert the next point.')}</BodyText>:null}
+    {routing||classifying?<BodyText role="status">{t('Finding the mapped path…')}</BodyText>:null}
+    <BodyText role="status" className="drawing-summary">{t('{followed} on existing paths · {fresh} new',{followed:metresLabel(summary.followed),fresh:metresLabel(summary.fresh)})}</BodyText>
+    {summary.connectors>0?<BodyText type="secondary">{t('{distance} of diagrammatic connections · internal route not mapped',{distance:metresLabel(summary.connectors)})}</BodyText>:null}
     {!review?<details className="approach-extra-details" open={details} onToggle={event=>setDetails(event.currentTarget.open)}><summary>{t('Path sections and details')}</summary>{details?<>
     <Button disabled={!canReview||active.length<2} onClick={()=>change(h=>finishActive(h))}>{t('Start another section')}</Button>
     {history.present.sections.length?<ol className="drawing-sections" aria-label={t('Drawn sections')}>{history.present.sections.map((section,index)=>{const source=drawingSource(section,existing);
@@ -288,12 +281,12 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
       <span>{t(reachedSector?'Destination reached':'Finish inside the sector or on its boundary.')}</span></div>:null}
     <div className="approach-drawing-actions">
       {review?<><Button disabled={busy} onClick={()=>setReview(false)}>{t('Continue drawing')}</Button>
-        <Button type="primary" loading={saving} disabled={disabled||busy||routing} onClick={()=>void save()}>{t(purpose==='trail'?(online?'Save trail':'Save on this device'):'Save approach')}</Button></>:<>
+        <Button variant="primary" busy={saving} disabled={disabled||busy||routing} onClick={()=>void save()}>{t(purpose==='trail'?(online?'Save trail':'Save on this device'):'Save approach')}</Button></>:<>
         {end?<Button disabled={!canReview} onClick={()=>connectEnd(end)}>{t('Connect to shared endpoint')}</Button>:null}
         {sectorJoin&&!reachedSector?<Button disabled={!canReview} onClick={()=>connectEnd(sectorJoin.coordinate)}>{t('Connect to sector boundary')} · {metresLabel(sectorJoin.distanceMetres)}</Button>:null}
-        <Button type="primary" disabled={!canReview||disabled} onClick={reviewPath}>{t('Review path')}</Button>
+        <Button variant="primary" disabled={!canReview||disabled} onClick={reviewPath}>{t('Review path')}</Button>
       </>}
     </div>
-    {summary.fresh>0?<Typography.Text type="secondary">{t('Saving creates {metres} of new RockDev trail. You can add its OpenStreetMap details and contribute it later.',{metres:metresLabel(summary.fresh)})}</Typography.Text>:null}
+    {summary.fresh>0?<BodyText type="secondary">{t('Saving creates {metres} of new RockDev trail. You can add its OpenStreetMap details and contribute it later.',{metres:metresLabel(summary.fresh)})}</BodyText>:null}
   </Space>;
 }

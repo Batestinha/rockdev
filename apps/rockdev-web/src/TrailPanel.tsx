@@ -1,3 +1,4 @@
+import { Accordion, ActionMenu, Alert, BodyParagraph, BodyText, Button, Card, CheckboxGroup, Input, SearchField, Segmented, Space, Tag, TextArea } from "@topomare/ui";
 import {PathEvidenceForm} from './PathEvidenceForm.js';
 import {loadSharedPath,saveSharedFacts} from './path-network-api.js';
 import {ApproachDrawingEditor} from './ApproachDrawingEditor.js';
@@ -5,7 +6,7 @@ import {PathAuthoringContext} from './path-authoring-context.js';
 import {WorkspaceApproachMapContext} from './workspace-approach-map.js';
 import type {ApproachDrawingHistory} from './approach-drawing.js';
 import {useContext,useCallback,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Alert,Button,Card,Checkbox,Collapse,Dropdown,Input,Modal,Select,Segmented,Space,Switch,Tag,Typography} from 'antd';
+
 import {GitBranch,GitMerge,Map as MapIcon,MoreHorizontal,Pencil,RefreshCw,Undo2,Redo2,Trash2,Download,Route,Split} from 'lucide-react';
 import {OUTDOOR_DIFFICULTIES,approachLength,trailLines,trailOsmStatus,type PathSectionMetadata,type TrailCoordinate,type TrailOsmStatus,type TrailRecord} from '@topomare/rockdev-contracts';
 import {WorkspacePanel} from './WorkspacePanel.js';
@@ -14,7 +15,7 @@ import {changeTrailDrawing,trailAdd,trailInsert,trailMove,trailRemove,trailUndo,
 import {trailColor} from './trail-map.js';
 import type {AuthoredTrailsModel} from './use-authored-trails.js';
 import type {WorkspaceMapEditing} from './workspace-map-editing.js';
-import {themedConfirm} from './antd-feedback.js';
+import {dialogs} from '@topomare/ui';
 
 export {TrailLegend} from './TrailLegend.js';
 function TrailComparison({label,record}:{label:string;record:TrailRecord}){
@@ -35,11 +36,11 @@ function TrailOsmSection({record,canEdit,online,onContribute,onOpenContribution,
   const save=async()=>{if(!editing||!metadata)return;setBusy(true);setError(undefined);
     try{const current=await loadSharedPath(editing);await saveSharedFacts({...current,metadata:{...metadata,revision:current.metadata.revision}});setEditing(undefined);onSaved();}
     catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
-  return <Collapse size="small" className="trail-osm-section" items={[{key:'osm',label:<Space wrap><MapIcon size={14} aria-hidden="true"/>{t('OpenStreetMap')}<Tag color={OSM_STATUS[osm.status].color}>{t(OSM_STATUS[osm.status].label)}</Tag></Space>,children:<Space direction="vertical" style={{width:'100%'}}>
-    {error?<Alert type="error" message={tm(error)}/>:null}
-    {osm.status==='OSM'?<Typography.Text>{t('Every section of this trail is now in OpenStreetMap. Edits become OpenStreetMap proposals.')}</Typography.Text>:
-     osm.status==='AWAITING_REFRESH'?<Typography.Text>{t('Published to OpenStreetMap. RockDev confirms it after the next map refresh.')}</Typography.Text>:
-     <Typography.Text type="secondary">{t('OpenStreetMap details are optional. Complete them when you want to contribute this trail.')}</Typography.Text>}
+  return <Accordion size="small" className="trail-osm-section" sections={[{key:'osm',label:<Space wrap><MapIcon size={14} aria-hidden="true"/>{t('OpenStreetMap')}<Tag color={OSM_STATUS[osm.status].color}>{t(OSM_STATUS[osm.status].label)}</Tag></Space>,children:<Space direction="vertical" style={{width:'100%'}}>
+    {error?<Alert tone="error" title={tm(error)} />:null}
+    {osm.status==='OSM'?<BodyText>{t('Every section of this trail is now in OpenStreetMap. Edits become OpenStreetMap proposals.')}</BodyText>:
+     osm.status==='AWAITING_REFRESH'?<BodyText>{t('Published to OpenStreetMap. RockDev confirms it after the next map refresh.')}</BodyText>:
+     <BodyText type="secondary">{t('OpenStreetMap details are optional. Complete them when you want to contribute this trail.')}</BodyText>}
     {osm.contributionIds.map(id=><Button key={id} size="small" onClick={()=>onOpenContribution?.(id)}>{t('Open the OSM contribution')}</Button>)}
     {sections.length&&osm.status!=='OSM'?<ul className="trail-osm-checklist">{sections.map(({index,path,section})=>{const missing=osm.missing.find(m=>m.segmentId===path.segmentId);
       return <li key={path.segmentId} data-ready={!missing}><Space direction="vertical" style={{width:'100%'}}>
@@ -48,12 +49,11 @@ function TrailOsmSection({record,canEdit,online,onContribute,onOpenContribution,
           {canEdit&&online?<Button size="small" onClick={()=>{if(editing===path.segmentId){setEditing(undefined);return;}setEditing(path.segmentId);setMetadata(path);}}>{t(editing===path.segmentId?'Close':missing?'Complete details':'Edit details')}</Button>:null}</Space>
         {missing?<ul>{missing.issues.map(issue=><li key={issue}>{tm(issue)}</li>)}</ul>:null}
         {editing===path.segmentId&&metadata?<><PathEvidenceForm value={metadata} onChange={setMetadata}/>
-          <Button type="primary" loading={busy} onClick={()=>void save()}>{t('Save section details')}</Button></>:null}
+          <Button variant="primary" busy={busy} onClick={()=>void save()}>{t('Save section details')}</Button></>:null}
       </Space></li>;})}</ul>:null}
-    {osm.ready&&osm.status!=='OSM'?<Alert type="success" message={t('Ready to contribute to OpenStreetMap')}/>:null}
-    {onContribute&&sections.length&&osm.status!=='OSM'&&osm.status!=='AWAITING_REFRESH'?<Button type={osm.ready?'primary':'default'} disabled={!online} icon={<MapIcon size={14}/>}
-      onClick={()=>onContribute(record)}>{t('Contribute to OpenStreetMap')}</Button>:null}
-  </Space>}]}/>;
+    {osm.ready&&osm.status!=='OSM'?<Alert tone="success" title={t('Ready to contribute to OpenStreetMap')} />:null}
+    {onContribute&&sections.length&&osm.status!=='OSM'&&osm.status!=='AWAITING_REFRESH'?<Button variant={osm.ready?'primary':'default'} disabled={!online} icon={<MapIcon size={14}/>} onClick={()=>onContribute(record)}>{t('Contribute to OpenStreetMap')}</Button>:null}
+  </Space>}]} />;
 }
 export function TrailPanel({model,canEdit,onClosed,onMapChange,onOpenOffline,visible=true,view,onView,approaches,sectorName,approachSelector,onContribute,onOpenContribution}:{model:AuthoredTrailsModel;canEdit:boolean;onClosed?:()=>void;
   onMapChange:(value:WorkspaceMapEditing|undefined)=>void;onOpenOffline:()=>void;visible?:boolean;
@@ -75,8 +75,7 @@ export function TrailPanel({model,canEdit,onClosed,onMapChange,onOpenOffline,vis
     if(m.draft.base||m.draft.branchFrom||asked.current===m.draft.trailId||!placed||history.present.sections.length||history.present.anchors.length!==1||!first)return;
     for(const item of m.allRecords){const from=item.record.sections&&!item.record.retiredAt?nearestTrailVertex(item.record,first,15):undefined;if(!from)continue;
       asked.current=m.draft.trailId;const name=item.record.name||t('Unnamed trail');
-      themedConfirm({title:t('Branch of «{name}» or a new trail?',{name}),content:t('You started drawing on «{name}». A branch becomes part of that trail.',{name}),
-        okText:t('Draw a branch'),cancelText:t('New trail'),onOk:()=>m.branchInstead(item,from)});
+      dialogs.confirm({ title:t('Branch of «{name}» or a new trail?',{name}), content:t('You started drawing on «{name}». A branch becomes part of that trail.',{name}), cancelLabel: t('New trail'), confirm: { label: t('Draw a branch'), onPress: ()=>m.branchInstead(item,from) } });
       return;}
   },[t]);
   // While choosing where a branch starts, the next map tap picks the nearest point of the selected trail.
@@ -87,27 +86,25 @@ export function TrailPanel({model,canEdit,onClosed,onMapChange,onOpenOffline,vis
       if(!from)return;setBranchPicking(false);model.branch(selected,from);}});},[branchPicking,model.selected,onMapChange]);
   useEffect(()=>{const selected=model.selected;if(!separating||!selected)return;
     onMapChange({coordinatePicking:true,onCoordinatePick:(longitude,latitude)=>{const ids=nearestTrailBranch(selected.record,[longitude,latitude]);
-      if(!ids)return;setSeparating(false);themedConfirm({title:t('Separate this branch into its own trail?'),content:t('The branch gets its own automatic name. Both trails keep their history.'),
-        okText:t('Separate branch'),cancelText:t('Cancel'),onOk:()=>model.split(selected.record,ids)});}});},[separating,model.selected,onMapChange,t]);
+      if(!ids)return;setSeparating(false);dialogs.confirm({ title:t('Separate this branch into its own trail?'), content:t('The branch gets its own automatic name. Both trails keep their history.'), cancelLabel: t('Cancel'), confirm: { label: t('Separate branch'), onPress: ()=>model.split(selected.record,ids) } });}});},[separating,model.selected,onMapChange,t]);
   useEffect(()=>{setSeparating(false);setJoining(undefined);setBranchPicking(false);},[model.selected?.record.trailId]);
   const touching=useMemo(()=>model.selected&&joining?touchingTrails(model.selected.record,model.allRecords.map(item=>item.record)):[],[model.selected,joining,model.allRecords]);
   useEffect(()=>()=>onMapChange(undefined),[onMapChange]);
   const locate=(record?:TrailRecord)=>{const coordinates=record?trailLines(record.geometry).flat():draft?trailDrawingCoordinates(draft.history.present):[];
     if(coordinates.length)setFrame({key:Date.now(),coordinates});};
   const attempt=(action:()=>Promise<unknown>)=>{void action();};
-  const confirmDiscard=()=>themedConfirm({title:t('Discard this trail drawing?'),content:t('Saved trails and earlier sync receipts are retained.'),
-    okText:t('Discard drawing'),cancelText:t('Keep drawing'),onOk:model.discard});
+  const confirmDiscard=()=>dialogs.confirm({ title:t('Discard this trail drawing?'), content:t('Saved trails and earlier sync receipts are retained.'), cancelLabel: t('Keep drawing'), confirm: { label: t('Discard drawing'), onPress: model.discard } });
   return <WorkspacePanel open={model.open&&visible} title={t('Paths')} {...(model.editing?{onBack:()=>model.setEditing(false)}:{})} onClose={()=>{model.setOpen(false);model.setEditing(false);onClosed?.();}}>
-    <Segmented block className="path-workspace-tabs" aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')}]} onChange={value=>onView(value as typeof view)}/>
-    <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><Typography.Paragraph strong>{sectorName}</Typography.Paragraph>{approaches}</>:<Typography.Paragraph>{t('Select a sector to browse or draw its approach paths.')}</Typography.Paragraph>}</div>
+    <Segmented block className="path-workspace-tabs" aria-label={t('Path workspace view')} value={view} options={[{value:'trails',label:t('Trails')},{value:'approaches',label:t('Approaches')}]} onChange={value=>onView(value as typeof view)} />
+    <div hidden={view!=='approaches'} style={{marginTop:12}}>{approachSelector}{approaches?<><BodyParagraph strong>{sectorName}</BodyParagraph>{approaches}</>:<BodyParagraph>{t('Select a sector to browse or draw its approach paths.')}</BodyParagraph>}</div>
     {view==='trails'?<>
     <div className="site-detail-stack" style={{display:'flex',flexDirection:'column',gap:12}}>
-      {model.loadError?<Alert type="warning" message={tm(model.loadError)} description={t('Your drawing is retained. You can keep editing and retry loading trails.')} action={<Button onClick={model.refresh}>{t('Retry')}</Button>}/>:null}
-      {model.error?<Alert type="error" message={tm(model.error)}/>:null}
-      {model.notice?<Alert type="info" role="status" message={tm(model.notice)}/>:null}
+      {model.loadError?<Alert tone="warning" title={tm(model.loadError)} detail={t('Your drawing is retained. You can keep editing and retry loading trails.')} action={<Button onClick={model.refresh}>{t('Retry')}</Button>} />:null}
+      {model.error?<Alert tone="error" title={tm(model.error)} />:null}
+      {model.notice?<Alert tone="info" role="status" title={tm(model.notice)} />:null}
       {editing&&draft?<>
-        <label>{t('Trail name (optional)')}<Input aria-label={t('Trail name (optional)')} placeholder={t('Automatic locality name and number')} maxLength={240} value={draft.name} onChange={event=>model.changeDraft(d=>({...d,name:event.target.value}))}/></label>
-        <label>{t('Notes')}<Input.TextArea aria-label={t('Trail notes')} maxLength={10000} rows={3} value={draft.notes} onChange={event=>model.changeDraft(d=>({...d,notes:event.target.value}))}/></label>
+        <label>{t('Trail name (optional)')}<Input aria-label={t('Trail name (optional)')} placeholder={t('Automatic locality name and number')} maxLength={240} value={draft.name} onChange={event=>model.changeDraft(d=>({...d,name:event.target.value}))} /></label>
+        <label>{t('Notes')}<TextArea aria-label={t('Trail notes')} maxLength={10000} rows={3} value={draft.notes} onChange={event=>model.changeDraft(d=>({...d,notes:event.target.value}))} /></label>
         <WorkspaceApproachMapContext.Provider value={onPathMap}>
           <ApproachDrawingEditor key={draft.trailId} purpose="trail" online={model.online} network={authoring.network??null}
             {...(authoring.catalog?{catalog:authoring.catalog}:{})} disabled={!canEdit||!!model.conflict}
@@ -117,64 +114,58 @@ export function TrailPanel({model,canEdit,onClosed,onMapChange,onOpenOffline,vis
             initialSections={draft.branchFrom?[]:draft.base?.sections??[]} onHistory={onHistory} onSave={model.saveSections}/>
         </WorkspaceApproachMapContext.Provider>
         <Tag>{t(model.draftSaved?'Draft saved on this device':'Draft')}</Tag>
-        {!model.unlocked?<Alert type="info" message={t('Unlock offline storage to retain unfinished drawings on this device.')}
-          action={<Button onClick={onOpenOffline}>{t('Offline & Sync')}</Button>}/>:null}
+        {!model.unlocked?<Alert tone="info" title={t('Unlock offline storage to retain unfinished drawings on this device.')} action={<Button onClick={onOpenOffline}>{t('Offline & Sync')}</Button>} />:null}
         {model.conflict?<Card size="small" title={t('Compare trail changes')}>
           {draft.base?<TrailComparison label="Original trail" record={draft.base}/>:null}
           <TrailComparison label="Current trail" record={model.conflict.current}/>
           <div><strong>{t('Your drawing')}</strong><p>{draft.name} · {draft.difficulty??t('Difficulty unknown')} · {Math.round(approachLength(trailDrawingCoordinates(draft.history.present)))} m</p><p>{draft.notes}</p></div>
-          <Typography.Paragraph>{t('Your drawing is green; comparison paths are amber. Saving requires the current revision.')}</Typography.Paragraph>
+          <BodyParagraph>{t('Your drawing is green; comparison paths are amber. Saving requires the current revision.')}</BodyParagraph>
           <Space wrap><Button disabled={!!model.conflict.current.retiredAt||!model.online} onClick={model.acceptCurrentBase}>{t('Use current revision for my drawing')}</Button>
             <Button onClick={()=>attempt(model.saveAsNew)}>{t('Save as a new trail')}</Button></Space>
         </Card>:null}
         <Space wrap>
           <Button onClick={()=>model.setEditing(false)}>{t('Close drawing')}</Button>
-          <Button danger onClick={confirmDiscard}>{t('Discard drawing')}</Button></Space>
+          <Button destructive onClick={confirmDiscard}>{t('Discard drawing')}</Button></Space>
       </>:<>
-        <div className="paths-toolbar">{canEdit?<Button type="primary" icon={<Pencil size={15}/>} onClick={model.begin}>{t(draft?'Resume drawing':'Draw trail')}</Button>:null}
-          <Dropdown trigger={['click']} menu={{items:[{key:'refresh',label:t('Refresh'),icon:<RefreshCw size={14}/>,onClick:model.refresh},
-            {key:'offline',label:t('Save selection offline'),icon:<Download size={14}/>,disabled:!model.online||!model.unlocked||!model.items.length,onClick:()=>attempt(()=>model.download(model.items.map(item=>item.record.trailId)))}]}}>
-            <Button aria-label={t('More path actions')} loading={model.busy} icon={<MoreHorizontal size={16}/>}/></Dropdown></div>
-        <Input.Search aria-label={t('Search trails')} placeholder={t(model.online?'Search trails':'Search saved trails')} value={model.search} onChange={event=>model.setSearch(event.target.value)}/>
-        {model.limited||model.searchLimited?<Alert type="info" message={t('More trails are available. Zoom in or narrow the search.')}/>:null}
+        <div className="paths-toolbar">{canEdit?<Button variant="primary" icon={<Pencil size={15}/>} onClick={model.begin}>{t(draft?'Resume drawing':'Draw trail')}</Button>:null}
+          <ActionMenu activation="click" actions={[{key:'refresh',label:t('Refresh'),icon:<RefreshCw size={14}/>,onClick:model.refresh},
+            {key:'offline',label:t('Save selection offline'),icon:<Download size={14}/>,disabled:!model.online||!model.unlocked||!model.items.length,onClick:()=>attempt(()=>model.download(model.items.map(item=>item.record.trailId)))}]}>
+            <Button aria-label={t('More path actions')} busy={model.busy} icon={<MoreHorizontal size={16}/>} /></ActionMenu></div>
+        <SearchField aria-label={t('Search trails')} placeholder={t(model.online?'Search trails':'Search saved trails')} value={model.search} onChange={event=>model.setSearch(event.target.value)} />
+        {model.limited||model.searchLimited?<Alert tone="info" title={t('More trails are available. Zoom in or narrow the search.')} />:null}
         {model.selected?<Card size="small" title={model.selected.record.name||t('Unnamed trail')}>
           <p>{t('Drawn in Rockdev')} · {model.selected.record.difficulty??t('Difficulty unknown')} · {Math.round(model.selected.record.distanceMetres)} m
             {model.selected.record.geometry.type==='MultiLineString'?<> · {t('{count} branches',{count:model.selected.record.geometry.coordinates.length})}</>:null}</p>
-          {branchPicking?<Alert type="info" role="status" message={t('Tap the trail where the new branch starts.')}/>:null}
-          {separating?<Alert type="info" role="status" message={t('Tap the branch to separate.')}/>:null}
+          {branchPicking?<Alert tone="info" role="status" title={t('Tap the trail where the new branch starts.')} />:null}
+          {separating?<Alert tone="info" role="status" title={t('Tap the branch to separate.')} />:null}
           {joining?<div className="trail-join-choice" role="group" aria-label={t('Trails to join')}>
-            {touching.length?<><Typography.Paragraph>{t('Choose the trails that touch this one. They become branches of «{name}».',{name:model.selected.record.name||t('Unnamed trail')})}</Typography.Paragraph>
-              <Checkbox.Group value={joining} onChange={value=>setJoining(value as string[])} options={touching.map(r=>({value:r.trailId,
-                label:`${r.name||t('Unnamed trail')} · ${Math.round(r.distanceMetres)} m`}))}/>
-              <Space wrap><Button type="primary" disabled={!joining.length} loading={model.busy}
-                onClick={()=>{const others=touching.filter(r=>joining.includes(r.trailId));void model.merge(model.selected!.record,others).then(ok=>{if(ok)setJoining(undefined);});}}>
+            {touching.length?<><BodyParagraph>{t('Choose the trails that touch this one. They become branches of «{name}».',{name:model.selected.record.name||t('Unnamed trail')})}</BodyParagraph>
+              <CheckboxGroup value={joining} onChange={value=>setJoining(value as string[])} options={touching.map(r=>({value:r.trailId,
+                label:`${r.name||t('Unnamed trail')} · ${Math.round(r.distanceMetres)} m`}))} />
+              <Space wrap><Button variant="primary" disabled={!joining.length} busy={model.busy} onClick={()=>{const others=touching.filter(r=>joining.includes(r.trailId));void model.merge(model.selected!.record,others).then(ok=>{if(ok)setJoining(undefined);});}}>
                 {t('Join {count} trails',{count:joining.length+1})}</Button><Button onClick={()=>setJoining(undefined)}>{t('Cancel')}</Button></Space></>
-              :<Typography.Paragraph>{t('No other trail touches this one here. Trails join where they meet, within 3 m.')}</Typography.Paragraph>}
+              :<BodyParagraph>{t('No other trail touches this one here. Trails join where they meet, within 3 m.')}</BodyParagraph>}
           </div>:null}
           <Space wrap><Button onClick={()=>locate(model.selected!.record)}>{t('Locate trail')}</Button>
             {canEdit&&!model.selected.record.retiredAt?<Button icon={<Pencil size={14}/>} onClick={()=>model.edit(model.selected!)}>{t('Edit trail')}</Button>:null}</Space>
           <details className="approach-metrics__details" open={branchPicking||separating||!!joining||undefined}><summary>{t('Details')}</summary>
-          <Typography.Paragraph>{model.selected.record.notes}</Typography.Paragraph>
+          <BodyParagraph>{model.selected.record.notes}</BodyParagraph>
           {!model.selected.record.retiredAt&&model.selected.status==='SYNCED'?<TrailOsmSection record={model.selected.record} canEdit={canEdit} online={model.online}
             onContribute={onContribute} onOpenContribution={onOpenContribution} onSaved={()=>model.inspect(model.selected!.record.trailId)}/>:null}
           <Tag>{t(model.selected.status==='LOCAL'?'Saved on this device':model.selected.status==='REVIEW'?'Needs review':'Synced')}</Tag>
           {model.selected.record.retiredAt?<Tag>{t('Retired')}</Tag>:null}
           <Space wrap>
-            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.sections?<Button icon={<GitBranch size={14}/>} type={branchPicking?'primary':'default'}
-              onClick={()=>setBranchPicking(value=>!value)}>{t(branchPicking?'Cancel branch':'Draw branch')}</Button>:null}
-            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.sections&&model.online?<Button icon={<GitMerge size={14}/>} type={joining?'primary':'default'}
-              onClick={()=>setJoining(value=>value?undefined:[])}>{t('Join with…')}</Button>:null}
-            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.geometry.type==='MultiLineString'&&model.online?<Button icon={<Split size={14}/>} type={separating?'primary':'default'}
-              onClick={()=>setSeparating(value=>!value)}>{t(separating?'Cancel':'Separate branch')}</Button>:null}
+            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.sections?<Button icon={<GitBranch size={14}/>} variant={branchPicking?'primary':'default'} onClick={()=>setBranchPicking(value=>!value)}>{t(branchPicking?'Cancel branch':'Draw branch')}</Button>:null}
+            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.sections&&model.online?<Button icon={<GitMerge size={14}/>} variant={joining?'primary':'default'} onClick={()=>setJoining(value=>value?undefined:[])}>{t('Join with…')}</Button>:null}
+            {canEdit&&!model.selected.record.retiredAt&&model.selected.record.geometry.type==='MultiLineString'&&model.online?<Button icon={<Split size={14}/>} variant={separating?'primary':'default'} onClick={()=>setSeparating(value=>!value)}>{t(separating?'Cancel':'Separate branch')}</Button>:null}
             {model.selected.status==='REVIEW'?<Button onClick={()=>attempt(()=>model.review(model.selected!))}>{t('Review changes')}</Button>:null}
             <Button disabled={!model.online||!model.unlocked} onClick={()=>attempt(()=>model.download([model.selected!.record.trailId]))}>{t('Save trail offline')}</Button>
-            {canEdit&&!model.selected.record.retiredAt?<Button danger disabled={model.busy} onClick={()=>themedConfirm({title:t('Retire this trail?'),
-              content:t('Its revisions and sync receipts remain in history.'),okText:t('Retire'),onOk:()=>model.retire(model.selected!)})}>{t('Retire')}</Button>:null}</Space>
+            {canEdit&&!model.selected.record.retiredAt?<Button destructive disabled={model.busy} onClick={()=>dialogs.confirm({ title:t('Retire this trail?'), content:t('Its revisions and sync receipts remain in history.'), confirm: { label: t('Retire'), onPress: ()=>model.retire(model.selected!) } })}>{t('Retire')}</Button>:null}</Space>
           </details>
         </Card>:null}
         {model.items.map(item=><Button key={item.record.trailId} className="map-hit-choice" onClick={()=>model.inspect(item.record.trailId)} icon={<Route size={16} color={trailColor(item.record.difficulty)}/>}>
           <strong>{item.record.name||t('Unnamed trail')}</strong><span>{item.record.difficulty??t('Difficulty unknown')}{item.record.geometry.type==='MultiLineString'?<> · {t('{count} branches',{count:item.record.geometry.coordinates.length})}</>:null} · {Math.round(item.record.distanceMetres)} m · {t(item.status==='LOCAL'?'Saved on this device':item.status==='REVIEW'?'Needs review':'Synced')}</span><TrailOsmTag record={item.record}/></Button>)}
-        {!model.items.length?<Typography.Text>{t('No trails in this view. Draw a trail or search by name.')}</Typography.Text>:null}
+        {!model.items.length?<BodyText>{t('No trails in this view. Draw a trail or search by name.')}</BodyText>:null}
       </>}
     </div>
     </>:null}

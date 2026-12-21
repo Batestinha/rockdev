@@ -1,6 +1,7 @@
+import { Alert, BodyParagraph, BodyText, Button, Card, ConfirmationDialog, Field, Form, PasswordField, Space, Tag, useFormController } from "@topomare/ui";
 import {WorkflowHeading,WorkflowSection} from './WorkflowSurface.js';
 import { NationalMapPackPanel } from "./NationalMapPackPanel.js";
-import { Alert, Button, Card, Form, Input, Modal, Space, Tag, Typography } from "antd";
+
 import { Cloud, CloudOff, LockKeyhole, RefreshCw } from "lucide-react";
 import { useState } from "react";
 import type { MapLayerDescriptor, RockdevCurrentMapCatalog } from "@topomare/rockdev-contracts";
@@ -38,10 +39,10 @@ export function RockdevOfflinePanel({
   const [modal, setModal] = useState<"SETUP" | "UNLOCK" | "REMOVE">();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
-  const [form] = Form.useForm<{ pin: string; confirmation?: string }>();
+  const form = useFormController<{ pin: string; confirmation?: string }>();
   const attention=offline.queue.filter(offlineEntryNeedsAttention).length;
   const submit = async () => {
-    const values = await form.validateFields();
+    const values = await form.validate();
     if (modal === "SETUP" && values.pin !== values.confirmation) {
       setError(t("PIN confirmation does not match"));
       return;
@@ -53,7 +54,7 @@ export function RockdevOfflinePanel({
       else if (modal === "REMOVE") await offline.removePin(values.pin);
       else await offline.unlock(values.pin);
       setModal(undefined);
-      form.resetFields();
+      form.reset();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("Offline workspace operation failed"));
     } finally {
@@ -69,7 +70,7 @@ export function RockdevOfflinePanel({
           viewport={viewport} online={offline.online} actorId={offline.actorId} onMounted={onPortablePackMounted}
           onRequestUnlock={()=>{if(offline.configured)setModal("UNLOCK");else void offline.setup().catch((caught:unknown)=>setError(caught instanceof Error?caught.message:t("Offline workspace operation failed")));}}
           {...(offline.unlocked?{onSavePhotos:offline.cacheAreaPhotos,onSaveWorkspace:offline.cacheWorkspace}:{})}/>:
-          <Typography.Text type="secondary">{t("Offline areas are unavailable until the map catalogue loads.")}</Typography.Text>}
+          <BodyText type="secondary">{t("Offline areas are unavailable until the map catalogue loads.")}</BodyText>}
       </WorkflowSection>
       <WorkflowSection title={t("Your saved work")} description={t("Changes are saved on this device first, then wait to sync until Rockdev confirms them.")}>
         <div className="workflow-summary" role="status">
@@ -78,40 +79,37 @@ export function RockdevOfflinePanel({
           {attention?<Tag color="red">{t("{count} need attention",{count:attention})}</Tag>:null}
         </div>
         {offline.unlocked?<Space wrap style={{marginTop:12}}>
-          <Button type="primary" icon={<RefreshCw size={16}/>} loading={offline.syncing} disabled={!offline.online||!offline.pendingCount} onClick={()=>void offline.sync()}>{t("Sync now")}</Button>
+          <Button variant="primary" icon={<RefreshCw size={16}/>} busy={offline.syncing} disabled={!offline.online||!offline.pendingCount} onClick={()=>void offline.sync()}>{t("Sync now")}</Button>
           <RockdevOfflineQueueButton onOpen={onOpenQueue}/>
         </Space>:null}
-        {offline.status?<Typography.Paragraph type="secondary" role="status">{tm(offline.status)}</Typography.Paragraph>:null}
-        {error?<Alert type="error" showIcon message={tm(error)}/>:null}
+        {offline.status?<BodyParagraph type="secondary" role="status">{tm(offline.status)}</BodyParagraph>:null}
+        {error?<Alert tone="error" withIcon title={tm(error)} />:null}
       </WorkflowSection>
       <WorkflowSection title={t("Device protection")} description={t(offline.keyMode==="PIN"?"A PIN protects drafts, saved places and media on this device.":"Drafts, saved places and media are encrypted by this browser and open by themselves. Anyone using this browser profile can open them, so add a PIN on shared devices.")}>
-        {offline.checkingSupport?<Alert type="info" showIcon message={t("Checking protected offline storage…")}/>:
-          !offline.supported?<Alert type="warning" showIcon message={t("This browser cannot provide protected offline storage.")}/>:
-          !offline.configured?<Button loading={busy} onClick={()=>{setBusy(true);void offline.setup().catch((caught:unknown)=>setError(caught instanceof Error?caught.message:t("Offline workspace operation failed"))).finally(()=>setBusy(false));}}>{t("Prepare offline storage")}</Button>:
+        {offline.checkingSupport?<Alert tone="info" withIcon title={t("Checking protected offline storage…")} />:
+          !offline.supported?<Alert tone="warning" withIcon title={t("This browser cannot provide protected offline storage.")} />:
+          !offline.configured?<Button busy={busy} onClick={()=>{setBusy(true);void offline.setup().catch((caught:unknown)=>setError(caught instanceof Error?caught.message:t("Offline workspace operation failed"))).finally(()=>setBusy(false));}}>{t("Prepare offline storage")}</Button>:
           !offline.unlocked?<Button icon={<LockKeyhole size={16}/>} onClick={()=>setModal("UNLOCK")}>{t("Unlock offline workspace")}</Button>:<Space direction="vertical" className="site-detail-stack">
             <Space wrap>{offline.keyMode==="PIN"?<><Button onClick={offline.lock}>{t("Lock")}</Button><Button onClick={()=>setModal("REMOVE")}>{t("Remove PIN")}</Button></>:<Button icon={<LockKeyhole size={16}/>} onClick={()=>setModal("SETUP")}>{t("Add a PIN")}</Button>}
               <Button disabled={!offline.online} onClick={()=>void offline.cacheWorkspace().catch((error:unknown)=>setError(error instanceof Error?error.message:t("Could not refresh saved places")))}>{t("Refresh saved places")}</Button></Space>
-            <Typography.Text type="secondary">{t("Mobile data use is set in Preferences.")}</Typography.Text>
-            {offline.persistence==="BEST_EFFORT"?<Alert type="warning" showIcon message={t("Browser storage is best-effort")} description={t("Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure.")}/>:null}
+            <BodyText type="secondary">{t("Mobile data use is set in Preferences.")}</BodyText>
+            {offline.persistence==="BEST_EFFORT"?<Alert tone="warning" withIcon title={t("Browser storage is best-effort")} detail={t("Keep RockDev installed or regularly active and synchronize queued work promptly; the browser may evict local data under storage pressure.")} />:null}
           </Space>}
       </WorkflowSection>
-      <Modal title={t(modal === "SETUP" ? "Add a PIN" : modal === "REMOVE" ? "Remove PIN" : "Unlock offline workspace")}
-        open={modal !== undefined} confirmLoading={busy} onOk={() => void submit()}
-        onCancel={() => { setModal(undefined); setError(undefined); form.resetFields(); }}
-        okText={t(modal === "SETUP" ? "Add a PIN" : modal === "REMOVE" ? "Remove PIN" : "Unlock")} destroyOnHidden>
-        <Alert type="info" showIcon message={t(modal === "UNLOCK" ? "Enter your PIN once. Unless you add a PIN again, you won't be asked for it after this." : "With a PIN, this device asks for it before opening saved work.")} />
-        {error ? <Alert className="rockdev-alert" type="error" showIcon message={tm(error)} /> : null}
-        <Form form={form} layout="vertical" className="line-form">
-          <Form.Item name="pin" label={t("6–12 digit PIN")} rules={[{ required: true, pattern: /^[0-9]{6,12}$/u }]}>
-            <Input.Password inputMode="numeric" autoComplete="new-password" />
-          </Form.Item>
+      <ConfirmationDialog title={t(modal === "SETUP" ? "Add a PIN" : modal === "REMOVE" ? "Remove PIN" : "Unlock offline workspace")} open={modal !== undefined} onDismiss={() => { setModal(undefined); setError(undefined); form.reset(); }} unmountOnClose confirm={{ busy: busy, onPress: () => void submit(), label: t(modal === "SETUP" ? "Add a PIN" : modal === "REMOVE" ? "Remove PIN" : "Unlock") }}>
+        <Alert tone="info" withIcon title={t(modal === "UNLOCK" ? "Enter your PIN once. Unless you add a PIN again, you won't be asked for it after this." : "With a PIN, this device asks for it before opening saved work.")} />
+        {error ? <Alert className="rockdev-alert" tone="error" withIcon title={tm(error)} /> : null}
+        <Form controller={form} layout="vertical" className="line-form">
+          <Field name="pin" label={t("6–12 digit PIN")} rules={[{ required: true, pattern: /^[0-9]{6,12}$/u }]}>
+            <PasswordField inputMode="numeric" autoComplete="new-password" />
+          </Field>
           {modal === "SETUP" ? (
-            <Form.Item name="confirmation" label={t("Confirm PIN")} rules={[{ required: true }]}>
-              <Input.Password inputMode="numeric" autoComplete="new-password" />
-            </Form.Item>
+            <Field name="confirmation" label={t("Confirm PIN")} rules={[{ required: true }]}>
+              <PasswordField inputMode="numeric" autoComplete="new-password" />
+            </Field>
           ) : null}
         </Form>
-      </Modal>
+      </ConfirmationDialog>
     </Card>
   );
 }

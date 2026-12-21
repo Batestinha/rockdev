@@ -1,6 +1,7 @@
+import { BodyText } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {useEffect,useState,type ReactNode} from "react";
-import {Typography} from "antd";
+
 import {ExplorerProvider,TopoViewer,ClimbLinePending,type TopoPresentation,type TopoProblemDetails} from '@topomare/rockexplorer';
 import '@topomare/rockexplorer/styles.css';
 import {authorizeTopoPreview} from "./media-api.js";
@@ -49,7 +50,7 @@ export function TopoPreview({ photoId, alt, revisionId, updating, lineMissing, p
     <ExplorerProvider t={t}>{pendingReasons.map(reason=><ClimbLinePending key={reason} reason={reason}/>)}</ExplorerProvider>
     <ExplorerProvider t={t}><TopoViewer url={url} alt={alt} error={error?tm(error):undefined}
       problems={problems} actions={actions} presentation={image?.photoId===photoId?image.presentation:undefined} pending={updating} onRetry={()=>setRetry(value=>value+1)}/></ExplorerProvider>
-    {lineMissing ? <Typography.Text type="secondary">{t("No route line is visible yet. Open topo editor to draw it.")}</Typography.Text> : null}
+    {lineMissing ? <BodyText type="secondary">{t("No route line is visible yet. Open topo editor to draw it.")}</BodyText> : null}
   </div>;
 }
 

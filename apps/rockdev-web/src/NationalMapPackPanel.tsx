@@ -1,5 +1,6 @@
+import { Accordion, Alert, BodyText, Button, Checkbox, ComboBox, Heading, InputNumber, ListRow, Progress, RecordList, Space, Steps, Tag } from "@topomare/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Button, Checkbox, Collapse, InputNumber, List, Modal, Progress, Select, Space, Steps, Tag, Typography } from "antd";
+
 import {OfflinePackList} from "@topomare/rockexplorer";
 import { Download, Upload } from "lucide-react";
 import { ORTHOPHOTO_SELECTION_POLICY,NationalMapPackRequestSchema, NationalMapPackStatusSchema, type MapLayerDescriptor, type NationalMapPackRequest, type NationalMapPackStatus, type RockdevNationalMapCatalog } from "@topomare/rockdev-contracts";
@@ -12,7 +13,7 @@ import { removeGeographicSearchRegions } from "./geographic-search-offline.js";
 import {useLanguage} from "./language.js";
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {sharedApproachesEnabled} from './combined-features.js';
-import {themedConfirm} from './antd-feedback.js';
+import {dialogs} from '@topomare/ui';
 
 /** One retained request moves through these phases; a reload resumes the same request without duplicate jobs. */
 type FlowPhase='PREPARING'|'DOWNLOADING'|'PHOTOS'|'DONE'|'FAILED';
@@ -110,8 +111,7 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
           if(estimate?.quota!==undefined&&estimate.usage!==undefined&&estimate.quota-estimate.usage<status.byteSize){
             save({...next,phase:'FAILED',error:'There is not enough browser storage to save this area. Free space or choose a smaller area.'});return;}
           if(onCellular()&&offline.mobileDataAllowed!==true&&!confirmedCellular){
-            themedConfirm({title:t('Download on mobile data?'),content:t('This area is {size} MB. Large downloads on mobile data are turned off in Preferences.',{size:megabytes(status.byteSize)}),
-              okText:t('Download now'),cancelText:t('Wait for Wi-Fi'),onOk:()=>{running.current=false;void advance(next,true);}});
+            dialogs.confirm({ title:t('Download on mobile data?'), content:t('This area is {size} MB. Large downloads on mobile data are turned off in Preferences.',{size:megabytes(status.byteSize)}), cancelLabel: t('Wait for Wi-Fi'), confirm: { label: t('Download now'), onPress: ()=>{running.current=false;void advance(next,true);} } });
             return;
           }
           await onSaveWorkspace?.();
@@ -161,9 +161,9 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
   const stepIndex=!flow?0:flow.phase==='PREPARING'?0:flow.phase==='DOWNLOADING'?1:flow.phase==='PHOTOS'?2:3;
   const status=flow?.status;
   return <Space direction="vertical" className="site-detail-stack offline-area-flow" style={{width:'100%'}}>
-    <Typography.Title level={5} style={{margin:0}}>{t("Save area offline")}</Typography.Title>
-    <Typography.Text type="secondary">{t("Makes the visible map area usable without a connection.")}</Typography.Text>
-    <List size="small" header={<Typography.Text strong>{t("Included")}</Typography.Text>} dataSource={[
+    <Heading level={5} style={{margin:0}}>{t("Save area offline")}</Heading>
+    <BodyText type="secondary">{t("Makes the visible map area usable without a connection.")}</BodyText>
+    <RecordList size="small" header={<BodyText strong>{t("Included")}</BodyText>} records={[
       {key:'area',label:t('Area'),value:viewport?`${viewport.south.toFixed(3)}–${viewport.north.toFixed(3)}° N, ${Math.abs(viewport.east).toFixed(3)}–${Math.abs(viewport.west).toFixed(3)}° W`:t('Move the map to the area you want to save.')},
       {key:'places',label:t('Places, names and search'),value:offline.unlocked||!offline.supported?t('Included'):t('Included after unlocking offline storage')},
       {key:'map',label:t('Map'),value:catalog.sources.filter(source=>sourceIds.includes(source.sourceId)).map(source=>source.title).join(', ')||t('None')},
@@ -172,45 +172,41 @@ export function NationalMapPackPanel({catalog,sourceIds,layerIds,layers,mapRevis
       {key:'navigation',label:t('Routing and navigation'),value:navigationArea&&includeNavigation?t('{size} MB',{size:megabytes(navigationArea.bundle.byteSize)}):t('Not available here')},
       {key:'size',label:t('Size'),value:status?.state==='READY'?t('{size} MB',{size:megabytes(status.byteSize)}):t('Known once the area is prepared')},
       ...(storage?[{key:'storage',label:t('Free browser storage'),value:t('{size} MB',{size:megabytes(storage.available)})}]:[]),
-    ]} renderItem={item=><List.Item key={item.key}><Typography.Text>{item.label}</Typography.Text><Typography.Text type="secondary">{item.value}</Typography.Text></List.Item>}/>
+    ]} renderRow={item=><ListRow key={item.key}><BodyText>{item.label}</BodyText><BodyText type="secondary">{item.value}</BodyText></ListRow>} />
     <Checkbox checked={includePhotos} disabled={!onSavePhotos||active} onChange={event=>setIncludePhotos(event.target.checked)}>{t("Also save protected photos (can be large)")}</Checkbox>
     {navigationArea?<Checkbox checked={includeNavigation} disabled={active} onChange={event=>setIncludeNavigation(event.target.checked)}>{t('Include offline routing and navigation')}</Checkbox>:null}
-    {!offline.unlocked&&offline.supported&&offline.keyMode==='PIN'?<Alert type="info" showIcon message={t('Unlock offline storage to include places and drafts. You will be asked for your PIN.')}/>:null}
-    <Button type="primary" icon={<Download size={16}/>} loading={busy&&!active} disabled={!online||!viewport||!sourceIds.length||active}
-      onClick={start}>{t(flow?.phase==='DONE'||flow?.phase==='FAILED'?'Save this area offline':'Save area offline')}</Button>
-    {!online?<Typography.Text type="secondary">{t('Connect to save a new area. Areas already saved stay available.')}</Typography.Text>:null}
+    {!offline.unlocked&&offline.supported&&offline.keyMode==='PIN'?<Alert tone="info" withIcon title={t('Unlock offline storage to include places and drafts. You will be asked for your PIN.')} />:null}
+    <Button variant="primary" icon={<Download size={16}/>} busy={busy&&!active} disabled={!online||!viewport||!sourceIds.length||active} onClick={start}>{t(flow?.phase==='DONE'||flow?.phase==='FAILED'?'Save this area offline':'Save area offline')}</Button>
+    {!online?<BodyText type="secondary">{t('Connect to save a new area. Areas already saved stay available.')}</BodyText>:null}
     {flow&&flow.phase!=='FAILED'?<Steps size="small" direction="vertical" current={stepIndex} items={[
       {title:t('Prepare'),description:status?.state==='BUILDING'?t("{done} / {total} map files ready",{done:status.completedFiles,total:status.totalFiles}):undefined},
-      {title:t('Download and verify'),description:progress!==undefined?<Progress percent={progress} size="small"/>:undefined},
+      {title:t('Download and verify'),description:progress!==undefined?<Progress percent={progress} size="small" />:undefined},
       ...(flow.includePhotos?[{title:t('Protected photos'),description:photoProgress?.total?t("{done} / {total} saved",{done:photoProgress.saved,total:photoProgress.total}):undefined}]:[]),
-      {title:t('Available offline')}]}/>:null}
+      {title:t('Available offline')}]} />:null}
     {active&&!busy&&online?<Button onClick={()=>void advance(flow)}>{t('Continue saving this area')}</Button>:null}
-    {available?<Alert type="success" showIcon message={t('Available offline')} description={t(mounted?.navigation?'Map, places and navigation are verified on this device.':'Map and places are verified on this device.')}/>:null}
-    {flow?.phase==='DONE'&&flow.photosError?<Alert type="warning" showIcon message={t('The area is available offline, but some protected photos were not saved.')} description={tm(flow.photosError)}
-      action={<Button size="small" disabled={!online} onClick={()=>{const next={...flow,phase:'PHOTOS' as const};setFlow(next);void advance(next);}}>{t('Retry photos')}</Button>}/>:null}
-    {flow?.phase==='DONE'&&flow.photos?<Typography.Text type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:flow.photos.photos,size:(flow.photos.bytes/1024**2).toFixed(1)})}</Typography.Text>:null}
-    {flow?.phase==='FAILED'?<Alert type="error" showIcon message={t(flow.error??'Could not save this area')} action={<Button size="small" onClick={()=>setFlow(undefined)}>{t('Dismiss')}</Button>}/>:null}
-    {error?<Alert type="warning" showIcon message={tm(error)} description={active?t('Progress is kept. Saving continues when you retry or reconnect.'):undefined}/>:null}
+    {available?<Alert tone="success" withIcon title={t('Available offline')} detail={t(mounted?.navigation?'Map, places and navigation are verified on this device.':'Map and places are verified on this device.')} />:null}
+    {flow?.phase==='DONE'&&flow.photosError?<Alert tone="warning" withIcon title={t('The area is available offline, but some protected photos were not saved.')} detail={tm(flow.photosError)} action={<Button size="small" disabled={!online} onClick={()=>{const next={...flow,phase:'PHOTOS' as const};setFlow(next);void advance(next);}}>{t('Retry photos')}</Button>} />:null}
+    {flow?.phase==='DONE'&&flow.photos?<BodyText type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:flow.photos.photos,size:(flow.photos.bytes/1024**2).toFixed(1)})}</BodyText>:null}
+    {flow?.phase==='FAILED'?<Alert tone="error" withIcon title={t(flow.error??'Could not save this area')} action={<Button size="small" onClick={()=>setFlow(undefined)}>{t('Dismiss')}</Button>} />:null}
+    {error?<Alert tone="warning" withIcon title={tm(error)} detail={active?t('Progress is kept. Saving continues when you retry or reconnect.'):undefined} />:null}
     {mounted&&!available?<Tag color="green">{t("Available offline")}</Tag>:null}
-    {mounted&&onSavePhotos&&!active?<Button loading={busy} disabled={!online} onClick={()=>void saveMountedPhotos()}>{t("Save or resume protected photos for this area")}</Button>:null}
-    {mountedPhotos?<Typography.Text type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:mountedPhotos.photos,size:(mountedPhotos.bytes/1024**2).toFixed(1)})}</Typography.Text>:null}
+    {mounted&&onSavePhotos&&!active?<Button busy={busy} disabled={!online} onClick={()=>void saveMountedPhotos()}>{t("Save or resume protected photos for this area")}</Button>:null}
+    {mountedPhotos?<BodyText type="secondary">{t("{count} protected photos checked · {size} MB newly saved",{count:mountedPhotos.photos,size:(mountedPhotos.bytes/1024**2).toFixed(1)})}</BodyText>:null}
     <OfflinePackList busy={busy} canResume={false} onResume={()=>undefined}
       packs={installed.map(pack=>({id:pack.packId,name:t('Saved area'),complete:true,savedAt:pack.installedAt,done:1,total:1,detail:t('{size} MB',{size:megabytes(pack.byteSize)})}))}
       onOpen={summary=>void offline.readSavedWorkspace().then(workspace=>openInstalledMapPack(summary.id,actorId,catalog,workspace))
         .then(value=>{onMounted(value);setMounted(value);})
         .catch(e=>setError(e instanceof Error?e.message:t("Could not open area")))}
       onDelete={summary=>void removeInstalledMapPack(summary.id,actorId).then(()=>installedMapPacks(actorId)).then(setInstalled).catch(e=>setError(e instanceof Error?e.message:t("Could not remove area")))}/>
-    <Collapse items={[{key:'advanced',label:t('Advanced'),children:<Space direction="vertical" style={{width:'100%'}}>
-      <Space wrap><Typography.Text>{t("Maximum zoom")}</Typography.Text><InputNumber aria-label={t("Maximum zoom")} min={8} max={19} value={maximumZoom} disabled={active} onChange={v=>{if(v!==null)setZoom(v);}}/></Space>
-      {sharedApproachesEnabled?<Select mode="multiple" aria-label={t('Saved Sector approaches')} placeholder={t('Include saved Sector approaches')}
-        style={{width:'100%'}} disabled={!savedSectors.length||active} maxCount={128} value={sectorIds} onChange={setSectorOverride}
-        showSearch optionFilterProp="label" options={savedSectors.map(p=>({value:p.placeId,label:p.name??p.placeId}))}/>:null}
+    <Accordion sections={[{key:'advanced',label:t('Advanced'),children:<Space direction="vertical" style={{width:'100%'}}>
+      <Space wrap><BodyText>{t("Maximum zoom")}</BodyText><InputNumber aria-label={t("Maximum zoom")} min={8} max={19} value={maximumZoom} disabled={active} onChange={v=>{if(v!==null)setZoom(v);}} /></Space>
+      {sharedApproachesEnabled?<ComboBox multiple aria-label={t('Saved Sector approaches')} placeholder={t('Include saved Sector approaches')} style={{width:'100%'}} disabled={!savedSectors.length||active} selectionLimit={128} value={sectorIds} onChange={setSectorOverride} searchable searchField="label" options={savedSectors.map(p=>({value:p.placeId,label:p.name??p.placeId}))} />:null}
       {status?.state==='READY'?<Button icon={<Download size={15}/>} href={`/api/v${status.schemaVersion}/rockdev/map-packs/${status.packId}/file`}>{t("Export file")}</Button>:null}
       <input ref={input} type="file" hidden accept=".rockdev-map-pack" onChange={event=>{const file=event.currentTarget.files?.[0];if(file)void mount(file);}}/>
-      <Button icon={<Upload size={15}/>} loading={busy} onClick={()=>input.current?.click()}>{t("Import file")}</Button>
-      <Typography.Text type="secondary">{t("Only selected map sources and layers are saved. A transparent gap means that layer has no saved coverage here. Server downloads expire after seven days.")}</Typography.Text>
-      <Typography.Text type="secondary">{t("Offline place search covers downloaded regions only. Source: OpenStreetMap contributors, ODbL 1.0.")}</Typography.Text>
+      <Button icon={<Upload size={15}/>} busy={busy} onClick={()=>input.current?.click()}>{t("Import file")}</Button>
+      <BodyText type="secondary">{t("Only selected map sources and layers are saved. A transparent gap means that layer has no saved coverage here. Server downloads expire after seven days.")}</BodyText>
+      <BodyText type="secondary">{t("Offline place search covers downloaded regions only. Source: OpenStreetMap contributors, ODbL 1.0.")}</BodyText>
       <Button size="small" disabled={busy} onClick={()=>{void removeGeographicSearchRegions().catch(e=>setError(e instanceof Error?e.message:t("Could not remove downloaded search")));}}>{t("Remove downloaded place search")}</Button>
-    </Space>}]}/>
+    </Space>}]} />
   </Space>;
 }

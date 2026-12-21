@@ -1,5 +1,6 @@
+import { BodyParagraph, BodyText, Button, Heading, Image, Tag } from "@topomare/ui";
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Button, Image, Tag, Typography } from "antd";
+
 import { Trash2 } from "lucide-react";
 import {PhotoSourcePicker} from './PhotoSourcePicker.js';
 import { PhotoUploadQueue, pendingPhotos } from "./photo-upload-queue.js";
@@ -49,26 +50,24 @@ export function PhotoPicker({ draftKey, disabled = false, selectDisabled = false
   const blocked = disabled || selectDisabled || !canAdd || Boolean(draft.queuedBatchId);
   return <section className="photo-picker" aria-label={t("Photos and topos")}>
     {showIntroduction ? <>
-      <Typography.Title level={5}>{t('Photos & Topos')}</Typography.Title>
-      <Typography.Paragraph type="secondary">{t("Add photos now or later. Use a saved photo to draw climbing routes.")}</Typography.Paragraph>
+      <Heading level={5}>{t('Photos & Topos')}</Heading>
+      <BodyParagraph type="secondary">{t("Add photos now or later. Use a saved photo to draw climbing routes.")}</BodyParagraph>
     </> : null}
     {canAdd ? <PhotoSourcePicker multiple disabled={blocked} label="Attach photos" inputLabel="Choose boulder photos"
       cameraLabel="Take boulder photo" onFiles={add}/>
-      : <Typography.Text type="secondary">{t("Photo upload permission is required to add photos. You can still save the place.")}</Typography.Text>}
+      : <BodyText type="secondary">{t("Photo upload permission is required to add photos. You can still save the place.")}</BodyText>}
     <div className="photo-upload-list" aria-live="polite">
       {draft.photos.filter(photo => photo.state !== "UPLOADED").map(photo => <div key={photo.id} className="photo-upload-item">
         {photo.previewUrl ? <Image src={photo.previewUrl} width={72} height={72} style={{ objectFit: "cover" }} alt={photo.name} /> : null}
-        <div className="photo-upload-detail"><Typography.Text>{photo.name}</Typography.Text><br />
+        <div className="photo-upload-detail"><BodyText>{photo.name}</BodyText><br />
           <Tag color={photo.state === "FAILED" ? "red" : photo.state === "QUEUED" ? "green" : "blue"}>{t(stateLabels[photo.state])}</Tag>
-          {photo.error ? <Typography.Paragraph type="danger">{photo.error}</Typography.Paragraph> : null}
-          {photo.state === "FAILED" && draft.placeId && online ? <Button size="small" disabled={disabled || !canAdd || draft.running}
-            onClick={() => void queue.retry(draftKey, photo.id)}>{t("Retry")}</Button> : null}
+          {photo.error ? <BodyParagraph type="danger">{photo.error}</BodyParagraph> : null}
+          {photo.state === "FAILED" && draft.placeId && online ? <Button size="small" disabled={disabled || !canAdd || draft.running} onClick={() => void queue.retry(draftKey, photo.id)}>{t("Retry")}</Button> : null}
         </div>
-        {photo.state !== "QUEUED" ? <Button size="small" icon={<Trash2 size={14} />} aria-label={t("Remove {value1}", {value1: photo.name})}
-          disabled={disabled || draft.running} onClick={() => queue.remove(draftKey, photo.id)}>{t("Remove")}</Button> : null}
+        {photo.state !== "QUEUED" ? <Button size="small" icon={<Trash2 size={14} />} aria-label={t("Remove {value1}", {value1: photo.name})} disabled={disabled || draft.running} onClick={() => queue.remove(draftKey, photo.id)}>{t("Remove")}</Button> : null}
       </div>)}
     </div>
     {pendingPhotos(draft).some(photo => photo.state === "FAILED") && draft.placeId ?
-      <Typography.Paragraph type="secondary">{t("The boulder and any uploaded photos are saved. Retry the remaining photos or add them later.")}</Typography.Paragraph> : null}
+      <BodyParagraph type="secondary">{t("The boulder and any uploaded photos are saved. Retry the remaining photos or add them later.")}</BodyParagraph> : null}
   </section>;
 }

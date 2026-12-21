@@ -1,4 +1,5 @@
-import {Alert,Button,Descriptions,Skeleton,Space,Tag,Typography} from 'antd';
+import { Alert, BodyParagraph, Button, Descriptions, Heading, Skeleton, Space, Tag } from "@topomare/ui";
+
 import {ExternalLink} from 'lucide-react';
 import {useEffect,useState} from 'react';
 import type {ClimbingSharing} from '@topomare/rockexplorer/climbing/sharing';
@@ -20,15 +21,15 @@ export function usePublicationStatus(placeId:string|undefined,online:boolean,rev
 
 export function StagePublicationNotice({to}:{status:ClimbingSharing|undefined;from:RockdevPlaceLifecycle;to:RockdevPlaceLifecycle|undefined}){
   const {t}=useLanguage();
-  return <Alert type="info" showIcon message={t(to==='ARCHIVED'?'Archiving hides this place from the viewer. Its history remains available in Rockdev.':
-    'The new stage is shared across apps.')}/>;
+  return <Alert tone="info" withIcon title={t(to==='ARCHIVED'?'Archiving hides this place from the viewer. Its history remains available in Rockdev.':
+    'The new stage is shared across apps.')} />;
 }
 
 export function PublicationPanel({placeId,online,revision=0,review}:{placeId:string;online:boolean;revision?:number;review?:'PENDING'|undefined}){
   const {t,tm}=useLanguage(),{status,error,loading}=usePublicationStatus(placeId,online,revision);
-  if(!online)return <Alert type="info" message={t('Connect to check access to this place in RockDB.')}/>;
-  if(loading&&!status)return <Skeleton active/>;
-  if(error)return <Alert type="warning" message={t('RockDB status is unavailable')} description={tm(error)}/>;
+  if(!online)return <Alert tone="info" title={t('Connect to check access to this place in RockDB.')} />;
+  if(loading&&!status)return <Skeleton />;
+  if(error)return <Alert tone="warning" title={t('RockDB status is unavailable')} detail={tm(error)} />;
   if(!status)return null;
   const active=status.audiences.length>0,pending=review==='PENDING';
   const sentence=pending?(active
@@ -37,12 +38,12 @@ export function PublicationPanel({placeId,online,revision=0,review}:{placeId:str
     :'Rockdev and RockDB use the same climbing record. A saved edit of an accepted record is public. A delivery that still needs a person stays in Rockdev until you submit it.';
   const access=pending?(active?'Pending update':'Pending review'):active?'Public':'Archived';
   return <Space direction="vertical" size="middle" style={{width:'100%'}}>
-    <Typography.Title level={4}>RockDB</Typography.Title>
-    <Typography.Paragraph>{t(sentence)}</Typography.Paragraph>
+    <Heading level={4}>RockDB</Heading>
+    <BodyParagraph>{t(sentence)}</BodyParagraph>
     <Descriptions size="small" column={1} items={[
       {key:'access',label:t('Access'),children:<Tag>{t(access)}</Tag>},
       {key:'revision',label:t('Revision'),children:status.revision},
-    ]}/>
+    ]} />
     {active?<Button icon={<ExternalLink size={16}/>} href={rockdbRecordUrl(ROCKDB_ORIGIN,status.id)} target="_blank" rel="noopener noreferrer">{t('Open in RockDB')}</Button>:null}
   </Space>;
 }

@@ -1,6 +1,8 @@
+import "../../../src/ui.css";
+import { Alert, Button, Heading, Input, Space } from "@topomare/ui";
 import React,{useEffect,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Alert,Button,Input,Space,Typography} from 'antd';
+
 import {ExplorerProvider,ListView} from '@topomare/rockexplorer';
 import type {RockdevPlaceV5} from '../../../src/current-places.js';
 import {explorerInventoryNode,offlineBrowseNodes} from '../../../src/PlaceInventory.js';
@@ -55,16 +57,16 @@ function Fixture(){
     place(snap.siblingId,snap.siblingName,'BOULDER',snap.sectorId,false),
   ],query:'',archive:'ACTIVE',sort:'path',characteristicFilters:[],pendingReview:pendingOnly}).map(node=>explorerInventoryNode(node)):undefined;
   return <LanguageProvider><ExplorerProvider t={key=>key}><Space direction="vertical" size="large" style={{width:'100%',padding:24}}>
-    {error?<Alert type="error" message={error}/>:null}
+    {error?<Alert tone="error" title={error} />:null}
     <ResultsFilters value={filters} actions={{onKind:()=>undefined,onStage:()=>undefined,onCharacteristics:()=>undefined,onArchive:()=>undefined,
       onMapKinds:()=>undefined,onMapStages:()=>undefined,onShowBustedSearchAreas:()=>undefined,onPendingOnly:setPendingOnly}}/>
     <ListView nodes={nodes} mode="flat" sort="path" onMode={()=>undefined} onSort={()=>undefined} onOpen={()=>undefined}/>
     {snap?<PublicationPanel placeId={snap.subjectId} online revision={snap.revision} {...(snap.review==='PENDING'?{review:'PENDING' as const}:{})}/>:null}
-    <label>Name<Input aria-label="Name" value={draft} onChange={event=>setDraft(event.target.value)}/></label>
-    <Button type="default" disabled={!snap||busy} onClick={()=>void send('/api/pending-review/edit',{name:draft,expectedRevision:snap?.revision})}>Save edit</Button>
-    {snap?.review==='PENDING'?<Button type="primary" disabled={busy} onClick={()=>void send('/api/pending-review/submit',{expectedRevision:snap.revision})}>Submit review</Button>:null}
+    <label>Name<Input aria-label="Name" value={draft} onChange={event=>setDraft(event.target.value)} /></label>
+    <Button variant="default" disabled={!snap||busy} onClick={()=>void send('/api/pending-review/edit',{name:draft,expectedRevision:snap?.revision})}>Save edit</Button>
+    {snap?.review==='PENDING'?<Button variant="primary" disabled={busy} onClick={()=>void send('/api/pending-review/submit',{expectedRevision:snap.revision})}>Submit review</Button>:null}
     <section aria-label="RockDB">
-      <Typography.Title level={4}>RockDB</Typography.Title>
+      <Heading level={4}>RockDB</Heading>
       <ul aria-label="RockDB places">{snap?.publicNames.map(name=><li key={name}>{name}</li>)}</ul>
     </section>
   </Space></ExplorerProvider></LanguageProvider>;

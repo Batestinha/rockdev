@@ -1,6 +1,7 @@
+import { Alert, Button, Space, Tag } from "@topomare/ui";
 import {useRecordMediaUrls} from './record-view-media.js';
 import {useEffect,useState,type ReactNode} from 'react';
-import {Alert,Button,Space,Tag} from 'antd';
+
 import {PendingReviewButton} from './PendingReviewButton.js';
 import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
 import {recordDisplayName,useExplorerLanguage,RecordDetails,RecordNavigation,normalizeRecordSection,type RecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
@@ -54,7 +55,7 @@ export function CanonicalRecordPanel({id,online,revision,section,onSection,onPla
   const shown=view?normalizeRecordSection(section,view,{filled}):undefined;
   useEffect(()=>{onShownSection?.(shown);},[shown,onShownSection]);
   const imageUrl=useRecordMediaUrls(view);
-  if(error)return <Alert type="warning" message={error} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>}/>;
+  if(error)return <Alert tone="warning" title={error} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>} />;
   if(!view)return <div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
   return <><RecordNavigation view={view} section={section} onSection={key=>onSection(key,view.record.kind)} onSelect={onPlace} actions={pending?<Space wrap><Tag color="gold">{t('Pending review')}</Tag>
       <PendingReviewButton key={view.record.id} id={view.record.id} revision={view.record.revision} onAccepted={()=>pending(true)}/>{actions}</Space>:actions} content={sections}/>

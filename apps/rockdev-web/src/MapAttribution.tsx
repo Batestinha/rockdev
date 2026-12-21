@@ -1,4 +1,5 @@
-import { Typography } from "antd";
+import { TextLink } from "@topomare/ui";
+
 import { OPENSTREETMAP_COPYRIGHT_URL } from "./map-policy.js";
 
 export function MapAttribution({
@@ -14,9 +15,9 @@ export function MapAttribution({
       {credits.map((item, index) => (
         <span key={`${item.url}\0${item.text}`}>
           {index > 0 ? " · " : ""}
-          <Typography.Link href={item.url} target="_blank" rel="noopener noreferrer">
+          <TextLink href={item.url} target="_blank" rel="noopener noreferrer">
             {item.text}
-          </Typography.Link>
+          </TextLink>
         </span>
       ))}
     </span>

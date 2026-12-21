@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, Space, Tag } from "@topomare/ui";
 import {useLanguage} from './language.js';
-import { Alert, Button, Space, Tag, Typography } from "antd";
+
 import { RefreshCw } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { loadFieldProjections, retryFieldProjection } from "./place-api.js";
@@ -47,14 +48,14 @@ export function RockdevFieldProjectionPanel({
   }, [online, reload, result]);
 
   if (!online) {
-    return <Typography.Text type="secondary">{t("Field projection status is available when online.")}</Typography.Text>;
+    return <BodyText type="secondary">{t("Field projection status is available when online.")}</BodyText>;
   }
-  if (error) return <Alert type="warning" showIcon message={t("Field projection unavailable")} description={tm(error)} />;
+  if (error) return <Alert tone="warning" withIcon title={t("Field projection unavailable")} detail={tm(error)} />;
   if (!result || result.projections.length === 0) return null;
 
   return (
     <Space direction="vertical" size="small" className="site-detail-stack">
-      <Typography.Text strong>{t("Field project projection")}</Typography.Text>
+      <BodyText strong>{t("Field project projection")}</BodyText>
       {result.projections.map((projection) => (
         <Space key={projection.projectionId} direction="vertical" size="small" className="site-detail-stack">
           <Space wrap>
@@ -62,21 +63,13 @@ export function RockdevFieldProjectionPanel({
               projection.status === "BLOCKED" ? "red" : "blue"}>
               {projection.status.toLowerCase().replaceAll("_", " ")}
             </Tag>
-            <Typography.Text type="secondary">{t("{value1} · revision {value2}", {value1: projection.projectId, value2: projection.placeAggregateRevision})}</Typography.Text>
+            <BodyText type="secondary">{t("{value1} · revision {value2}", {value1: projection.projectId, value2: projection.placeAggregateRevision})}</BodyText>
           </Space>
           {projection.status === "BLOCKED" && projection.fieldSchemaVersion==='rockdev-field-v4' ? (
-            <Alert
-              type="warning"
-              showIcon
-              message={t("Projection needs attention")}
-              description={(
+            <Alert tone="warning" withIcon title={t("Projection needs attention")} detail={(
                 <Space direction="vertical" size="small">
-                  <Typography.Text>{projection.blockedReason}</Typography.Text>
-                  <Button
-                    size="small"
-                    icon={<RefreshCw size={14} />}
-                    loading={busyProjectionId === projection.projectionId}
-                    onClick={() => {
+                  <BodyText>{projection.blockedReason}</BodyText>
+                  <Button size="small" icon={<RefreshCw size={14} />} busy={busyProjectionId === projection.projectionId} onClick={() => {
                       const mutationId = retryMutationIds.current.get(projection.projectionId) ??
                         crypto.randomUUID();
                       retryMutationIds.current.set(projection.projectionId, mutationId);
@@ -90,11 +83,9 @@ export function RockdevFieldProjectionPanel({
                       }).catch((caught) => {
                         setError(caught instanceof Error ? caught.message : "Projection retry failed");
                       }).finally(() => setBusyProjectionId(undefined));
-                    }}
-                  >{t("Retry projection")}</Button>
+                    }}>{t("Retry projection")}</Button>
                 </Space>
-              )}
-            />
+              )} />
           ) : null}
         </Space>
       ))}

@@ -1,8 +1,10 @@
+import "../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 // Development-only component verification. All API calls are intercepted by the
 // loopback browser runner; this harness never obtains a production session.
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
-import { ConfigProvider } from "antd";
+
 import { DiscoveryCandidateSchema, DiscoveryStatusSchema } from "@topomare/rockdev-contracts";
 import { PhotoUploadsProvider } from "../src/PhotoUploads.js";
 import { RockdevOfflineProvider } from "../src/RockdevOfflineContext.js";
@@ -25,7 +27,7 @@ function Harness() {
   const [online, setOnline] = useState(true);
   const [revision, setRevision] = useState(0);
   Object.assign(fixture, { setOnline, revision });
-  return <ConfigProvider><RockdevOfflineProvider session={session}><PhotoUploadsProvider><main>
+  return <AppearanceProvider app="fixture" theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><RockdevOfflineProvider session={session}><PhotoUploadsProvider><main>
     <div className="verification-notice">Development verification · source-window fixture · saves remain inside this browser proof</div>
     <article>
       <h1>Boulder discovery review</h1>
@@ -37,6 +39,6 @@ function Harness() {
       <DiscoveryLearningHistoryPanel revision={revision}/>
       <DiscoveryFeedbackSettings/>
     </article>
-  </main></PhotoUploadsProvider></RockdevOfflineProvider></ConfigProvider>;
+  </main></PhotoUploadsProvider></RockdevOfflineProvider></AppearanceProvider>;
 }
 createRoot(document.getElementById("root")!).render(<Harness/>);

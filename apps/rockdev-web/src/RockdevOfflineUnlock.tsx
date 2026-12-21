@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, Button, Card, Field, Form, Heading, PasswordField, Space } from "@topomare/ui";
 import type { BrowserSession } from "@topomare/rockdev-web-ui";
-import { Alert, Button, Card, Form, Input, Space, Typography } from "antd";
+
 import { LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useLanguage } from "./language.js";
@@ -45,10 +46,10 @@ export function RockdevOfflineUnlock({
     void rockdevOfflineKeyMode().then(mode=>{if(active)setDeviceMode(mode==='DEVICE');if(active&&mode==='DEVICE')void unlockRef.current({});}).catch(()=>undefined);
     return()=>{active=false;};},[supported,signedOut]);
   if (supported === undefined) {
-    return <Alert type="info" showIcon message={t("Checking protected offline storage…")} />;
+    return <Alert tone="info" withIcon title={t("Checking protected offline storage…")} />;
   }
   if (!supported) {
-    return <Alert type="error" showIcon message={t("RockDev offline storage is unavailable on this device.")} />;
+    return <Alert tone="error" withIcon title={t("RockDev offline storage is unavailable on this device.")} />;
   }
   const unlock = async ({ pin }: { pin?: string }) => {
     setBusy(true);
@@ -84,20 +85,20 @@ export function RockdevOfflineUnlock({
         <Space direction="vertical" size="middle" className="site-detail-stack">
           <LockKeyhole size={32} />
           <LanguageSelector/>
-          <Typography.Title level={2}>{t("RockDev offline")}</Typography.Title>
-          <Typography.Paragraph type="secondary">
+          <Heading level={2}>{t("RockDev offline")}</Heading>
+          <BodyParagraph type="secondary">
             {t(signedOut?"You signed out. Connect to sign in again.":deviceMode?"Platform is unreachable. Opening the field workspace saved on this device…":"Platform is unreachable. Enter your PIN to open the field workspace saved on this device.")}
-          </Typography.Paragraph>
-          {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
-          {signedOut||deviceMode?null:<Form onFinish={(values) => void unlock(values as { pin: string })} layout="vertical">
-            <Form.Item name="pin" label={t("Offline PIN")} rules={[{
+          </BodyParagraph>
+          {error ? <Alert tone="error" withIcon title={tm(error)} /> : null}
+          {signedOut||deviceMode?null:<Form onValidSubmit={(values) => void unlock(values as { pin: string })} layout="vertical">
+            <Field name="pin" label={t("Offline PIN")} rules={[{
               required: true,
               pattern: /^[0-9]{6,12}$/u,
               message: t("Enter the 6–12 digit offline PIN"),
             }]}>
-              <Input.Password inputMode="numeric" autoComplete="current-password" autoFocus />
-            </Form.Item>
-            <Button type="primary" htmlType="submit" loading={busy} block>{t("Unlock RockDev")}</Button>
+              <PasswordField inputMode="numeric" autoComplete="current-password" autoFocus />
+            </Field>
+            <Button variant="primary" type="submit" busy={busy} fullWidth>{t("Unlock RockDev")}</Button>
           </Form>}
         </Space>
       </Card>

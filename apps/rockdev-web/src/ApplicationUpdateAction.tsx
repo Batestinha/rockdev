@@ -1,4 +1,5 @@
-import { Alert, Button, Modal } from "antd";
+import { Alert, Button, ConfirmationDialog } from "@topomare/ui";
+
 import { Download } from "lucide-react";
 import { useState } from "react";
 import { updateRockdevApplication } from "./application-update.js";
@@ -23,12 +24,10 @@ export function ApplicationUpdateAction() {
   };
   return <>
     <Button icon={<Download size={16}/>} onClick={() => setOpen(true)}>{t("Update Rockdev")}</Button>
-    <Modal open={open} title={t("Update Rockdev")} onCancel={() => setOpen(false)}
-      cancelText={t("Cancel")} okText={t("Update Rockdev")} confirmLoading={updating}
-      okButtonProps={{ disabled: !online }} onOk={() => void update()}>
+    <ConfirmationDialog open={open} title={t("Update Rockdev")} onDismiss={() => setOpen(false)} cancelLabel={t("Cancel")} confirm={{ label: t("Update Rockdev"), busy: updating, ...({ disabled: !online }), onPress: () => void update() }}>
       <p>{t("Save any unfinished edits before updating. Protected field drafts and downloaded maps will be kept.")}</p>
-      {!online ? <Alert type="info" showIcon message={t("Go online to update this page. Protected field drafts will be kept.")}/> : null}
-      {error ? <Alert type="error" showIcon message={tm(error)}/> : null}
-    </Modal>
+      {!online ? <Alert tone="info" withIcon title={t("Go online to update this page. Protected field drafts will be kept.")} /> : null}
+      {error ? <Alert tone="error" withIcon title={tm(error)} /> : null}
+    </ConfirmationDialog>
   </>;
 }

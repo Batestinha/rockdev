@@ -64,9 +64,9 @@ const button=text=>`[...document.querySelectorAll('button')].find(b=>b.textConte
 async function clickButton(text){await action(`const b=${button(text)};if(!b)throw new Error('Button missing');b.scrollIntoView({block:'center'});b.click()`);}
 async function select(label,text) {
   const selector=`[aria-label=${JSON.stringify(label)}]`;
-  await action(`const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('Select missing');e.scrollIntoView({block:'center'});e.closest('.ant-select').querySelector('.ant-select-selector').dispatchEvent(new MouseEvent('mousedown',{bubbles:true}))`);
-  await eventually(()=>evaluate(`[...document.querySelectorAll('.ant-select-item-option')].some(e=>e.textContent.trim()===${JSON.stringify(text)})`));
-  await action(`[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent.trim()===${JSON.stringify(text)}).click()`);
+  await action(`const e=document.querySelector(${JSON.stringify(selector)});if(!e)throw new Error('Select missing');e.scrollIntoView({block:'center'});e.closest('[data-ui=select]').querySelector('[role=combobox]').click()`);
+  await eventually(()=>evaluate(`[...document.querySelectorAll('[data-ui=select-option]')].some(e=>e.textContent.trim()===${JSON.stringify(text)})`));
+  await action(`[...document.querySelectorAll('[data-ui=select-option]')].find(e=>e.textContent.trim()===${JSON.stringify(text)}).click()`);
 }
 async function snapshot(name,selector="article") {
   await action(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'start'})`);await delay(150);

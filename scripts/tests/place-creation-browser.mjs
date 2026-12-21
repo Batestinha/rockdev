@@ -90,7 +90,7 @@ try{
     if(android&&!await addButton())await closeOpenPanel();
     const add=await addButton();assert(add,'Add is visible');
     await clickText(add.label);if(add.menu)await clickText('Add boulder','[role="menuitem"]');
-    await page.locator('.create-location-card .ant-segmented').getByText('Coordinates',{exact:true}).click();
+    await page.locator('.create-location-card [data-ui=segmented]').getByText('Coordinates',{exact:true}).click();
     await page.locator('.create-location-card #name').fill(name);
     await page.locator('.create-location-card #latitude').fill('38.7499');
     await page.locator('.create-location-card #longitude').fill('-9.15');
@@ -131,7 +131,7 @@ try{
   assert(!(await bodyText()).includes('Resume photos and topos'));assert.notEqual(await cursor(),'crosshair');record(stage);
   report.requests={created:fixture.created.size,attempts:fixture.mutations.length,errors:fixture.errors};assert.deepEqual(fixture.errors,[]);
   await page.screenshot({path:join(args.output,'cesium-created.png')});report.passed=true;
-}catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,3500);process.exitCode=1;if(authenticated&&fixture){report.failureState=await page.evaluate(()=>({body:document.body.innerText.slice(-12000),fields:[...document.querySelectorAll('.create-location-card input')].map(e=>({id:e.id,value:e.value})),validation:[...document.querySelectorAll('.ant-form-item-explain-error')].map(e=>e.textContent)})).catch(()=>null);report.attempts=fixture.mutations.length;}if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
+}catch(error){report.stage=stage;report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,3500);process.exitCode=1;if(authenticated&&fixture){report.failureState=await page.evaluate(()=>({body:document.body.innerText.slice(-12000),fields:[...document.querySelectorAll('.create-location-card input')].map(e=>({id:e.id,value:e.value})),validation:[...document.querySelectorAll('[data-ui=form-item-message][data-status=error]')].map(e=>e.textContent)})).catch(()=>null);report.attempts=fixture.mutations.length;}if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
 finally{
   if(fixture)report.fixtureErrors=fixture.errors;
   await touchSession?.detach().catch(()=>{});await context?.close().catch(()=>{});await browser?.close().catch(()=>{});await webdriver?.close().catch(()=>{});await device?.close().catch(()=>{});

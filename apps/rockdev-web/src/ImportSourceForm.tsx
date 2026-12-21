@@ -1,5 +1,6 @@
+import { Accordion, Alert, BodyText, Button, ComboBox, Field, Form, InputNumber, Progress, Space, TextArea } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Collapse,Form,Input,InputNumber,Progress,Select,Space,Typography} from 'antd';
+
 import {z} from 'zod';
 import {assignments,bibliography,categoryList,ImportsError,jsonBody,readImports,type Bibliography} from './imports-api.js';
 import {addImportFile} from './imports-upload.js';
@@ -14,7 +15,7 @@ type Item={key:string;file?:File;url?:string;labels:SourceLabels;scope:Scope;min
 const emptyLabels:SourceLabels={displayName:'',edition:null,publicationDate:null};
 
 export function ImportSourceForm({actor,onAdded,onChanged}:{actor:string;onAdded:(id:string,name:string)=>void;onChanged:()=>void}) {
-  const {t}=useLanguage(),[kind,setKind]=useState<'web'|'file'>('web'),[urls,setUrls]=useState('');
+  const {t,tm}=useLanguage(),[kind,setKind]=useState<'web'|'file'>('web'),[urls,setUrls]=useState('');
   const [categoryIds,setCategoryIds]=useState<string[]>([]);
   const [labels,setLabels]=useState<SourceLabels>(emptyLabels),[scope,setScope]=useState<Scope>(),[minutes,setMinutes]=useState<number>();
   const [items,setItems]=useState<Item[]>([]),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -97,29 +98,28 @@ export function ImportSourceForm({actor,onAdded,onChanged}:{actor:string;onAdded
     }finally{controller.current=undefined;if(!work.signal.aborted){setBusy(false);setProgress(undefined);}}
   };
   const scopeOptions=(['page','section','website'] as const).map((value,i)=>({value,label:t(['This page','This section','Whole website'][i]!)}));
-  return <Form layout="vertical" onFinish={()=>void submit()} disabled={busy}>
-    <Form.Item label={t('Source type')}><Select aria-label={t('Source type')} value={kind} onChange={setKind}
-      options={[{value:'web',label:t('Website')},{value:'file',label:t('File')}]}/></Form.Item>
+  return <Form layout="vertical" onValidSubmit={()=>void submit()} disabled={busy}>
+    <Field label={t('Source type')}><ComboBox aria-label={t('Source type')} value={kind} onChange={setKind} options={[{value:'web',label:t('Website')},{value:'file',label:t('File')}]} /></Field>
     {kind==='web'?<>
-      <Form.Item label={t('Website address')}><Input.TextArea rows={2} aria-label={t('Website address')} placeholder={t('One URL per line')} value={urls} onChange={e=>setUrls(e.target.value)}/></Form.Item>
+      <Field label={t('Website address')}><TextArea rows={2} aria-label={t('Website address')} placeholder={t('One URL per line')} value={urls} onChange={e=>setUrls(e.target.value)} /></Field>
       {urls.trim().split(/\r?\n/).length===1?<SourceLabelFields value={labels} onChange={setLabels}/>:null}
       {catalog?.data?<SourceCategoryPicker catalog={catalog.data.items} value={categoryIds} onChange={setCategoryIds}/>:null}
-      <Form.Item label={t('Pages to import')}><Select aria-label={t('Pages to import')} value={captureScope} onChange={setScope} options={scopeOptions}/></Form.Item>
-      <Form.Item label={t('Check every (minutes)')}><InputNumber<number> min={5} max={525600} precision={0} value={interval??null} onChange={v=>setMinutes(v??undefined)}/></Form.Item>
-      {settings?.error?<Alert type="error" message={t('Unable to load source information.')}/>:null}
+      <Field label={t('Pages to import')}><ComboBox aria-label={t('Pages to import')} value={captureScope} onChange={setScope} options={scopeOptions} /></Field>
+      <Field label={t('Check every (minutes)')}><InputNumber min={5} max={525600} precision={0} value={interval??null} onChange={v=>setMinutes(v??undefined)} /></Field>
+      {settings?.error?<Alert tone="error" title={t('Unable to load source information.')} />:null}
       <Button disabled={!urls.trim()||!captureScope} onClick={()=>{try{stageUrls();}catch(e){setError((e as Error).message);}}}>{t('Add websites to batch')}</Button>
-    </>:<Form.Item label={t('Source file')}><input type="file" multiple disabled={busy} aria-label={t('Source file')} accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.docx,.zip,.7z"
-      onChange={e=>{const files=Array.from(e.target.files??[]);setItems(rows=>[...rows,...files.map(file=>({...make(file.name),file}))]);e.target.value='';}}/></Form.Item>}
-    {items.length?<Collapse items={items.map(item=>({key:item.key,label:item.labels.displayName||item.url||item.file?.name,
-      extra:item.done?t('Source added'):item.error?<Typography.Text type="danger">{t('Needs attention')}</Typography.Text>:undefined,
+    </>:<Field label={t('Source file')}><input type="file" multiple disabled={busy} aria-label={t('Source file')} accept=".pdf,.png,.jpg,.jpeg,.webp,.tif,.tiff,.bmp,.docx,.zip,.7z"
+      onChange={e=>{const files=Array.from(e.target.files??[]);setItems(rows=>[...rows,...files.map(file=>({...make(file.name),file}))]);e.target.value='';}}/></Field>}
+    {items.length?<Accordion sections={items.map(item=>({key:item.key,label:item.labels.displayName||item.url||item.file?.name,
+      extra:item.done?t('Source added'):item.error?<BodyText type="danger">{t('Needs attention')}</BodyText>:undefined,
       children:item.done?<Button onClick={()=>onAdded(item.sourceId!,item.labels.displayName)}>{t('Open source')}</Button>:<>
-        {item.error?<Alert type="error" message={t(item.error)} action={item.conflict?<Button onClick={()=>void reloadItem(item)}>{t('Reload')}</Button>:null}/>:null}
+        {item.error?<Alert tone="error" title={t(item.error)} action={item.conflict?<Button onClick={()=>void reloadItem(item)}>{t('Reload')}</Button>:null} />:null}
         <SourceLabelFields value={item.labels} onChange={value=>update(item.key,{labels:value})}/>
         {catalog?.data?<SourceCategoryPicker catalog={catalog.data.items} value={item.categories} onChange={categories=>update(item.key,{categories})}/>:null}
-        <Button disabled={busy} onClick={()=>setItems(rows=>rows.filter(row=>row.key!==item.key))}>{t('Remove from batch')}</Button></>}))}/>:null}
-    {error?<Alert type="error" message={t(error)}/>:null}
-    {progress?<div role="status">{progress.name} · {t(progress.phase)}<Progress percent={progress.percent}/></div>:null}
-    <Space><Button htmlType="submit" type="primary" loading={busy} disabled={!items.some(row=>!row.done&&!row.conflict)&&!urls.trim()}>{t('Add source')}</Button>
+        <Button disabled={busy} onClick={()=>setItems(rows=>rows.filter(row=>row.key!==item.key))}>{t('Remove from batch')}</Button></>}))} />:null}
+    {error?<Alert tone="error" title={tm(error)} />:null}
+    {progress?<div role="status">{progress.name} · {t(progress.phase)}<Progress percent={progress.percent} /></div>:null}
+    <Space><Button type="submit" variant="primary" busy={busy} disabled={!items.some(row=>!row.done&&!row.conflict)&&!urls.trim()}>{t('Add source')}</Button>
       {items.some(row=>row.done)?<Button onClick={()=>setItems(rows=>rows.filter(row=>!row.done))}>{t('Clear finished')}</Button>:null}</Space>
   </Form>;
 }

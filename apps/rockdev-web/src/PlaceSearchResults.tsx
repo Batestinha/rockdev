@@ -1,3 +1,4 @@
+import { Alert, BodyParagraph, BodyText, Button, Heading, ListRow, ListRowContent, RecordList, Segmented, Space, Tag } from "@topomare/ui";
 import {GeographicResults,isCoordinateEntry,useGeographicSearch,type GeographicEntry,type GeographicSearchSource} from '@topomare/rockexplorer';
 import {AccessibleTag} from './AccessibleTag.js';
 import {placeProspect} from './place-artwork.js';
@@ -5,7 +6,7 @@ import {PlaceSymbol} from "./PlaceSymbol.js";
 import type {GeographicSearchEntry,PlaceCharacteristicFilter,RockdevSearchQueryV6} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceBrowseEntry,RockdevSearchResponseV6} from './current-places.js';
 import type {RockdevPlaceKind,RockdevPlaceLifecycle,RockdevPlaceV5} from './current-places.js';
-import { Alert, Button, List, Segmented, Space, Tag, Typography } from "antd";
+
 import { MapPin, Mountain } from "lucide-react";
 import { Fragment, useEffect, useId, useMemo, useRef, useState } from "react";
 import { loadGeographicSearch, loadOfflineSearch, loadSearch } from "./search-api.js";
@@ -91,38 +92,30 @@ export function PlaceSearchResults({ q, kind, lifecycle, includeArchived, includ
       :{disabled:geography.loading||!geography.canPrevious,run:geography.previous};
     const next=group==="rockdev"?{disabled:loading||!result?.rockdev.nextCursor,run:()=>{const cursor=result?.rockdev.nextCursor;if(cursor)setRockdevCursors(values=>[...values,cursor]);}}
       :{disabled:geography.loading||!geography.canNext,run:geography.next};
-    return <Space><Button disabled={previous.disabled} onClick={previous.run}
-      aria-label={t("Previous {group} results",{group:t(group)})}>{t("Previous")}</Button>
-      <Button disabled={next.disabled} onClick={next.run}
-        aria-label={t("Next {group} results",{group:t(group)})}>{t("Next")}</Button></Space>;
+    return <Space><Button disabled={previous.disabled} onClick={previous.run} aria-label={t("Previous {group} results",{group:t(group)})}>{t("Previous")}</Button>
+      <Button disabled={next.disabled} onClick={next.run} aria-label={t("Next {group} results",{group:t(group)})}>{t("Next")}</Button></Space>;
   };
   if(geographicOnly)return <GeographicResults group={geography.group} loading={geography.loading} query={q} onSelect={entry=>onSelectGeographic?.(entry)} onRetry={geography.retry} footer={pagination('geographic')}/>;
   return <section aria-label={t("Place search results")} style={{ marginBottom: 16 }} aria-busy={loading||geography.loading}>
-    {canSearchGeography&&!geographicOnly?<Segmented aria-label={t("Search scope")} value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])}
-      options={[{ label: t("All"), value: "ALL" }, { label: t("Rockdev"), value: "ROCKDEV" }, { label: t("Places & POIs"), value: "GEOGRAPHIC" }]}/> : null}
-    <Typography.Paragraph>{description ?? (online
+    {canSearchGeography&&!geographicOnly?<Segmented aria-label={t("Search scope")} value={scope} onChange={value=>setScope(value as RockdevSearchQueryV6["scope"])} options={[{ label: t("All"), value: "ALL" }, { label: t("Rockdev"), value: "ROCKDEV" }, { label: t("Places & POIs"), value: "GEOGRAPHIC" }]} /> : null}
+    <BodyParagraph>{description ?? (online
       ? t("Search Rockdev records and places in the configured area. Select a result to locate it.")
-      : t("Search the downloaded field workspace and map regions."))}</Typography.Paragraph>
-    {canSearchGeography ? <Typography.Paragraph type="secondary">{t("Kind and state filters apply to Rockdev results.")}</Typography.Paragraph> : null}
-    {error ? <Alert type="error" message={tm(error)} action={<Button onClick={refresh}>{t("Refresh search")}</Button>}/> : null}
+      : t("Search the downloaded field workspace and map regions."))}</BodyParagraph>
+    {canSearchGeography ? <BodyParagraph type="secondary">{t("Kind and state filters apply to Rockdev results.")}</BodyParagraph> : null}
+    {error ? <Alert tone="error" title={tm(error)} action={<Button onClick={refresh}>{t("Refresh search")}</Button>} /> : null}
     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 300px), 1fr))", gap: 16 }}>
     {actualScope !== "GEOGRAPHIC" ? <section aria-labelledby={`${searchId}-rockdev-heading`} style={{ minWidth: 0 }}>
-      <Typography.Title id={`${searchId}-rockdev-heading`} level={5}><Mountain size={16}/> {t("Rockdev places")}</Typography.Title>
-      {result?.rockdev.message ? <Alert type={result.rockdev.state === "UNAVAILABLE" ? "warning" : "info"} message={result.rockdev.message}
-        action={result.rockdev.state === "UNAVAILABLE" ? <Button onClick={refresh}>{t("Retry")}</Button> : null}/> : null}
-      <List loading={loading} dataSource={result?.rockdev.entries ?? []} style={{ maxHeight: 280, overflowY: "auto" }}
-        locale={{ emptyText: result?.rockdev.state === "UNAVAILABLE" ? t("Rockdev search unavailable.") : t("No Rockdev places match.") }}
-        renderItem={({ place }) => <List.Item key={place.placeId}>
-          <List.Item.Meta title={<><Button type="link" aria-label={unverifiedAccessibleName(place.name,placeNameVerification(place),t)}
-            onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button><UnverifiedTag entry={placeNameVerification(place)}/></>}
-            description={<Space direction="vertical" size={2}><Typography.Text type="secondary">{place.breadcrumbs.length?place.breadcrumbs.map((parent,index)=><Fragment key={parent.placeId}>
+      <Heading id={`${searchId}-rockdev-heading`} level={5}><Mountain size={16}/> {t("Rockdev places")}</Heading>
+      {result?.rockdev.message ? <Alert tone={result.rockdev.state === "UNAVAILABLE" ? "warning" : "info"} title={result.rockdev.message} action={result.rockdev.state === "UNAVAILABLE" ? <Button onClick={refresh}>{t("Retry")}</Button> : null} /> : null}
+      <RecordList loading={loading} records={result?.rockdev.entries ?? []} style={{ maxHeight: 280, overflowY: "auto" }} emptyMessage={result?.rockdev.state === "UNAVAILABLE" ? t("Rockdev search unavailable.") : t("No Rockdev places match.")} renderRow={({ place }) => <ListRow key={place.placeId}>
+          <ListRowContent title={<><Button variant="link" aria-label={unverifiedAccessibleName(place.name,placeNameVerification(place),t)} onClick={() => onSelectPlace(place.placeId, place)}>{place.name}</Button><UnverifiedTag entry={placeNameVerification(place)}/></>} description={<Space direction="vertical" size={2}><BodyText type="secondary">{place.breadcrumbs.length?place.breadcrumbs.map((parent,index)=><Fragment key={parent.placeId}>
                 {index?' / ':null}{parent.name}<UnverifiedTag entry={fieldVerification(parent,'name')}/>
-              </Fragment>):t("Region")}</Typography.Text>
+              </Fragment>):t("Region")}</BodyText>
               <Space wrap><Tag icon={<Mountain size={12}/>}>{t("Rockdev")}</Tag><PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag>
                 <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{t(lifecyclePresentation[place.lifecycle].label)}</AccessibleTag>
                 {!place.location ? <Tag>{t("Unlocated")}</Tag> : null}<PlaceSearchAssessmentStatus place={place}/></Space><MarkedCharacteristicTags values={place.characteristics}
-                  verification={placeVerification(place)}/></Space>}/>
-        </List.Item>}/>
+                  verification={placeVerification(place)}/></Space>} />
+        </ListRow>} />
       {pagination("rockdev")}
     </section> : null}
     {actualScope !== "ROCKDEV" ? <GeographicResults group={geography.group} loading={geography.loading} query={q} onSelect={entry=>onSelectGeographic?.(entry)} onRetry={geography.retry} footer={pagination('geographic')}/> : null}

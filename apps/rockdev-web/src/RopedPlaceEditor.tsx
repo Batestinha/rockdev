@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, BodyText, Button, ComboBox, Input, InputNumber, Segmented, Space } from "@topomare/ui";
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Alert,Button,Input,InputNumber,Segmented,Select,Space,Typography} from 'antd';
+
 import {Crosshair} from 'lucide-react';
 import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
@@ -120,38 +121,30 @@ export function RopedPlaceEditor({intent,open,online,onMapChange,onClose,onDone}
   const sections=record?outlineSections(record.spatial.footprint):0;
   return <WorkspacePanel title={title} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{width:'100%'}}>
-      {error?<Alert type="error" message={tm(error)}/>:null}
-      {intent.mode==='CREATE'?<Input aria-label={t('Name')} placeholder={t(cliff?'New cliff':'New route')} maxLength={240} value={name} disabled={busy} onChange={e=>setName(e.target.value)}/>:null}
-      <Typography.Paragraph>{t(cliff?'Click the map to place the cliff, then optionally outline its face. You can also enter coordinates or capture a GPS fix.'
-        :'Click the map where the route starts. You can also enter coordinates or capture a GPS fix.')}</Typography.Paragraph>
+      {error?<Alert tone="error" title={tm(error)} />:null}
+      {intent.mode==='CREATE'?<Input aria-label={t('Name')} placeholder={t(cliff?'New cliff':'New route')} maxLength={240} value={name} disabled={busy} onChange={e=>setName(e.target.value)} />:null}
+      <BodyParagraph>{t(cliff?'Click the map to place the cliff, then optionally outline its face. You can also enter coordinates or capture a GPS fix.'
+        :'Click the map where the route starts. You can also enter coordinates or capture a GPS fix.')}</BodyParagraph>
       {cliff?<Segmented value={tool} disabled={busy} onChange={value=>setTool(value as Tool)} options={[{value:'POSITION',label:t('Set position')},
-        {value:'OUTLINE',label:t('Add outline vertices')},{value:'MOVE',label:t('Move vertex')},{value:'PAN',label:t('Pan map')}]}/>:null}
+        {value:'OUTLINE',label:t('Add outline vertices')},{value:'MOVE',label:t('Move vertex')},{value:'PAN',label:t('Pan map')}]} />:null}
       <Space wrap>
-        <label>{t('Latitude')}<InputNumber<number> aria-label={t('Latitude')} min={-90} max={90} value={point?.[1]??null} disabled={busy||locating}
-          onChange={value=>{setGps(undefined);setPoint(value===null?null:[point?.[0]??0,value]);}}/></label>
-        <label>{t('Longitude')}<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={point?.[0]??null} disabled={busy||locating}
-          onChange={value=>{setGps(undefined);setPoint(value===null?null:[value,point?.[1]??0]);}}/></label>
+        <label>{t('Latitude')}<InputNumber aria-label={t('Latitude')} min={-90} max={90} value={point?.[1]??null} disabled={busy||locating} onChange={value=>{setGps(undefined);setPoint(value===null?null:[point?.[0]??0,value]);}} /></label>
+        <label>{t('Longitude')}<InputNumber aria-label={t('Longitude')} min={-180} max={180} value={point?.[0]??null} disabled={busy||locating} onChange={value=>{setGps(undefined);setPoint(value===null?null:[value,point?.[1]??0]);}} /></label>
       </Space>
-      <Space wrap><Button icon={<Crosshair size={16}/>} loading={locating} disabled={busy} onClick={locate}>{t('Capture GPS position')}</Button>
-        <label>{t('Position uncertainty (metres)')}<InputNumber<number> aria-label={t('Position uncertainty (metres)')} min={0} max={20000} value={uncertainty}
-          disabled={busy||locating} onChange={setUncertainty}/></label></Space>
+      <Space wrap><Button icon={<Crosshair size={16}/>} busy={locating} disabled={busy} onClick={locate}>{t('Capture GPS position')}</Button>
+        <label>{t('Position uncertainty (metres)')}<InputNumber aria-label={t('Position uncertainty (metres)')} min={0} max={20000} value={uncertainty} disabled={busy||locating} onChange={setUncertainty} /></label></Space>
       {cliff?<>
         <Space wrap>
-          <Typography.Text>{outline.length?t('{value1} vertices',{value1:outline.length}):t('No outline (optional)')}</Typography.Text>
+          <BodyText>{outline.length?t('{value1} vertices',{value1:outline.length}):t('No outline (optional)')}</BodyText>
           <Button disabled={!outline.length||busy} onClick={()=>{setOutline(rows=>rows.slice(0,-1));setSelectedVertex(undefined);}}>{t('Remove last vertex')}</Button>
           <Button disabled={!outline.length||busy} onClick={()=>{setOutline([]);setSelectedVertex(undefined);}}>{t('Clear outline')}</Button>
         </Space>
-        {outline.length?<Select aria-label={t('Outline vertex')} placeholder={t('Select a vertex')} value={selectedVertex} style={{minWidth:200}} disabled={busy}
-          options={outline.map((p,index)=>({value:index,label:t('Vertex {value1}: {value2}, {value3}',{value1:index+1,value2:p[1].toFixed(6),value3:p[0].toFixed(6)})}))}
-          onChange={index=>{setSelectedVertex(index);setTool('MOVE');}}/>:null}
-        {sections>1?<Alert type="info" showIcon message={t('Only the first outline section is edited here; the others are kept.')}/>:null}
+        {outline.length?<ComboBox aria-label={t('Outline vertex')} placeholder={t('Select a vertex')} value={selectedVertex} style={{minWidth:200}} disabled={busy} options={outline.map((p,index)=>({value:index,label:t('Vertex {value1}: {value2}, {value3}',{value1:index+1,value2:p[1].toFixed(6),value3:p[0].toFixed(6)})}))} onChange={index=>{setSelectedVertex(index);setTool('MOVE');}} />:null}
+        {sections>1?<Alert tone="info" withIcon title={t('Only the first outline section is edited here; the others are kept.')} />:null}
       </>:null}
-      {intent.mode==='CREATE'?<Select aria-label={t(cliff?'Sector':'Cliff or sector')} placeholder={t(point?(cliff?'Choose the sector':'Choose the cliff or sector'):'Place the position first')}
-        value={parentId} disabled={busy||!candidates} style={{width:'100%'}} showSearch optionFilterProp="label"
-        options={(candidates?.candidates??[]).map(c=>({value:c.placeId,label:`${c.breadcrumbs.map(b=>b.name).join(' › ')}${c.containmentStatus==='COVERS'?'':c.distanceMetres!==null?` · ${Math.round(c.distanceMetres)} m`:''}`}))}
-        onChange={setParentId}/>:null}
+      {intent.mode==='CREATE'?<ComboBox aria-label={t(cliff?'Sector':'Cliff or sector')} placeholder={t(point?(cliff?'Choose the sector':'Choose the cliff or sector'):'Place the position first')} value={parentId} disabled={busy||!candidates} style={{width:'100%'}} searchable searchField="label" options={(candidates?.candidates??[]).map(c=>({value:c.placeId,label:`${c.breadcrumbs.map(b=>b.name).join(' › ')}${c.containmentStatus==='COVERS'?'':c.distanceMetres!==null?` · ${Math.round(c.distanceMetres)} m`:''}`}))} onChange={setParentId} />:null}
       <Space wrap>
-        <Button type="primary" loading={busy} disabled={!online||!point||intent.mode==='EDIT'&&!record} onClick={()=>void save()}>
+        <Button variant="primary" busy={busy} disabled={!online||!point||intent.mode==='EDIT'&&!record} onClick={()=>void save()}>
           {t(intent.mode==='CREATE'?(cliff?'Create cliff':'Create route'):'Save position')}</Button>
         <Button disabled={!frame.coordinates.length} onClick={()=>setFrameKey(Date.now())}>{t('Fit on map')}</Button>
         <Button disabled={busy} onClick={()=>onDone()}>{t('Discard draft')}</Button>

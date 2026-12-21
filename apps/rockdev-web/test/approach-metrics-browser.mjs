@@ -40,7 +40,7 @@ try{
     const metrics=page.locator('.approach-metrics'),compact=metrics.locator('.approach-metrics__compact');
     const ratings=async()=>{await compact.getByRole('button',{name:'Ratings'}).click();const dialog=page.getByRole('dialog',{name:'Approach ratings'});await dialog.waitFor();return dialog;};
     const expand=async dialog=>{const details=dialog.locator('details');if(!await details.evaluate(element=>element.open))await details.locator('summary').click();};
-    const close=async dialog=>{await dialog.locator('.ant-modal-footer').getByRole('button',{name:'Close'}).click();await dialog.waitFor({state:'hidden'});};
+    const close=async dialog=>{await dialog.locator('[data-ui=modal-footer]').getByRole('button',{name:'Close'}).click();await dialog.waitFor({state:'hidden'});};
     await compact.getByText(/^\d+ m · T4$/).waitFor();
     assert.match(await metrics.innerText(),/Exposure\s*★\s*✎/);
     let dialog=await ratings();await dialog.getByText('Ascent/descent unknown',{exact:true}).waitFor();await close(dialog);

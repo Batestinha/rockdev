@@ -12,6 +12,7 @@
     "apps/*"
   ],
   "scripts": {
+    "check:ui": "node scripts/check-ui-boundary.mjs",
     "build": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-pixel-decoder run build && npm --workspace @topomare/rockdev-mergin-attachment-worker run build && npm --workspace @topomare/rockdev-web-ui run build && npm run build --workspaces --if-present",
     "typecheck": "npm --workspace @topomare/rockdev-contracts run build && npm --workspace @topomare/rockdev-map-delivery run build && npm --workspace @topomare/rockdev-pixel-decoder run build && npm --workspace @topomare/rockdev-mergin-attachment-worker run build && npm --workspace @topomare/rockdev-web-ui run build && npm run typecheck --workspaces --if-present && npm run typecheck:scripts",
     "typecheck:scripts": "tsc -p scripts/tsconfig.json",

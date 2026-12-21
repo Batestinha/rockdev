@@ -1,7 +1,8 @@
+import { Alert, BodyParagraph, BodyText, Button, Card, Heading, Space, Tag } from "@topomare/ui";
 import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Card,Space,Tag,Typography} from 'antd';
+
 import {RockdevHistoricalApproachV3Schema,type ApproachCoordinate,type ApproachSection,type RockdevAccessPlaceResponseV3,
   type RockdevOfflineApproachOperationV11,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
@@ -54,25 +55,23 @@ export function HistoricalApproaches({records,online,canEdit,catalog,onChanged}:
   };
   if(!records.length)return null;
   return <Space direction="vertical" style={{width:'100%'}}>
-    <Typography.Title level={5}>{t("Historical approaches")}</Typography.Title>
-    <Typography.Paragraph type="secondary">{t("These saved records retain their original destination. Sector reassignment requires an explicit choice.")}</Typography.Paragraph>
+    <Heading level={5}>{t("Historical approaches")}</Heading>
+    <BodyParagraph type="secondary">{t("These saved records retain their original destination. Sector reassignment requires an explicit choice.")}</BodyParagraph>
     {records.map(record=><Card size="small" key={record.route.routeId} title={record.route.name}>
       <Space wrap><Tag>{record.reassignedApproachId ? t("Reassigned to a Sector") : record.disposition==='SECTOR_REASSIGNMENT_REQUIRED' ? t("Sector reassignment required") : t("Historical record requires repair")}</Tag>
-        <Typography.Text>{t("{value1} metres", {value1: Math.round(record.route.distanceMetres)})}</Typography.Text></Space>
-      {record.route.notes?<Typography.Paragraph style={{whiteSpace:'pre-wrap'}}>{record.route.notes}</Typography.Paragraph>:null}
+        <BodyText>{t("{value1} metres", {value1: Math.round(record.route.distanceMetres)})}</BodyText></Space>
+      {record.route.notes?<BodyParagraph style={{whiteSpace:'pre-wrap'}}>{record.route.notes}</BodyParagraph>:null}
       <CharacteristicTags values={record.route.characteristics}/>
-      {canEdit&&!record.reassignedApproachId&&record.disposition==='SECTOR_REASSIGNMENT_REQUIRED'?<Button disabled={!online}
-        onClick={()=>{setSelected(record);setSector(undefined);setError(undefined);pending.current=undefined;}}>{t("Reassign to a Sector")}</Button>:null}
+      {canEdit&&!record.reassignedApproachId&&record.disposition==='SECTOR_REASSIGNMENT_REQUIRED'?<Button disabled={!online} onClick={()=>{setSelected(record);setSector(undefined);setError(undefined);pending.current=undefined;}}>{t("Reassign to a Sector")}</Button>:null}
     </Card>)}
     <ApproachEditorSurface open={Boolean(selected)} title={t("Reassign historical approach to a Sector")} width="min(1100px, 96vw)"
-      onCancel={()=>{if(!busy)setSelected(undefined);}} onOk={()=>void save()} confirmLoading={busy} okText={t("Save Sector reassignment")}
-      okButtonProps={{disabled:!online||!parking||loading}} cancelButtonProps={{disabled:busy}} closable={!busy} maskClosable={!busy}>
+      onDismiss={()=>{if(!busy)setSelected(undefined);}} confirm={{onPress:()=>void save(),busy,label:t("Save Sector reassignment"),disabled:!online||!parking||loading}} cancelButton={{disabled:busy}} closable={!busy} dismissOnOutsidePress={!busy}>
       <Space direction="vertical" style={{width:'100%'}}>
-        {error?<Alert type="error" showIcon message={tm(error)}/>:null}
-        <Typography.Paragraph>{t("The complete saved path keeps its original final coordinate. A Free connector is added only when required to preserve the exact parking start.")}</Typography.Paragraph>
+        {error?<Alert tone="error" withIcon title={tm(error)} />:null}
+        <BodyParagraph>{t("The complete saved path keeps its original final coordinate. A Free connector is added only when required to preserve the exact parking start.")}</BodyParagraph>
         {!busy?<SectorPicker online={online} excluded={[]} onChange={(id,name)=>{setSector(id);setSectorName(name);}}/>:null}
-        {sector?<Typography.Text>{t("Selected Sector: {value1}", {value1: sectorName})}</Typography.Text>:null}
-        {access&&!parking?<Alert type="info" message={t("The original parking must serve this Sector before reassignment. Choose a served Sector or update the parking’s Sector associations.")}/>:null}
+        {sector?<BodyText>{t("Selected Sector: {value1}", {value1: sectorName})}</BodyText>:null}
+        {access&&!parking?<Alert tone="info" title={t("The original parking must serve this Sector before reassignment. Choose a served Sector or update the parking’s Sector associations.")} />:null}
         {selected&&coordinates.length?<ApproachMap {...(catalog?{catalog}:{})} online={online} readOnly center={coordinates[0]!}
           drawing={{sections,anchors:[]}} comparisonPaths={route?[route.geometry.coordinates]:[]} onPick={()=>undefined} endpoints={[
             ...(parking?[{id:parking.parkingId,name:parking.name,coordinate:parking.location.coordinates}]:[])]}/>:null}

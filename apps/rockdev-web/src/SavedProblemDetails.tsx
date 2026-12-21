@@ -1,8 +1,9 @@
+import { Alert, BodyText, Button, Card, ComboBox, ConfirmationDialog, Field, Form, Input, Space, Switch, Tag, TextArea, useFormController } from "@topomare/ui";
 import {ImportedClimbDetails} from './ImportedClimbDetails.js';
 import {GradeChip,ProblemDescription,UnverifiedTag,fieldVerification} from '@topomare/rockexplorer';
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import {useLanguage} from './language.js';
-import {Alert,Button,Card,Form,Input,Modal,Select,Space,Switch,Tag,Typography} from "antd";
+
 import {useState} from "react";
 import {canonicalJson,type CharacteristicMutationValue,type RockdevOfflineFieldProblemV12,
   type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
@@ -22,7 +23,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   const problem=offlineProblemDraft(baseline,offline.queue,offline.actorId);
   const [editing,setEditing]=useState(false),[archiveOpen,setArchiveOpen]=useState(false);
   const [busy,setBusy]=useState(false),[error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
-  const [form]=Form.useForm<Fields>(),[archiveForm]=Form.useForm<{reason:string}>();
+  const form=useFormController<Fields>(),archiveForm=useFormController<{reason:string}>();
   const name=problem.name??`Problem ${problem.number??Number(problem.stableCode.slice(1))}`;
   // The owner's unverified marks (core 2.6.0), shown while the value is still the owner's reading; an edit on this
   // device replaces it (and clears the mark through the correction when it syncs).
@@ -37,13 +38,13 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
   }):[];
   const open=()=>{
     const landing=problem.characteristics.find(value=>value.key==="LANDING");
-    form.setFieldsValue({name:problem.name??"",grade:problem.gradeValue??"",description:problem.description,
+    form.patchValues({name:problem.name??"",grade:problem.gradeValue??"",description:problem.description,
       landing:landing?.key==="LANDING"?landing.value.stars:undefined,
       highball:Boolean(mutation(problem,"HIGHBALL")),tide:Boolean(mutation(problem,"TIDE_DEPENDENT"))});
     setError(undefined);setEditing(true);
   };
   const save=async()=>{
-    const fields=await form.validateFields();
+    const fields=await form.validate();
     const workspace=offline.snapshot?.workspace;
     if((!workspace||!("fieldProblems" in workspace)))return;
     const before:Record<string,unknown>={PROBLEM_NAME:problem.name,GRADE_VALUE:problem.gradeValue,
@@ -70,7 +71,7 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
     finally{setBusy(false);}
   };
   const archive=async()=>{
-    const fields=await archiveForm.validateFields();setBusy(true);setError(undefined);
+    const fields=await archiveForm.validate();setBusy(true);setError(undefined);
     try{
       await offline.queueOperations([{kind:"ARCHIVE_STATE",operationId:crypto.randomUUID(),observedAt:new Date().toISOString(),
         targetKind:"PROBLEM",targetId:problem.problemId,expectedLifecycleRevision:problem.lifecycleRevision,
@@ -85,29 +86,27 @@ export function SavedProblemDetails({problem:baseline}:{problem:RockdevOfflineFi
       <Space wrap>{problem.gradeValue?<GradeChip grade={problem.gradeValue}/>:null}<UnverifiedTag entry={gradeMark}/><Tag>{problem.archiveState==="ACTIVE" ? t("Active") : t("Archived")}</Tag></Space>
       <div style={{whiteSpace:"pre-wrap"}}><ProblemDescription value={problem.description} references={references}/> <UnverifiedTag entry={descriptionMark}/></div>
       <Space wrap><Button disabled={!offline.canCapture("rockdev.topo.draw")||problem.archiveState!=="ACTIVE"} onClick={open}>{t("Edit saved problem details")}</Button>
-        <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.resetFields();setArchiveOpen(true);}}>
+        <Button disabled={!offline.canCapture("rockdev.topo.draw")} onClick={()=>{archiveForm.reset();setArchiveOpen(true);}}>
           {problem.archiveState==="ACTIVE" ? t("Archive saved problem") : t("Restore saved problem")}</Button></Space>
-      {notice?<Typography.Text>{tm(notice)}</Typography.Text>:null}
-      {error?<Alert type="error" message={tm(error)}/>:null}
+      {notice?<BodyText>{tm(notice)}</BodyText>:null}
+      {error?<Alert tone="error" title={tm(error)} />:null}
       </ImportedClimbDetails>
     </Space>
-    <Modal title={t("Edit {value1}", {value1: name})} open={editing} confirmLoading={busy} okText={t("Save on device")} onOk={()=>void save()}
-      onCancel={()=>{if(!busy)setEditing(false);}}>
-      <Form form={form} name={`saved-problem-${problem.problemId}`} layout="vertical">
-        <Form.Item name="name" label={t("Problem name")}><Input maxLength={240}/></Form.Item>
-        <Form.Item name="grade" label={t("Font grade")}><FontGradeSelect/></Form.Item>
-        <Form.Item name="description" label={t("Description")} rules={[{required:true,whitespace:true}]}><ProblemDescriptionInput references={references.filter(p=>p.id!==problem.problemId)}/></Form.Item>
-        <Form.Item name="landing" label={t("Landing")}><Select allowClear options={[1,2,3].map(value=>({value,label:t("{value1} stars", {value1: value})}))}/></Form.Item>
-        <Form.Item name="highball" label={t("Highball")} valuePropName="checked"><Switch/></Form.Item>
-        <Form.Item name="tide" label={t("Tide dependent")} valuePropName="checked"><Switch/></Form.Item>
+    <ConfirmationDialog title={t("Edit {value1}", {value1: name})} open={editing} onDismiss={()=>{if(!busy)setEditing(false);}} confirm={{ busy: busy, label: t("Save on device"), onPress: ()=>void save() }}>
+      <Form controller={form} name={`saved-problem-${problem.problemId}`} layout="vertical">
+        <Field name="name" label={t("Problem name")}><Input maxLength={240} /></Field>
+        <Field name="grade" label={t("Font grade")}><FontGradeSelect/></Field>
+        <Field name="description" label={t("Description")} rules={[{required:true,whitespace:true}]}><ProblemDescriptionInput references={references.filter(p=>p.id!==problem.problemId)}/></Field>
+        <Field name="landing" label={t("Landing")}><ComboBox clearable options={[1,2,3].map(value=>({value,label:t("{value1} stars", {value1: value})}))} /></Field>
+        <Field name="highball" label={t("Highball")} bindChecked><Switch /></Field>
+        <Field name="tide" label={t("Tide dependent")} bindChecked><Switch /></Field>
       </Form>
-      {error?<Alert type="error" message={tm(error)}/>:null}
-    </Modal>
-    <Modal title={problem.archiveState==="ACTIVE" ? t("Archive {value1}", {value1: name}) : t("Restore {value1}", {value1: name})} open={archiveOpen}
-      confirmLoading={busy} okText={t("Save on device")} onOk={()=>void archive()} onCancel={()=>{if(!busy)setArchiveOpen(false);}}>
-      <Form form={archiveForm} name={`saved-problem-archive-${problem.problemId}`} layout="vertical"><Form.Item name="reason" label={t("Reason")} rules={[{required:true,whitespace:true}]}>
-        <Input.TextArea maxLength={2000}/></Form.Item></Form>
-      {error?<Alert type="error" message={tm(error)}/>:null}
-    </Modal>
+      {error?<Alert tone="error" title={tm(error)} />:null}
+    </ConfirmationDialog>
+    <ConfirmationDialog title={problem.archiveState==="ACTIVE" ? t("Archive {value1}", {value1: name}) : t("Restore {value1}", {value1: name})} open={archiveOpen} onDismiss={()=>{if(!busy)setArchiveOpen(false);}} confirm={{ busy: busy, label: t("Save on device"), onPress: ()=>void archive() }}>
+      <Form controller={archiveForm} name={`saved-problem-archive-${problem.problemId}`} layout="vertical"><Field name="reason" label={t("Reason")} rules={[{required:true,whitespace:true}]}>
+        <TextArea maxLength={2000} /></Field></Form>
+      {error?<Alert tone="error" title={tm(error)} />:null}
+    </ConfirmationDialog>
   </Card>;
 }

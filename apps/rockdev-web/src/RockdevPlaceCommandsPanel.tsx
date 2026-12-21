@@ -1,7 +1,8 @@
+import { Alert, BodyParagraph, BodyText, Button, ListRow, RecordList, Space, Tag } from "@topomare/ui";
 import {developmentStageLabel} from './presentation-registry.js';
 import {useLanguage} from './language.js';
 import type { RockdevPlaceMerginCommand } from "@topomare/rockdev-contracts";
-import { Alert, Button, List, Space, Tag, Typography } from "antd";
+
 import { RefreshCw } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { loadPlaceCommands } from "./place-api.js";
@@ -60,34 +61,31 @@ export function RockdevPlaceCommandsPanel({ placeId, online, refreshVersion, onS
     return () => { controller.abort(); clearTimeout(timer); };
   }, [placeId, online, cursor, revision, refreshVersion, onSettled]);
 
-  if (!online) return <Typography.Text type="secondary">{t("Mergin command status is available when online.")}</Typography.Text>;
+  if (!online) return <BodyText type="secondary">{t("Mergin command status is available when online.")}</BodyText>;
   return <section aria-label={t("Mergin commands")}>
     <Space wrap>
-      <Typography.Text strong>{t("Mergin changes")}</Typography.Text>
-      <Button size="small" icon={<RefreshCw size={14} />} loading={loading}
-        onClick={() => { setCursors([undefined]); setRevision(value => value + 1); }}>{t("Refresh changes")}</Button>
+      <BodyText strong>{t("Mergin changes")}</BodyText>
+      <Button size="small" icon={<RefreshCw size={14} />} busy={loading} onClick={() => { setCursors([undefined]); setRevision(value => value + 1); }}>{t("Refresh changes")}</Button>
     </Space>
-    <Typography.Paragraph type="secondary">{t("Changes appear in the place after Mergin confirms and reconciles them. Pending changes update automatically.")}</Typography.Paragraph>
-    {error ? <Alert type="warning" message={t("Could not refresh Mergin changes")} description={tm(error)} /> : null}
-    <List loading={loading} dataSource={page?.commands ?? []} locale={{ emptyText: t(error ? "Command history is unavailable." : "No Mergin changes recorded.") }}
-      renderItem={command => <List.Item key={command.commandId}>
+    <BodyParagraph type="secondary">{t("Changes appear in the place after Mergin confirms and reconciles them. Pending changes update automatically.")}</BodyParagraph>
+    {error ? <Alert tone="warning" title={t("Could not refresh Mergin changes")} detail={tm(error)} /> : null}
+    <RecordList loading={loading} records={page?.commands ?? []} emptyMessage={t(error ? "Command history is unavailable." : "No Mergin changes recorded.")} renderRow={command => <ListRow key={command.commandId}>
         <Space direction="vertical" size={4}>
-          <Space wrap><Typography.Text strong>{t(operationLabels[command.request.operation])}</Typography.Text>
+          <Space wrap><BodyText strong>{t(operationLabels[command.request.operation])}</BodyText>
             <Tag color={command.status === "applied" ? "green" : terminal.has(command.status) ? "red" : "blue"}>{t(command.status)}</Tag></Space>
-          {command.request.operation === "RENAME" ? <Typography.Text>{command.request.name}</Typography.Text> : null}
-          {command.request.operation === "LIFECYCLE" ? <Typography.Text>{t(developmentStageLabel(command.request.lifecycle))}</Typography.Text> : null}
-          <Typography.Text>{command.request.reason}</Typography.Text>
-          <Typography.Text type="secondary">{t("Requested {value1} · updated {value2}", {value1: new Date(command.createdAt).toLocaleString(dateLocale), value2: new Date(command.statusAt).toLocaleString(dateLocale)})}</Typography.Text>
-          <Typography.Text type="secondary">{command.source.projectId}{command.sourceProjectVersion !== undefined ? t(" · version {value1}", {value1: command.sourceProjectVersion}) : ""}</Typography.Text>
-          {command.failureCode ? <Alert type="warning" message={t("This change needs attention")} description={command.failureCode} /> : null}
-          <Typography.Text type="secondary" copyable={{ text: command.commandId }}>{t("Command {value1}", {value1: command.commandId})}</Typography.Text>
-          <Typography.Text type="secondary">{t("Requested by {value1}", {value1: command.actor.subject})}</Typography.Text>
+          {command.request.operation === "RENAME" ? <BodyText>{command.request.name}</BodyText> : null}
+          {command.request.operation === "LIFECYCLE" ? <BodyText>{t(developmentStageLabel(command.request.lifecycle))}</BodyText> : null}
+          <BodyText>{command.request.reason}</BodyText>
+          <BodyText type="secondary">{t("Requested {value1} · updated {value2}", {value1: new Date(command.createdAt).toLocaleString(dateLocale), value2: new Date(command.statusAt).toLocaleString(dateLocale)})}</BodyText>
+          <BodyText type="secondary">{command.source.projectId}{command.sourceProjectVersion !== undefined ? t(" · version {value1}", {value1: command.sourceProjectVersion}) : ""}</BodyText>
+          {command.failureCode ? <Alert tone="warning" title={t("This change needs attention")} detail={command.failureCode} /> : null}
+          <BodyText type="secondary" copyable={{ text: command.commandId }}>{t("Command {value1}", {value1: command.commandId})}</BodyText>
+          <BodyText type="secondary">{t("Requested by {value1}", {value1: command.actor.subject})}</BodyText>
         </Space>
-      </List.Item>} />
+      </ListRow>} />
     <Space>
       <Button size="small" disabled={loading || cursors.length === 1} onClick={() => setCursors(values => values.slice(0, -1))}>{t("Newer changes")}</Button>
-      <Button size="small" disabled={loading || !page?.nextCursor}
-        onClick={() => { if (page?.nextCursor) setCursors(values => [...values, page.nextCursor!]); }}>{t("Older changes")}</Button>
+      <Button size="small" disabled={loading || !page?.nextCursor} onClick={() => { if (page?.nextCursor) setCursors(values => [...values, page.nextCursor!]); }}>{t("Older changes")}</Button>
     </Space>
   </section>;
 }

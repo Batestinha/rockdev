@@ -15,8 +15,8 @@ export async function runLazyMapRetentionChecks(page,{functional,checks,counts})
       await page.getByRole('button',{name:'Administration',exact:true}).click();
       await page.getByRole('button',{name:'Providers and diagnostics',exact:true}).click();
       await page.getByRole('combobox',{name:'3D provider',exact:true}).waitFor();
-      await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).locator('.ant-select-selector').click();
-      await page.locator('.ant-select-item-option').filter({hasText:mode==='cesium-ion'?/^Cesium ion$/:/^Google Maps 3D$/}).click();
+      await page.getByRole('combobox',{name:'3D provider',exact:true}).click();
+      await page.locator('[data-ui=select-option]').filter({hasText:mode==='cesium-ion'?/^Cesium ion$/:/^Google Maps 3D$/}).click();
       await page.getByRole('button',{name:'Open selected 3D view',exact:true}).click();
       if(mode==='cesium-ion'){await page.locator('.cesium-map-host').waitFor();assert((await page.locator('.cesium-map-host').boundingBox()).height>600,'Native 3D renderer must fill the explorer frame');await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});}
       else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);

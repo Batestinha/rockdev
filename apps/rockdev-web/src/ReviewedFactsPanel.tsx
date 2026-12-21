@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, BodyText, Button, Card, Checkbox, Space, Tag, TextArea } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Alert,Button,Card,Checkbox,Input,Space,Tag,Typography} from 'antd';
+
 import {apiRequest,platformRequest} from '@topomare/rockdev-web-ui';
 import {ReviewedPlaceDraftV1Schema,ReviewedPlaceStatusV1Schema,RockdevDeliveryAuthorizationV1Schema,SourceSpatialObservationV1Schema,type ReviewedPlaceDraftV1,type ReviewedPlaceStatusV1} from '@topomare/rockdev-contracts';
 import {type RockdevPlaceV4} from './current-places.js';
@@ -39,26 +40,26 @@ export function ReviewedFactsPanel({place}:{place:RockdevPlaceV4}){
     setStatus(next);setDraft(undefined);setChecked(false);
   });
   return <Card size="small" title={t('Reviewed facts for RockDB')}><Space direction="vertical" style={{width:'100%'}}>
-    <Typography.Paragraph>{t('Share this place once. Later reviewed changes are sent automatically. Working edits remain here until reviewed.')}</Typography.Paragraph>
-    {error?<Alert type="error" message={tm(error)}/>:null}
-    {place.lifecycle==='BUSTED'?<Alert type="info" message={t('This place is Busted. Withdraw any facts previously shared.')}/>:null}
+    <BodyParagraph>{t('Share this place once. Later reviewed changes are sent automatically. Working edits remain here until reviewed.')}</BodyParagraph>
+    {error?<Alert tone="error" title={tm(error)} />:null}
+    {place.lifecycle==='BUSTED'?<Alert tone="info" title={t('This place is Busted. Withdraw any facts previously shared.')} />:null}
     {status?<Space wrap><Tag>{t(status.shared?'Shared':'Not shared')}</Tag>{status.delivery!=='UNSHARED'?<Tag>{t(deliveryLabels[status.delivery])}</Tag>:null}
       {status.changedSinceReview?<Tag color="orange">{t('Changes need review')}</Tag>:null}</Space>:null}
-    {status?.receipt?<Typography.Paragraph type="secondary">{t('RockDB received {count} fact revisions at {time}.',{count:status.receipt.revisionIds.length,time:new Date(status.receipt.receivedAt).toLocaleString(dateLocale)})}</Typography.Paragraph>:null}
-    {status?.lastError?<Alert type="warning" message={t('Delivery is retained for retry')} description={status.lastError}/>:null}
+    {status?.receipt?<BodyParagraph type="secondary">{t('RockDB received {count} fact revisions at {time}.',{count:status.receipt.revisionIds.length,time:new Date(status.receipt.receivedAt).toLocaleString(dateLocale)})}</BodyParagraph>:null}
+    {status?.lastError?<Alert tone="warning" title={t('Delivery is retained for retry')} detail={status.lastError} />:null}
     <Space wrap>
       {status?.shared?<Checkbox checked={withdraw} disabled={busy} onChange={e=>{setWithdraw(e.target.checked);setDraft(undefined);setChecked(false);}}>{t('Withdraw shared facts')}</Checkbox>:null}
-      <Button loading={busy} onClick={()=>void prepare()} disabled={withdraw&&!reason.trim()||place.lifecycle==='BUSTED'&&!withdraw}>{t('Prepare facts for review')}</Button></Space>
-    {withdraw?<Input.TextArea aria-label={t('Withdrawal reason')} value={reason} onChange={e=>{setReason(e.target.value);setDraft(undefined);setChecked(false);}} maxLength={2000}/>:null}
-    {draft?<><Typography.Paragraph>{t('Only the following revisions will be shared. Unknown location accuracy stays unknown.')}</Typography.Paragraph>
+      <Button busy={busy} onClick={()=>void prepare()} disabled={withdraw&&!reason.trim()||place.lifecycle==='BUSTED'&&!withdraw}>{t('Prepare facts for review')}</Button></Space>
+    {withdraw?<TextArea aria-label={t('Withdrawal reason')} value={reason} onChange={e=>{setReason(e.target.value);setDraft(undefined);setChecked(false);}} maxLength={2000} />:null}
+    {draft?<><BodyParagraph>{t('Only the following revisions will be shared. Unknown location accuracy stays unknown.')}</BodyParagraph>
       {draft.payload.facts.map(f=>{const location=f.field==='spatial_observation'&&f.operation==='upsert'?SourceSpatialObservationV1Schema.parse(f.value):null;
         return <div key={f.revisionId}><strong>{t(factLabels[f.field]??f.field.replaceAll('_',' '))}</strong> · {t(f.operation==='retract'?'withdraw':'update')} · {t(f.visibility.toLowerCase())}
           {location?<p>{t(location.role.replaceAll('_',' '))}: {location.normalized?.geometry.type==='Point'?`${location.normalized.geometry.coordinates[1]}, ${location.normalized.geometry.coordinates[0]}`:t('Recorded geometry')} · {t('Accuracy unknown')}{location.extent?` · ${t('Curated extent')}`:''}</p>:null}
-          <Typography.Paragraph>{f.operation==='retract'?f.retractionReason:typeof f.value==='string'?f.value:f.field==='climbing_discipline'?disciplineText(f.value,t):f.field==='climbing_problem'?problemSummary(f.value):f.field==='protected_source_reference'?t('Protected topo and photo reference; media remain protected'):f.field==='access_context'?String((f.value as {name:string}).name):f.field==='subject_relation'?t('Recorded parent place'):f.field.startsWith('characteristic:')?Object.entries((f.value as {payload:Record<string,unknown>}).payload).map(([key,value])=>`${key.replaceAll('_',' ')}: ${Array.isArray(value)?value.join(', '):String(value)}`).join(' · '):null}</Typography.Paragraph>
-          <Typography.Text type="secondary">{f.derivation.scannerDerived?t('Includes scanner-derived evidence'):t('Reviewed place information')} · {t('Place version')} {draft.placeRevision}</Typography.Text>
+          <BodyParagraph>{f.operation==='retract'?f.retractionReason:typeof f.value==='string'?f.value:f.field==='climbing_discipline'?disciplineText(f.value,t):f.field==='climbing_problem'?problemSummary(f.value):f.field==='protected_source_reference'?t('Protected topo and photo reference; media remain protected'):f.field==='access_context'?String((f.value as {name:string}).name):f.field==='subject_relation'?t('Recorded parent place'):f.field.startsWith('characteristic:')?Object.entries((f.value as {payload:Record<string,unknown>}).payload).map(([key,value])=>`${key.replaceAll('_',' ')}: ${Array.isArray(value)?value.join(', '):String(value)}`).join(' · '):null}</BodyParagraph>
+          <BodyText type="secondary">{f.derivation.scannerDerived?t('Includes scanner-derived evidence'):t('Reviewed place information')} · {t('Place version')} {draft.placeRevision}</BodyText>
         </div>;})}
       <Checkbox checked={checked} onChange={e=>setChecked(e.target.checked)} disabled={busy}>{t('I reviewed these facts and their locations')}</Checkbox>
-      <Button type="primary" loading={busy} disabled={!checked} onClick={()=>void approve()}>{t(status?.shared?'Approve changes':'Approve and share place')}</Button>
+      <Button variant="primary" busy={busy} disabled={!checked} onClick={()=>void approve()}>{t(status?.shared?'Approve changes':'Approve and share place')}</Button>
     </>:null}
   </Space></Card>;
 }

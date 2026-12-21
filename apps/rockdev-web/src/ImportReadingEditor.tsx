@@ -1,4 +1,5 @@
-import {Alert,Button,Input,InputNumber,Select,Space,Typography} from 'antd';
+import { Alert, BodyText, Button, ComboBox, Input, InputNumber, Space, TextArea } from "@topomare/ui";
+
 import {useRef,useState} from 'react';
 import {ImportsError,printedReadings,saveImportReading} from './imports-api.js';
 import {useLanguage} from './language.js';
@@ -35,20 +36,17 @@ export function ImportReadingEditor({fact,canEdit,disabled,proposal,path,digest,
     }finally{setBusy(false);onBusy(false);}
   }
   return <Space direction="vertical" size="small">
-    <Typography.Text>{label} · {options.length?options.map(format).join(' / '):format(fact.value)}</Typography.Text>
-    {fact.doubtful||fact.uncertain?<Typography.Text type="warning">{t(fact.doubtful?'Needs a decision':'Uncertain reading')}</Typography.Text>:null}
-    {fact.verificationNote?<Typography.Text type="secondary">{fact.verificationNote}</Typography.Text>:null}
-    {canEdit&&(scalar||options.length>0)&&!editing?<Button type="link" disabled={disabled} onClick={start}>{t('Edit reading')}</Button>:null}
+    <BodyText>{label} · {options.length?options.map(format).join(' / '):format(fact.value)}</BodyText>
+    {fact.doubtful||fact.uncertain?<BodyText type="warning">{t(fact.doubtful?'Needs a decision':'Uncertain reading')}</BodyText>:null}
+    {fact.verificationNote?<BodyText type="secondary">{fact.verificationNote}</BodyText>:null}
+    {canEdit&&(scalar||options.length>0)&&!editing?<Button variant="link" disabled={disabled} onClick={start}>{t('Edit reading')}</Button>:null}
     {canEdit&&editing?<Space direction="vertical">
-      {options.length?<Select aria-label={t('Printed reading')} placeholder={t('Choose a printed reading')} value={choice}
-        options={options.map((item,index)=>({value:index,label:format(item)}))} onChange={setChoice}/>:
-        typeof fact.value==='boolean'?<Select aria-label={label} value={String(value)} onChange={v=>setValue(v==='true')}
-          options={[{value:'true',label:t('Yes')},{value:'false',label:t('No')}]}/>:
-        typeof fact.value==='number'?<InputNumber aria-label={label} value={typeof value==='number'?value:null}
-          onChange={next=>{if(next!==null)setValue(next);}}/>:<Input.TextArea aria-label={label} value={String(value??'')} onChange={event=>setValue(event.target.value)}/>}
-      <Input aria-label={t('Source note (optional)')} placeholder={t('Source note (optional)')} value={note} maxLength={2000} onChange={e=>setNote(e.target.value)}/>
-      {error?<Alert type="error" message={t('Could not save the reading. Refresh the proposal before retrying.')}/>:null}
-      <Space wrap><Button loading={busy} disabled={disabled||Boolean(options.length&&choice===undefined)} onClick={()=>void save()}>{t('Save correction')}</Button>
+      {options.length?<ComboBox aria-label={t('Printed reading')} placeholder={t('Choose a printed reading')} value={choice} options={options.map((item,index)=>({value:index,label:format(item)}))} onChange={setChoice} />:
+        typeof fact.value==='boolean'?<ComboBox aria-label={label} value={String(value)} onChange={v=>setValue(v==='true')} options={[{value:'true',label:t('Yes')},{value:'false',label:t('No')}]} />:
+        typeof fact.value==='number'?<InputNumber aria-label={label} value={typeof value==='number'?value:null} onChange={next=>{if(next!==null)setValue(next);}} />:<TextArea aria-label={label} value={String(value??'')} onChange={event=>setValue(event.target.value)} />}
+      <Input aria-label={t('Source note (optional)')} placeholder={t('Source note (optional)')} value={note} maxLength={2000} onChange={e=>setNote(e.target.value)} />
+      {error?<Alert tone="error" title={t('Could not save the reading. Refresh the proposal before retrying.')} />:null}
+      <Space wrap><Button busy={busy} disabled={disabled||Boolean(options.length&&choice===undefined)} onClick={()=>void save()}>{t('Save correction')}</Button>
         <Button disabled={disabled||busy} onClick={()=>setEditing(false)}>{t('Cancel')}</Button></Space>
     </Space>:null}
   </Space>;

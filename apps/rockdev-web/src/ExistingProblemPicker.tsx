@@ -1,5 +1,6 @@
+import { ActionMenu, Alert, Button, Space } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Dropdown,Space} from 'antd';
+
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {RockdevUndrawnProblemSchema,type RockdevUndrawnProblem} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
@@ -22,7 +23,7 @@ export function ExistingProblemPicker({boulderId,photoId,disabled,onAttached}:{b
    setProblems(values=>values.filter(p=>p.problemId!==id));pending.current=undefined;await onAttached(id);
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
  };
- return <Space direction="vertical">{problems.length?<Dropdown menu={{items:problems.map(p=>({key:p.problemId,label:<>{p.name}{p.grade?<span>{p.grade}</span>:null}</>})),onClick:({key})=>void attach(key)}} trigger={['click']} disabled={disabled||busy}>
-  <Button loading={busy}>{t('Draw existing climb')}</Button>
- </Dropdown>:null}{error?<Alert type="warning" message={tm(error)}/>:null}</Space>;
+ return <Space direction="vertical">{problems.length?<ActionMenu actions={problems.map(p=>({key:p.problemId,label:<>{p.name}{p.grade?<span>{p.grade}</span>:null}</>}))} onAction={(key)=>void attach(key)} activation="click" disabled={disabled||busy}>
+  <Button busy={busy}>{t('Draw existing climb')}</Button>
+ </ActionMenu>:null}{error?<Alert tone="warning" title={tm(error)} />:null}</Space>;
 }

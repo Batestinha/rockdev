@@ -1,4 +1,5 @@
-import {Button,Checkbox,Segmented,Select,Space,Switch,Tag,Typography} from 'antd';
+import { BodyParagraph, BodyText, Button, Checkbox, ComboBox, Segmented, Space, Tag } from "@topomare/ui";
+
 import {DEFAULT_CONTAINER_BOUNDARY_COLORS,type CharacteristicFilterQueryV2,type ContainerBoundaryColors} from '@topomare/rockdev-contracts';
 import {CharacteristicFilterControl} from './CharacteristicFilterControl.js';
 import {MapVectorSymbol} from './MapVectorSymbol.js';
@@ -25,35 +26,28 @@ export function ResultsFilters({value,actions,containerColors=DEFAULT_CONTAINER_
   const {t}=useLanguage();
   return <Space direction="vertical" size="middle" className="results-filters" style={{width:'100%'}}>
     <section aria-label={t('Results')}>
-      <Typography.Text strong>{t('Results')}</Typography.Text>
-      <Typography.Paragraph type="secondary">{t('Applies to search and the List. Archived records remain hidden on the map.')}</Typography.Paragraph>
+      <BodyText strong>{t('Results')}</BodyText>
+      <BodyParagraph type="secondary">{t('Applies to search and the List. Archived records remain hidden on the map.')}</BodyParagraph>
       <Space wrap>
-        <Select allowClear aria-label={t('Filter record type')} placeholder={t('All types')} value={value.kind??null} style={{width:200}}
-          onChange={kind=>actions.onKind(kind??undefined)} options={[...recordKinds,...(['CLIFF_TO_APRON'].includes(value.kind??'')?[value.kind!]:[])]
-            .map(kind=>({value:kind,label:t(recordKindLabel(kind))}))}/>
-        {value.kind!=='CLIMBING_FACILITY'?<Select allowClear aria-label={t('Filter stage')} placeholder={t('All stages')} value={value.stage??null} style={{width:200}}
-          onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation).filter(stage=>stage!=='BUSTED'),'UNREVIEWED'].map(stage=>({value:stage as BrowseStage,label:t(developmentStageLabel(stage))}))}/>:null}
-        <Segmented aria-label={t('Archived records')} value={value.archive} onChange={archive=>actions.onArchive(archive as BrowseArchive)}
-          options={[{value:'ACTIVE',label:t('Active')},{value:'ARCHIVED',label:t('Archived')},{value:'ALL',label:t('Active and archived')}]}/>
-        <label className="legend-filter-row"><Checkbox aria-label={t('Pending review only')} checked={value.pendingOnly}
-          onChange={event=>actions.onPendingOnly(event.target.checked)}/>{t('Pending review only')}</label>
+        <ComboBox clearable aria-label={t('Filter record type')} placeholder={t('All types')} value={value.kind??null} style={{width:200}} onChange={kind=>actions.onKind(kind??undefined)} options={[...recordKinds,...(['CLIFF_TO_APRON'].includes(value.kind??'')?[value.kind!]:[])]
+            .map(kind=>({value:kind,label:t(recordKindLabel(kind))}))} />
+        {value.kind!=='CLIMBING_FACILITY'?<ComboBox clearable aria-label={t('Filter stage')} placeholder={t('All stages')} value={value.stage??null} style={{width:200}} onChange={stage=>actions.onStage(stage??undefined)} options={[...Object.keys(lifecyclePresentation).filter(stage=>stage!=='BUSTED'),'UNREVIEWED'].map(stage=>({value:stage as BrowseStage,label:t(developmentStageLabel(stage))}))} />:null}
+        <Segmented aria-label={t('Archived records')} value={value.archive} onChange={archive=>actions.onArchive(archive as BrowseArchive)} options={[{value:'ACTIVE',label:t('Active')},{value:'ARCHIVED',label:t('Archived')},{value:'ALL',label:t('Active and archived')}]} />
+        <label className="legend-filter-row"><Checkbox aria-label={t('Pending review only')} checked={value.pendingOnly} onChange={event=>actions.onPendingOnly(event.target.checked)} />{t('Pending review only')}</label>
       </Space>
       {value.kind!=='CLIMBING_FACILITY'?<CharacteristicFilterControl inline value={value.characteristics} onChange={actions.onCharacteristics}/>:null}
     </section>
     <section aria-label={t('Shown on the map')}>
-      <Typography.Text strong>{t('Shown on the map')}</Typography.Text>
-      <Typography.Paragraph type="secondary">{t('Hides object types or stages on the map only. The List is unaffected.')}</Typography.Paragraph>
-      <div className="legend-filter-heading"><Button type="link" size="small" onClick={()=>actions.onMapKinds([...mapVectorKinds])}>{t('All')}</Button>
-        <Button type="link" size="small" onClick={()=>actions.onMapKinds([])}>{t('None')}</Button></div>
+      <BodyText strong>{t('Shown on the map')}</BodyText>
+      <BodyParagraph type="secondary">{t('Hides object types or stages on the map only. The List is unaffected.')}</BodyParagraph>
+      <div className="legend-filter-heading"><Button variant="link" size="small" onClick={()=>actions.onMapKinds([...mapVectorKinds])}>{t('All')}</Button>
+        <Button variant="link" size="small" onClick={()=>actions.onMapKinds([])}>{t('None')}</Button></div>
       <div className="legend-vector-filters">{mapVectorKindGroups.map(group=><label className="legend-filter-row" key={group.id}>
-        <Checkbox aria-label={t('Show {kind} objects',{kind:t(group.label)})} checked={group.kinds.every(kind=>value.mapKinds.includes(kind))}
-          indeterminate={group.kinds.some(kind=>value.mapKinds.includes(kind))&&!group.kinds.every(kind=>value.mapKinds.includes(kind))}
-          onChange={event=>actions.onMapKinds(toggleMapVectorGroup(value.mapKinds,group.kinds,event.target.checked))}/>
+        <Checkbox aria-label={t('Show {kind} objects',{kind:t(group.label)})} checked={group.kinds.every(kind=>value.mapKinds.includes(kind))} indeterminate={group.kinds.some(kind=>value.mapKinds.includes(kind))&&!group.kinds.every(kind=>value.mapKinds.includes(kind))} onChange={event=>actions.onMapKinds(toggleMapVectorGroup(value.mapKinds,group.kinds,event.target.checked))} />
         {vectorSymbol(group.id)}<span>{t(group.label)}{group.id in containerColors?<i className="legend-container-boundary" aria-hidden="true"
           data-container-boundary={group.id} style={{borderColor:containerColors[group.id as keyof ContainerBoundaryColors]}}/>:null}</span></label>)}</div>
       <div className="legend-stage-filters">{mapVectorStages.map(stage=>{const item=candidateStatusPresentation[stage];return <label className="legend-filter-row" key={stage}>
-        <Checkbox aria-label={t('Show {stage}',{stage:t(item.label)})} checked={value.mapStages.includes(stage)}
-          onChange={event=>actions.onMapStages(event.target.checked?[...new Set([...value.mapStages,stage])]:value.mapStages.filter(item=>item!==stage))}/>
+        <Checkbox aria-label={t('Show {stage}',{stage:t(item.label)})} checked={value.mapStages.includes(stage)} onChange={event=>actions.onMapStages(event.target.checked?[...new Set([...value.mapStages,stage])]:value.mapStages.filter(item=>item!==stage))} />
         <span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span><span>{t(item.label)}</span></label>;})}</div>
     </section>
   </Space>;
@@ -78,6 +72,6 @@ export function AppliedFilterChips({value,actions}:{value:ResultsFilterState;act
   if(!chips.length)return null;
   return <div className="applied-filter-chips" role="group" aria-label={t('Applied filters')}>
     {chips.map(chip=><Tag key={chip.key} closable closeIcon={<span aria-label={t('Remove filter: {label}',{label:chip.label})}>×</span>} onClose={event=>{event.preventDefault();chip.clear();}}>{chip.label}</Tag>)}
-    {chips.length>1?<Button type="link" size="small" onClick={()=>{for(const chip of chips)chip.clear();}}>{t('Clear all filters')}</Button>:null}
+    {chips.length>1?<Button variant="link" size="small" onClick={()=>{for(const chip of chips)chip.clear();}}>{t('Clear all filters')}</Button>:null}
   </div>;
 }

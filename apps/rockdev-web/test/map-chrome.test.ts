@@ -40,7 +40,7 @@ describe("compact map chrome", () => {
     expect(workspace).toContain('className="workspace-global-notices"');
     expect(styles).not.toContain('.app-shell-content > .rockdev-alert');
     expect(declarationBlock('.workspace-global-notices')).toContain('z-index: 4;');
-    expect(declarationBlock('.workspace-global-notices .ant-btn')).toContain('white-space: normal;');
+    expect(declarationBlock('.workspace-global-notices [data-ui=button]')).toContain('white-space: normal;');
   });
   it('places OSM roads directly above the independent OSM trails control',()=>{
     const noop=()=>{};

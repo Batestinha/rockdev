@@ -1,8 +1,9 @@
+import { Alert, Button } from "@topomare/ui";
 import {useRecordMediaUrls} from './record-view-media.js';
 import {RecordDetails,RecordNavigation,normalizeRecordSection,type RecordSectionContent} from '@topomare/rockexplorer';
 import type {RecordViewV2} from '@topomare/rockexplorer/climbing/record-view';
 import {useEffect,useState,type ReactNode} from 'react';
-import {Alert,Button} from 'antd';
+
 import {IngestionDetails,ClimbDeliveryDetails,ExplorerProvider,PlaceSections,useExplorerLanguage,type PlaceSection} from '@topomare/rockexplorer';
 
 /** A draft's sections in the shared panel's own words (Rockexplorer translates them, as on the record itself). */
@@ -44,7 +45,7 @@ export function ImportedClimbDetails({id,record,online=true,children,sources,onD
    <RecordDetails view={view} section={section} imageUrl={imageUrl} onSelect={next=>{setSelected(next);setSection(undefined);}} content={content}/>
   </ExplorerProvider>;
  }
- if(!onDraftChange)return error?<Alert type="warning" message={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>}/>:<div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
+ if(!onDraftChange)return error?<Alert tone="warning" title={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>} />:<div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
  // Authoring drafts are deliberately separate from accepted owner records. A draft has the shared sections a climb or cliff
  // has: Details (the editable facts and statements), its topo structure, and Sources.
  const draftSections:readonly {key:PlaceSection;label:string}[]=[{key:'details',label:'Details'},
@@ -54,7 +55,7 @@ export function ImportedClimbDetails({id,record,online=true,children,sources,onD
   <DraftSections kind={value?.kind??'PROBLEM'} items={draftSections} active={active} onChange={setSection}/>
   <RecordSourceCredits id={id} record={value} online={online&&(!onDraftChange||Boolean(value?.revision))}/>
   {loading?<div role="status">{t('Loading…')}</div>:null}
-  {error?<Alert type="warning" message={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>}/>:null}
+  {error?<Alert tone="warning" title={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>} />:null}
   {typeof children==='function'?children(active):active==='details'?children??<p style={{whiteSpace:'pre-wrap'}}>{value?.description||t('Not recorded')}</p>:null}
   {value&&active==='details'?<ClimbingInformationEditor record={value} online={online} section="details" onDraftChange={onDraftChange} onChanged={()=>setVersion(v=>v+1)}/>:null}
   {active==='sources'?<>{sources}{value?<><IngestionDetails topos={value.media.flatMap(m=>m.preparation?[m.preparation]:[])}/>

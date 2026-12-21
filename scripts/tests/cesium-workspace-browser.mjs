@@ -42,7 +42,7 @@ const resumeFromMyWork=async page=>{
   await page.locator('.workspace-task-rail').getByRole('button',{name:/^My work/}).click();
   await page.getByRole('region',{name:'My work',exact:true}).getByRole('button',{name:'Resume',exact:true}).first().click();
 };
-const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card [data-ui=segmented]').getByText(label,{exact:true}).click();
 
 
 process.umask(0o077);
@@ -296,7 +296,7 @@ try{
     assert(requests[path]>=24,'Navigation must continue publishing fresh viewport data: '+path);
   // Memoization must not turn current controls into stale snapshots.
   // Object, stage and characteristic filters share the Filters drawer.
-  await page.locator('.workspace-filter-toggle').click();await page.locator('.ant-drawer-open .results-filters').waitFor();
+  await page.locator('.workspace-filter-toggle').click();await page.locator('[data-ui=drawer] .results-filters').waitFor();
   const boulder=page.getByRole('checkbox',{name:'Show Boulder objects',exact:true});
   await boulder.uncheck();assert(!await boulder.isChecked());await boulder.check();assert(await boulder.isChecked());
   const stage=page.locator('.legend-stage-filters input[type=checkbox]').first(),stageBefore=await stage.isChecked();
@@ -309,7 +309,7 @@ try{
   const cleared=page.waitForResponse(response=>{const u=new URL(response.url());return u.pathname==='/api/v1/rockdev/map-nodes/viewport'&&
     u.searchParams.get('characteristicFilters')==='[]';});
   await page.getByRole('button',{name:'Clear characteristics',exact:true}).click();await cleared;assert(!await filter.isChecked());
-  await page.locator('.ant-drawer-open .ant-drawer-close').click();await page.locator('.ant-drawer-open').waitFor({state:'detached'}).catch(()=>undefined);
+  await page.locator('[data-ui=drawer] [data-ui=drawer-close]').click();await page.locator('[data-ui=drawer]').waitFor({state:'detached'}).catch(()=>undefined);
   functional.push('characteristic edits and clear reach fresh map queries');
   await startAddBoulder(page);await choosePositionSource(page,'Coordinates');
   const name=page.getByLabel('Location name (optional)',{exact:true});await name.fill('Retained local regression draft');
@@ -376,8 +376,8 @@ try{
     if(await account.isVisible()&&await account.getAttribute('aria-expanded')!=='true')await account.click();
     await page.locator('.workspace-account-actions button').filter({hasText:from==='pt'?'Preferências':'Preferences'}).first().click();
     const preferences=page.locator('.workspace-detail-panel:not([hidden])');
-    await preferences.locator('.ant-select').filter({has:page.getByRole('combobox',{name:from==='pt'?'Idioma':'Language',exact:true})}).locator('.ant-select-selector').click();
-    await page.locator('.ant-select-item-option').filter({hasText:to==='pt'?'Português':'English'}).click();
+    await preferences.getByRole('combobox',{name:from==='pt'?'Idioma':'Language',exact:true}).click();
+    await page.locator('[data-ui=select-option]').filter({hasText:to==='pt'?'Português':'English'}).click();
     await page.waitForFunction(lang=>document.documentElement.lang===lang,to==='pt'?'pt-PT':'en');
     if(await account.isVisible()&&await account.getAttribute('aria-expanded')==='true')await account.click();
     await preferences.getByRole('button',{name:to==='pt'?'Fechar seleção':'Close selection',exact:true}).click();

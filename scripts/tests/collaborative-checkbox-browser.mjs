@@ -20,14 +20,14 @@ const initialHighball={key:'HIGHBALL',valueSchemaVersion:1,value:{}};
 const landing={key:'LANDING',valueSchemaVersion:1,value:{stars:3}};
 const {outputFiles}=await build({absWorkingDir:root,stdin:{contents:`
   import React from 'react';import {createRoot} from 'react-dom/client';
-  import {ConfigProvider} from 'antd';
+  import {Application} from '@topomare/ui';
   import {RockdevOfflineProvider} from './apps/rockdev-web/src/RockdevOfflineContext.tsx';
   import {CollaborativeProblemEditor} from './apps/rockdev-web/src/CollaborativeProblemEditor.tsx';
   import {saveConnectedDraft,readConnectedDraft} from './apps/rockdev-web/src/connected-draft-store.ts';
   window.drafts={saveConnectedDraft,readConnectedDraft};
   function Fixture(){const [open,setOpen]=React.useState(true);
     window.fixture={close:()=>setOpen(false)};
-    return React.createElement(ConfigProvider,null,React.createElement(RockdevOfflineProvider,
+    return React.createElement(Application,null,React.createElement(RockdevOfflineProvider,
       {session:{authenticated:true,user:{id:'${actorId}',displayName:'Synthetic operator'}}},
       React.createElement('button',{id:'outside'},'Outside'),
       open?React.createElement(CollaborativeProblemEditor,{problem:window.problem,onActivity:()=>{}}):null));}

@@ -1,3 +1,4 @@
+import { Alert, BodyText, Button, Checkbox, ComboBox, Input, InputNumber, Space, Tag } from "@topomare/ui";
 import {useRopedSource} from './roped-source.js';
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import {UnverifiedTag,type ProblemReference} from '@topomare/rockexplorer';
@@ -5,7 +6,7 @@ import type {VerificationEntry} from '@topomare/rockexplorer/climbing/unverified
 import {useLanguage} from './language.js';
 import {FontGradeSelect} from "./FontGradeSelect.js";
 import {canonicalJson,ROCKDEV_LINE_COLORS,ROCKDEV_DEFAULT_LINE_COLOR,type RockdevProblemRecordV2} from "@topomare/rockdev-contracts";
-import {Alert,Button,Checkbox,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
+
 import {useCallback,useEffect,useRef,useState} from "react";
 import {commitField,focusField,readField,releaseField,type LeaseState} from "./collaboration-api.js";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
@@ -251,12 +252,11 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
     return()=>window.clearInterval(poll);
   },[fields,offline.online,target]);
 
-  const status=(key:Key)=>fields[key].status==="idle"?null:<Typography.Text type={
-    ["stale","locked","revoked","offline"].includes(fields[key].status)||
+  const status=(key:Key)=>fields[key].status==="idle"?null:<BodyText type={["stale","locked","revoked","offline"].includes(fields[key].status)||
       fields[key].message?.includes("projection failed")?"danger":"secondary"}>
     {t(fields[key].message??({focused:"Editing",saving:"Saving…",saved:"Saved · Mergin projection pending",
       locked:"Locked by another editor",stale:"Newer saved value",revoked:"Access revoked",offline:"Offline draft retained"} as Record<string,string>)[fields[key].status]??fields[key].status)}
-  </Typography.Text>;
+  </BodyText>;
   const resolve=(key:Key,useDraft:boolean)=>{
     const state=fields[key],slot=slots.current[key];
     if(useDraft&&state.currentRevision){slot.revision=state.currentRevision;slot.blocked=false;
@@ -272,71 +272,50 @@ export function CollaborativeProblemEditor({problem,onActivity,metadataOnly=fals
       update(key,{status:"offline",message:`Could not discard device draft: ${error instanceof Error?error.message:String(error)}`}));
     update(key,{value:state.current,status:"idle",message:undefined});
   };
-  const conflict=(key:Key)=>fields[key].status==="stale"?<Alert type="warning" showIcon
-    message={t("{value1} changed while you were editing", {value1: t(labels[key])})}
-    description={<Space direction="vertical"><span>{t("Current: {value1}", {value1: JSON.stringify(fields[key].current)})}</span>
+  const conflict=(key:Key)=>fields[key].status==="stale"?<Alert tone="warning" withIcon title={t("{value1} changed while you were editing", {value1: t(labels[key])})} detail={<Space direction="vertical"><span>{t("Current: {value1}", {value1: JSON.stringify(fields[key].current)})}</span>
       <span>{t("Your draft: {value1}", {value1: JSON.stringify(fields[key].value)})}</span><Space>
         <Button size="small" onClick={()=>resolve(key,false)}>{t("Use current")}</Button>
         <Button size="small" onClick={()=>resolve(key,true)}>{t("Save my draft")}</Button>
-      </Space></Space>}/>:null;
+      </Space></Space>} />:null;
   const scalar=(key:Key,textarea=false)=><div className="collaboration-field" key={key}>
     <label htmlFor={`${problem.id}-${key}`}>{t(labels[key])}</label>
     {key==="GRADE_VALUE"&&(!problem.gradeSystem||problem.gradeSystem.toUpperCase()==='FONT')?<FontGradeSelect id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated||!rating.editable}
       onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value||null)}/>:
       textarea?<ProblemDescriptionInput id={`${problem.id}-${key}`} references={references.filter(reference=>reference.id!==problem.id)} value={String(fields[key].value??"")}
       required disabled={!hydrated} onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={value=>change(key,value)}/>:
-      <Input id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated}
-        onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value||null)}/>}
+      <Input id={`${problem.id}-${key}`} value={String(fields[key].value??"")} disabled={!hydrated} onFocus={()=>void focus(key)} onBlur={()=>void blur(key)} onChange={event=>change(key,event.target.value||null)} />}
     {status(key)}{conflict(key)}</div>;
   const landing=fields.CHARACTERISTIC_LANDING.value as {value?:{stars?:number}}|null;
   const highball=fields.CHARACTERISTIC_HIGHBALL.value as {value?:{heightMetres?:number}}|null;
   const tide=fields.CHARACTERISTIC_TIDE_DEPENDENT.value as {value?:{maximumUsableHeightMetres?:number;referenceStation?:string}}|null;
   return <Space direction="vertical" style={{width:"100%"}}>
-    <Typography.Text type="secondary">{t("Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.")}</Typography.Text>
+    <BodyText type="secondary">{t("Each field is protected on this device before it is sent. Focus holds the field for 45 seconds.")}</BodyText>
     {scalar("PROBLEM_NAME")}{roped?<div className="collaboration-field"><span>{t("Grade")}</span>
-      <Typography.Text>{roped.grade??t("Not recorded")}</Typography.Text>{roped.grade?<UnverifiedTag entry={roped.gradeVerification} subject={t("Grade")}/>:null}
+      <BodyText>{roped.grade??t("Not recorded")}</BodyText>{roped.grade?<UnverifiedTag entry={roped.gradeVerification} subject={t("Grade")}/>:null}
       {roped.onEdit?<Button size="small" onClick={roped.onEdit}>{t("Edit grade, protection and pitches")}</Button>:
-        <Typography.Text type="secondary">{t("Grades, protection and pitches are edited in the route editor.")}</Typography.Text>}</div>:!rating.editable?<div className="collaboration-field"><span>{t("Grade")}</span><Typography.Text>{rating.value??t("Not recorded")}</Typography.Text><Typography.Text type="secondary">{t("Grade is resolved from source evidence and community votes.")}</Typography.Text></div>:scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
+        <BodyText type="secondary">{t("Grades, protection and pitches are edited in the route editor.")}</BodyText>}</div>:!rating.editable?<div className="collaboration-field"><span>{t("Grade")}</span><BodyText>{rating.value??t("Not recorded")}</BodyText><BodyText type="secondary">{t("Grade is resolved from source evidence and community votes.")}</BodyText></div>:scalar("GRADE_VALUE")}{scalar("DESCRIPTION",true)}
     {!metadataOnly&&<><div className="collaboration-field"><span id={`line-color-${problem.id}`}>{t("Line color")}</span>
       <div role="group" aria-labelledby={`line-color-${problem.id}`} style={{display:"flex",gap:8,flexWrap:"wrap"}}
         onFocus={()=>void focus("LINE_COLOR")} onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))void blur("LINE_COLOR");}}>
-        {ROCKDEV_LINE_COLORS.map((color,index)=><Button key={color} disabled={!hydrated}
-          data-line-color={color} aria-pressed={fields.LINE_COLOR.value===color}
-          aria-label={`${t(["Blue","Red","Pink","Gold"][index]!)} ${color}`}
-          title={`${t(["Blue","Red","Pink","Gold"][index]!)} ${color}`}
-          onClick={()=>change("LINE_COLOR",color)} style={{width:44,height:44,padding:7,
+        {ROCKDEV_LINE_COLORS.map((color,index)=><Button key={color} disabled={!hydrated} data-line-color={color} aria-pressed={fields.LINE_COLOR.value===color} aria-label={`${t(["Blue","Red","Pink","Gold"][index]!)} ${color}`} title={`${t(["Blue","Red","Pink","Gold"][index]!)} ${color}`} onClick={()=>change("LINE_COLOR",color)} style={{width:44,height:44,padding:7,
             outline:fields.LINE_COLOR.value===color?"2px solid currentColor":undefined,outlineOffset:2}}>
           <span aria-hidden="true" style={{display:"block",width:26,height:26,background:color,boxShadow:"0 0 0 1px var(--rd-border)",borderRadius:"50%"}}/>
         </Button>)}
       </div>
-      <Typography.Text type="secondary">{t("Changes the existing line without redrawing.")}</Typography.Text>
+      <BodyText type="secondary">{t("Changes the existing line without redrawing.")}</BodyText>
       {status("LINE_COLOR")}{conflict("LINE_COLOR")}
     </div>
-    {!roped?<><div className="collaboration-field"><label>{t("Landing")}</label><Select allowClear disabled={!hydrated} value={landing?.value?.stars}
-      options={[1,2,3].map(value=>({value,label:t("{value1} · {value2} of 3 stars", {value1: "★".repeat(value), value2: value})}))}
-      onFocus={()=>void focus("CHARACTERISTIC_LANDING")} onBlur={()=>void blur("CHARACTERISTIC_LANDING")}
-      onChange={value=>change("CHARACTERISTIC_LANDING",value?characteristic("LANDING",{stars:value}):null)}/>
+    {!roped?<><div className="collaboration-field"><label>{t("Landing")}</label><ComboBox clearable disabled={!hydrated} value={landing?.value?.stars} options={[1,2,3].map(value=>({value,label:t("{value1} · {value2} of 3 stars", {value1: "★".repeat(value), value2: value})}))} onFocus={()=>void focus("CHARACTERISTIC_LANDING")} onBlur={()=>void blur("CHARACTERISTIC_LANDING")} onChange={value=>change("CHARACTERISTIC_LANDING",value?characteristic("LANDING",{stars:value}):null)} />
       {status("CHARACTERISTIC_LANDING")}{conflict("CHARACTERISTIC_LANDING")}</div>
-    <div className="collaboration-field"><Checkbox checked={highball!==null} disabled={!hydrated}
-      onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
-      onChange={event=>change("CHARACTERISTIC_HIGHBALL",event.target.checked?characteristic("HIGHBALL",{}):null)}>{t("Highball")}</Checkbox>
-      {highball?<InputNumber aria-label={t("Known height in metres")} disabled={!hydrated} min={0.01} max={100} value={highball.value?.heightMetres??null}
-        onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")}
-        onChange={value=>change("CHARACTERISTIC_HIGHBALL",characteristic("HIGHBALL",value?{heightMetres:value}:{}))}/>:null}
+    <div className="collaboration-field"><Checkbox checked={highball!==null} disabled={!hydrated} onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")} onChange={event=>change("CHARACTERISTIC_HIGHBALL",event.target.checked?characteristic("HIGHBALL",{}):null)}>{t("Highball")}</Checkbox>
+      {highball?<InputNumber aria-label={t("Known height in metres")} disabled={!hydrated} min={0.01} max={100} value={highball.value?.heightMetres??null} onFocus={()=>void focus("CHARACTERISTIC_HIGHBALL")} onBlur={()=>void blur("CHARACTERISTIC_HIGHBALL")} onChange={value=>change("CHARACTERISTIC_HIGHBALL",characteristic("HIGHBALL",value?{heightMetres:value}:{}))} />:null}
       {status("CHARACTERISTIC_HIGHBALL")}{conflict("CHARACTERISTIC_HIGHBALL")}</div>
-    <div className="collaboration-field"><Checkbox checked={tide!==null} disabled={!hydrated}
-      onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
-      onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",event.target.checked?characteristic("TIDE_DEPENDENT",{}):null)}>{t("Tide dependent")}</Checkbox>
-      {tide?<Space><InputNumber aria-label={t("Maximum tide height in metres")} disabled={!hydrated} min={0.01} max={20}
-        value={tide.value?.maximumUsableHeightMetres??null}
-        onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
-        onChange={value=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
-          value?{maximumUsableHeightMetres:value,referenceStation:tide.value?.referenceStation??"Cascais",datum:"CHART_DATUM"}:{}))}/>
-        <Input aria-label={t("Tide reference station")} disabled={!hydrated} value={tide.value?.referenceStation??""}
-          onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")}
-          onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
+    <div className="collaboration-field"><Checkbox checked={tide!==null} disabled={!hydrated} onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")} onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",event.target.checked?characteristic("TIDE_DEPENDENT",{}):null)}>{t("Tide dependent")}</Checkbox>
+      {tide?<Space><InputNumber aria-label={t("Maximum tide height in metres")} disabled={!hydrated} min={0.01} max={20} value={tide.value?.maximumUsableHeightMetres??null} onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")} onChange={value=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
+          value?{maximumUsableHeightMetres:value,referenceStation:tide.value?.referenceStation??"Cascais",datum:"CHART_DATUM"}:{}))} />
+        <Input aria-label={t("Tide reference station")} disabled={!hydrated} value={tide.value?.referenceStation??""} onFocus={()=>void focus("CHARACTERISTIC_TIDE_DEPENDENT")} onBlur={()=>void blur("CHARACTERISTIC_TIDE_DEPENDENT")} onChange={event=>change("CHARACTERISTIC_TIDE_DEPENDENT",characteristic("TIDE_DEPENDENT",
             tide.value?.maximumUsableHeightMetres?{maximumUsableHeightMetres:tide.value.maximumUsableHeightMetres,
-              referenceStation:event.target.value,datum:"CHART_DATUM"}:{}))}/></Space>:null}
+              referenceStation:event.target.value,datum:"CHART_DATUM"}:{}))} /></Space>:null}
       {status("CHARACTERISTIC_TIDE_DEPENDENT")}{conflict("CHARACTERISTIC_TIDE_DEPENDENT")}</div></>:null}
     <Tag color="blue">{t("Drawpile keeps its own drawing lease")}</Tag>
     </>}

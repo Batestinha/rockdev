@@ -45,7 +45,7 @@ try{
   await step('native-viewport-map-and-navigation-targets',async()=>{
     assert(report.viewport.width<=600);assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth),false);
     await tap(page.locator('.workspace-mobile-menu-toggle'));await page.locator('#workspace-menu[data-open="true"]').waitFor();await page.waitForTimeout(300);
-    const targets=await page.locator('.workspace-mobile-menu-toggle,#workspace-menu .ant-btn').evaluateAll(elements=>elements.map(e=>{const r=e.getBoundingClientRect();return {label:e.getAttribute('aria-label')??e.textContent.trim(),width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};}));
+    const targets=await page.locator('.workspace-mobile-menu-toggle,#workspace-menu [data-ui=button]').evaluateAll(elements=>elements.map(e=>{const r=e.getBoundingClientRect();return {label:e.getAttribute('aria-label')??e.textContent.trim(),width:r.width,height:r.height,hit:e.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};}));
     assert(targets.every(t=>t.width>=44&&t.height>=44&&t.hit));report.navigationTargets=targets;
     await page.screenshot({path:join(output,'menu-light-en.png')});
     await tap(page.getByRole('button',{name:'Close menu',exact:true}));await page.locator('#workspace-menu[data-open="false"]').waitFor();

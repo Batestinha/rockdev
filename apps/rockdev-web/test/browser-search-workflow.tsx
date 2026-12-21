@@ -1,8 +1,10 @@
+import "../src/ui.css";
+import { Input } from "@topomare/ui";
 import {initializePreferences} from '../src/workspace-preferences.js';
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ExplorerProvider} from '@topomare/rockexplorer';
-import {Input} from 'antd';
+
 import maplibregl from 'maplibre-gl';
 import {PlaceMap} from '../src/PlaceMap.js';
 import {PlaceSearchResults} from '../src/PlaceSearchResults.js';
@@ -43,8 +45,7 @@ function Harness(){
       {...(locate?{discoveryLocate:locate}:{})}
       overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE" coordinatePicking={false}
       online={online} onSelect={setSelectedPlace} onCoordinatePick={()=>undefined}/></div>
-    <aside><Input aria-label={t("Search Rockdev places, towns, beaches and points of interest")} value={q}
-      onChange={event=>setQ(event.target.value)}/>
+    <aside><Input aria-label={t("Search Rockdev places, towns, beaches and points of interest")} value={q} onChange={event=>setQ(event.target.value)} />
       {q?<PlaceSearchResults q={q} kind={undefined} lifecycle={undefined} includeArchived={false}
         online={online} offlinePlaces={offlinePlaces} refreshVersion={0} initialScope="ALL"
         onSelectPlace={(id,entry)=>{setSelectedGeo(undefined);setSelectedPlace(id);if(entry.location)

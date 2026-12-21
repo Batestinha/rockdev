@@ -9,7 +9,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await cdp('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:5});
     await evaluate('window.scrollTo(0,0)');await delay(500);
     const bounds=await evaluate(`(()=>{const box=s=>{const r=document.querySelector(s).getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,bottom:r.bottom};};
-      const map=box('.site-map'),panel=document.querySelector('#workspace-context'),header=box('.ant-layout-header');return {viewport:[innerWidth,innerHeight],pageWidth:document.documentElement.scrollWidth,
+      const map=box('.site-map'),panel=document.querySelector('#workspace-context'),header=box('[data-ui=layout-header]');return {viewport:[innerWidth,innerHeight],pageWidth:document.documentElement.scrollWidth,
         pageHeight:document.documentElement.scrollHeight,header,map,panelHidden:panel.hidden,
         visibleMapHeight:Math.max(0,Math.min(map.bottom,innerHeight)-Math.max(header.bottom,map.y)),
         touchTargets:[...document.querySelectorAll('.app-shell-header button')]
@@ -63,19 +63,19 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     assert(await mapListSwitchVisible(),'Closing the open tool must return to place browsing');
   };
   const browsePlace=name=>tap(`Show on map: ${name}`,`(()=>{
-    const row=[...document.querySelectorAll('.explorer-tree-row')].find(e=>e.querySelector(':scope > .rockexplorer-tree-heading .rockexplorer-record button.ant-btn-link')?.textContent.trim()===${JSON.stringify(name)});
+    const row=[...document.querySelectorAll('.explorer-tree-row')].find(e=>e.querySelector(':scope > .rockexplorer-tree-heading .rockexplorer-record button[data-variant=link]')?.textContent.trim()===${JSON.stringify(name)});
     return [...(row?.querySelectorAll(':scope > div .explorer-row-actions button')??[])].find(e=>e.textContent.trim()==='Show on map');})()`);
   const fit=async(name,selector='#workspace-context')=>{
     assert(await evaluate(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.hidden&&e.getBoundingClientRect().height>0;})()`),`${name} must exercise a visible surface`);
     const clipped=await evaluate(`(()=>{const rail=document.querySelector(${JSON.stringify(selector)}),outer=rail.getBoundingClientRect();
-      return [...rail.querySelectorAll('button,input,textarea,.ant-select,.ant-card-head-title')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')
+      return [...rail.querySelectorAll('button,input,textarea,[data-ui=select],[data-ui=card-title]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')
         .map(e=>({label:e.getAttribute('aria-label')??e.textContent.trim().slice(0,80),left:e.getBoundingClientRect().left,right:e.getBoundingClientRect().right}))
         .filter(r=>r.left<outer.left-1||r.right>outer.right+1);})()`);
     assert.deepEqual(clipped,[],`${name} clips controls horizontally`);await record(name,true);
   };
   const modalFit=async(name)=>{
-    const clipped=await evaluate(`(()=>{const modal=document.querySelector('.ant-modal-content');if(!modal)throw Error('No open dialog');
-      return [...modal.querySelectorAll('button,input,textarea,.ant-select')].filter(e=>e.getClientRects().length)
+    const clipped=await evaluate(`(()=>{const modal=document.querySelector('[data-ui=modal]');if(!modal)throw Error('No open dialog');
+      return [...modal.querySelectorAll('button,input,textarea,[data-ui=select]')].filter(e=>e.getClientRects().length)
         .map(e=>({label:e.getAttribute('aria-label')??e.textContent.trim().slice(0,80),left:e.getBoundingClientRect().left,right:e.getBoundingClientRect().right}))
         .filter(r=>r.left<0||r.right>innerWidth);})()`);
     assert.deepEqual(clipped,[],`${name} places dialog controls outside the viewport`);await record(name,true);
@@ -108,7 +108,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await tap('[aria-label="Account and settings"]');
     await tap('Preferences',`[...document.querySelectorAll('.workspace-account-actions button')].find(e=>['Preferences','Preferências'].includes(e.textContent.trim())&&e.getClientRects().length)`);
     await tap(`.explorer-detail-panel:not([hidden]) [aria-label="${from==='pt'?'Idioma':'Language'}"]`);
-    await named(to==='pt'?'Português':'English','.ant-select-item-option');
+    await named(to==='pt'?'Português':'English','[data-ui=select-option]');
     await eventually(()=>evaluate(`document.documentElement.lang===${JSON.stringify(to==='pt'?'pt-PT':'en')}`));
     if(await evaluate("document.querySelector('.app-shell-account-trigger')?.getAttribute('aria-expanded')==='true'"))
       await tap('[aria-label="Account and settings"]');
@@ -165,23 +165,23 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   assert.notDeepEqual(await evaluate("window.workspaceDiscoveryFixture.map.getCenter().toArray()"),center,'Trusted touch pan did not move map');
   await tap('.maplibregl-ctrl-zoom-in');await record('phone-touch-map-pan-and-zoom',true);
   await tap('[aria-label="Open search"]');
-  await named('Filters','.rockexplorer-toolbar button');await fit('phone-expanded-place-filters','.results-filters');await tap('.ant-drawer-open .ant-drawer-close');
-  await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
+  await named('Filters','.rockexplorer-toolbar button');await fit('phone-expanded-place-filters','.results-filters');await tap('[data-ui=drawer] [data-ui=drawer-close]');
+  await eventually(()=>evaluate("!document.querySelector('[data-ui=drawer]')"));
   await tap('[aria-label="Close search"]');
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Open search\"]')?.getAttribute('aria-expanded')==='false'"));
   await record('phone-header-close-hides-search-and-expanded-filters',true);
   // Characteristics live in the Filters drawer with the other result filters.
   await tap('[aria-label="Open search"]');await named('Filters','.rockexplorer-toolbar button');
-  await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
-  const characteristics=await evaluate("(()=>{const r=document.querySelector('.ant-drawer-open .results-filters').getBoundingClientRect();return {left:r.left,right:r.right};})()");
+  await eventually(()=>evaluate("!!document.querySelector('[data-ui=drawer] .results-filters')"));
+  const characteristics=await evaluate("(()=>{const r=document.querySelector('[data-ui=drawer] .results-filters').getBoundingClientRect();return {left:r.left,right:r.right};})()");
   assert(characteristics.left>=-1&&characteristics.right<=391,'Filters exceed phone width');
-  await tap('.ant-drawer-open .characteristic-filter-entry input[type="checkbox"]');
-  await eventually(()=>evaluate("document.querySelectorAll('.ant-drawer-open .characteristic-filter-entry input:checked').length===1"));
-  await tap('.ant-drawer-open .ant-drawer-close');await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
+  await tap('[data-ui=drawer] .characteristic-filter-entry input[type="checkbox"]');
+  await eventually(()=>evaluate("document.querySelectorAll('[data-ui=drawer] .characteristic-filter-entry input:checked').length===1"));
+  await tap('[data-ui=drawer] [data-ui=drawer-close]');await eventually(()=>evaluate("!document.querySelector('[data-ui=drawer]')"));
   await eventually(()=>evaluate("document.querySelector('.applied-filter-chips')?.textContent.includes('1 characteristic filters')"));
-  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
+  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('[data-ui=drawer] .results-filters')"));
   await named('Clear characteristics');
-  await tap('.ant-drawer-open .ant-drawer-close');await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
+  await tap('[data-ui=drawer] [data-ui=drawer-close]');await eventually(()=>evaluate("!document.querySelector('[data-ui=drawer]')"));
   await tap('[aria-label="Close search"]');
   await record('phone-characteristics-in-filters-drawer-with-applied-chips',true);
   await destination('discovery');await named('LiDAR scanning','.discovery-navigation button');await named('Activity','.discovery-navigation button');
@@ -243,7 +243,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
     await resize(320,450);await modalFit('phone-320-topo-workspace-controls');
     await resize(390,844);await modalFit('phone-topo-workspace-with-problem-list');
-    await tap('.drawpile-workflow-modal .ant-modal-close');
+    await tap('.drawpile-workflow-modal [data-ui=modal-close]');
     await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')"));
     await eventually(()=>evaluate("document.querySelectorAll('.rockexplorer-problem').length>0"));
     // The saved-boulder panel has no return target, so Close is its only exit.
@@ -270,7 +270,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   if(fixtureRole==='admin'){
     await evaluate('window.phoneAccessMap=window.workspaceDiscoveryFixture.map; true');
     await named('Add parking');await eventually(()=>evaluate("!!document.querySelector('.workspace-approach-editor[aria-label=\"Place parking\"] input')"));
-    assert.equal(await evaluate("[...document.querySelectorAll('.ant-modal')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden').length"),0,'Parking editing must use the workspace, not a map-blocking dialog');
+    assert.equal(await evaluate("[...document.querySelectorAll('[data-ui=modal]')].filter(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden').length"),0,'Parking editing must use the workspace, not a map-blocking dialog');
     await fit('phone-parking-workspace-editor');
     await resize(390,450);await fit('phone-parking-editor-reduced-viewport');await named('Cancel');
     await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));

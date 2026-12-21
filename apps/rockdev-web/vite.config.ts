@@ -1,3 +1,7 @@
+/// <reference types="vitest/config" />
+import tailwindcss from "@tailwindcss/vite";
+import { fileURLToPath as uiPath } from "node:url";
+import { uiNotices } from "../../packages/ui/src/asset-notices.js";
 import {coreOfflineAssets} from '@topomare/rockexplorer/map/offline-manifest';
 import react from "@vitejs/plugin-react";
 import { defineConfig, loadEnv } from "vite";
@@ -30,7 +34,9 @@ export default defineConfig(({ mode,command }) => {
 
   return {
     worker:{format:'es'},
-    plugins: [
+    // The shared presenter imports the workspace's TypeScript UI sources.
+    test: { server: { deps: { inline: [/@topomare\/(?:rockexplorer|ui|rock(?:db|dev)-web-ui)\//] } } },
+    plugins: [tailwindcss(), uiNotices(uiPath(new URL("../../packages/ui/src/", import.meta.url))),
       react(),
       workflowChunksPlugin(),
       {name:'rockdev-build-capabilities',configResolved(config){outputDirectory=resolve(config.root,config.build.outDir);},generateBundle(){

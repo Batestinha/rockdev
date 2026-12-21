@@ -1,6 +1,7 @@
+import { Alert, BodyText, Button, InputNumber } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {memo,useEffect,useRef,useState} from 'react';
-import {Alert,Button,InputNumber,Typography} from 'antd';
+
 import {RockdevGroupingDistancesV1Schema,RockdevGroupingPolicyV1Schema,type RockdevGroupingDistancesV1,
   type RockdevGroupingPolicyV1,type RockdevGroupingPolicyPreviewV1} from '@topomare/rockdev-contracts';
 import {applyGroupingPolicy,loadGroupingPolicy,previewGroupingPolicy} from './place-api.js';
@@ -29,18 +30,17 @@ export const GroupingDistances=memo(function GroupingDistances({canEdit,online,o
   const valid=RockdevGroupingDistancesV1Schema.safeParse(values);
   const editable=canEdit&&online;
   return <section className="grouping-distances" aria-label={t("Geographic container distances")}>
-    <Typography.Text strong>{t("Geographic grouping distances")}</Typography.Text>
+    <BodyText strong>{t("Geographic grouping distances")}</BodyText>
     <p>{t("Nearby Boulders join a Sector. Sector footprints join an Area, and Area footprints join a Region. Chains of neighbours can make a container wider than its distance.")}</p>
-    {!online?<Typography.Text type="secondary">{t("Last loaded distances. Connect to preview or apply changes.")}</Typography.Text>:null}
+    {!online?<BodyText type="secondary">{t("Last loaded distances. Connect to preview or apply changes.")}</BodyText>:null}
     {policy?fields.map(field=><label className="map-tool-toggle" key={field.key}>
-      <span>{field.label}</span>{editable?<InputNumber<number> aria-label={t("{value1} distance in metres", {value1: field.label})} min={1} max={field.maximum} precision={0}
-        value={values[field.key]??null} disabled={busy} addonAfter="m" onChange={value=>{
+      <span>{field.label}</span>{editable?<InputNumber aria-label={t("{value1} distance in metres", {value1: field.label})} min={1} max={field.maximum} precision={0} value={values[field.key]??null} disabled={busy} trailingAddon="m" onChange={value=>{
           setValues(current=>({...current,[field.key]:value}));setPreview(undefined);attempt.current=undefined;setSaved(false);setError(undefined);
-        }}/>:<span>{t("{value1} m", {value1: policy.distances[field.key].toLocaleString()})}</span>}
-    </label>):<Typography.Text type="secondary">{busy ? t("Loading distances…") : t("Grouping distances are unavailable.")}</Typography.Text>}
+        }} />:<span>{t("{value1} m", {value1: policy.distances[field.key].toLocaleString()})}</span>}
+    </label>):<BodyText type="secondary">{busy ? t("Loading distances…") : t("Grouping distances are unavailable.")}</BodyText>}
     {editable&&policy?<>
       <p>{t("Changes apply to automatic containers for everyone. Preview shows how existing memberships will change.")}</p>
-      {!valid.success?<Alert type="error" message={valid.error.issues[0]?.message}/>:null}
+      {!valid.success?<Alert tone="error" title={valid.error.issues[0]?.message} />:null}
       <Button size="small" disabled={busy||!valid.success} onClick={async()=>{
         if(!valid.success)return;setBusy(true);setError(undefined);setSaved(false);
         try{const result=await previewGroupingPolicy({expectedRevision:policy.revision,distances:valid.data});
@@ -52,7 +52,7 @@ export const GroupingDistances=memo(function GroupingDistances({canEdit,online,o
         <table><thead><tr><th>{t("Container")}</th><th>{t("Create")}</th><th>{t("Retire")}</th><th>{t("Move members")}</th></tr></thead>
           <tbody>{(['SECTOR','AREA','REGION'] as const).map(kind=><tr key={kind}><th>{kind==='SECTOR' ? t("Sector") : kind==='AREA' ? t("Area") : t("Region")}</th>
             <td>{preview.changes[kind].created}</td><td>{preview.changes[kind].retired}</td><td>{preview.changes[kind].movedMembers}</td></tr>)}</tbody></table>
-        <Button size="small" type="primary" disabled={busy||!online} onClick={async()=>{
+        <Button size="small" variant="primary" disabled={busy||!online} onClick={async()=>{
           if(!attempt.current)return;setBusy(true);setError(undefined);
           try{const result=await applyGroupingPolicy({expectedRevision:preview.expectedRevision,distances:preview.distances,
             stateSha256:preview.stateSha256,mutationId:attempt.current});
@@ -63,7 +63,7 @@ export const GroupingDistances=memo(function GroupingDistances({canEdit,online,o
         }}>{t("Apply grouping distances")}</Button>
       </div>:null}
     </>:null}
-    {saved?<Typography.Text role="status">{t("Grouping distances saved.")}</Typography.Text>:null}
-    {error?<Alert type="error" message={tm(error)} action={online?<Button size="small" disabled={busy} onClick={()=>setReload(value=>value+1)}>{t("Reload distances")}</Button>:undefined}/>:null}
+    {saved?<BodyText role="status">{t("Grouping distances saved.")}</BodyText>:null}
+    {error?<Alert tone="error" title={tm(error)} action={online?<Button size="small" disabled={busy} onClick={()=>setReload(value=>value+1)}>{t("Reload distances")}</Button>:undefined} />:null}
   </section>;
 });

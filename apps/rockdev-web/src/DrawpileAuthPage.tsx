@@ -1,3 +1,4 @@
+import { Alert, BodyParagraph, Heading, LoadingIndicator } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {
   DrawpileExternalAuthResponseSchema,
@@ -8,7 +9,7 @@ import {
   RockdevEditorPresentationSchema,
 } from "@topomare/rockdev-contracts";
 import { apiRequest, type BrowserSession } from "@topomare/rockdev-web-ui";
-import { Alert, Spin, Typography } from "antd";
+
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   configuredDrawpileGroup,
@@ -144,28 +145,23 @@ export function DrawpileAuthPage({ session }: { session: BrowserSession }) {
   if (!configuration.ok) {
     return (
       <main className="handoff-page">
-        <Alert
-          type="error"
-          showIcon
-          message={t("Drawpile handoff is unavailable")}
-          description={configuration.message}
-        />
+        <Alert tone="error" withIcon title={t("Drawpile handoff is unavailable")} detail={configuration.message} />
       </main>
     );
   }
 
   return (
     <main className="handoff-page">
-      <Typography.Title level={3}>{t("Authorizing Rockdev drawing")}</Typography.Title>
-      <Typography.Paragraph type="secondary">{t("Signed in as {value1}. No Keycloak or Drawpile password is sent to the drawing server.", {value1: session.user.displayName})}</Typography.Paragraph>
-      {state.kind === "LOADING" ? <Spin tip={t("Loading Drawpile identity…")} /> : null}
-      {state.kind === "READY" ? <Alert type="info" showIcon message={t("Waiting for Drawpile…")} /> : null}
-      {state.kind === "WORKING" ? <Spin tip={t("Checking Rockdev permission…")} /> : null}
+      <Heading level={3}>{t("Authorizing Rockdev drawing")}</Heading>
+      <BodyParagraph type="secondary">{t("Signed in as {value1}. No Keycloak or Drawpile password is sent to the drawing server.", {value1: session.user.displayName})}</BodyParagraph>
+      {state.kind === "LOADING" ? <LoadingIndicator label={t("Loading Drawpile identity…")} /> : null}
+      {state.kind === "READY" ? <Alert tone="info" withIcon title={t("Waiting for Drawpile…")} /> : null}
+      {state.kind === "WORKING" ? <LoadingIndicator label={t("Checking Rockdev permission…")} /> : null}
       {state.kind === "COMPLETE" ? (
-        <Alert type="success" showIcon message={t("Authorized. Returning to the drawing…")} />
+        <Alert tone="success" withIcon title={t("Authorized. Returning to the drawing…")} />
       ) : null}
       {state.kind === "DENIED" || state.kind === "ERROR" ? (
-        <Alert type="error" showIcon message={t("Drawpile access denied")} description={state.message} />
+        <Alert tone="error" withIcon title={t("Drawpile access denied")} detail={state.message} />
       ) : null}
     </main>
   );

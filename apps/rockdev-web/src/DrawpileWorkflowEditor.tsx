@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, DialogPanel, LoadingIndicator, Space } from "@topomare/ui";
 import {forwardRef,useCallback,useEffect,useImperativeHandle,useRef,useState} from 'react';
-import {Alert,Button,Modal,Space,Spin,Typography} from 'antd';
+
 import {ROCKDEV_DRAWPILE_BRIDGE_CONTRACT,ROCKDEV_DRAWPILE_ORIGIN,RockdevDrawpileParentCommandSchema,
   RockdevEditorPresentationSchema,type RockdevDrawpileParentCommand,type RockdevEditorLaunchResponse} from '@topomare/rockdev-contracts';
 import {authorizePhotoRead,finishProblemEditor,launchProblemEditor,RockdevMediaRequestError} from './media-api.js';
@@ -24,7 +25,7 @@ function LoadingPhoto({photoId}:{photoId:string}){
   },[photoId]);
   return url?<img className="drawpile-loading-photo" src={url} referrerPolicy="no-referrer" crossOrigin="anonymous"
     alt={t('Photo for the problem being edited')} onError={()=>{setUrl(undefined);setError(t('Photo preview is unavailable. The saved draft remains available.'));}}/>:
-    error?<Alert type="warning" message={tm(error)}/>:<Spin/>;
+    error?<Alert tone="warning" title={tm(error)} />:<LoadingIndicator />;
 }
 
 export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readinessVersion:number;onChanged:()=>void;
@@ -191,18 +192,17 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
     target.current=undefined;ready.current=false;
   },[send]);
   return <>
-    {error&&!visible?<Alert type="warning" message={tm(error)}/>:null}
+    {error&&!visible?<Alert tone="warning" title={tm(error)} />:null}
     {/* The shared, preloaded editor must sit above the photo-replacement dialog that opened it. */}
-    <Modal open={Boolean(visible)} title={t('Topo editor')} forceRender width="96vw" zIndex={2000} className="drawpile-workflow-modal"
-      maskClosable={false} keyboard={!visible?.closing} onCancel={close} footer={null}>
+    <DialogPanel open={Boolean(visible)} title={t('Topo editor')} width="96vw" zIndex={2000} className="drawpile-workflow-modal" dismissOnOutsidePress={false} onDismiss={()=>{if(!visible?.closing)close();}} actions={null}>
       <div className="drawpile-workflow-workspace">
       <div className="drawpile-workflow-surface" aria-busy={!canvasReady}>
         {entry?<iframe key={workflowId} ref={frame} title={t('Problem drawing canvas')} allow="cross-origin-isolated"
           src={`${entry}?workflow=${encodeURIComponent(workflowId)}&locale=${language==='pt'?'pt_PT':'en_US'}`} referrerPolicy="no-referrer"
           className={canvasReady?'drawpile-workflow-canvas ready':'drawpile-workflow-canvas'}/>:null}
         {!canvasReady&&visible?<div className="drawpile-workflow-loading"><LoadingPhoto photoId={visible.photoId}/>
-          <Space direction="vertical"><Typography.Text role="status">{t(phase)}</Typography.Text>
-            {error||initialError?<Alert type="warning" showIcon message={tm((error??initialError)!)} action={<Button onClick={close}>{t('Close')}</Button>}/>:<Spin/>}
+          <Space direction="vertical"><BodyText role="status">{t(phase)}</BodyText>
+            {error||initialError?<Alert tone="warning" withIcon title={tm((error??initialError)!)} action={<Button onClick={close}>{t('Close')}</Button>} />:<LoadingIndicator />}
             {visible.closing?<Button onClick={()=>{
               const current=target.current;if(!current?.launch)return;
               const launch=current.launch;target.current=undefined;setVisible(undefined);setCanvasReady(false);reset();
@@ -214,6 +214,6 @@ export const DrawpileWorkflowEditor=forwardRef<DrawpileWorkflowHandle,{readiness
       {/* The owning photo panel portals its problem list and the selected problem's details here. */}
       <aside className="drawpile-workflow-sidebar" ref={onSidebarHost} aria-label={t('Problems on this photo')}/>
       </div>
-    </Modal>
+    </DialogPanel>
   </>;
 });

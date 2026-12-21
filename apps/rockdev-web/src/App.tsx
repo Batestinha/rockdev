@@ -12,7 +12,7 @@ import { BackgroundWorkChip, ExplorerProvider } from "@topomare/rockexplorer";
 import { LanguageSelector } from "./LanguageSelector.js";
 import type {RockdevBootstrapV5} from '@topomare/rockdev-contracts';
 import {useCallback,useEffect} from 'react';
-import {Button,Result} from 'antd';
+
 import { ApplicationUpdateAction } from "./ApplicationUpdateAction.js";
 
 function RockdevHome({

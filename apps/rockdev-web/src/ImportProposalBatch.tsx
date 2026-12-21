@@ -1,5 +1,6 @@
+import { BodyText, Button, Checkbox, ConfirmAction, ListRow, RecordList, Space } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Button,Checkbox,List,Popconfirm,Space,Typography} from 'antd';
+
 import {ProblemDetails} from '@topomare/rockexplorer';
 import {z} from 'zod';
 import {ImportsError,jsonBody,proposals,readImports} from './imports-api.js';
@@ -52,15 +53,13 @@ export function ImportProposalBatch({source,data,canReview,empty,onOpen,onSaved}
   }
   return <Space direction="vertical" className="workspace-panel-content">
     {canReview&&data.runId&&all.length?<Space wrap>
-      <Checkbox disabled={busy} checked={choices.length===all.length} indeterminate={choices.length>0&&choices.length<all.length}
-        onChange={e=>setSelection(e.target.checked?Object.fromEntries(all.map(row=>[row.id,row.reviewSha256!])):{})}>{t('Select all listed')}</Checkbox>
-      <Popconfirm title={t('Approve {count} listed proposals?',{count:choices.length})} okText={t('Approve')} cancelText={t('Cancel')} onConfirm={approve}>
-        <Button loading={busy} disabled={!choices.length}>{t('Approve selected')}</Button></Popconfirm></Space>:null}
-    <List locale={{emptyText:t(empty)}} dataSource={data.items} renderItem={row=><List.Item key={row.id}><Space>
-      {canReview&&row.state==='awaiting_review'&&row.reviewSha256?<Checkbox disabled={busy} aria-label={t('Select proposal')+' · '+(row.climb.name??row.id)}
-        checked={selection[row.id]===row.reviewSha256} onChange={e=>setSelection(prev=>({...prev,[row.id]:e.target.checked?row.reviewSha256!:''}))}/>:null}
+      <Checkbox disabled={busy} checked={choices.length===all.length} indeterminate={choices.length>0&&choices.length<all.length} onChange={e=>setSelection(e.target.checked?Object.fromEntries(all.map(row=>[row.id,row.reviewSha256!])):{})}>{t('Select all listed')}</Checkbox>
+      <ConfirmAction title={t('Approve {count} listed proposals?',{count:choices.length})} cancelLabel={t('Cancel')} confirm={{ label: t('Approve'), onPress: approve }}>
+        <Button busy={busy} disabled={!choices.length}>{t('Approve selected')}</Button></ConfirmAction></Space>:null}
+    <RecordList emptyMessage={t(empty)} records={data.items} renderRow={row=><ListRow key={row.id}><Space>
+      {canReview&&row.state==='awaiting_review'&&row.reviewSha256?<Checkbox disabled={busy} aria-label={t('Select proposal')+' · '+(row.climb.name??row.id)} checked={selection[row.id]===row.reviewSha256} onChange={e=>setSelection(prev=>({...prev,[row.id]:e.target.checked?row.reviewSha256!:''}))} />:null}
       <ProblemDetails name={row.climb.name??t('Unnamed climb')} grade={proposalGrade(row.climb.grade,t)} onOpen={()=>onOpen(row.id)}/>
-    </Space></List.Item>}/>
-    {notice?<Typography.Text role="status">{t(notice)}</Typography.Text>:null}
+    </Space></ListRow>} />
+    {notice?<BodyText role="status">{t(notice)}</BodyText>:null}
   </Space>;
 }

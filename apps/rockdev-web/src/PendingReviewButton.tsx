@@ -1,5 +1,6 @@
+import { Alert, Button } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button} from 'antd';
+
 import {canAcceptReview,saveClimbingBatch} from './climbing-record-api.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {useLanguage} from './language.js';
@@ -26,6 +27,6 @@ export function PendingReviewButton({id,revision,onAccepted}:{id:string;revision
     }catch(reason){setError(reason instanceof Error?reason.message:String(reason));}
     finally{inFlight.current=false;setBusy(false);}
   };
-  return <>{online&&allowedActor===actorId?<Button type="primary" loading={busy} onClick={()=>void submit()}>{t('Submit review')}</Button>:null}
-    {error?<Alert type="warning" message={tm(error)} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>}/>:null}</>;
+  return <>{online&&allowedActor===actorId?<Button variant="primary" busy={busy} onClick={()=>void submit()}>{t('Submit review')}</Button>:null}
+    {error?<Alert tone="warning" title={tm(error)} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>} />:null}</>;
 }

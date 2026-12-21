@@ -1,8 +1,9 @@
+import { Alert, BodyParagraph, Button, Checkbox, ComboBox, Heading, Space } from "@topomare/ui";
 import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {ApproachEditorSurface} from './workspace-approach-map.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Select,Space,Typography} from 'antd';
+
 import {approachLength,joinApproachCoordinates,type ApproachRecordV3,type ApproachSection,type ApproachOwnerContextV3Schema,
   type ApproachNetworkBindingSchema,type ApproachSegmentInputSchema,type ApproachPathInputV3Schema,
   type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineWorkspaceManifestV15,type RockdevOfflineApproachOperationV11,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
@@ -38,10 +39,8 @@ export function SectorPicker({online,workspace,excluded,onChange}:{online:boolea
     return()=>{clearTimeout(timer);request.current?.abort();generation.current++;};},[online,q]);
   const options=online?choices:(workspace?.placeHierarchy.places.filter(place=>place.kind==='SECTOR').map(place=>({value:place.placeId,label:place.name}))??[]);
   return <Space direction="vertical" style={{width:'100%'}}>
-    {error?<Alert type="error" message={tm(error)}/>:null}
-    <Select<string|null> aria-label={t('Add owning Sector')} placeholder={t('Choose a Sector')} showSearch filterOption={!online}
-      optionFilterProp="label" value={null} loading={loading} style={{width:'100%'}} onSearch={setQuery}
-      options={options.filter(choice=>!excluded.includes(choice.value))} onChange={value=>{if(value!==null)onChange(value,options.find(choice=>choice.value===value)!.label);}}/>
+    {error?<Alert tone="error" title={tm(error)} />:null}
+    <ComboBox<string|null> aria-label={t('Add owning Sector')} placeholder={t('Choose a Sector')} searchable filter={!online} searchField="label" value={null} loading={loading} style={{width:'100%'}} onQueryChange={setQuery} options={options.filter(choice=>!excluded.includes(choice.value))} onChange={value=>{if(value!==null)onChange(value,options.find(choice=>choice.value===value)!.label);}} />
     {online&&cursor?<Button disabled={loading||choices.length>=500} onClick={()=>void load(true)}>
       {choices.length>=500?t('Narrow the Sector search'):t('More Sectors')}</Button>:null}
   </Space>;
@@ -92,26 +91,23 @@ export function ApproachOwnersEditor({open,approach,contexts,online,workspace,ca
   const unchanged=JSON.stringify([...owners].sort((a,b)=>ownerKey(a).localeCompare(ownerKey(b))))===
     JSON.stringify(active.map(({sectorId,pathId})=>({sectorId,pathId})).sort((a,b)=>ownerKey(a).localeCompare(ownerKey(b))));
   return <ApproachEditorSurface open={open} title={t('Sector/path associations · {value1}',{value1:approach.name??t('Unnamed approach')})} width="min(1100px, 96vw)"
-    onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okText={t('Save associations')} okButtonProps={{disabled:unchanged||Boolean(sector)}}>
+    onDismiss={onClose} confirm={{onPress:()=>void save(),busy,label:t('Save associations'),disabled:unchanged||Boolean(sector)}}>
     <Space direction="vertical" style={{width:'100%'}}>
-      {error?<Alert type="error" showIcon message={tm(error)}/>:null}
-      <Typography.Paragraph>{t('Each complete approach belongs to one Sector. Approaches can reuse any or all of the same path segments.')}</Typography.Paragraph>
-      {active.map(owner=><Checkbox key={ownerKey(owner)} checked={owners.some(item=>ownerKey(item)===ownerKey(owner))} disabled={busy}
-        onChange={event=>setOwners(current=>event.target.checked?[...current,owner]:current.filter(item=>ownerKey(item)!==ownerKey(owner)))}>
+      {error?<Alert tone="error" withIcon title={tm(error)} />:null}
+      <BodyParagraph>{t('Each complete approach belongs to one Sector. Approaches can reuse any or all of the same path segments.')}</BodyParagraph>
+      {active.map(owner=><Checkbox key={ownerKey(owner)} checked={owners.some(item=>ownerKey(item)===ownerKey(owner))} disabled={busy} onChange={event=>setOwners(current=>event.target.checked?[...current,owner]:current.filter(item=>ownerKey(item)!==ownerKey(owner)))}>
         {label(owner.sectorId)} · {t('path {value1}',{value1:owner.pathId.slice(0,8)})}</Checkbox>)}
       <SectorPicker online={online} {...(workspace?{workspace}:{})} excluded={[]}
         onChange={(id,name)=>{setSector(id);setLabels(current=>({...current,[id]:name}));setReuseCount(0);setHistory(undefined);}}/>
       {sector?<>
-        <Typography.Title level={5}>{t('Add path access for {value1}',{value1:label(sector)})}</Typography.Title>
+        <Heading level={5}>{t('Add path access for {value1}',{value1:label(sector)})}</Heading>
         <Button onClick={()=>setSector(undefined)}>{t('Cancel')}</Button>
-        <Select aria-label={t('Existing path')} value={reusePath} style={{width:'100%'}} options={approach.paths.filter(path=>!path.retiredAt)
-          .map(path=>({value:path.pathId,label:t('{value1} m · path {value2}',{value1:Math.round(path.distanceMetres),value2:path.pathId.slice(0,8)})}))}
-          onChange={value=>{setReusePath(value);setReuseCount(0);setHistory(undefined);}}/>
-        <Button type="primary" onClick={addShared}>{t('Create approach using all these segments')}</Button>
-        <Select aria-label={t('Reuse path through segment')} value={reuseCount} style={{width:'100%'}} options={[
+        <ComboBox aria-label={t('Existing path')} value={reusePath} style={{width:'100%'}} options={approach.paths.filter(path=>!path.retiredAt)
+          .map(path=>({value:path.pathId,label:t('{value1} m · path {value2}',{value1:Math.round(path.distanceMetres),value2:path.pathId.slice(0,8)})}))} onChange={value=>{setReusePath(value);setReuseCount(0);setHistory(undefined);}} />
+        <Button variant="primary" onClick={addShared}>{t('Create approach using all these segments')}</Button>
+        <ComboBox aria-label={t('Reuse path through segment')} value={reuseCount} style={{width:'100%'}} options={[
           {value:0,label:t('Draw from parking')},...source.segmentIds.map((id,index)=>({value:index+1,label:t('Reuse through segment {value1} · {value2} m',
-            {value1:index+1,value2:Math.round(approachLength(joinApproachCoordinates(approach.segments.find(segment=>segment.segmentId===id)!.sections.map(section=>section.coordinates))))})}))]}
-          onChange={value=>{setReuseCount(value);setHistory(undefined);}}/>
+            {value1:index+1,value2:Math.round(approachLength(joinApproachCoordinates(approach.segments.find(segment=>segment.segmentId===id)!.sections.map(section=>section.coordinates))))})}))]} onChange={value=>{setReuseCount(value);setHistory(undefined);}} />
         <ApproachDrawingEditor key={`${sector}:${reusePath}:${reuseCount}`} online={online} network={network} {...(catalog?{catalog}:{})} disabled={!sectorBoundary} {...(sectorBoundary?{sectorBoundary}:{})}
           start={start} initialRadius={radius} {...(history?{initialHistory:history}:{})} onHistory={setHistory}
           onRadiusSave={onRadiusSave} onSave={async sections=>addPath(sections)}/>

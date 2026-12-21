@@ -134,8 +134,8 @@ try{
       await page.mouse.move(joinBox.x+joinBox.width/2+12,joinBox.y+joinBox.height/2-8,{steps:8});await page.mouse.up();
       await page.waitForFunction(before=>JSON.stringify(window.accessFixture.history.present.sections)!==JSON.stringify(before),beforeJoin);
       await panel.getByText('Edit numbered points',{exact:true}).click();
-      await panel.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Selected path point',exact:true})}).locator('.ant-select-selector').click();
-      assert.equal(await page.locator('.ant-select-item-option-content').count(),3,'All saved points must be selectable, including the join');await page.keyboard.press('Escape');
+      await panel.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'Selected path point',exact:true})}).locator('[data-ui=select]').click();
+      assert.equal(await page.locator('[data-ui=select-option]').count(),3,'All saved points must be selectable, including the join');await page.keyboard.press('Escape');
       await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();
       await page.waitForFunction(()=>window.accessFixture.saved.length===4);
       await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===0);
@@ -144,8 +144,8 @@ try{
       checks.push('Saved section joins can be dragged, selected and saved without disconnecting the route');
       await page.getByRole('button',{name:'Draw approach',exact:true}).click();await join.waitFor();
       await panel.getByText('Edit numbered points',{exact:true}).click();
-      const pointSelect=panel.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Selected path point',exact:true})});
-      await pointSelect.locator('.ant-select-selector').click();await page.locator('.ant-select-item-option-content').getByText('Point 2',{exact:true}).click();
+      const pointSelect=panel.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'Selected path point',exact:true})});
+      await pointSelect.locator('[data-ui=select]').click();await page.locator('[data-ui=select-option]').getByText('Point 2',{exact:true}).click();
       await panel.getByRole('button',{name:'Remove point',exact:true}).click();
       await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===2);
       assert.deepEqual(await page.locator('[data-approach-vertex]').allTextContents(),['1','2']);

@@ -17,7 +17,7 @@ const startAddBoulder=async page=>{
   if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await item.click();
   await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
 };
-const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card [data-ui=segmented]').getByText(label,{exact:true}).click();
 
 
 const origin='https://rockdev.topomare.de',options={};

@@ -1,6 +1,8 @@
+import "../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ConfigProvider} from 'antd';
+
 import {PhotoOrderEditor} from '../src/PhotoOrderEditor.js';
 import {LanguageProvider} from '../src/language.js';
 import {initializePreferences} from '../src/workspace-preferences.js';
@@ -24,4 +26,4 @@ window.fetch=async(url,options)=>{
 function Fixture(){const [changes,setChanges]=useState(0);return <><PhotoOrderEditor boulderId={ids[0]!} onChanged={()=>setChanges(n=>n+1)}/>
  <output data-order>{state.photoIds.map(id=>ids.indexOf(id)+1).join(',')}</output><output data-changes>{changes}</output>
  <button onClick={()=>{conflict=true;}}>Simulate concurrent change</button></>;}
-createRoot(document.getElementById('root')!).render(<LanguageProvider><ConfigProvider><Fixture/></ConfigProvider></LanguageProvider>);
+createRoot(document.getElementById('root')!).render(<LanguageProvider><AppearanceProvider app="fixture" theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><Fixture/></AppearanceProvider></LanguageProvider>);

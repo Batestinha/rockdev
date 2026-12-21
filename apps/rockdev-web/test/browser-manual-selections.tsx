@@ -1,8 +1,10 @@
+import "../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 // Actual map gestures, selection hook and authoring panel. Requests are served
 // by the isolated browser harness; no production accounts or datasets are used.
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {ConfigProvider,theme} from 'antd';
+
 import maplibregl from 'maplibre-gl';
 import {PlaceMap} from '../src/PlaceMap.js';
 import {ScanningDatasetsAdminPanel} from '../src/ScanningDatasetsAdminPanel.js';
@@ -29,7 +31,7 @@ function Fixture(){
   const [coordinate,setCoordinate]=useState<OverlayPickerContext['coordinate']>();
   const [selecting,setSelecting]=useState(false),selection=usePrioritySelection(true,undefined,false);
   fixture.count=selection.cells.length;fixture.selecting=selecting;
-  return <ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><main className="selection-browser-fixture">
+  return <AppearanceProvider app="fixture" theme={"dark"}><main className="selection-browser-fixture">
     <div className="fixture-map"><PlaceMap hierarchyPlaces={[]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
       namesEnabled={false} poisEnabled={false} online={false} onSelect={()=>undefined} thematicFeatures={overlayPreviewFeatures(objectPreview)}
       cameraRequest={{center:[-9.09,38.44],zoom:12,bearing:0,revision:1}}
@@ -40,7 +42,7 @@ function Fixture(){
       onSelecting={value=>{setSelecting(value);if(value)setPicking(false);}} onChanged={()=>fixture.changed++} objects={{layers,states,picking,onPicking:value=>{setPicking(value);if(value)setSelecting(false);},geologyVisible:true,geologyRevision:'1',...(coordinate?{coordinate}:{}),
         onPreview:preview=>{setObjectPreview(preview);fixture.picked=preview?.objects.map(item=>item.ref.kind==='SOURCE'?item.ref.featureId:'geology')??[];},onLocate:()=>{},onEnableLayer:id=>setStates([{id,visible:true,opacity:.18}])}}/>
       <details><summary>Administration datasets</summary><ScanningDatasetsAdminPanel online active onChanged={()=>{}}/></details></aside>
-  </main></ConfigProvider>;
+  </main></AppearanceProvider>;
 }
 const style=document.createElement('style');style.textContent=`
   body{margin:0;background:#102018}.selection-browser-fixture{display:grid;grid-template-columns:minmax(0,1fr) 460px;height:100vh;gap:8px}

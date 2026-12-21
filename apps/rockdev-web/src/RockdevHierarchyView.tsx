@@ -1,3 +1,4 @@
+import { Alert, BodyText, Button, Empty, LoadingIndicator, Space, Tag, Tree, type TreeDataNode } from "@topomare/ui";
 import {AccessibleTag} from './AccessibleTag.js';
 import {SourceAssessmentStatus,sourceAssessmentPending,UnverifiedTag,unverifiedAccessibleName} from '@topomare/rockexplorer';
 import {placeNameVerification} from './map-hits.js';
@@ -6,7 +7,7 @@ import {placeProspect} from './place-artwork.js';
 import {PlaceSymbol} from "./PlaceSymbol.js";
 import type {RockdevPlaceBrowseEntry,RockdevPlacePageResponse} from './current-places.js';
 import type {RockdevPlaceV4} from './current-places.js';
-import { Alert, Button, Empty, Space, Spin, Tag, Tree, Typography, type TreeDataNode } from "antd";
+
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { loadPlaceChildren } from "./place-api.js";
 import { offlinePlacePage } from "./hierarchy-model.js";
@@ -53,25 +54,22 @@ export function RockdevHierarchyView({ online,offlinePlaces,includeArchived,refr
       const result:TreeDataNode[]=(branch?.places??[]).flatMap(place=>{
         if(seen.has(place.placeId))return[];seen.add(place.placeId);
         return [{key:place.placeId,isLeaf:!place.hasChildren,title:<Space wrap>
-          <PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><Typography.Text strong aria-label={unverifiedAccessibleName(place.name,placeNameVerification(place),t)}>{place.name}</Typography.Text><UnverifiedTag entry={placeNameVerification(place)}/><SourceAssessmentStatus items={sourceAssessmentPending(place,place.breadcrumbs)}/>
+          <PlaceSymbol protectionStyle={'protectionStyle' in place?place.protectionStyle:undefined} kind={place.kind} lifecycle={place.lifecycle} prospect={placeProspect(place)} {...(place.featureKind?{featureKind:place.featureKind}:{})}/><Tag>{t(placeKindPresentation[place.kind].label)}</Tag><BodyText strong aria-label={unverifiedAccessibleName(place.name,placeNameVerification(place),t)}>{place.name}</BodyText><UnverifiedTag entry={placeNameVerification(place)}/><SourceAssessmentStatus items={sourceAssessmentPending(place,place.breadcrumbs)}/>
           <AccessibleTag color={lifecyclePresentation[place.lifecycle].color}>{lifecyclePresentation[place.lifecycle].label}</AccessibleTag>
         </Space>,...(place.hasChildren?{children:nodes(place.placeId,depth+1)}:{})}];
       });
       if(branch?.nextCursor||branch?.error)result.push({key:`page:${parent}`,isLeaf:true,selectable:false,title:<Space direction="vertical">
-        {branch.error?<Typography.Text type="danger">{branch.error}</Typography.Text>:null}
-        <Button size="small" loading={branch.loading} onClick={event=>{event.stopPropagation();void load(parent===root?undefined:parent,branch.error?undefined:branch.nextCursor??undefined);}}>
+        {branch.error?<BodyText type="danger">{branch.error}</BodyText>:null}
+        <Button size="small" busy={branch.loading} onClick={event=>{event.stopPropagation();void load(parent===root?undefined:parent,branch.error?undefined:branch.nextCursor??undefined);}}>
           {branch.error ? t("Reload branch") : t("Load more places")}</Button></Space>});
       return result;
     };return nodes(root);
   },[branches,load]);
   const first=branches.get(root);
   return <div hidden={!active}>
-    {!online?<Alert type="info" message={t("Showing places included in the downloaded field workspace.")}/>:null}
-    {!first||first.loading&&first.places.length===0?<Spin/>:null}
-    {first&&!first.loading&&!first.error&&first.places.length===0?<Empty description={t("No places are visible in this hierarchy.")}/>:null}
-    <Tree showLine blockNode virtual height={640} treeData={tree} expandedKeys={expanded} onExpand={keys=>setExpanded(keys.map(String))}
-      loadedKeys={[...branches].filter(([,branch])=>!branch.loading).map(([key])=>key)}
-      loadData={node=>load(String(node.key))} selectedKeys={selectedPlaceId?[selectedPlaceId]:[]}
-      onSelect={keys=>{if(keys[0]&&!String(keys[0]).startsWith("page:"))onSelectPlace(String(keys[0]));}}/>
+    {!online?<Alert tone="info" title={t("Showing places included in the downloaded field workspace.")} />:null}
+    {!first||first.loading&&first.places.length===0?<LoadingIndicator />:null}
+    {first&&!first.loading&&!first.error&&first.places.length===0?<Empty description={t("No places are visible in this hierarchy.")} />:null}
+    <Tree showLine height={640} treeData={tree} expandedKeys={expanded} onExpand={keys=>setExpanded(keys.map(String))} loadedKeys={[...branches].filter(([,branch])=>!branch.loading).map(([key])=>key)} loadData={node=>load(String(node.key))} selectedKeys={selectedPlaceId?[selectedPlaceId]:[]} onSelect={keys=>{if(keys[0]&&!String(keys[0]).startsWith("page:"))onSelectPlace(String(keys[0]));}} />
   </div>;
 }

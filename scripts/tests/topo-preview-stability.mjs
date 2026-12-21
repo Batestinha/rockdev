@@ -55,7 +55,7 @@ try{
    await page.evaluate(({photo})=>window.showPreview(photo,'2'),{photo});
    await page.waitForTimeout(250);
    assert.equal(await image.getAttribute('src'),previous);
-   assert.equal(await page.locator('.ant-skeleton').count(),0);
+   assert.equal(await page.locator('[data-ui=skeleton]').count(),0);
    await page.waitForFunction(previous=>document.querySelector('img.boulder-photo')?.getAttribute('src')!==previous,previous);
    await image.evaluate(image=>image.decode());
    const next=await image.getAttribute('src');
@@ -76,7 +76,7 @@ try{
    // Changing photos must never display the previous photo under the new scope.
    delay=750;
    await page.evaluate(({other})=>window.showPreview(other,'1'),{other});
-   await page.locator('.ant-skeleton').waitFor();assert.equal(await image.count(),0);
+   await page.locator('[data-ui=skeleton]').waitFor();assert.equal(await image.count(),0);
    await image.evaluate(image=>image.decode());
    console.log(JSON.stringify({browser:name,delayedRefresh:true,retry:true,scopeIsolation:true,...stability}));
    await context.close();

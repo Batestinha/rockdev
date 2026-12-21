@@ -1,7 +1,9 @@
+import "../src/ui.css";
+import { Input } from "@topomare/ui";
 // Explicit development harness. It never obtains a session or creates field truth.
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Input } from "antd";
+
 import maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import { RockdevMapCatalogV4Schema, type GeographicSearchEntry } from "@topomare/rockdev-contracts";
@@ -21,7 +23,7 @@ maplibregl.Map.prototype.addControl = function (...args) {
 };
 const catalog = RockdevMapCatalogV4Schema.parse(await fetch("/__map_test__/catalog").then(response => response.json()));
 const css = document.createElement("style");
-css.textContent = `body{margin:0;font-family:system-ui,sans-serif;background:#f5f5f0;color:#172b36}main{display:grid;grid-template-columns:minmax(700px,1fr) 340px;gap:16px;padding:16px}aside{max-height:870px;overflow:auto;background:white;padding:16px} .maplibregl-map{height:850px!important;min-height:850px}button,input{font:inherit}.site-detail-stack,.map-layer-control .ant-select{width:100%}.ant-list-item-meta-title .ant-btn{white-space:normal;text-align:left;height:auto}`;
+css.textContent = `body{margin:0;font-family:system-ui,sans-serif;background:#f5f5f0;color:#172b36}main{display:grid;grid-template-columns:minmax(700px,1fr) 340px;gap:16px;padding:16px}aside{max-height:870px;overflow:auto;background:white;padding:16px} .maplibregl-map{height:850px!important;min-height:850px}button,input{font:inherit}.site-detail-stack,.map-layer-control [data-ui=select]{width:100%}[data-ui=list-item-meta] strong [data-ui=button]{white-space:normal;text-align:left;height:auto}`;
 document.head.append(css);
 type Camera={center:[number,number];zoom:number;pitch:number;bearing:number};
 /** Archived display bytes are confined to this explicit comparison harness. */
@@ -72,7 +74,7 @@ function Harness() {
         .catch(error=>setPackError(String(error)));
     }}/></label>{packError?<p role="alert">{packError}</p>:null}
     <button onClick={()=>setSearchVisible(value=>!value)}>Toggle search verification</button>
-    {searchVisible?<><Input aria-label="Place search" value={q} onChange={event=>setQ(event.target.value)}/>
+    {searchVisible?<><Input aria-label="Place search" value={q} onChange={event=>setQ(event.target.value)} />
       <PlaceSearchResults q={q} kind={undefined} lifecycle={undefined} includeArchived={false} online={online} offlinePlaces={[]}
         refreshVersion={0} onSelectPlace={id=>{fixture.rockdevSelection=id;}} onSelectGeographic={entry=>{fixture.geographicSelection=entry;setSelection(entry);setRevision(value=>value+1);}}/></>:null}
   </aside></main>;

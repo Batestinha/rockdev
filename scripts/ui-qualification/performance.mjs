@@ -33,7 +33,7 @@ try{for(const width of [1440,390])for(let iteration=0;iteration<5;iteration++)fo
     await page.goto(fixture.base);await waitForConnectedWorkspace(page);
     const ready=await page.evaluate(()=>performance.now());await fixture.http.settle(page);
     const navigation=page.locator(width<600?'.workspace-mobile-view-switch':'.workspace-view-tabs');
-    const list=width<600?navigation.locator('.ant-segmented-item').filter({hasText:/^List$/}):navigation.getByRole('button',{name:'List',exact:true});
+    const list=width<600?navigation.locator('[role=radio]').filter({hasText:/^List$/}):navigation.getByRole('button',{name:'List',exact:true});
     const started=await page.evaluate(()=>performance.now());if(width<600)await list.tap();else await list.click();
     await page.locator('.place-inventory').waitFor({state:'visible'});await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
     const result=await page.evaluate(()=>({...window.__lab,now:performance.now(),resourceBytes:performance.getEntriesByType('resource').reduce((sum,r)=>sum+r.transferSize,0)}));

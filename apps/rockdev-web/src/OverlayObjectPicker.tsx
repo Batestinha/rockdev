@@ -1,5 +1,6 @@
+import { Alert, Button, ComboBox, Segmented, Space } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Segmented,Select,Space} from 'antd';
+
 import type {OverlayFeature,OverlayLayer,OverlayLayerState,OverlayObjectPreview,ScanningSelection} from '@topomare/rockdev-contracts';
 import {identifyDatasetItems,previewDatasetItems,searchDatasetItems} from './overlay-api.js';
 import {commandScanningSelection} from './scanning-selections-api.js';
@@ -132,61 +133,50 @@ export function OverlayObjectPicker(props:Props){
       mutation.current=false;if(mounted.current)setBusy(false);}
   };
   const options=[...new Map([...chosen,...results].map(item=>[identity(item),item])).values()];
-  const useCells=<Button type="primary" disabled={disabled||previewing||!validPreview?.newCellCount} onClick={()=>void save()}>{t(props.embedded?'Use these cells':existing?'Add to draft':'Save as new draft')}</Button>;
+  const useCells=<Button variant="primary" disabled={disabled||previewing||!validPreview?.newCellCount} onClick={()=>void save()}>{t(props.embedded?'Use these cells':existing?'Add to draft':'Save as new draft')}</Button>;
   return <details className="overlay-object-picker" open={expanded} onToggle={event=>setExpanded(event.currentTarget.open)}>
     <summary>{t('Select from datasets')}</summary><Space direction="vertical" style={{width:'100%'}}>
       {props.embedded&&hasSelection?<div className="dataset-cell-preview-action">{useCells}<small>{t('Add the previewed cells, then remove any cells you do not want before queueing.')}</small></div>:null}
       <label>{t('Dataset (optional)')}
-        <Select style={{width:'100%'}} aria-label={t('Dataset')} showSearch optionFilterProp="label" allowClear
-          placeholder={t('All datasets')} value={source} disabled={disabled} onChange={value=>{setSource(value);setQuery('');setOverlaps(undefined);}}
-          options={[{value:'',label:t('All datasets')},...available.map(l=>({value:l.id,label:l.title})),
-            ...(props.geologyRevision?[{value:GEOLOGY,label:t('Rock types — select on map')}]:[])]}/>
+        <ComboBox style={{width:'100%'}} aria-label={t('Dataset')} searchable searchField="label" clearable placeholder={t('All datasets')} value={source} disabled={disabled} onChange={value=>{setSource(value);setQuery('');setOverlaps(undefined);}} options={[{value:'',label:t('All datasets')},...available.map(l=>({value:l.id,label:l.title})),
+            ...(props.geologyRevision?[{value:GEOLOGY,label:t('Rock types — select on map')}]:[])]} />
       </label>
       {source===GEOLOGY?<p>{t('Choose a connected geological patch on the map. Geological patches are not listed by name.')}</p>:
         <label>{t('Items')}
-          <Select style={{width:'100%'}} aria-label={t('Dataset items')} mode="multiple" showSearch filterOption={false} disabled={disabled}
-            placeholder={t('Search or browse items from all datasets')} value={chosen.map(identity)} searchValue={query}
-            onSearch={setQuery} onDropdownVisibleChange={setItemsOpen} loading={searching}
-            onChange={(values:string[])=>selectItems(values.map(value=>options.find(item=>identity(item)===value)!).filter(Boolean))}
-            options={options.map(item=>({value:identity(item),label:`${item.name} — ${item.layerTitle}`,disabled:!item.selectable}))}
-            onPopupScroll={event=>{const el=event.currentTarget;if(cursor&&!searching&&el.scrollTop+el.clientHeight>=el.scrollHeight-24)void fetchItems(cursor);}}
-            dropdownRender={menu=><>{menu}{cursor?<Button block type="link" loading={searching} onMouseDown={event=>event.preventDefault()} onClick={()=>void fetchItems(cursor)}>{t('More results')}</Button>:null}</>}/>
+          <ComboBox style={{width:'100%'}} aria-label={t('Dataset items')} multiple searchable filter={false} disabled={disabled} placeholder={t('Search or browse items from all datasets')} value={chosen.map(identity)} query={query} onQueryChange={setQuery} onOpenChange={setItemsOpen} loading={searching} onChange={(values:string[])=>selectItems(values.map(value=>options.find(item=>identity(item)===value)!).filter(Boolean))} options={options.map(item=>({value:identity(item),label:`${item.name} — ${item.layerTitle}`,disabled:!item.selectable}))} renderMenu={menu=><div style={{maxHeight:"45vh",overflowY:"auto"}} onScroll={event=>{const el=event.currentTarget;if(cursor&&!searching&&el.scrollTop+el.clientHeight>=el.scrollHeight-24)void fetchItems(cursor);}}>{menu}{cursor?<Button fullWidth variant="link" busy={searching} onMouseDown={event=>event.preventDefault()} onClick={()=>void fetchItems(cursor)}>{t('More results')}</Button>:null}</div>} />
         </label>}
-      <Space wrap><Button type={props.picking?'primary':'default'} disabled={disabled||!props.picking&&!source&&!hasVisible}
-        onClick={()=>{setOverlaps(undefined);props.onPicking(!props.picking);}}>{t(props.picking?'Done':'Choose on map')}</Button>
-        {props.picking?<Segmented aria-label={t('Touch map selection')} value={mapMode} onChange={setMapMode}
-          options={[{value:'REPLACE',label:t('Replace')},{value:'ADD',label:t('Add')}]}/>:null}</Space>
+      <Space wrap><Button variant={props.picking?'primary':'default'} disabled={disabled||!props.picking&&!source&&!hasVisible} onClick={()=>{setOverlaps(undefined);props.onPicking(!props.picking);}}>{t(props.picking?'Done':'Choose on map')}</Button>
+        {props.picking?<Segmented aria-label={t('Touch map selection')} value={mapMode} onChange={setMapMode} options={[{value:'REPLACE',label:t('Replace')},{value:'ADD',label:t('Add')}]} />:null}</Space>
       {!source&&!hasVisible?<small>{t('Turn on a dataset overlay, or choose a dataset first.')}</small>:null}
       {props.picking?<small>{t('Click replaces the selection; Ctrl-click adds. On touch screens, use Replace or Add. Escape finishes picking.')}</small>:null}
       {overlaps?<div aria-label={t('Overlapping items')}><strong>{t('Choose an item at this point')}</strong>
-        {overlaps.items.map(item=><Button key={identity(item)} block disabled={disabled} onClick={()=>pick(item,overlaps.add)}>{item.name} — {item.layerTitle}</Button>)}
+        {overlaps.items.map(item=><Button key={identity(item)} fullWidth disabled={disabled} onClick={()=>pick(item,overlaps.add)}>{item.name} — {item.layerTitle}</Button>)}
       </div>:null}
-      {layer?.snapshotId&&layer.selectable?<Button type="link" disabled={disabled} onClick={()=>{
+      {layer?.snapshotId&&layer.selectable?<Button variant="link" disabled={disabled} onClick={()=>{
         setWhole({sourceId:layer.id,snapshotId:layer.snapshotId!,name:layer.title});setChosen([]);setNotice(undefined);props.onEnableLayer(layer.id);
       }}>{t('Select whole dataset')}</Button>:null}
       {whole?<div>{t('Whole dataset: {name}',{name:whole.name})} <Button size="small" disabled={disabled} onClick={()=>setWhole(undefined)}>{t('Remove')}</Button></div>:null}
       {chosen.length?<><strong>{t('{count} objects selected',{count:chosen.length})}</strong>
         {chosen.map(item=><div key={identity(item)}>{item.name} <small>— {item.layerTitle}</small>
-          <Space><Button type="link" size="small" onClick={()=>props.onLocate([(item.bounds[0]+item.bounds[2])/2,(item.bounds[1]+item.bounds[3])/2])}>{t('Locate')}</Button>
+          <Space><Button variant="link" size="small" onClick={()=>props.onLocate([(item.bounds[0]+item.bounds[2])/2,(item.bounds[1]+item.bounds[3])/2])}>{t('Locate')}</Button>
             <Button size="small" disabled={disabled} onClick={()=>selectItems(chosen.filter(v=>identity(v)!==identity(item)))}>{t('Remove')}</Button></Space>
           <details><summary>{t('Source details')}</summary>{item.sourceUrl?<a href={item.sourceUrl} target="_blank" rel="noreferrer">{t('Source')}</a>:null}
             <small> {item.acquiredAt.slice(0,10)}</small><dl>{Object.entries(item.properties).map(([key,value])=><div key={key}><dt>{key}</dt><dd>{typeof value==='object'?JSON.stringify(value):String(value??'')}</dd></div>)}</dl>
           </details>
         </div>)}</>:null}
       {hasSelection?<>
-        {existing?<Select aria-label={t('Target draft')} placeholder={t('Choose a draft')} value={targetId} disabled={disabled} onChange={setTargetId}
-          options={props.drafts.map(d=>({value:d.id,label:d.name}))}/>:null}
+        {existing?<ComboBox aria-label={t('Target draft')} placeholder={t('Choose a draft')} value={targetId} disabled={disabled} onChange={setTargetId} options={props.drafts.map(d=>({value:d.id,label:d.name}))} />:null}
         {validPreview?<><p>{t('{count} intersecting cells; {added} new cells.',{count:validPreview.cellCount.toLocaleString(dateLocale),added:validPreview.newCellCount.toLocaleString(dateLocale)})}</p>
           <small>{t('Whole 512 m mainland cells are selected. Geology and settlement filters apply when queued.')}</small>
-          {validPreview.outsideMainland?<Alert type="info" message={t('These objects do not intersect mainland Portugal.')}/>:null}
+          {validPreview.outsideMainland?<Alert tone="info" title={t('These objects do not intersect mainland Portugal.')} />:null}
           {validPreview.truncated?<small>{t('This area is too large to preview its full grid. Use these cells to load and edit the complete selection.')}</small>:null}
         </>:null}
         <Space wrap>{!props.embedded?useCells:null}
-          {!props.embedded?<Button disabled={disabled||!existing&&!props.drafts.length||!!recoveredDraft.current} type="link" onClick={()=>setExisting(!existing)}>{t(existing?'Use a new draft':'Add to existing draft')}</Button>:null}</Space>
+          {!props.embedded?<Button disabled={disabled||!existing&&!props.drafts.length||!!recoveredDraft.current} variant="link" onClick={()=>setExisting(!existing)}>{t(existing?'Use a new draft':'Add to existing draft')}</Button>:null}</Space>
       </>:null}
       {previewing||identifying||busy?<span role="status">{t('Loading…')}</span>:null}
-      {error||searchError||previewError?<Alert type="error" message={tm(error??searchError??previewError!)}/>:null}
-      {notice?<Alert type="info" message={notice}/>:null}
+      {error||searchError||previewError?<Alert tone="error" title={tm(error??searchError??previewError!)} />:null}
+      {notice?<Alert tone="info" title={notice} />:null}
     </Space>
   </details>;
 }

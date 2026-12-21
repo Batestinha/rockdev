@@ -406,7 +406,7 @@ Before spending live starts, also run `test:cesium-full-workspace` against the
 production frontend bundle built with the candidate's release flags. Run once
 with `ROCKDEV_TEST_BROWSER=chromium` and once with `ROCKDEV_TEST_BROWSER=firefox`;
 both require a headed hardware browser. This loads the complete compiled app,
-including its real Ant Design controls, while intercepting all network traffic
+including its shared Adwaita controls, while intercepting all network traffic
 with owned city geometry and synthetic API responses. No live account or paid
 tile admission is used. The smaller native-renderer and heavy-sibling fixtures
 do not cover the full workspace's render fan-out, so they cannot replace this

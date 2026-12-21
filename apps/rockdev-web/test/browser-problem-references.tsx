@@ -1,6 +1,9 @@
+import "../src/ui.css";
+import { Form } from "@topomare/ui";
+import { AppearanceProvider } from "@topomare/ui";
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Form,ConfigProvider} from 'antd';
+
 import {ExplorerProvider,ProblemDescription} from '@topomare/rockexplorer';
 import {ProblemDescriptionInput} from '../src/ProblemDescriptionInput.js';
 import {LanguageProvider} from '../src/language.js';
@@ -18,4 +21,4 @@ function Fixture(){
   <div data-rendered><ProblemDescription value={value} references={references}/></div>
  </aside>;
 }
-createRoot(document.getElementById('root')!).render(<LanguageProvider><ConfigProvider><ExplorerProvider t={key=>key}><Fixture/></ExplorerProvider></ConfigProvider></LanguageProvider>);
+createRoot(document.getElementById('root')!).render(<LanguageProvider><AppearanceProvider app="fixture" theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><ExplorerProvider t={key=>key}><Fixture/></ExplorerProvider></AppearanceProvider></LanguageProvider>);

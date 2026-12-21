@@ -4,17 +4,17 @@ import {navigationSector,navigationBoulder,navigationRegion,navigationOtherRegio
 export async function runMapNavigationChecks({cdp,evaluate,click,record,eventually,delay,tapPoint}){
   // Map visibility filters live in the Filters drawer; open it for each change so the map stays reachable afterwards.
   const filterClick=async selector=>{
-    await evaluate("[...document.querySelectorAll('.rockexplorer-toolbar button')].find(b=>b.textContent==='Filters').click()");await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));await delay(350);
-    await click('.ant-drawer-open '+selector);
-    await evaluate("document.querySelector('.ant-drawer-open .ant-drawer-close')?.click()");await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));await delay(350);
+    await evaluate("[...document.querySelectorAll('.rockexplorer-toolbar button')].find(b=>b.textContent==='Filters').click()");await eventually(()=>evaluate("!!document.querySelector('[data-ui=drawer] .results-filters')"));await delay(350);
+    await click('[data-ui=drawer] '+selector);
+    await evaluate("document.querySelector('[data-ui=drawer] [data-ui=drawer-close]')?.click()");await eventually(()=>evaluate("!document.querySelector('[data-ui=drawer]')"));await delay(350);
   };
   const map='window.workspaceDiscoveryFixture.map',detail='.explorer-detail-panel:not([hidden])';
   const camera=()=>evaluate(`JSON.stringify([${map}.getCenter().toArray(),${map}.getZoom()])`);
   const title=()=>evaluate(`document.querySelector('${detail} .explorer-panel-title')?.textContent`);
   const markerIds=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-places']}).map(feature=>feature.properties.id)`);
   const footprints=()=>evaluate(`(async()=>{const source=${map}.getSource('rockdev-selected-footprint');return source?(await source.getData()).features.map(feature=>feature.properties):[];})()`);
-  const categoryHeader=kind=>`.map-hit-chooser .ant-collapse-item:has([data-map-hit-category="${kind}"]) > .ant-collapse-header`;
-  const categories=()=>evaluate("[...document.querySelectorAll('[data-map-hit-category]')].map(label=>({kind:label.dataset.mapHitCategory,expanded:label.closest('.ant-collapse-header').getAttribute('aria-expanded')==='true'}))");
+  const categoryHeader=kind=>`.map-hit-chooser [data-ui=collapse-item]:has([data-map-hit-category="${kind}"]) > [data-ui=collapse-header]`;
+  const categories=()=>evaluate("[...document.querySelectorAll('[data-map-hit-category]')].map(label=>({kind:label.dataset.mapHitCategory,expanded:label.closest('[data-ui=collapse-header]').getAttribute('aria-expanded')==='true'}))");
   const visibleChoices=()=>evaluate("[...document.querySelectorAll('.map-hit-choice')].filter(button=>button.getClientRects().length).map(button=>button.querySelector('strong').textContent)");
   const settled=async()=>{
     await eventually(()=>evaluate(`!${map}.isMoving()`));
@@ -298,7 +298,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   assert.equal(await camera(),mobileCamera);
   assert.equal(await evaluate("document.querySelector('.rockdev-map-legend').open"),false);
   assert.deepEqual(await categories(),[{kind:'PLACE',expanded:true},{kind:'CANDIDATE',expanded:false}]);
-  assert(await evaluate("[...document.querySelectorAll('.map-hit-chooser .ant-collapse-header')].every(header=>header.getBoundingClientRect().height>=44)"));
+  assert(await evaluate("[...document.querySelectorAll('.map-hit-chooser [data-ui=collapse-header]')].every(header=>header.getBoundingClientRect().height>=44)"));
   await touchControl(categoryHeader('CANDIDATE'));
   await eventually(async()=> (await visibleChoices()).length===2);
   assert.equal(await camera(),mobileCamera);

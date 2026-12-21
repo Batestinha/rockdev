@@ -1,5 +1,6 @@
+import { Alert, Button, DataTable, Tag } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Alert,Button,Table,Tag} from 'antd';
+
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {DatasetRefreshStatusSchema,type DatasetRefreshSource} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
@@ -18,19 +19,19 @@ export function DatasetRefreshAdminPanel({online,active}:{online:boolean;active:
   const date=(value:string|null)=>value?new Date(value).toLocaleString():t('Unknown');
   return <section aria-label={t('Dataset refresh schedules')}><h4>{t('Dataset refresh schedules')}</h4>
     <p>{t('Checks look for new source data. Published dates describe the source; imported dates describe the version available in Rockdev.')}</p>
-    {error?<Alert type="error" message={tm(error)}/>:null}
-    <Table<DatasetRefreshSource> rowKey="key" dataSource={sources} pagination={false} size="small" scroll={{x:950}} columns={[
-      {title:t('Dataset'),dataIndex:'title'},
+    {error?<Alert tone="error" title={tm(error)} />:null}
+    <DataTable<DatasetRefreshSource> getRowKey="key" records={sources} size="small" minTableWidth={950} columns={[
+      {title:t('Dataset'),field:'title'},
       {title:t('Check interval'),render:(_,s)=>s.intervalDays?t('Every {count} days',{count:s.intervalDays}):t('Manual upload')},
       {title:t('Status'),render:(_,s)=><><Tag color={s.state==='FAILED'?'error':s.state==='CURRENT'?'success':'default'}>{t(states[s.state]??s.state)}</Tag>{s.failure||s.deferredReason?<p>{s.failure??s.deferredReason}</p>:null}</>},
       {title:t('Source published'),render:(_,s)=>s.sourcePublishedAt??t('Unknown')},
       {title:t('Last checked'),render:(_,s)=>date(s.lastCheckedAt)},
       {title:t('Last imported'),render:(_,s)=>date(s.lastImportedAt)},
       {title:t('Next check'),render:(_,s)=>s.state==='MANUAL'?t('Manual upload'):date(s.nextCheckAt)},
-      {title:t('Actions'),render:(_,s)=><Button size="small" loading={busy===s.key} disabled={!online||!!busy||!s.enabled||s.state==='MANUAL'||s.key==='dgt-catalog'} onClick={()=>{
+      {title:t('Actions'),render:(_,s)=><Button size="small" busy={busy===s.key} disabled={!online||!!busy||!s.enabled||s.state==='MANUAL'||s.key==='dgt-catalog'} onClick={()=>{
         setBusy(s.key);void apiRequest(`/v1/rockdev/dataset-refresh/${encodeURIComponent(s.key)}/check`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({requestId:crypto.randomUUID()})})
           .then(r=>{if(!r.ok)throw Error('Could not queue dataset check');setRevision(v=>v+1);}).catch(e=>setError(String(e))).finally(()=>setBusy(undefined));
       }}>{t('Check now')}</Button>},
-    ]}/>
+    ]} />
   </section>;
 }

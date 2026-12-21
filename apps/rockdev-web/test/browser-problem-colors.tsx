@@ -1,6 +1,8 @@
+import "../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 // Isolated browser fixture for the real, durable collaborative problem editor.
 import {createRoot} from 'react-dom/client';
-import {ConfigProvider} from 'antd';
+
 import {useEffect,useState} from 'react';
 import {RockdevProblemRecordV2Schema,type RockdevProblemRecordV2} from '@topomare/rockdev-contracts';
 import {CollaborativeProblemEditor} from '../src/CollaborativeProblemEditor.js';
@@ -16,6 +18,6 @@ function Fixture(){
   return <main style={{padding:16,width:500,maxWidth:'100%',boxSizing:'border-box'}}><h1>Edit problem</h1>
     {problem?<CollaborativeProblemEditor problem={problem} onActivity={()=>{}}/>:null}</main>;
 }
-createRoot(document.getElementById('root')!).render(<LanguageProvider><ConfigProvider><RockdevOfflineProvider session={session}>
+createRoot(document.getElementById('root')!).render(<LanguageProvider><AppearanceProvider app="fixture" theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><RockdevOfflineProvider session={session}>
   <Fixture/>
-</RockdevOfflineProvider></ConfigProvider></LanguageProvider>);
+</RockdevOfflineProvider></AppearanceProvider></LanguageProvider>);

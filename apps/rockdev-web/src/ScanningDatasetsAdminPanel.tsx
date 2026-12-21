@@ -1,8 +1,9 @@
+import { Alert, BodyText, Button, ComboBox, Input, InputNumber, Space, Switch } from "@topomare/ui";
 import {LandDatasetsAdminPanel} from './LandDatasetsAdminPanel.js';
 import {DatasetRefreshAdminPanel} from './DatasetRefreshAdminPanel.js';
 import {overlayRequest} from './overlay-api.js';
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {Alert,Button,Input,InputNumber,Select,Space,Switch,Typography} from 'antd';
+
 import type {ScanningSourcePackage} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
 import {readScanningSourceFile} from './scanning-source-file.js';
@@ -64,18 +65,14 @@ export function ScanningDatasetsAdminPanel({online,active,onChanged}:{online:boo
       {sources&&sources.sources.filter(source=>source.key.startsWith('icnf.')).length<18?
         <Button disabled={disabled} onClick={()=>void run(()=>overlayRequest('/install-icnf',{}))}>{t('Set up ICNF layers')}</Button>:null}
       <Space direction="vertical" style={{width:'100%'}}>
-        <Input aria-label={t('Source label')} placeholder={t('Dataset label')} value={sourceLabel} maxLength={200} onChange={event=>setSourceLabel(event.target.value)}/>
-        <Input aria-label={t('Source key')} placeholder="stable.source.key" value={sourceKey} maxLength={120} onChange={event=>setSourceKey(event.target.value)}/>
-        <Select aria-label={t('Source format')} value={adapterKey} onChange={key=>{setAdapterKey(key);setSourceConfig({});}}
-          options={(sources?.adapters??[]).map(capability=>({value:capability.key,label:t(capability.label)}))}/>
-        {adapter?.fields.map(field=><Input key={field.key} aria-label={t(field.label)} placeholder={t(field.label)+(field.required?' *':'')}
-          type={field.format==='URL'?'url':'text'} value={String(sourceConfig[field.key]??'')} maxLength={field.format==='URL'?4000:200}
-          onChange={event=>setSourceConfig(current=>{const next={...current};if(event.target.value)next[field.key]=event.target.value;else delete next[field.key];return next;})}/>)}
-        <Typography.Text type="secondary">{t('Use GeoJSON feature IDs, or choose a stable ID field. Array positions are never used as identities.')}</Typography.Text>
-        <label>{t('Refresh interval (days)')} <InputNumber min={1} max={3650} value={refreshDays} onChange={value=>setRefreshDays(value??30)}/></label>
-        <label><Switch checked={sourceEnabled} onChange={setSourceEnabled}/> {t('Source enabled')}</label>
-        <Space><Button disabled={disabled||!sourceLabel.trim()||!sourceKey.trim()||!adapter||adapter.fields.some(field=>field.required&&!String(sourceConfig[field.key]??'').trim())}
-          onClick={configureSource}>{t(editingSource?'Save source changes':'Register source package')}</Button>
+        <Input aria-label={t('Source label')} placeholder={t('Dataset label')} value={sourceLabel} maxLength={200} onChange={event=>setSourceLabel(event.target.value)} />
+        <Input aria-label={t('Source key')} placeholder="stable.source.key" value={sourceKey} maxLength={120} onChange={event=>setSourceKey(event.target.value)} />
+        <ComboBox aria-label={t('Source format')} value={adapterKey} onChange={key=>{setAdapterKey(key);setSourceConfig({});}} options={(sources?.adapters??[]).map(capability=>({value:capability.key,label:t(capability.label)}))} />
+        {adapter?.fields.map(field=><Input key={field.key} aria-label={t(field.label)} placeholder={t(field.label)+(field.required?' *':'')} type={field.format==='URL'?'url':'text'} value={String(sourceConfig[field.key]??'')} maxLength={field.format==='URL'?4000:200} onChange={event=>setSourceConfig(current=>{const next={...current};if(event.target.value)next[field.key]=event.target.value;else delete next[field.key];return next;})} />)}
+        <BodyText type="secondary">{t('Use GeoJSON feature IDs, or choose a stable ID field. Array positions are never used as identities.')}</BodyText>
+        <label>{t('Refresh interval (days)')} <InputNumber min={1} max={3650} value={refreshDays} onChange={value=>setRefreshDays(value??30)} /></label>
+        <label><Switch checked={sourceEnabled} onChange={setSourceEnabled} /> {t('Source enabled')}</label>
+        <Space><Button disabled={disabled||!sourceLabel.trim()||!sourceKey.trim()||!adapter||adapter.fields.some(field=>field.required&&!String(sourceConfig[field.key]??'').trim())} onClick={configureSource}>{t(editingSource?'Save source changes':'Register source package')}</Button>
           {editingSource?<Button disabled={busy} onClick={clearSourceEditor}>{t('Cancel edit')}</Button>:null}</Space>
       </Space>
       <hr/>
@@ -90,7 +87,7 @@ export function ScanningDatasetsAdminPanel({online,active,onChanged}:{online:boo
               requestId:crypto.randomUUID(),snapshotId:source.pendingSnapshotId,failure:'Upload cancelled by administrator'}))}>{t('Discard incomplete upload')}</Button>:null}</Space>
         </div>;
       })}
-    {notice?<Alert type="success" message={notice}/>:null}
-    {error?<Alert type="error" message={tm(error)}/>:null}
+    {notice?<Alert tone="success" title={notice} />:null}
+    {error?<Alert tone="error" title={tm(error)} />:null}
   </section>;
 }

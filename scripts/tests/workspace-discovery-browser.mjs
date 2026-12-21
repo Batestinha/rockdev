@@ -45,7 +45,7 @@ const repository = resolve(import.meta.dirname, "../..");
 const staticRoot = join(output, "static");
 const entry = "test/browser-workspace-discovery.html";
 const hash = bytes => createHash("sha256").update(bytes).digest("hex");
-const sourceDirectories=['apps/rockdev-web/src','packages/contracts/src','packages/web-ui/src','scripts/tests'];
+const sourceDirectories=['apps/rockdev-web/src','packages/contracts/src','packages/web-ui/src','packages/ui/src','scripts/tests'];
 async function currentSourcePaths(){
   const paths=[];
   for(const directory of sourceDirectories)for(const relative of await readdir(join(repository,directory),{recursive:true}))
@@ -480,7 +480,7 @@ async function click(selector) {
   const point = await eventually(()=>evaluate(`(async () => { const e = document.querySelector(${JSON.stringify(selector)}); if (!e || e.disabled) throw Error('Control absent or disabled');
     // A dialog can briefly have its final geometry before rc-motion starts its
     // entrance animation. Wait for that lifecycle and its focus handoff too.
-    const dialog=e.closest('.ant-modal');
+    const dialog=e.closest('[data-ui=modal]');
     if(dialog&&(!dialog.contains(document.activeElement)||[...dialog.classList].some(name=>/-(?:appear|enter|leave)(?:-|$)/.test(name))||
       dialog.getAnimations().some(animation=>animation.pending||animation.playState==='running')))return false;
     e.scrollIntoView({block:'center',behavior:'instant'});
@@ -644,7 +644,7 @@ try {
       tapPoint:point=>phonePage.touchscreen.tap(point.x,point.y)});
     assert.equal(errors.length,0,JSON.stringify(errors));succeeded=true;
   }else if(mode==='role'){
-    await eventually(()=>evaluate("performance.getEntriesByType('resource').some(entry=>new URL(entry.name).pathname.endsWith('/workspace-bootstrap')&&entry.decodedBodySize>0)&&!document.querySelector('button[aria-label=\"Refresh locations\"]')?.classList.contains('ant-btn-loading')"));
+    await eventually(()=>evaluate("performance.getEntriesByType('resource').some(entry=>new URL(entry.name).pathname.endsWith('/workspace-bootstrap')&&entry.decodedBodySize>0)&&!document.querySelector('button[aria-label=\"Refresh locations\"]')?.matches('[aria-busy=true]')"));
     await evaluate("document.querySelector('.workspace-menu-toggle').click()");
     await eventually(()=>evaluate("!!document.querySelector('.workspace-task-rail')"));
     const visible=await evaluate(`(()=>({
@@ -694,7 +694,7 @@ try {
     await record('fresh-map-keeps-empty-inspector-closed',true);
     await evaluate("[...document.querySelectorAll('[data-explorer-toolbar] .rockexplorer-views-nav button')].find(t=>t.textContent==='List').click()");
     await eventually(()=>evaluate("document.querySelector('.rockexplorer-list-surface')?.innerText.includes('Fixture boulder')"));
-    await evaluate("[...document.querySelectorAll('.rockexplorer-list-surface .ant-segmented-item')].find(e=>e.textContent==='Flat').click()");
+    await evaluate("[...document.querySelectorAll('.rockexplorer-list-surface [role=radio]')].find(e=>e.textContent==='Flat').click()");
     await eventually(()=>evaluate("!![...document.querySelectorAll('.rockexplorer-list-surface tr')].find(r=>r.textContent.includes('Fixture boulder'))"));
     await evaluate("[...document.querySelectorAll('.rockexplorer-list-surface tr')].find(r=>r.textContent.includes('Fixture boulder')).querySelectorAll('button')[1].click()");
     await eventually(()=>evaluate("document.querySelector('.rockexplorer-list-surface')?.innerText.includes('Granito de teste')"));
@@ -836,9 +836,9 @@ try {
   }
   async function setLegend(open){const current=await evaluate("document.querySelector('.rockdev-map-legend')?.open===true");if(current!==open)await evaluate("document.querySelector('.rockdev-map-legend > summary').click()");await eventually(()=>evaluate(`document.querySelector('.rockdev-map-legend')?.open===${open}`));}
   // Stage visibility lives in the Filters drawer; open it around each change and close it again.
-  async function setFilters(open){const current=await evaluate("!!document.querySelector('.ant-drawer-open #workspace-filters, #workspace-filters.ant-drawer-open, .ant-drawer-open .results-filters')");
-    if(current!==open)await evaluate(open?"[...document.querySelectorAll('.rockexplorer-toolbar button')].find(b=>b.textContent==='Filters').click()":"document.querySelector('.ant-drawer-open .ant-drawer-close').click()");
-    await eventually(()=>evaluate(`${open?'!!':'!'}document.querySelector('.ant-drawer-open .results-filters')`));await delay(350);}
+  async function setFilters(open){const current=await evaluate("!!document.querySelector('[data-ui=drawer] #workspace-filters, #workspace-filters[data-ui=drawer], [data-ui=drawer] .results-filters')");
+    if(current!==open)await evaluate(open?"[...document.querySelectorAll('.rockexplorer-toolbar button')].find(b=>b.textContent==='Filters').click()":"document.querySelector('[data-ui=drawer] [data-ui=drawer-close]').click()");
+    await eventually(()=>evaluate(`${open?'!!':'!'}document.querySelector('[data-ui=drawer] .results-filters')`));await delay(350);}
   async function toggleStage(){await setFilters(true);await click(switchSelector);await setFilters(false);}
   async function openLegendGroup(label){await evaluate(`(()=>{const summary=[...document.querySelectorAll('.rockdev-map-legend details > summary')].find(item=>item.textContent.startsWith(${JSON.stringify(label)}));if(!summary)throw Error('Missing legend group');if(!summary.parentElement.open)summary.click();})()`);}
   // After a viewport change the toolbar re-renders; retry until its Map/List tabs exist.
@@ -877,7 +877,7 @@ try {
   await openLegendGroup('Environment');
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getLayoutProperty('rockdev-raster-lneg-geological-sheets','visibility')==='visible'"));
-  await evaluate("[...document.querySelectorAll('.raster-layer-row')].find(r=>r.textContent.includes('LNEG · Cartas geológicas')).querySelector('.ant-collapse-header').click()");
+  await evaluate("[...document.querySelectorAll('.raster-layer-row')].find(r=>r.textContent.includes('LNEG · Cartas geológicas')).querySelector('[data-ui=collapse-header]').click()");
   await eventually(()=>evaluate("document.querySelector('.raster-layer-row .lneg-map-list')!==null"));
   await record('lneg-layer-and-local-map-list',true);
   await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
@@ -1058,7 +1058,7 @@ try {
   await eventually(()=>evaluate("(()=>{const header=[...document.querySelectorAll('.workflow-admin-navigation button')].find(item=>item.textContent.includes('Discovery configuration'));if(!header)return false;header.click();return true;})()"));
   await eventually(()=>evaluate("(()=>{const summary=[...document.querySelectorAll('details > summary')].find(item=>item.textContent==='Earlier scanner learning and feedback');if(!summary)return false;if(!summary.parentElement.open)summary.click();return true;})()"));
   await eventually(()=>evaluate(`(()=>{
-    const panel=document.querySelector('.workflow-admin-section[aria-label="Discovery configuration"] > .ant-card');
+    const panel=document.querySelector('.workflow-admin-section[aria-label="Discovery configuration"] > [data-ui=card]');
     if(!panel)return false;
     const status=[...panel.querySelectorAll('details > summary')].find(item=>item.textContent==='Earlier scanner ranking status');
     if(status&&!status.parentElement.open)status.click();
@@ -1135,18 +1135,18 @@ try {
   await switchWorkspace('Discovery');await setLegend(true);
   for (const resource of ["bootstrap", "catalog"]) {
     mismatch = resource;
-    await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Refresh locations\"]').classList.contains('ant-btn-loading')"));
+    await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Refresh locations\"]').matches('[aria-busy=true]')"));
     await evaluate("document.querySelector('[aria-label=\"Refresh locations\"]').click()");
-    await eventually(() => evaluate(`!![...document.querySelectorAll('.ant-alert')].find(a => a.querySelector('.ant-alert-message')?.textContent === 'Update Rockdev')`));
-    const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('.ant-alert')].find(a=>a.querySelector('.ant-alert-message')?.textContent==='Update Rockdev');
+    await eventually(() => evaluate(`!![...document.querySelectorAll('[data-ui=alert]')].find(a => a.querySelector('[data-ui=alert] > div:first-of-type > div:first-child')?.textContent === 'Update Rockdev')`));
+    const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('[data-ui=alert]')].find(a=>a.querySelector('[data-ui=alert] > div:first-of-type > div:first-child')?.textContent==='Update Rockdev');
       return {text:a.innerText,button:[...a.querySelectorAll('button')].some(b=>b.textContent==='Update Rockdev'&&!b.disabled),body:document.body.innerText}; })()`);
     assert(banner.button); assert.match(banner.text, /Protected field drafts will be kept/);
     assert(!/ZodError|invalid_literal|invalid_type|expected.*received/iu.test(banner.body), "Schema internals leaked into UI");
     await record(`${resource}-contract-mismatch-offers-friendly-update`, true);
     mismatch = undefined;
-    await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Refresh locations\"]').classList.contains('ant-btn-loading')"));
+    await eventually(()=>evaluate("!document.querySelector('[aria-label=\"Refresh locations\"]').matches('[aria-busy=true]')"));
     await evaluate("document.querySelector('[aria-label=\"Refresh locations\"]').click()");
-    await eventually(() => evaluate(`![...document.querySelectorAll('.ant-alert-message')].some(a=>a.textContent==='Update Rockdev')`));
+    await eventually(() => evaluate(`![...document.querySelectorAll('[data-ui=alert] > div:first-of-type > div:first-child')].some(a=>a.textContent==='Update Rockdev')`));
     await settle(true, 3);
   }
   await setLegend(false);
@@ -1162,7 +1162,7 @@ try {
   await eventually(()=>evaluate("document.querySelector('.map-hit-chooser')?.textContent.includes('2 objects at this location')"));
   assert.equal(await evaluate("document.querySelectorAll('.map-hit-choice').length"),1,'Only Rockdev places expand by default');
   assert.equal(await evaluate("document.querySelectorAll('[data-map-hit-category=\"SCAN_CELL\"]').length"),0,'An area beneath tapped markers is not offered');
-  await click(`.ant-collapse-item:has([data-map-hit-category="CANDIDATE"]) > .ant-collapse-header`);
+  await click(`[data-ui=collapse-item]:has([data-map-hit-category="CANDIDATE"]) > [data-ui=collapse-header]`);
   await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice').length===2"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-hit-choice strong')].map(e=>e.textContent).sort()"),
     ['Boulder','Fixture boulder']);
@@ -1172,14 +1172,14 @@ try {
   await record('candidate-place-and-scan-cell-overlap-uses-stationary-shared-chooser',true);
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await click('[aria-label="Reviewed place stage"]');
-  await eventually(()=>evaluate("document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option').length===2"));
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option')].map(e=>e.textContent)"),
+  await eventually(()=>evaluate("document.querySelectorAll('[data-ui=select-menu]:not([hidden]) [data-ui=select-option]').length===2"));
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('[data-ui=select-menu]:not([hidden]) [data-ui=select-option]')].map(e=>e.textContent)"),
     ['Potential · Human','Busted']);
-  await evaluate("[...document.querySelectorAll('.ant-select-item-option')].find(e=>e.textContent==='Potential · Human').click()");
+  await evaluate("[...document.querySelectorAll('[data-ui=select-option]')].find(e=>e.textContent==='Potential · Human').click()");
   assert(await evaluate("!document.querySelector('[aria-label=\"Place review reason\"]')"));
-  await click('[aria-label="Review candidate into place"] button.ant-btn-primary');
+  await click('[aria-label="Review candidate into place"] button[data-variant=primary]');
   await eventually(()=>evaluate("document.body.innerText.includes('Fixture retry: connection interrupted')"));
-  await click('[aria-label="Review candidate into place"] button.ant-btn-primary');
+  await click('[aria-label="Review candidate into place"] button[data-variant=primary]');
   await eventually(()=>evaluate("!!document.querySelector('[aria-label=\"Saved development place\"]')&&document.body.innerText.includes('No photos yet.')"));
   assert.equal(await evaluate("document.querySelector('[data-explorer-toolbar] .rockexplorer-views-nav [aria-current=page]').textContent"),'Map');
   assert.equal(photoFixture.writes.length,0,'Saving without photos must not start media work');
@@ -1237,7 +1237,7 @@ try {
   await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
   await record('add-problem-opens-drawing-with-problem-list',true);
   await record('problem-editor-negotiates-isolated-scoped-bridge',true,{nativeDrawpileRendering:false,syntheticBoundary:true});
-  await click('.drawpile-workflow-modal .ant-modal-close');
+  await click('.drawpile-workflow-modal [data-ui=modal-close]');
   await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/editor-done')));
   await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-canvas.ready')"));
   await eventually(()=>evaluate("document.querySelectorAll('.rockexplorer-problem').length===1"));

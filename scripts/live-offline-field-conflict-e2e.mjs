@@ -14,7 +14,7 @@ const startAddBoulder=async page=>{
   if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await item.click();
   await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
 };
-const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card [data-ui=segmented]').getByText(label,{exact:true}).click();
 
 const options={}, origin='https://rockdev.topomare.de';
 for(let i=2;i<process.argv.length;i+=2){const key=process.argv[i]?.replace(/^--/u,''),value=process.argv[i+1];
@@ -104,8 +104,8 @@ try{
   await d.getByRole('textbox',{name:'Place name',exact:true}).fill(deviceName);
   await d.getByRole('button',{name:'Save name on device',exact:true}).click();
   await d.getByText('Name saved on this device',{exact:true}).waitFor();await d.getByRole('button',{name:'Close',exact:true}).last().click();
-  const q=await queue();await q.getByText('Saved on device',{exact:true}).waitFor();await q.locator('.ant-collapse-header').first().click();
-  const text=await q.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
+  const q=await queue();await q.getByText('Saved on device',{exact:true}).waitFor();await q.locator('[data-ui=collapse-header]').first().click();
+  const text=await q.locator('[data-ui=descriptions] dl > div').filter({hasText:'Batch'}).first().innerText();
   originalBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(originalBatchId);
   await q.getByText(deviceName,{exact:true}).waitFor();return {originalBatchId,deviceName};});
  b={context:await chromium.launchPersistentContext(join(options.output,'.profile-b'),{headless:true,executablePath:'/usr/bin/chromium-browser',
@@ -139,7 +139,7 @@ try{
  await step('restart-offline-retains-original-and-recovery-receipts',async()=>{
   await a.context.close();a=await launchA(true);await a.page.goto(location,{waitUntil:'domcontentloaded'});await unlock();
   const q=await queue();await q.getByText('Needs review',{exact:true}).waitFor();await q.getByText('Saved in Rockdev',{exact:true}).waitFor();
-  for(const item of await q.locator('.ant-collapse-item').all())await item.locator('.ant-collapse-header').click();
+  for(const item of await q.locator('[data-ui=collapse-item]').all())await item.locator('[data-ui=collapse-header]').click();
   await q.getByText(originalBatchId,{exact:true}).waitFor();await q.getByText(recoveryBatchId,{exact:true}).waitFor();
   await q.getByText('STALE',{exact:true}).waitFor();await q.getByText('APPLIED',{exact:true}).waitFor();
   return {nativeOfflineNavigation:true,originalBatchId,recoveryBatchId};});
@@ -174,20 +174,20 @@ try{
    const image=device.getByRole('img',{name:'Device photo '+options.photo.split('/').at(-1),exact:true});
    await image.evaluate(async(e,height)=>{await e.decode();if(e.naturalWidth!==1200||e.naturalHeight!==height)throw Error('Offline device photo is missing');},options['geotagged-photo']?900:800);
    await device.getByRole('button',{name:'Close',exact:true}).click();const q=await queue();
-   const item=q.locator('.ant-collapse-item').filter({hasText:newName});await item.locator('.ant-collapse-header').click();
-   const text=await item.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
+   const item=q.locator('[data-ui=collapse-item]').filter({hasText:newName});await item.locator('[data-ui=collapse-header]').click();
+   const text=await item.locator('[data-ui=descriptions] dl > div').filter({hasText:'Batch'}).first().innerText();
    photoBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(photoBatchId);
    return {photoBatchId,newName,savedMapAreas:0,coordinates:options['geotagged-photo']?[-9.087,38.443]:[-9.086,38.447],expectedSha,photoGpsWorker:!!options['geotagged-photo']};
   });
   else await step('recover-original-photo-batch-identity',async()=>{const q=await queue();await q.waitFor({state:'visible'});
-   const item=q.locator('.ant-collapse-item').filter({hasText:'Rockdev E2E offline photo boulder'});
-   newName=(await item.locator('.ant-collapse-header .ant-typography').first().innerText()).trim();
-   await item.locator('.ant-collapse-header').click();const text=await item.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
+   const item=q.locator('[data-ui=collapse-item]').filter({hasText:'Rockdev E2E offline photo boulder'});
+   newName=(await item.locator('[data-ui=collapse-header] :is([data-ui=text],[data-ui=title],[data-ui=paragraph],[data-ui=link])').first().innerText()).trim();
+   await item.locator('[data-ui=collapse-header]').click();const text=await item.locator('[data-ui=descriptions] dl > div').filter({hasText:'Batch'}).first().innerText();
    photoBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(photoBatchId);return {photoBatchId,newName};});
   await step('restart-retains-new-boulder-and-protected-photo',async()=>{
    await a.context.close();a=await launchA(true);await a.page.goto(location,{waitUntil:'domcontentloaded'});await unlock();
-   const q=await queue();const item=q.locator('.ant-collapse-item').filter({hasText:newName});
-   await item.locator('.ant-collapse-header').click();await item.getByText(photoBatchId,{exact:true}).waitFor();
+   const q=await queue();const item=q.locator('[data-ui=collapse-item]').filter({hasText:newName});
+   await item.locator('[data-ui=collapse-header]').click();await item.getByText(photoBatchId,{exact:true}).waitFor();
    await item.getByRole('button',{name:'Open device photo',exact:true}).click();
    await item.getByRole('img',{name:'Device photo '+options.photo.split('/').at(-1),exact:true}).evaluate(async e=>{
     await e.decode();if(e.naturalWidth!==1200)throw Error('Device photo did not survive restart');});

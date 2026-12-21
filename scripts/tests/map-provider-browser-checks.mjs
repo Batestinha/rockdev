@@ -20,7 +20,7 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
     // Bootstrap arrives after the map shell. Wait for the authorized controls
     // before deciding whether Administration has already reopened on reload.
     await page.getByRole('button',{name:'Administration',exact:true,includeHidden:true}).first().waitFor({state:'attached'});
-    const header=page.locator('.ant-collapse-header').filter({hasText:/^Providers and diagnostics$/});
+    const header=page.locator('[data-ui=collapse-header]').filter({hasText:/^Providers and diagnostics$/});
     // A responsive breakpoint can reopen the retained Administration drawer.
     // Use that surface directly; its resize handle legitimately covers the
     // account menu while the drawer is nearly full.
@@ -35,8 +35,8 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
     await page.getByRole('combobox',{name:'3D provider',exact:true}).waitFor();
   };
   const choose=async name=>{
-    await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).locator('.ant-select-selector').click();
-    await page.locator('.ant-select-item-option').filter({hasText:new RegExp('^'+name+'$')}).click();
+    await page.getByRole('combobox',{name:'3D provider',exact:true}).click();
+    await page.locator('[data-ui=select-option]').filter({hasText:new RegExp('^'+name+'$')}).click();
   };
   const close=async()=>{
     const button=page.getByRole('button',{name:/^Hide (side )?panel$/});if(await button.isVisible())await button.click();
@@ -113,9 +113,9 @@ export async function runMapProviderChecks(page,{functional,checks,counts,setBud
   await page.getByRole('button',{name:'Open selected 3D view',exact:true}).scrollIntoViewIfNeeded();
   const box=await page.getByRole('button',{name:'Open selected 3D view',exact:true}).boundingBox();assert(box&&box.x>=0&&box.x+box.width<=390);
   await close();await admin();
-  assert((await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).textContent()).includes('Google Maps 3D'));
+  assert((await page.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).textContent()).includes('Google Maps 3D'));
   await page.reload();await admin();
-  assert((await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).textContent()).includes('Google Maps 3D'));
+  assert((await page.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'3D provider',exact:true})}).textContent()).includes('Google Maps 3D'));
   assert.deepEqual(counts(),{'cesium-ion':1,'google-maps':1});
   functional.push('Mobile selection is accessible; close/reopen/reload remembers the tab preference without auto-starting 3D');
   setAdmin(false);await page.reload();await page.locator('[data-map-renderer="maplibre"] canvas').waitFor();

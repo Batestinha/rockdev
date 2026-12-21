@@ -39,8 +39,8 @@ const select=async mode=>{
   if(mode==='maplibre'){
     const toggle=page.getByRole('switch',{name:'Enable 3D view',exact:true});if(await toggle.isChecked())await toggle.click();
   }else{
-    await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
-    await page.locator('.ant-select-item-option').filter({hasText:mode==='cesium-ion'?/^Cesium ion$/:/^Google Maps 3D$/}).click();
+    await page.getByRole('combobox',{name:'Development renderer',exact:true}).click();
+    await page.locator('[data-ui=select-option]').filter({hasText:mode==='cesium-ion'?/^Cesium ion$/:/^Google Maps 3D$/}).click();
   }
   await waitMap(mode);
 };

@@ -95,8 +95,8 @@ try{
       await page.getByRole('tab',{name:'Browse',exact:true}).click();
       const browse=page.getByRole('main',{name:'Browse places, photos, problems and candidates'});
       await browse.waitFor();
-      await browse.getByRole('combobox',{name:'Browse archive'}).locator('xpath=ancestor::*[contains(@class,"ant-select-selector")]').click();
-      await page.locator('.ant-select-dropdown:visible .ant-select-item-option').filter({hasText:/^Archived$/u}).click();
+      await browse.getByRole('combobox',{name:'Browse archive'}).locator('xpath=ancestor::*[@data-ui="select"]').click();
+      await page.locator('[data-ui=select-menu]:visible [data-ui=select-option]').filter({hasText:/^Archived$/u}).click();
       const name=browse.getByRole('button',{name:options.name,exact:true});
       await name.waitFor({timeout:30000});
       const row=name.locator('..');
@@ -158,7 +158,7 @@ try{
       const dialog=page.getByRole('dialog',{name:'Archive problem',exact:true});
       await dialog.locator('textarea').fill('ROCKDEV E2E TEST RECORD. Field cohort qualification completed; retain media and drawing evidence.');
       const responsePromise=page.waitForResponse(r=>r.request().method()==='POST'&&new URL(r.url()).pathname===`/api/v6/rockdev/topo-problems/${target.problemId}/archive`,{timeout:30000});
-      await dialog.locator('.ant-modal-footer').getByRole('button',{name:'Archive',exact:true}).click();
+      await dialog.locator('[data-ui=modal-footer]').getByRole('button',{name:'Archive',exact:true}).click();
       const response=await responsePromise;if(response.status()!==200)throw Error('Fixture problem archive was rejected ('+response.status()+')');
       const receipt=await response.json();if(receipt.targetId!==target.problemId||receipt.archiveState!=='ARCHIVED')throw Error('Unexpected fixture archive receipt');
       archived.push({problemId:target.problemId,lifecycleRevision:receipt.lifecycleRevision});
@@ -171,8 +171,8 @@ try{
     await page.getByRole('button',{name:'Change stage'}).click();
     const dialog=page.getByRole('dialog',{name:/^Change stage/u});
     await dialog.getByText('New stage',{exact:true}).waitFor({timeout:15000});
-    await dialog.locator('.ant-select-selector').click();
-    await page.locator('.ant-select-dropdown:visible .ant-select-item-option')
+    await dialog.getByRole('combobox').click();
+    await page.locator('[data-ui=select-menu]:visible [data-ui=select-option]')
       .filter({hasText:'Busted'}).click();
     const pending=page.waitForResponse(response=>response.request().method()==='POST'&&
       new URL(response.url()).pathname.endsWith(`/v4/rockdev/places/${options.place}/transitions`),{timeout:30000});
@@ -192,7 +192,7 @@ try{
     if(detail?.status!==200||detail.body?.place?.lifecycle!=='BUSTED'||detail.body.place.parentPlaceId!==null)
       throw Error('Busted stage and standalone placement did not persist');
     await page.reload({waitUntil:'domcontentloaded'});
-    await page.locator('.ant-tag:visible').filter({hasText:/^Busted$/u}).first().waitFor({timeout:30000});
+    await page.locator('[data-ui=tag]:visible').filter({hasText:/^Busted$/u}).first().waitFor({timeout:30000});
     return {placeId:options.place,name:detail.body.place.name,aggregateRevision:detail.body.place.aggregateRevision,
       lifecycle:detail.body.place.lifecycle,parentPlaceId:detail.body.place.parentPlaceId};
   });

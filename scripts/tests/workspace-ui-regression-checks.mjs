@@ -123,7 +123,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   await eventually(()=>evaluate(`[...document.querySelectorAll('${rows}')].some(row=>row.querySelector('strong')?.textContent==='Map regression selection'&&row.textContent.includes('Paused'))`));
   await rowButton('Map regression selection','Resume');
   await rowButton('Map regression selection','Cancel scan');
-  await named('Cancel scan','.ant-modal button');
+  await named('Cancel scan','[data-ui=modal] button');
   await eventually(async()=> !(await rowNames()).includes('Map regression selection'));
   await reload();assert(!(await rowNames()).includes('Map regression selection'));
   await disclosure('History (2)');
@@ -136,14 +136,14 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     if(!await evaluate(`document.querySelector('[data-map-control-section="${key}"]').open`))await click(`[data-map-control-section="${key}"] > summary`);
   };
   // Every results filter lives in the Filters drawer; the legend only holds layers.
-  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('.ant-drawer-open .results-filters')"));
-  const filterLocations=await evaluate(`(()=>{const bar=document.querySelector('.rockexplorer-toolbar'),filters=document.querySelector('.ant-drawer-open .results-filters');return {
+  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('[data-ui=drawer] .results-filters')"));
+  const filterLocations=await evaluate(`(()=>{const bar=document.querySelector('.rockexplorer-toolbar'),filters=document.querySelector('[data-ui=drawer] .results-filters');return {
     toolbar:bar.innerText,archived:!!filters.querySelector('[aria-label="Archived records"]'),busted:!!filters.querySelector('[aria-label="Show Busted"]'),
     characteristics:!!filters.querySelector('.characteristic-filter-list--inline'),legend:!!document.querySelector('.rockdev-map-legend [aria-label="Show Busted"]')};})()`);
   assert(!/Archived|Show busted|Characteristics/.test(filterLocations.toolbar));assert(filterLocations.archived&&filterLocations.busted&&filterLocations.characteristics&&!filterLocations.legend);
-  await named('Active and archived','.ant-drawer-open .results-filters .ant-segmented-item');
+  await named('Active and archived','[data-ui=drawer] .results-filters [role=radio]');
   await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('includeArchived')==='true'));
-  await named('Active','.ant-drawer-open .results-filters .ant-segmented-item');
+  await named('Active','[data-ui=drawer] .results-filters [role=radio]');
   await click('[aria-label="Show Busted"]');
   await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('includeBusted')==='true'));
   await click('[aria-label="Show Busted"]');
@@ -151,7 +151,7 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
   await eventually(()=>evaluate("document.querySelector('.applied-filter-chips')?.textContent.includes('1 characteristic filters')"));
   await eventually(()=>requests.some(r=>JSON.parse(new URLSearchParams(r.query).get('characteristicFilters')??'[]').length>0));
   await named('Clear characteristics');
-  await click('.ant-drawer-open .ant-drawer-close');await eventually(()=>evaluate("!document.querySelector('.ant-drawer-open')"));
+  await click('[data-ui=drawer] [data-ui=drawer-close]');await eventually(()=>evaluate("!document.querySelector('[data-ui=drawer]')"));
   assert(await evaluate("(()=>{const e=document.querySelector('.rockdev-map-legend');return e.scrollWidth<=e.clientWidth+1;})()"));
   await record('map-filters-live-in-filters-drawer-and-remain-functional',true);
   await openGroup('environment');

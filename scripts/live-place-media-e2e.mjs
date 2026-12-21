@@ -10,6 +10,7 @@ import sharp from 'sharp';
 import {promisify} from 'node:util';
 import {createCandidateUiProxy} from './live-candidate-ui-proxy.mjs';
 import {observeEmbeddedDrawpile,waitForEmbeddedDrawpile,finishEmbeddedDrawpile,
+  embeddedDrawingRegion,drawEmbeddedStroke} from './lib/drawpile-browser-acceptance.mjs';
 const startAddBoulder=async page=>{
   // Add opens a menu when several intents are permitted, or starts directly when only one is.
   await page.getByRole('button',{name:/^(Add|Add boulder)$/}).first().click();
@@ -17,9 +18,8 @@ const startAddBoulder=async page=>{
   if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await item.click();
   await page.getByRole('heading',{name:'Add boulder',exact:true}).waitFor();
 };
-const choosePositionSource=async(page,label)=>page.locator('.create-location-card .ant-segmented').getByText(label,{exact:true}).click();
+const choosePositionSource=async(page,label)=>page.locator('.create-location-card [data-ui=segmented]').getByText(label,{exact:true}).click();
 
-  embeddedDrawingRegion,drawEmbeddedStroke} from './lib/drawpile-browser-acceptance.mjs';
 
 const origin='https://rockdev.topomare.de';
 const args=process.argv.slice(2),options={};
@@ -288,7 +288,7 @@ try{
     const responsePromise=page.waitForResponse(response=>response.request().method()==='POST'&&
       new URL(response.url()).pathname.endsWith(`/v6/rockdev/topo-problems/${options['resume-problem']}/${operation}`),
       {timeout:30000});
-    await dialog.locator('.ant-modal-footer').getByRole('button',{name:archive?'Archive':'Restore'}).click();
+    await dialog.locator('[data-ui=modal-footer]').getByRole('button',{name:archive?'Archive':'Restore'}).click();
     const response=await responsePromise;
     if(response.status()!==200)throw Error(`${operation} returned ${response.status()}`);
     let line;
@@ -426,7 +426,7 @@ try{
     return {...value,previewPixels};
   });
 }catch(error){events.push({name:'fatal',passed:false,stage,kind:error?.name??'Error',message:String(error?.message??error).slice(0,300),url:sanitize(page.url()),
-  alerts:await page.locator('[role="alert"],.ant-alert-message').allTextContents().then(x=>x.map(s=>s.slice(0,150)),()=>[])});
+  alerts:await page.locator('[role="alert"],[data-ui=alert] > div:first-of-type > div:first-child').allTextContents().then(x=>x.map(s=>s.slice(0,150)),()=>[])});
   await page.screenshot({path:join(options.output,'fatal.png'),mask:[page.locator('#username,#password,#topomare-mfa-code,input[type="password"]')]}).catch(()=>undefined);
 }finally{const expectedTransients=requests.filter(r=>r.method==='POST'&&r.status===409&&r.errorCode==='drawing_unavailable'&&
   r.url.includes('/editor-launches')&&requests.some(next=>next.method==='POST'&&next.url===r.url&&next.status===201));

@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, Input, Space } from "@topomare/ui";
 import {useLanguage} from './language.js';
-import {Alert,Button,Input,Space,Typography,type InputRef} from "antd";
+
 import {useEffect,useRef,useState} from "react";
 import {commitField,focusField,readField,releaseField,type LeaseState} from "./collaboration-api.js";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
@@ -25,7 +26,7 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
   const inFlight=useRef<Promise<void>|undefined>(undefined);
   const saveDone=useRef<Promise<void>|undefined>(undefined);
   const blocked=useRef(false);
-  const input=useRef<InputRef>(null);
+  const input=useRef<HTMLInputElement>(null);
   const writeReady=useRef(false);
   const unknownRecoveryBase=useRef(false);
   const latest=useRef(name);latest.current=name;
@@ -205,21 +206,18 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
     return()=>window.clearInterval(poll);
   },[offline.online,placeId,status]);
   return <Space direction="vertical" style={{width:"100%"}}>
-    <Input ref={input} aria-label={t("Place name")} autoFocus disabled={!hydrated} maxLength={240} value={name}
-      onFocus={()=>void onFocus()} onBlur={()=>void onBlur()}
-      onChange={event=>{const value=event.target.value;setName(value);latest.current=value;
+    <Input ref={input} aria-label={t("Place name")} autoFocus disabled={!hydrated} maxLength={240} value={name} onFocus={()=>void onFocus()} onBlur={()=>void onBlur()} onChange={event=>{const value=event.target.value;setName(value);latest.current=value;
         editGeneration.current++;
         const id=crypto.randomUUID();pending.current={id,value};
         persist(value,revision.current,id);
         if(timer.current)clearTimeout(timer.current);
-        if(offline.online)timer.current=window.setTimeout(()=>void save(),750);}}/>
-    {!offline.online?<Button type="primary" disabled={!offline.canCapture("rockdev.location.transition")||unknownRecoveryBase.current} onClick={()=>void save()}>{t("Save name on device")}</Button>:null}
-    {unknownRecoveryBase.current&&!current?<Alert type="info" message={t('Review this retained name draft before saving it.')}
-      description={offline.online?<Button onClick={refocusName}>{t('Review saved name')}</Button>:t('Connect to review and save this draft.')}/>:null}
-    <Typography.Text type={status.startsWith("Draft")||status.includes("revoked")||status.includes("Another")||
+        if(offline.online)timer.current=window.setTimeout(()=>void save(),750);}} />
+    {!offline.online?<Button variant="primary" disabled={!offline.canCapture("rockdev.location.transition")||unknownRecoveryBase.current} onClick={()=>void save()}>{t("Save name on device")}</Button>:null}
+    {unknownRecoveryBase.current&&!current?<Alert tone="info" title={t('Review this retained name draft before saving it.')} detail={offline.online?<Button onClick={refocusName}>{t('Review saved name')}</Button>:t('Connect to review and save this draft.')} />:null}
+    <BodyText type={status.startsWith("Draft")||status.includes("revoked")||status.includes("Another")||
       status.includes("projection failed")?"danger":"secondary"}>
-      {tm(status)}</Typography.Text>
-    {current?<Alert type="warning" message={t("Resolve name conflict")} description={<Space direction="vertical">
+      {tm(status)}</BodyText>
+    {current?<Alert tone="warning" title={t("Resolve name conflict")} detail={<Space direction="vertical">
       <span>{t("Current: {value1}", {value1: current.value})}</span><span>{t("Your draft: {value1}", {value1: name})}</span><Space>
         <Button size="small" onClick={()=>{setName(current.value);latest.current=current.value;
           const previousId=pending.current?.id;
@@ -231,6 +229,6 @@ export function CollaborativePlaceName({placeId,initialName,onSaved}:{placeId:st
           pending.current={id:crypto.randomUUID(),value:latest.current.trim()};
           persist(latest.current,current.revision,pending.current.id);
           setCurrent(undefined);refocusName();if(lease.current)void save();}}>{t("Save my draft")}</Button>
-      </Space></Space>}/>:null}
+      </Space></Space>} />:null}
   </Space>;
 }

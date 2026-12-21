@@ -1,7 +1,8 @@
+import { Alert, BodyText, Button, ListRow, RecordList, Space, Tag } from "@topomare/ui";
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {ClimbLinePending,SourceAssessmentStatus,sourceAssessmentPending,climbLinePendingReason,fieldVerification,GradeChip,UnverifiedTag,unverifiedAccessibleName} from '@topomare/rockexplorer';
 import {useCallback,useMemo} from "react";
-import {Alert,Button,List,Space,Tag,Typography} from "antd";
+
 import {characteristicFiltersRequireRemoteSubjects,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
 import {type RockdevPlaceV5} from './current-places.js';
 import {loadUnifiedSearch} from "./place-api.js";
@@ -31,25 +32,23 @@ export function UnifiedSearchResults({q,kind,stage,includeBusted=false,archive,f
     if(target)onPlace(target);
   };
   return <section aria-label={t("Matching Rockdev records")}>
-    <Typography.Text strong>{t("Matching records")}</Typography.Text>
-    {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
-      t("Showing matching downloaded places. Reconnect for photos, problems and candidates.")}/>:null}
-    {error?<Alert type="error" message={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>}/>:null}
-    <List loading={loading} dataSource={results??[]} size="small" locale={{emptyText:t("No matching records")}}
-      renderItem={node=><List.Item><Space direction="vertical" size={0}>
-        <Button type="link" aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)}
-          onClick={()=>open(node)}>{node.name} <Tag>{t(node.kind.toLowerCase())}</Tag></Button>
+    <BodyText strong>{t("Matching records")}</BodyText>
+    {!online?<Alert tone="info" title={unavailable?t("Reconnect for problem, approach or archive filters"):
+      t("Showing matching downloaded places. Reconnect for photos, problems and candidates.")} />:null}
+    {error?<Alert tone="error" title={tm(error)} action={<Button onClick={retry}>{t("Retry")}</Button>} />:null}
+    <RecordList loading={loading} records={results??[]} size="small" emptyMessage={t("No matching records")} renderRow={node=><ListRow><Space direction="vertical" size={0}>
+        <Button variant="link" aria-label={unverifiedAccessibleName(node.name,fieldVerification(node,'name'),t)} onClick={()=>open(node)}>{node.name} <Tag>{t(node.kind.toLowerCase())}</Tag></Button>
         <UnverifiedTag entry={fieldVerification(node,'name')}/>
-        <Typography.Text type="secondary">{node.path.slice(0,-1).map((part,index)=>{
+        <BodyText type="secondary">{node.path.slice(0,-1).map((part,index)=>{
           const verification='verification' in part?VerificationSchema.safeParse(part.verification).data:undefined;
           return <span key={part.nodeId}>{index?' › ':null}{part.name}
             <UnverifiedTag entry={fieldVerification({verification},'name')??fieldVerification({verification},'printedLabel')} subject={t('Name')}/></span>;
-        })}</Typography.Text>
+        })}</BodyText>
         <UnverifiedTag entry={fieldVerification(node,'climb','rockId')} subject={t('Physical cliff placement')}/>
         {node.grade?<><GradeChip grade={node.grade}/><UnverifiedTag entry={fieldVerification(node,'grade')}/></>:null}
         <ClimbLinePending reason={climbLinePendingReason(node)}/><SourceAssessmentStatus items={sourceAssessmentPending(node,node.path)}/>
         {'review' in node&&node.review==='MARKED_PENDING'?<Tag>{t('Awaiting human review')}</Tag>:null}
-      </Space></List.Item>}/>
-    {next?<Button loading={loading} onClick={loadMore}>{t("Load more matches")}</Button>:null}
+      </Space></ListRow>} />
+    {next?<Button busy={loading} onClick={loadMore}>{t("Load more matches")}</Button>:null}
   </section>;
 }

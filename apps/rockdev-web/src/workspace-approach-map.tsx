@@ -1,5 +1,6 @@
+import { Alert, Button, Card, ConfirmationDialog, DialogPanel, Space } from "@topomare/ui";
 import {createContext,useContext,useEffect,useMemo,useRef,useState,type ComponentProps} from 'react';
-import {Alert,Button,Card,Modal,Space,Typography} from 'antd';
+
 import {type ApproachCoordinate,type ApproachSection} from '@topomare/rockdev-contracts';
 import {presentApproachSections} from '@topomare/rockexplorer/climbing/access-presentation';
 import {accessLinePieces} from './access-line-pieces.js';
@@ -117,22 +118,23 @@ export function WorkspaceApproachMapControls({onMapChange,onPick,onDrag,onSelect
         navigator.geolocation.getCurrentPosition(position=>{setError(undefined);const point:ApproachCoordinate=[position.coords.longitude,position.coords.latitude];
           locate([point]);if(!stable.readOnly)callbacks.current.onPick(point);},e=>setError(e.message),{enableHighAccuracy:true,timeout:15000});
       }}>{t('Use my location')}</Button></Space>
-    {error?<Alert type="warning" message={error}/>:null}
+    {error?<Alert tone="warning" title={error} />:null}
   </Space>;
 }
 
 /** Production access editing lives in the side panel, never in a map-blocking modal. */
-export function ApproachEditorSurface({onCancel,...props}:Omit<ComponentProps<typeof Modal>,'onCancel'>&{onCancel?:()=>void}){
+export function ApproachEditorSurface({onDismiss,confirm,...props}:ComponentProps<typeof ConfirmationDialog>){
   const workspace=useContext(WorkspaceApproachMapContext),{t}=useLanguage();
-  if(!workspace)return <Modal {...props} {...(onCancel?{onCancel}:{})}/>;
+  if(!workspace)return confirm
+    ? <ConfirmationDialog {...props} onDismiss={onDismiss} confirm={confirm} />
+    : <DialogPanel {...props} onDismiss={onDismiss} />;
   if(!props.open)return null;
+  const {label,onPress,...button}=confirm??{};
   return <Card size="small" className="workspace-approach-editor" title={props.title} role="region" aria-label={typeof props.title==='string'?props.title:undefined}>
     {props.children}
     <Space wrap style={{marginTop:12}}>
-      <Button {...props.cancelButtonProps} disabled={Boolean(props.confirmLoading||props.cancelButtonProps?.disabled)}
-        onClick={()=>onCancel?.()}>{props.cancelText??t('Cancel')}</Button>
-      {props.footer!==null&&props.onOk?<Button type="primary" {...props.okButtonProps} loading={Boolean(props.confirmLoading)}
-        onClick={props.onOk}>{props.okText??t('Save')}</Button>:null}
+      <Button {...props.cancelButton} disabled={Boolean(button.busy||props.cancelButton?.disabled)} onClick={onDismiss}>{props.cancelLabel??t('Cancel')}</Button>
+      {onPress?<Button variant="primary" {...button} onClick={onPress}>{label??t('Save')}</Button>:null}
     </Space>
   </Card>;
 }

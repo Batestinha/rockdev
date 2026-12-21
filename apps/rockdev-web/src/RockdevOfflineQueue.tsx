@@ -1,6 +1,7 @@
+import { Accordion, Alert, BodyParagraph, BodyText, Button, ConfirmAction, Descriptions, Empty, Space, Tag } from "@topomare/ui";
 import {developmentStageLabel} from './presentation-registry.js';
 import { useState } from "react";
-import { Alert, Button, Collapse, Descriptions, Empty, Popconfirm, Space, Tag, Typography } from "antd";
+
 import { ListChecks, RefreshCw, Trash2 } from "lucide-react";
 import { isTerminalOfflineReceipt } from "./offline-storage.js";
 import { useRockdevOffline } from "./RockdevOfflineContext.js";
@@ -44,11 +45,10 @@ export function RockdevOfflineQueue({open,onClose}:{open:boolean;onClose:()=>voi
   const [approachReview,setApproachReview]=useState<{batchId:string;operationId:string}>();
   return <>
     <WorkspacePanel title={t("Offline queue and receipts")} open={open} onClose={onClose}>
-      <Typography.Paragraph>{t("Offline field drafts become saved Rockdev values only after current grants and field revisions pass the reconnection checks.")}</Typography.Paragraph>
-      {error ? <Alert type="error" showIcon message={tm(error)} /> : null}
-      <Button icon={<RefreshCw size={16} />} disabled={!offline.online || !offline.unlocked}
-        loading={offline.syncing} onClick={() => void offline.sync()}>{t("Retry pending work")}</Button>
-      {offline.queue.length === 0 ? <Empty description={t("No local batches or receipts.")} /> : <Collapse items={offline.queue.map((entry) => {
+      <BodyParagraph>{t("Offline field drafts become saved Rockdev values only after current grants and field revisions pass the reconnection checks.")}</BodyParagraph>
+      {error ? <Alert tone="error" withIcon title={tm(error)} /> : null}
+      <Button icon={<RefreshCw size={16} />} disabled={!offline.online || !offline.unlocked} busy={offline.syncing} onClick={() => void offline.sync()}>{t("Retry pending work")}</Button>
+      {offline.queue.length === 0 ? <Empty description={t("No local batches or receipts.")} /> : <Accordion sections={offline.queue.map((entry) => {
         const terminal = isTerminalOfflineReceipt(entry.receipt);
         const canDiscard = entry.submissionState === "NEVER_ATTEMPTED";
         const first=entry.batch.operations[0];
@@ -63,15 +63,13 @@ export function RockdevOfflineQueue({open,onClose}:{open:boolean;onClose:()=>voi
           entry.receipt?"Review receipt":canDiscard?"Saved on device":"Sending";
         return {
           key: entry.batch.batchId,
-          label: <Space wrap><Typography.Text>{title}</Typography.Text><Tag color={needsReview?"orange":label==="Saved in Rockdev"?"green":"blue"}>{t(label)}</Tag>
-          <Typography.Text type="secondary">{new Date(entry.batch.createdAt).toLocaleString(dateLocale)}</Typography.Text></Space>,
+          label: <Space wrap><BodyText>{title}</BodyText><Tag color={needsReview?"orange":label==="Saved in Rockdev"?"green":"blue"}>{t(label)}</Tag>
+          <BodyText type="secondary">{new Date(entry.batch.createdAt).toLocaleString(dateLocale)}</BodyText></Space>,
           children: <Space direction="vertical" style={{ width: "100%" }}>
-            {entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12?<Alert type="warning" message={t("Retained work from a retired field project")} description={t("This old batch will not be resubmitted. Its original evidence remains visible.")}/>:null}
-            {entry.batch.schemaVersion===12?<Typography.Paragraph>{t('Open Rockdev trails to inspect or review these saved changes.')}</Typography.Paragraph>:null}
+            {entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12?<Alert tone="warning" title={t("Retained work from a retired field project")} detail={t("This old batch will not be resubmitted. Its original evidence remains visible.")} />:null}
+            {entry.batch.schemaVersion===12?<BodyParagraph>{t('Open Rockdev trails to inspect or review these saved changes.')}</BodyParagraph>:null}
             {entry.receipt&&"results" in entry.receipt?entry.receipt.results.filter(result=>
-              ["STALE","REVOKED","REJECTED"].includes(result.status)).map(result=><Alert key={"mutationId" in result?result.mutationId:result.operationId}
-              type="warning" showIcon message={`${title}: ${result.reason?.replaceAll("_"," ")??t("Review this draft")}`}
-              description={<><div>{t("Current")}: {valueText(result.currentValue,t)}</div>
+              ["STALE","REVOKED","REJECTED"].includes(result.status)).map(result=><Alert key={"mutationId" in result?result.mutationId:result.operationId} tone="warning" withIcon title={`${title}: ${result.reason?.replaceAll("_"," ")??t("Review this draft")}`} detail={<><div>{t("Current")}: {valueText(result.currentValue,t)}</div>
                 <div>{t("Device draft")}: {valueText(result.draftValue,t)}</div><div>{recovery(result.status,t)}</div>
                 {entry.batch.schemaVersion===10&&'operationId' in result&&entry.batch.operations.some(op=>
                   op.operationId===result.operationId&&isRockdevOfflineApproachOperation(op))?
@@ -83,21 +81,17 @@ export function RockdevOfflineQueue({open,onClose}:{open:boolean;onClose:()=>voi
                     ((entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&"operationId" in result))||
                     (entry.batch.schemaVersion===9||entry.batch.schemaVersion===10)&&"operationId" in result&&entry.batch.operations.some(operation=>
                       operation.operationId===result.operationId&&["BOULDER_POSITION","PLACE_TRANSITION","ARCHIVE_STATE"].includes(operation.kind)))?
-                  <Popconfirm title={t("Apply this saved change over the current value?")}
-                    description={t("Rockdev will refresh the compared revision and check your current grants again. The earlier draft and receipt are retained.")}
-                    onConfirm={async()=>{try{if("mutationId" in result)await offline.retryStaleField(entry.batch.batchId,result.mutationId);
+                  <ConfirmAction title={t("Apply this saved change over the current value?")} detail={t("Rockdev will refresh the compared revision and check your current grants again. The earlier draft and receipt are retained.")} confirm={{ onPress: async()=>{try{if("mutationId" in result)await offline.retryStaleField(entry.batch.batchId,result.mutationId);
                       else await offline.retryStaleOperation(entry.batch.batchId,result.operationId);setError(undefined);}
-                      catch(caught){setError(caught instanceof Error?caught.message:"Could not recover field draft");}}}>
+                      catch(caught){setError(caught instanceof Error?caught.message:"Could not recover field draft");}} }}>
                     <Button size="small" disabled={!offline.online||!offline.unlocked}>{t("Retry my saved value")}</Button>
-                  </Popconfirm>:null}</>}/>):null}
+                  </ConfirmAction>:null}</>} />):null}
             {entry.batch.schemaVersion===10?entry.batch.operations.filter(operation=>isRockdevOfflineApproachOperation(operation)&&
               !results.some(result=>'operationId' in result&&result.operationId===operation.operationId&&
-                (result.status==='APPLIED'||['STALE','REVOKED','REJECTED'].includes(result.status)))).map(operation=><Alert
-                key={`legacy:${operation.operationId}`} type="info" showIcon message={t('Legacy approach draft retained')}
-                description={<><div>{t('This saved v10 draft will not be submitted through the retired entry-point contract.')}</div>
+                (result.status==='APPLIED'||['STALE','REVOKED','REJECTED'].includes(result.status)))).map(operation=><Alert key={`legacy:${operation.operationId}`} tone="info" withIcon title={t('Legacy approach draft retained')} detail={<><div>{t('This saved v10 draft will not be submitted through the retired entry-point contract.')}</div>
                   <Button size="small" disabled={!offline.online||!offline.unlocked} onClick={()=>setApproachReview({
                     batchId:entry.batch.batchId,operationId:operation.operationId,
-                  })}>{t('Compare approach draft')}</Button></>}/>):null}
+                  })}>{t('Compare approach draft')}</Button></>} />):null}
             <Descriptions size="small" column={1} items={[
               { key: "id", label: t("Batch"), children: entry.batch.batchId },
               { key: "attempts", label: t("Submission attempts"), children: `${entry.attempts}${entry.earlierAttemptsUnknown ? t(" recorded; earlier attempts unknown") : ""}` },
@@ -105,9 +99,9 @@ export function RockdevOfflineQueue({open,onClose}:{open:boolean;onClose:()=>voi
               { key: "retry", label: t("Retry"), children: t(terminal ? "Review result above" :
                 entry.batch.schemaVersion!==8&&entry.batch.schemaVersion!==9&&entry.batch.schemaVersion!==10&&entry.batch.schemaVersion!==11&&entry.batch.schemaVersion!==12?"Retired batch":"Waiting for a connection or field lease") },
             ]} />
-            {entry.error ? <Alert type="error" showIcon message={entry.error} /> : null}
+            {entry.error ? <Alert tone="error" withIcon title={entry.error} /> : null}
             {entry.receipt&&"failureCode" in entry.receipt&&entry.receipt.failureCode?
-              <Alert type="warning" showIcon message={entry.receipt.failureCode} /> : null}
+              <Alert tone="warning" withIcon title={entry.receipt.failureCode} /> : null}
             {entry.batch.operations.map((operation,index)=><Descriptions key={index} size="small" column={1} items={[
               {key:"record",label:t("Record"),children:"recordId" in operation?(offline.snapshot?.workspace.placeHierarchy.places.find(item=>item.placeId===operation.recordId)?.name??operation.recordId):
                 "name" in operation?operation.name:t("Retained operation")},
@@ -116,13 +110,13 @@ export function RockdevOfflineQueue({open,onClose}:{open:boolean;onClose:()=>voi
               {key:"draft",label:t("Device draft"),children:"value" in operation?valueText(operation.value,t):
                 "location" in operation?`${operation.location.coordinates[1].toFixed(6)}, ${operation.location.coordinates[0].toFixed(6)}`:t("Saved on device")},
               {key:"result",label:t("Rockdev"),children:t(results[index]?.status?.replaceAll("_"," ")??"Waiting to send")},
-            ]}/>) }
+            ]} />) }
             <SavedPhotoDrafts batchId={entry.batch.batchId}/>
-            {entry.batch.objects.length?<Typography.Text type="secondary">{t("{count} protected media objects retained on this device",{count:entry.batch.objects.length})}</Typography.Text>:null}
-            {canDiscard ? <Popconfirm title={t("Discard this unsubmitted local batch?")} onConfirm={async () => {
+            {entry.batch.objects.length?<BodyText type="secondary">{t("{count} protected media objects retained on this device",{count:entry.batch.objects.length})}</BodyText>:null}
+            {canDiscard ? <ConfirmAction title={t("Discard this unsubmitted local batch?")} confirm={{ onPress: async () => {
               try { await offline.discardBatch(entry.batch.batchId); setError(undefined); }
               catch (error) { setError(error instanceof Error ? error.message : "Could not discard local work"); }
-            }}><Button danger icon={<Trash2 size={15} />}>{t("Discard local batch")}</Button></Popconfirm> : null}
+            } }}><Button destructive icon={<Trash2 size={15} />}>{t("Discard local batch")}</Button></ConfirmAction> : null}
           </Space>,
         };
       })} />}

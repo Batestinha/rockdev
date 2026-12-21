@@ -1,5 +1,6 @@
+import { Alert, Button, Slider, Space } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Slider,Space} from 'antd';
+
 import type {DiscoveryCandidate} from '@topomare/rockdev-contracts';
 import {discoveryJson} from './detector-review-api.js';
 import {useLanguage} from './language.js';
@@ -40,9 +41,9 @@ export function PointCloudEvidence({candidate}:{candidate:DiscoveryCandidate}){
       {!requested?<Button onClick={()=>setRequested(true)}>{t('View point excerpt')}</Button>:null}
       {requested&&!data&&!error?<p role="status">{t('Loading point excerpt…')}</p>:null}
       {data?<><canvas ref={canvas} style={{width:'100%',height:260}} role="img" aria-label={t('Observed points around this candidate. Rotate with the control below.')}/>
-        <label>{t('Rotate point excerpt')}<Slider min={0} max={360} value={angle} onChange={setAngle} ariaLabelForHandle={t('Rotate point excerpt')}/></label>
+        <label>{t('Rotate point excerpt')}<Slider min={0} max={360} value={angle} onChange={setAngle} aria-label={t('Rotate point excerpt')} /></label>
         <p>{t('Brown: ground · blue: unclassified · green: vegetation · purple: other source classes')}</p></>:null}
     </>:candidate.pointExcerptOmission?<p>{t(candidate.pointExcerptOmission==='CELL_BYTE_LIMIT'?'Excerpt omitted to respect the cell storage limit.':'No excerpt: insufficient observed points.')}</p>:null}
-    {error?<Alert type="warning" message={error}/>:null}
+    {error?<Alert tone="warning" title={error} />:null}
   </Space>;
 }

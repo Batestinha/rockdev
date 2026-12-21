@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, Space } from "@topomare/ui";
 import {useRef,useState,type DragEvent} from 'react';
-import {Alert,Button,Space,Typography} from 'antd';
+
 import {Camera,ImagePlus} from 'lucide-react';
 import {useLanguage} from './language.js';
 
@@ -32,16 +33,15 @@ export function PhotoSourcePicker({multiple=false,disabled=false,label='Photo se
       if(--dragDepth.current<=0){dragDepth.current=0;setDragging(false);}}}
     onDrop={event=>{if(!fileDrag(event))return;event.preventDefault();event.stopPropagation();dragDepth.current=0;setDragging(false);
       if(!blocked)void select(Array.from(event.dataTransfer.files));}}>
-    <Typography.Text className="photo-source-drop-hint" type="secondary">
+    <BodyText className="photo-source-drop-hint" type="secondary">
       {t(multiple?'Drop photos here':'Drop one photo here')}
-    </Typography.Text>
+    </BodyText>
     <Space wrap className="photo-source-actions">
       <Button icon={<ImagePlus size={16} aria-hidden="true"/>} disabled={blocked} onClick={()=>library.current?.click()}>
         {chooseLabel?t(chooseLabel):<><span className="photo-source-desktop">{t('Browse photos')}</span>
           <span className="photo-source-mobile">{t(multiple?'Choose photos':'Choose photo')}</span></>}
       </Button>
-      <Button className="photo-source-camera" icon={<Camera size={16} aria-hidden="true"/>}
-        disabled={blocked} onClick={()=>camera.current?.click()}>{t('Take photo')}</Button>
+      <Button className="photo-source-camera" icon={<Camera size={16} aria-hidden="true"/>} disabled={blocked} onClick={()=>camera.current?.click()}>{t('Take photo')}</Button>
     </Space>
     <input ref={library} className="photo-file-input" type="file" multiple={multiple}
       accept="image/jpeg,image/png,image/webp" aria-label={t(inputLabel)} disabled={blocked}
@@ -49,6 +49,6 @@ export function PhotoSourcePicker({multiple=false,disabled=false,label='Photo se
     <input ref={camera} className="photo-file-input" type="file" capture="environment"
       accept="image/jpeg,image/png,image/webp" aria-label={t(cameraLabel)} disabled={blocked}
       onChange={event=>{const files=Array.from(event.currentTarget.files??[]);event.currentTarget.value='';void select(files);}}/>
-    {error?<Alert type="error" message={tm(error)}/>:null}
+    {error?<Alert tone="error" title={tm(error)} />:null}
   </section>;
 }

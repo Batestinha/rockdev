@@ -1,6 +1,7 @@
+import { Alert, BodyText, DrawerPanel } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {useEffect,useState} from 'react';
-import {Alert,Drawer,Typography} from 'antd';
+
 import {LocalCartaLegend} from './LocalCartaLegend.js';
 import {loadLocalCarta} from './local-carta-api.js';
 
@@ -14,9 +15,8 @@ export function LnegSheetLegendDrawer({code,onClose}:{code:string|undefined;onCl
       .catch(caught=>{if(active)setError(caught instanceof Error?caught.message:'Sheet legend unavailable');});
     return()=>{active=false;};
   },[code]);
-  return <Drawer title={local?.sheet.title??(code?t('LNEG sheet {value1}',{value1:code}):t('LNEG sheet'))}
-    open={!!code} onClose={onClose} width="min(1020px, 94vw)" destroyOnHidden className="lneg-sheet-drawer">
-    {error?<Alert type="info" showIcon message={tm(error)}/>:local?<LocalCartaLegend value={local}/>:
-      <Typography.Text>{t('Loading sheet…')}</Typography.Text>}
-  </Drawer>;
+  return <DrawerPanel title={local?.sheet.title??(code?t('LNEG sheet {value1}',{value1:code}):t('LNEG sheet'))} open={!!code} onDismiss={onClose} width="min(1020px, 94vw)" unmountOnClose className="lneg-sheet-drawer">
+    {error?<Alert tone="info" withIcon title={tm(error)} />:local?<LocalCartaLegend value={local}/>:
+      <BodyText>{t('Loading sheet…')}</BodyText>}
+  </DrawerPanel>;
 }

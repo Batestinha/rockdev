@@ -75,8 +75,8 @@ try{
       const panel=page.getByRole('region',{name:'Manual scanning selections',exact:true}),canvas=page.locator('canvas.maplibregl-canvas');
       const picker=panel.locator('.overlay-object-picker');
       const choose=async(name,label,scope=picker)=>{
-        await scope.locator('.ant-select').filter({has:page.getByRole('combobox',{name,exact:true})}).locator('.ant-select-selector').click();
-        await page.locator('.ant-select-dropdown:visible').getByTitle(label,{exact:true}).click();
+        await scope.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name,exact:true})}).locator('[data-ui=select]').click();
+        await page.locator('[data-ui=select-menu]:visible').getByTitle(label,{exact:true}).click();
       };
       await choose('Dataset','Custom administrative package');await picker.getByRole('button',{name:'Choose on map',exact:true}).click();
       const mapBounds=await canvas.boundingBox();assert(mapBounds);
@@ -86,7 +86,7 @@ try{
       // MapLibre reserves Shift for box zoom; it must not change the selected items.
       await canvas.click({position:right,modifiers:['Shift']});assert.deepEqual(await page.evaluate(()=>window.selectionFixture.picked),['custom-area','other-area']);
       await canvas.click({position:right});await page.waitForFunction(()=>window.selectionFixture.picked.join(',')==='other-area');
-      await picker.locator('.ant-segmented-item').filter({has:page.getByRole('radio',{name:'Add',exact:true})}).click();
+      await picker.locator('[role=radio]').filter({has:page.getByRole('radio',{name:'Add',exact:true})}).click();
       await canvas.tap({position:left});await page.waitForFunction(()=>window.selectionFixture.picked.join(',')==='other-area,custom-area');
       await picker.getByRole('button',{name:'Done',exact:true}).click();assert.equal(commands.length,0);
       await picker.getByRole('button',{name:'Remove',exact:true}).first().click();await picker.getByRole('button',{name:'Remove',exact:true}).first().click();

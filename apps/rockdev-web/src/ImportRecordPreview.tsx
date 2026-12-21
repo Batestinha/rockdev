@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, ComboBox, Space } from "@topomare/ui";
 import {useState} from 'react';
-import {Alert,Button,Select,Space,Typography} from 'antd';
+
 import {SourceAssessmentStatus,sourceAssessmentPending,AccessCard,AccessSummary,AscentHistory,ClimbingInformation,PlaceBreadcrumb,ProblemDetails,RopedDetails} from '@topomare/rockexplorer';
 import {ClimbDetailsSchema,locationHintOrigin} from '@topomare/rockexplorer/climbing/climb-details';
 import {SpatialEvidenceSchema} from '@topomare/rockexplorer/climbing/model';
@@ -60,7 +61,7 @@ export function ImportRecordPreview({records,proposal}:{records:ProposedRecord[]
   const sectorId=current.kind==='SECTOR'?record.id:climb?.sectorId;
   const access=sectorId?records.filter(({fields:entry})=>entry.kind==='APPROACH'&&entry.sectorId===sectorId||
     entry.kind==='PARKING'&&Array.isArray(entry.sectorIds)&&entry.sectorIds.includes(sectorId)):[];
-  const link=(entry:ProposedRecord)=><Button key={entry.id} type="link" size="small" onClick={()=>setSelected(entry.id)}>{named(entry)}</Button>;
+  const link=(entry:ProposedRecord)=><Button key={entry.id} variant="link" size="small" onClick={()=>setSelected(entry.id)}>{named(entry)}</Button>;
   const hint=climb?.locationHint,origin=locationHintOrigin(ancestors,hint);
   const facts=[
     ...(coordinates?[{label:t('Coordinates'),value:formatCoordinatePoint({longitude:coordinates[0],latitude:coordinates[1]})
@@ -80,19 +81,18 @@ export function ImportRecordPreview({records,proposal}:{records:ProposedRecord[]
     <AscentHistory information={fields.information} firstAscent={textField(fields.roped,'firstAscent')}/>
   </>;
   return <Space direction="vertical" className="workspace-panel-content">
-    {records.length>1?<Select aria-label={t('Proposed record')} value={record.id} onChange={setSelected}
-      options={records.map(entry=>({value:entry.id,label:[kindLabel(text(entry.fields.kind)??''),named(entry)].join(' · ')}))}/>:null}
+    {records.length>1?<ComboBox aria-label={t('Proposed record')} value={record.id} onChange={setSelected} options={records.map(entry=>({value:entry.id,label:[kindLabel(text(entry.fields.kind)??''),named(entry)].join(' · ')}))} />:null}
     <PlaceBreadcrumb ancestors={ancestors.map(parent=>({placeId:parent.id,name:parent.name}))} current={current.name} onSelect={setSelected}/>
-    {record.referenceRevision!=null?<Typography.Text type="secondary">{t('Unchanged record referenced by this proposal')}</Typography.Text>:null}
+    {record.referenceRevision!=null?<BodyText type="secondary">{t('Unchanged record referenced by this proposal')}</BodyText>:null}
     {current.kind==='PARKING'||current.kind==='APPROACH'?<AccessCard name={current.name} kind={current.kind==='PARKING'?'parking':'approach'} parkingName={parking&&named(parking)}>
       {text(fields.description)?<p>{text(fields.description)}</p>:null}{details}</AccessCard>:<>
-      <ProblemDetails name={current.name} grade={grade} description={text(fields.description)} badges={<Typography.Text type="secondary">{kindLabel(current.kind)}</Typography.Text>}/>
+      <ProblemDetails name={current.name} grade={grade} description={text(fields.description)} badges={<BodyText type="secondary">{kindLabel(current.kind)}</BodyText>}/>
       {details}</>}
-    {climb?.omissions?.length?<Alert type="info" message={t('Verified source omissions')} description={<ul>
-      {climb.omissions.map(omission=><li key={omission.element}><strong>{t(elements[omission.element])}</strong> · {omission.reason}</li>)}</ul>}/>:null}
+    {climb?.omissions?.length?<Alert tone="info" title={t('Verified source omissions')} detail={<ul>
+      {climb.omissions.map(omission=><li key={omission.element}><strong>{t(elements[omission.element])}</strong> · {omission.reason}</li>)}</ul>} />:null}
     <SourceAssessmentStatus items={sourceAssessmentPending({...fields,id:record.id},ancestors.map(parent=>({...parent.details,id:parent.id})))} expanded/>
-    {climb?.processing?.some(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason))?<Alert type="warning" message={t('Processing incomplete')} description={<ul>
-      {climb.processing.filter(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason)).map(work=><li key={work.key}><strong>{t(work.status==='FAILED'?'Failed':'Pending')}</strong> · {work.reason}</li>)}</ul>}/>:null}
-    <Button type="link" onClick={()=>downloadFile(proposedRecordsFile(proposal,records))}>{t('Download proposed records')}</Button>
+    {climb?.processing?.some(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason))?<Alert tone="warning" title={t('Processing incomplete')} detail={<ul>
+      {climb.processing.filter(work=>!sourceAssessmentPending(climb).some(p=>p.element===work.element&&p.reason===work.reason)).map(work=><li key={work.key}><strong>{t(work.status==='FAILED'?'Failed':'Pending')}</strong> · {work.reason}</li>)}</ul>} />:null}
+    <Button variant="link" onClick={()=>downloadFile(proposedRecordsFile(proposal,records))}>{t('Download proposed records')}</Button>
   </Space>;
 }

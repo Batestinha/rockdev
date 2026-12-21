@@ -1,5 +1,6 @@
+import { Accordion, Alert, BodyParagraph, BodyText, Button, ComboBox, Heading, ListRow, LoadingIndicator, Pager, RecordList, SearchField, Segmented, Space } from "@topomare/ui";
 import {useState} from 'react';
-import {Alert,Button,Collapse,Input,List,Pagination,Segmented,Select,Space,Spin,Typography} from 'antd';
+
 import {TopoViewer} from '@topomare/rockexplorer';
 import {z} from 'zod';
 import {MarkedExcerpt} from './ImportEvidence.js';
@@ -33,15 +34,14 @@ function safeWebsite(raw:string|null|undefined){
 }
 
 function PageControl({total,offset,change}:{total:number;offset:number;change:(offset:number)=>void}){
-  return total>pageSize?<Pagination size="small" current={1+Math.floor(offset/pageSize)} pageSize={pageSize} total={total}
-    showSizeChanger={false} onChange={page=>change((page-1)*pageSize)}/>:null;
+  return total>pageSize?<Pager page={1+Math.floor(offset/pageSize)} pageSize={pageSize} total={total} onPageChange={page=>change((page-1)*pageSize)} />:null;
 }
 
 function ArchiveLoad({error,onRetry}:{error?:Error|undefined;onRetry:()=>void}){
   const {t}=useLanguage();
-  if(!error)return <Spin/>;
+  if(!error)return <LoadingIndicator />;
   const key=error instanceof ImportsError&&error.status===404?'Archived source not found':'Unable to load the import archive';
-  return <Alert type="error" message={t(key)} action={<Button onClick={onRetry}>{t('Reload')}</Button>}/>;
+  return <Alert tone="error" title={t(key)} action={<Button onClick={onRetry}>{t('Reload')}</Button>} />;
 }
 
 function ArchiveEvidence({data,loc,onChange}:{data:z.infer<typeof snapshot>;loc:ImportsLocation;onChange:(v:ImportsLocation)=>void}){
@@ -51,21 +51,20 @@ function ArchiveEvidence({data,loc,onChange}:{data:z.infer<typeof snapshot>;loc:
   const pages=data.pages.filter(page=>(!lang||page.language===lang)&&(!needle||(page.title??'').toLocaleLowerCase().includes(needle)||page.text.toLocaleLowerCase().includes(needle)));
   const selected=data.pages.find(p=>p.id===loc.archivePage);
   return <Space direction="vertical" className="workspace-panel-content">
-    <Input.Search aria-label={t('Search captured pages')} placeholder={t('Search captured pages')} allowClear maxLength={200} onSearch={q=>{setSearch(q.trim());setOffset(0);}}/>
-    {languages.length?<Select allowClear aria-label={t('Capture language')} placeholder={t('All languages')} value={lang} options={languages.map(value=>({value,label:value}))}
-      onChange={v=>{setLang(v);setOffset(0);}}/>:null}
-    {selected?<Collapse activeKey={['page']} items={[{key:'page',label:t('Page {number}',{number:selected.pageNumber}),children:<Space direction="vertical">
+    <SearchField aria-label={t('Search captured pages')} placeholder={t('Search captured pages')} allowClear maxLength={200} onSearch={q=>{setSearch(q.trim());setOffset(0);}} />
+    {languages.length?<ComboBox clearable aria-label={t('Capture language')} placeholder={t('All languages')} value={lang} options={languages.map(value=>({value,label:value}))} onChange={v=>{setLang(v);setOffset(0);}} />:null}
+    {selected?<Accordion value={['page']} sections={[{key:'page',label:t('Page {number}',{number:selected.pageNumber}),children:<Space direction="vertical">
       {selected.imageUrl?<TopoViewer url={href('/source-pages/'+selected.id+'/image')} alt={t('Source page {number}',{number:selected.pageNumber})}/>:null}
-      {selected.text?<Typography.Paragraph style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{selected.text}</Typography.Paragraph>:null}
+      {selected.text?<BodyParagraph style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{selected.text}</BodyParagraph>:null}
       {safeWebsite(selected.sourceUrl)?<a href={safeWebsite(selected.sourceUrl)} rel="noreferrer" target="_blank">{t('Visit original website')}</a>:null}
       <Button onClick={()=>onChange({...loc,archivePage:undefined})}>{t('Close page')}</Button>
-    </Space>}]}/>:null}
-    {loc.archivePage&&!selected?<Alert type="info" message={t('Archived page not found')}/>:null}
-    <List dataSource={pages.slice(offset,offset+pageSize)} locale={{emptyText:t('No matching captured pages')}} renderItem={page=>
-      <List.Item><Space direction="vertical" size={4}>
-        <Button type="link" onClick={()=>onChange({...loc,archivePage:page.id})}>{page.title||t('Page {number}',{number:page.pageNumber})}</Button>
-        {page.text?<Typography.Paragraph><MarkedExcerpt text={page.text} query={search}/></Typography.Paragraph>:null}
-      </Space></List.Item>}/>
+    </Space>}]} />:null}
+    {loc.archivePage&&!selected?<Alert tone="info" title={t('Archived page not found')} />:null}
+    <RecordList records={pages.slice(offset,offset+pageSize)} emptyMessage={t('No matching captured pages')} renderRow={page=>
+      <ListRow><Space direction="vertical" size={4}>
+        <Button variant="link" onClick={()=>onChange({...loc,archivePage:page.id})}>{page.title||t('Page {number}',{number:page.pageNumber})}</Button>
+        {page.text?<BodyParagraph><MarkedExcerpt text={page.text} query={search}/></BodyParagraph>:null}
+      </Space></ListRow>} />
     <PageControl total={pages.length} offset={offset} change={setOffset}/>
   </Space>;
 }
@@ -73,19 +72,19 @@ function ArchiveEvidence({data,loc,onChange}:{data:z.infer<typeof snapshot>;loc:
 function ArchiveReadings({data,onPage}:{data:z.infer<typeof snapshot>;onPage:(page:string)=>void}){
   const {t}=useLanguage(),[offset,setOffset]=useState(0);
   return <Space direction="vertical" className="workspace-panel-content">
-    <List dataSource={data.subjects.slice(offset,offset+pageSize)} locale={{emptyText:t('No archived readings')}} renderItem={subject=>
-      <List.Item><Collapse items={[{key:subject.key,label:[subject.name,subject.section].filter(Boolean).join(' · '),children:
-        <List dataSource={subject.facts} renderItem={reading=><List.Item key={reading.key}><Space direction="vertical" size={2}>
-          <Typography.Text strong>{t(reading.field)} · {t(reading.decision)}</Typography.Text>
-          {reading.value==null?null:<Typography.Text>{typeof reading.value==='object'?JSON.stringify(reading.value):String(reading.value)}</Typography.Text>}
-          {reading.verificationNote?<Typography.Text>{reading.verificationNote}</Typography.Text>:null}
+    <RecordList records={data.subjects.slice(offset,offset+pageSize)} emptyMessage={t('No archived readings')} renderRow={subject=>
+      <ListRow><Accordion sections={[{key:subject.key,label:[subject.name,subject.section].filter(Boolean).join(' · '),children:
+        <RecordList records={subject.facts} renderRow={reading=><ListRow key={reading.key}><Space direction="vertical" size={2}>
+          <BodyText strong>{t(reading.field)} · {t(reading.decision)}</BodyText>
+          {reading.value==null?null:<BodyText>{typeof reading.value==='object'?JSON.stringify(reading.value):String(reading.value)}</BodyText>}
+          {reading.verificationNote?<BodyText>{reading.verificationNote}</BodyText>:null}
           {[reading.citation,...(reading.supportingCitations??[])].map((item,i)=><div key={i}>
-            <Button type="link" onClick={()=>onPage(item.pageId)}>{t('Page {number}',{number:item.pageNumber})}</Button>
-            {item.sourceText?<Typography.Paragraph>{item.sourceText}</Typography.Paragraph>:null}
+            <Button variant="link" onClick={()=>onPage(item.pageId)}>{t('Page {number}',{number:item.pageNumber})}</Button>
+            {item.sourceText?<BodyParagraph>{item.sourceText}</BodyParagraph>:null}
           </div>)}
-          {reading.approval?<Typography.Text type="secondary">{t('Archived approval')} · {reading.approval.id}</Typography.Text>:null}
-        </Space></List.Item>}/>
-      }]}/></List.Item>}/>
+          {reading.approval?<BodyText type="secondary">{t('Archived approval')} · {reading.approval.id}</BodyText>:null}
+        </Space></ListRow>} />
+      }]} /></ListRow>} />
     <PageControl total={data.subjects.length} offset={offset} change={setOffset}/>
   </Space>;
 }
@@ -94,13 +93,12 @@ function ArchiveHistory({data,refresh,onRetry}:{data:z.infer<typeof snapshot>;re
   const {t,dateLocale}=useLanguage();
   const timeline=useImportData(data.documentId?locationPath('/documents/'+data.documentId+'/timeline'):undefined,history,refresh);
   return <Space direction="vertical" className="workspace-panel-content">
-    {data.deliveries.length?<List header={t('Archived deliveries')} dataSource={data.deliveries} renderItem={delivery=>
-      <List.Item><Space direction="vertical" size={4}><Typography.Text>{t(delivery.state)} · {delivery.id}</Typography.Text>
-      {delivery.errorCode?<Typography.Text>{delivery.errorCode}</Typography.Text>:null}
-      {delivery.receipt==null?null:<details><summary>{t('Owner receipt')}</summary><Typography.Text>{JSON.stringify(delivery.receipt)}</Typography.Text></details>}</Space></List.Item>}/>:null}
-    {data.documentId?(timeline?.data?<List header={t('History')} dataSource={timeline.data.events} locale={{emptyText:t('No processing history yet')}}
-      renderItem={item=><List.Item key={item.id}><Space direction="vertical" size={2}><Typography.Text>{t(item.kind)}{item.at?' · '+new Date(item.at).toLocaleString(dateLocale):''}</Typography.Text>
-      {item.details==null?null:<details><summary>{t('Details')}</summary><Typography.Text>{JSON.stringify(item.details)}</Typography.Text></details>}</Space></List.Item>}/>:
+    {data.deliveries.length?<RecordList header={t('Archived deliveries')} records={data.deliveries} renderRow={delivery=>
+      <ListRow><Space direction="vertical" size={4}><BodyText>{t(delivery.state)} · {delivery.id}</BodyText>
+      {delivery.errorCode?<BodyText>{delivery.errorCode}</BodyText>:null}
+      {delivery.receipt==null?null:<details><summary>{t('Owner receipt')}</summary><BodyText>{JSON.stringify(delivery.receipt)}</BodyText></details>}</Space></ListRow>} />:null}
+    {data.documentId?(timeline?.data?<RecordList header={t('History')} records={timeline.data.events} emptyMessage={t('No processing history yet')} renderRow={item=><ListRow key={item.id}><Space direction="vertical" size={2}><BodyText>{t(item.kind)}{item.at?' · '+new Date(item.at).toLocaleString(dateLocale):''}</BodyText>
+      {item.details==null?null:<details><summary>{t('Details')}</summary><BodyText>{JSON.stringify(item.details)}</BodyText></details>}</Space></ListRow>} />:
       <ArchiveLoad error={timeline?.error} onRetry={onRetry}/>):null}
   </Space>;
 }
@@ -114,28 +112,25 @@ export function ImportArchive({loc,onChange,onNavigate}:{loc:ImportsLocation;onC
   const exportInfo=useImportData(data&&data.documentId&&kind!=='web'?locationPath('/documents/'+data.documentId+'/topo-records'):undefined,
     topoExport,refresh);
   return <Space direction="vertical" className="workspace-panel-content">
-    <Typography.Text type="secondary">{t('Read-only import archive')}</Typography.Text>
-    {source?<Button type="link" onClick={()=>onChange({archive:true,search:loc.search,offset:loc.offset})}>{t('Back to archived sources')}</Button>:
-      <Button type="link" onClick={()=>onNavigate({})}>{t('Active sources')}</Button>}
-    {source?(data?<><Typography.Title level={5}>{data.displayName}</Typography.Title>
-      {data.versions.length?<Select<string> aria-label={t('Capture version')} value={data.documentId??null} options={data.versions.map(v=>({value:v.documentId,
-        label:new Date(v.capturedAt).toLocaleDateString(dateLocale)+(v.current?' · '+t('Current'):'')+' · '+t('{count} approved readings',{count:v.approvedFacts})}))}
-        onChange={version=>onChange({...loc,version,archivePage:undefined})}/>:null}
+    <BodyText type="secondary">{t('Read-only import archive')}</BodyText>
+    {source?<Button variant="link" onClick={()=>onChange({archive:true,search:loc.search,offset:loc.offset})}>{t('Back to archived sources')}</Button>:
+      <Button variant="link" onClick={()=>onNavigate({})}>{t('Active sources')}</Button>}
+    {source?(data?<><Heading level={5}>{data.displayName}</Heading>
+      {data.versions.length?<ComboBox<string> aria-label={t('Capture version')} value={data.documentId??null} options={data.versions.map(v=>({value:v.documentId,
+        label:new Date(v.capturedAt).toLocaleDateString(dateLocale)+(v.current?' · '+t('Current'):'')+' · '+t('{count} approved readings',{count:v.approvedFacts})}))} onChange={version=>onChange({...loc,version,archivePage:undefined})} />:null}
       {kind!=='web'&&data.documentId?<Space wrap><a href={href('/documents/'+data.documentId+'/source')} download>{t('Download stored document')}</a>
         {exportInfo?.data?.exportReady?<a href={href('/documents/'+data.documentId+'/topo-export')} download>{t('Download approved topos')}</a>:null}</Space>:null}
-      <Segmented<"evidence"|"proposals"|"history"> value={tab} options={[{value:'evidence',label:t('Evidence')},{value:'proposals',label:t('Archived readings')},{value:'history',label:t('History')}]}
-        onChange={v=>onChange({...loc,tab:v,archivePage:undefined})}/>
+      <Segmented<"evidence"|"proposals"|"history"> value={tab} options={[{value:'evidence',label:t('Evidence')},{value:'proposals',label:t('Archived readings')},{value:'history',label:t('History')}]} onChange={v=>onChange({...loc,tab:v,archivePage:undefined})} />
       {tab==='proposals'?<ArchiveReadings key={data.documentId} data={data} onPage={archivePage=>onChange({...loc,tab:'evidence',archivePage})}/>:
         tab==='history'?<ArchiveHistory data={data} refresh={refresh} onRetry={reload}/>:
         <ArchiveEvidence key={data.documentId} data={data} loc={loc} onChange={onChange}/>}
       </>:<ArchiveLoad error={selected?.error} onRetry={reload}/>):<>
-      <Input.Search aria-label={t('Search archived sources')} placeholder={t('Search archived sources')} allowClear defaultValue={loc.search} maxLength={200}
-        onSearch={q=>onChange({...loc,search:q.trim()||undefined,offset:0})}/>
-      {archive?.data?<><List dataSource={archive.data.items} locale={{emptyText:t('No matching archived sources')}} renderItem={row=>
-        <List.Item key={row.sourceId}><Space direction="vertical" size={0} style={{paddingInlineStart:row.parentSourceId?16:0}}>
-          <Button type="link" onClick={()=>{setKind(row.sourceKind);onNavigate({...loc,source:row.sourceId,version:row.documentId??undefined,tab:'evidence'});}}>{row.displayName}</Button>
-          <Typography.Text type="secondary">{t(row.sourceKind==='web'?'Website':'File')}</Typography.Text>
-        </Space></List.Item>}/>
+      <SearchField aria-label={t('Search archived sources')} placeholder={t('Search archived sources')} allowClear defaultValue={loc.search} maxLength={200} onSearch={q=>onChange({...loc,search:q.trim()||undefined,offset:0})} />
+      {archive?.data?<><RecordList records={archive.data.items} emptyMessage={t('No matching archived sources')} renderRow={row=>
+        <ListRow key={row.sourceId}><Space direction="vertical" size={0} style={{paddingInlineStart:row.parentSourceId?16:0}}>
+          <Button variant="link" onClick={()=>{setKind(row.sourceKind);onNavigate({...loc,source:row.sourceId,version:row.documentId??undefined,tab:'evidence'});}}>{row.displayName}</Button>
+          <BodyText type="secondary">{t(row.sourceKind==='web'?'Website':'File')}</BodyText>
+        </Space></ListRow>} />
         <PageControl total={archive.data.total} offset={loc.offset??0} change={offset=>onChange({...loc,offset})}/>
       </>:<ArchiveLoad error={archive?.error} onRetry={reload}/>}
     </>}

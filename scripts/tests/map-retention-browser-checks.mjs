@@ -119,8 +119,8 @@ export async function runCreditLayoutDiagnostic(page,{visualChecks,output}){
       const toggle=page.getByRole('switch',{name:'Enable 3D view',exact:true});if(await toggle.isChecked())await toggle.click();
       await page.locator('[data-map-renderer="maplibre"] canvas.maplibregl-canvas').waitFor();return;
     }
-    await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
-    await page.locator('.ant-select-item-option').filter({hasText:name}).click();
+    await page.getByRole('combobox',{name:'Development renderer',exact:true}).click();
+    await page.locator('[data-ui=select-option]').filter({hasText:name}).click();
     if(name==='Cesium ion')await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
     else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
   };
@@ -231,8 +231,8 @@ export async function runMapRetentionChecks(page,{functional,checks,visualChecks
       if(await toggle.isChecked())await toggle.click();
       await page.locator('[data-map-renderer="maplibre"] canvas.maplibregl-canvas').waitFor();
     }else{
-      await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
-      await page.locator('.ant-select-item-option').filter({hasText:mode==='cesium-ion'?/^Cesium ion$/:/^Google Maps 3D$/}).click();
+      await page.getByRole('combobox',{name:'Development renderer',exact:true}).click();
+      await page.locator('[data-ui=select-option]').filter({hasText:mode==='cesium-ion'?/^Cesium ion$/:/^Google Maps 3D$/}).click();
       if(mode==='cesium-ion')await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
       else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);
     }

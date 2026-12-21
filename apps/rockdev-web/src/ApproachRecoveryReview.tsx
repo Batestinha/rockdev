@@ -1,6 +1,7 @@
+import { Alert, BodyParagraph, BodyText, Button, Card, Checkbox, CheckboxGroup, DataTable, Descriptions, DialogPanel, Space } from "@topomare/ui";
 import {type RockdevOfflineWorkspaceManifestV16} from '@topomare/rockdev-contracts';
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {Alert,Button,Card,Checkbox,Descriptions,Modal,Space,Table,Typography} from 'antd';
+
 import {isRockdevOfflineApproachOperation,type ApproachRecordV3,type RockdevOfflineApproachContextV3,
   type RockdevOfflineApproachOperationV11,type RockdevOfflineWorkspaceManifestV14,type RockdevOfflineWorkspaceManifestV15} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
@@ -26,14 +27,14 @@ function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflin
       {key:'notes',label:t('Notes'),children:<span style={{whiteSpace:'pre-wrap'}}>{endpoint.notes}</span>},
       {key:'owners',label:t('Places'),children:endpoint.placeIds.map(name).join(', ')},
       {key:'state',label:t('Status'),children:t(endpoint.tombstonedAt?'Retired':'Active')},
-    ]}/>:null}
-    {records.map(a=><div key={a.approachId}><Typography.Text strong>{a.name}</Typography.Text>
-      <Typography.Paragraph type="secondary">{t('Parking')}: {access.parkings.find(p=>p.parkingId===a.parkingId)?.name??a.parkingId}
-        {a.retiredAt?` · ${t('Retired')}`:''}</Typography.Paragraph>
-      <Table size="small" pagination={false} scroll={{x:700}} rowKey="pathId" dataSource={a.owners.map(o=>({
+    ]} />:null}
+    {records.map(a=><div key={a.approachId}><BodyText strong>{a.name}</BodyText>
+      <BodyParagraph type="secondary">{t('Parking')}: {access.parkings.find(p=>p.parkingId===a.parkingId)?.name??a.parkingId}
+        {a.retiredAt?` · ${t('Retired')}`:''}</BodyParagraph>
+      <DataTable size="small" minTableWidth={700} getRowKey="pathId" records={a.owners.map(o=>({
         ...o,path:a.paths.find(p=>p.pathId===o.pathId)!,sectorName:name(o.sectorId),
       }))} columns={[
-        {title:t('Sector'),dataIndex:'sectorName'},
+        {title:t('Sector'),field:'sectorName'},
         {title:t('Arrival'),render:(_,r)=>{const point=r.path.coordinates.at(-1)!;return `${point[1].toFixed(6)}, ${point[0].toFixed(6)}`;}},
         {title:t('Distance'),render:(_,r)=>`${r.path.distanceMetres.toFixed(1)} m`},
         {title:t('Notes'),render:(_,r)=><span style={{whiteSpace:'pre-wrap'}}>{r.path.notes}</span>},
@@ -41,8 +42,8 @@ function AccessComparison({title,access,op,w}:{title:string;access:RockdevOfflin
           `${t(c.key==='APPROACH_SAFETY'?'Safety':'Steepness')}: ${c.value.stars}${c.status==='NEEDS_REVIEW'?` (${t('Needs review')})`:''}`).join(', ')||'—'},
         {title:t('Preference tier'),render:(_,r)=>r.preferenceTier??t('Unranked')},
         {title:t('Revisions'),render:(_,r)=>`${r.path.geometryRevision} / ${r.path.notesRevision} / ${r.path.characteristicsRevision} / ${r.membershipRevision}`},
-      ]}/></div>)}
-    {!records.length&&!endpoint?<Typography.Text type="secondary">{t('No current record')}</Typography.Text>:null}
+      ]} /></div>)}
+    {!records.length&&!endpoint?<BodyText type="secondary">{t('No current record')}</BodyText>:null}
   </Card>;
 }
 
@@ -79,10 +80,9 @@ export function ApproachRecoveryReview({batchId,operationId,onClose}:{batchId:st
   const currentPaths=before.flatMap(a=>a.paths.filter(p=>!p.retiredAt).map(p=>p.coordinates));
   const proposedPaths=after.flatMap(a=>a.paths.filter(p=>!p.retiredAt).map(p=>p.coordinates));
   const center=currentPaths[0]?.[0]??proposedPaths[0]?.[0];
-  return <Modal open title={t('Compare saved approach draft')} width={1100} onCancel={()=>{if(!saving)onClose();}}
-    footer={<Space><Button disabled={saving} onClick={onClose}>{t('Back')}</Button>
-      <Button loading={loading} disabled={saving||!offline.online||!offline.unlocked} onClick={()=>void load()}>{t('Refresh comparison')}</Button>
-      <Button type="primary" loading={saving} disabled={!value||!ack||!offline.online||!offline.unlocked} onClick={async()=>{
+  return <DialogPanel open title={t('Compare saved approach draft')} width={1100} onDismiss={()=>{if(!saving)onClose();}} actions={<Space><Button disabled={saving} onClick={onClose}>{t('Back')}</Button>
+      <Button busy={loading} disabled={saving||!offline.online||!offline.unlocked} onClick={()=>void load()}>{t('Refresh comparison')}</Button>
+      <Button variant="primary" busy={saving} disabled={!value||!ack||!offline.online||!offline.unlocked} onClick={async()=>{
         if(!value)return;setSaving(true);setError(undefined);
         try{await offline.recoverApproachDraft(batchId,operationId,value.revisionKey,selected?.map(item=>{
           const split=item.indexOf(':');return {sectorId:item.slice(0,split),pathId:item.slice(split+1)};
@@ -90,24 +90,24 @@ export function ApproachRecoveryReview({batchId,operationId,onClose}:{batchId:st
         catch(caught){setAck(false);setError(caught instanceof Error?caught.message:String(caught));}finally{setSaving(false);}
       }}>{t('Queue compared change')}</Button></Space>}>
     <Space direction="vertical" style={{width:'100%'}}>
-      <Typography.Paragraph>{t('Review the current record and the proposed result. The earlier draft and receipt are retained. Changed geometry keeps its saved Follow evidence; new endpoint connectors are Free sections.')}</Typography.Paragraph>
-      {error||comparison?.error?<Alert type="warning" showIcon message={error??comparison?.error}/>:null}
+      <BodyParagraph>{t('Review the current record and the proposed result. The earlier draft and receipt are retained. Changed geometry keeps its saved Follow evidence; new endpoint connectors are Free sections.')}</BodyParagraph>
+      {error||comparison?.error?<Alert tone="warning" withIcon title={error??comparison?.error} />:null}
       {original&&isRockdevOfflineApproachOperation(original)&&original.kind==='APPROACH_SEGMENT'&&w?
-        <Checkbox.Group value={selected??[]} onChange={ids=>{setSelected(ids.map(String));setAck(false);}} options={(w.access.approaches
+        <CheckboxGroup value={selected??[]} onChange={ids=>{setSelected(ids.map(String));setAck(false);}} options={(w.access.approaches
           .find(approach=>approach.approachId===original.approachId)?.owners??[]).filter(owner=>!owner.retiredAt&&original.selectedPathIds.includes(owner.pathId))
           .map(owner=>{const value=ownerKey(owner),saved=w.placeHierarchy.places.find(place=>place.placeId===owner.sectorId&&place.kind==='SECTOR');
             const available=Boolean(saved&&w.access.ownerContext.some(context=>context.pathId===owner.pathId&&context.sectorId===owner.sectorId&&
               context.approachId===original.approachId));return {value,label:`${saved?.name??owner.sectorId} · ${owner.pathId.slice(0,8)}${available?'':` (${t('Save context or exclude this path')})`}`,
-              disabled:!available&&!selected?.includes(value)};})}/>:null}
+              disabled:!available&&!selected?.includes(value)};})} />:null}
       {value&&w?<>
-        <Typography.Text>{t('Change')}: {t(value.operation.kind.replace(/^APPROACH_/u,'').replaceAll('_',' ').toLowerCase())}</Typography.Text>
+        <BodyText>{t('Change')}: {t(value.operation.kind.replace(/^APPROACH_/u,'').replaceAll('_',' ').toLowerCase())}</BodyText>
         <AccessComparison title={t('Current')} access={value.current} op={value.operation} w={w}/>
         <AccessComparison title={t('Proposed result')} access={value.access} op={value.operation} w={w}/>
-        {center?<><Typography.Text type="secondary">{t('Current path: green. Proposed path: gold.')}</Typography.Text>
+        {center?<><BodyText type="secondary">{t('Current path: green. Proposed path: gold.')}</BodyText>
           <ApproachMap {...(w.mapCatalog?{catalog:w.mapCatalog}:{})} online={offline.online} center={center} readOnly onPick={()=>undefined}
             drawing={{anchors:[],sections:currentPaths.map(coordinates=>({mode:'FREE',coordinates}))}} comparisonPaths={proposedPaths}/></>:null}
         <Checkbox checked={ack} onChange={e=>setAck(e.target.checked)}>{t('I reviewed the affected Sectors, path geometry, notes and preferences.')}</Checkbox>
       </>:null}
     </Space>
-  </Modal>;
+  </DialogPanel>;
 }

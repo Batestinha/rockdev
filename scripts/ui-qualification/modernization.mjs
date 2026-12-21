@@ -58,7 +58,7 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
         await navigate(fixture.base+'/?place=30000000-0000-4000-8000-000000000099&tab=media');
         await page.getByText('This workspace could not load.',{exact:true}).waitFor();assert(refused);
         const timeOrigin=await page.evaluate(()=>performance.timeOrigin);
-        await activate(page.locator('.ant-alert').filter({hasText:'This workspace could not load.'}).getByRole('button',{name:'Retry',exact:true}));
+        await activate(page.locator('[data-ui=alert]').filter({hasText:'This workspace could not load.'}).getByRole('button',{name:'Retry',exact:true}));
         await page.getByText('This workspace could not load.',{exact:true}).waitFor({state:'hidden'});
         await page.locator('.photo-picker').first().waitFor({state:'visible'});
         assert.equal(await page.evaluate(()=>performance.timeOrigin),timeOrigin);
@@ -85,7 +85,7 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
         await page.getByRole('button',{name:'Draw trail',exact:true}).waitFor();
       });
       await step('path-deep-link-reload-and-browser-back',async()=>{
-        await activate(page.locator('[aria-label="Path workspace view"] .ant-segmented-item').filter({hasText:/^Approaches$/}));
+        await activate(page.locator('[aria-label="Path workspace view"] [role=radio]').filter({hasText:/^Approaches$/}));
         await page.waitForURL('**pathView=approaches*');await reload();
         await page.getByText('Select a sector to browse or draw its approach paths.',{exact:true}).waitFor();
         await task('Offline');await page.waitForURL('**panel=offline*');await page.goBack();

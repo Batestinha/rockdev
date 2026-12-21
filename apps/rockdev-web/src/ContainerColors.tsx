@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, Input, Space } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Input,Space,Typography} from 'antd';
+
 import {ContainerBoundaryColorSchema,ContainerBoundaryColorsSchema,DEFAULT_CONTAINER_BOUNDARY_COLORS,
   type RockdevMapAppearanceV1,type RockdevMapAppearanceUpdateV1} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
@@ -19,23 +20,22 @@ export function ContainerColors({policy,online,loading,error,onReload,onSave}:{
     setDraft(current=>({...current,[key]:value}));setDirty(true);setSaved(false);setSaveError(undefined);attempt.current=undefined;
   };
   return <section className="container-colors" aria-label={t('Container overlay colors')}>
-    <Typography.Text strong>{t('Container overlay colors')}</Typography.Text>
+    <BodyText strong>{t('Container overlay colors')}</BodyText>
     <p>{t('Shared by everyone across 2D and 3D maps. Changes affect outlines, fills and highlights, not object badges or OSM paths.')}</p>
-    {!policy&&loading?<Typography.Text role="status">{t('Loading container colors…')}</Typography.Text>:null}
+    {!policy&&loading?<BodyText role="status">{t('Loading container colors…')}</BodyText>:null}
     {fields.map(([kind,label])=><div className="container-color-row" key={kind}>
       <span>{t(label)}</span>
       <input type="color" aria-label={t('{kind} overlay color',{kind:t(label)})} disabled={!online||!policy||busy}
         value={ContainerBoundaryColorSchema.safeParse(draft[kind]).success?draft[kind]:policy?.containerColors[kind]??DEFAULT_CONTAINER_BOUNDARY_COLORS[kind]}
         onChange={event=>change(kind,event.target.value.toUpperCase())}/>
-      <Input aria-label={t('{kind} overlay hex color',{kind:t(label)})} value={draft[kind]} maxLength={7} disabled={!online||!policy||busy}
-        status={ContainerBoundaryColorSchema.safeParse(draft[kind]).success?'':'error'} onChange={event=>change(kind,event.target.value)}/>
+      <Input aria-label={t('{kind} overlay hex color',{kind:t(label)})} value={draft[kind]} maxLength={7} disabled={!online||!policy||busy} status={ContainerBoundaryColorSchema.safeParse(draft[kind]).success?undefined:'error'} onChange={event=>change(kind,event.target.value)} />
     </div>)}
-    {!online?<Typography.Text type="secondary">{t('Last loaded colors. Connect to change shared settings.')}</Typography.Text>:null}
-    {dirty&&!parsed.success?<Alert type="error" message={t('Enter a six-digit hex color for each container level.')}/>:null}
-    {dirty&&parsed.success&&new Set(Object.values(parsed.data)).size<3?<Alert type="warning" message={t('Some container levels share a color and may be harder to distinguish.')}/>:null}
-    {stale?<Alert type="warning" message={t('Container colors changed elsewhere. Reload colors before saving.')}/>:null}
+    {!online?<BodyText type="secondary">{t('Last loaded colors. Connect to change shared settings.')}</BodyText>:null}
+    {dirty&&!parsed.success?<Alert tone="error" title={t('Enter a six-digit hex color for each container level.')} />:null}
+    {dirty&&parsed.success&&new Set(Object.values(parsed.data)).size<3?<Alert tone="warning" title={t('Some container levels share a color and may be harder to distinguish.')} />:null}
+    {stale?<Alert tone="warning" title={t('Container colors changed elsewhere. Reload colors before saving.')} />:null}
     <Space wrap>
-      <Button type="primary" disabled={!online||!policy||!revision||!dirty||!parsed.success||stale||busy} loading={busy} onClick={async()=>{
+      <Button variant="primary" disabled={!online||!policy||!revision||!dirty||!parsed.success||stale||busy} busy={busy} onClick={async()=>{
         if(!parsed.success||!revision)return;setBusy(true);setSaveError(undefined);setSaved(false);attempt.current??=crypto.randomUUID();
         try{await onSave({expectedRevision:revision,mutationId:attempt.current,containerColors:parsed.data});setDirty(false);setSaved(true);attempt.current=undefined;}
         catch(error){setSaveError(error instanceof Error?error.message:'Container colors could not save');}
@@ -45,6 +45,6 @@ export function ContainerColors({policy,online,loading,error,onReload,onSave}:{
       <Button disabled={!online||busy} onClick={()=>{setDirty(false);setSaved(false);setSaveError(undefined);attempt.current=undefined;void onReload();}}>{t('Reload colors')}</Button>
     </Space>
     {saved?<p role="status">{t('Container colors saved for everyone.')}</p>:null}
-    {error||saveError?<Alert type="error" message={tm(saveError??error!)}/>:null}
+    {error||saveError?<Alert tone="error" title={tm(saveError??error!)} />:null}
   </section>;
 }

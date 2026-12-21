@@ -1,5 +1,6 @@
+import { Alert, Button, Skeleton } from "@topomare/ui";
 import {Component,lazy,Suspense,useMemo,useState,type ComponentType,type ReactNode} from 'react';
-import {Alert,Button,Skeleton} from 'antd';
+
 import {useLanguage} from './language.js';
 
 class WorkflowLoadBoundary extends Component<{children:ReactNode;fallback:ReactNode},{failed:boolean}>{
@@ -22,10 +23,8 @@ export function deferredWorkflow<P extends object>(load:()=>Promise<{default:Com
       const module=await import(/* @vite-ignore */ url.href);
       return {default:module[exportName] as ComponentType<P>};
     }),[attempt]);
-    return <WorkflowLoadBoundary key={attempt} fallback={<Alert type="error" showIcon
-      message={t('This workspace could not load.')} description={t('Your other work remains available. Retry when connected.')}
-      action={<Button onClick={()=>setAttempt(value=>value+1)}>{t('Retry')}</Button>}/>}>
-      <Suspense fallback={<div role="status" aria-label={t('Loading workspace…')}><Skeleton active/></div>}><Task {...props}/></Suspense>
+    return <WorkflowLoadBoundary key={attempt} fallback={<Alert tone="error" withIcon title={t('This workspace could not load.')} detail={t('Your other work remains available. Retry when connected.')} action={<Button onClick={()=>setAttempt(value=>value+1)}>{t('Retry')}</Button>} />}>
+      <Suspense fallback={<div role="status" aria-label={t('Loading workspace…')}><Skeleton /></div>}><Task {...props}/></Suspense>
     </WorkflowLoadBoundary>;
   };
 }

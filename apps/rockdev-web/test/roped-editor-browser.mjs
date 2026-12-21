@@ -29,7 +29,7 @@ try{
  await page.getByRole('textbox',{name:'Source grade',exact:true}).first().fill('6b/6b+');
  await page.getByRole('combobox',{name:'Protection',exact:true}).first().press('ArrowDown');
  await page.getByText('Traditional',{exact:true}).click();
- assert.equal(await page.locator('.ant-select-selection-item [data-artwork="TRAD_ROUTE"]').count(),1,'The selected protection must show the supplied cam over the cliff');
+ assert.equal(await page.locator('[data-ui=select-selection] [data-artwork="TRAD_ROUTE"]').count(),1,'The selected protection must show the supplied cam over the cliff');
  await page.getByRole('button',{name:'Add pitch',exact:true}).click();
  await page.getByRole('button',{name:'Add pitch',exact:true}).click();
  await page.getByRole('checkbox',{name:'All pitches recorded in climbing order'}).check();
@@ -55,7 +55,7 @@ try{
  await page.getByRole('button',{name:'OK',exact:true}).click();
  await page.getByText('This record changed. Reload before saving.',{exact:true}).waitFor();
  assert.equal(await page.locator('body').getAttribute('data-saved'),null);
- // Ant Design's outgoing hidden spinner can still prefix the accessible name.
+ // An outgoing hidden spinner can still prefix the accessible name.
  await page.getByRole('button',{name:/^(?:loading )?OK$/u}).click().catch(async error=>{console.log(JSON.stringify({errors,buttons:await page.getByRole('button').allTextContents(),text:(await page.locator('body').innerText()).slice(-5000)}));throw error;});
  await page.waitForFunction(()=>document.body.dataset.saved==='true');
  assert.equal(batches.length,2);assert.deepEqual(batches[0],batches[1]);
@@ -82,8 +82,8 @@ try{
   provenance=scenario.provenance;
   await page.goto(server.resolvedUrls.local[0]+'?credits='+kind);
   const credits=page.locator('[data-source-credits]');
-  await page.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll('[data-source-credits] .ant-tag')].map(tag=>tag.textContent))===JSON.stringify(expected),scenario.credits);
-  assert.deepEqual(await credits.locator('.ant-tag').allTextContents(),scenario.credits);
+  await page.waitForFunction(expected=>JSON.stringify([...document.querySelectorAll('[data-source-credits] [data-ui=tag]')].map(tag=>tag.textContent))===JSON.stringify(expected),scenario.credits);
+  assert.deepEqual(await credits.locator('[data-ui=tag]').allTextContents(),scenario.credits);
  }
  assert.deepEqual(errors,[]);
  console.log('Roped editor browser passed: ordered pitches, original grade, atomic save, conflict retention and stable retry identity.');

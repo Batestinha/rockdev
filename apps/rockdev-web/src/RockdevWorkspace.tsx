@@ -1,3 +1,4 @@
+import { Accordion, ActionMenu, Alert, Avatar, BodyParagraph, BodyText, Button, Checkbox, CheckboxGroup, ComboBox, ConfirmationDialog, DialogPanel, DrawerPanel, Field, Form, Heading, Input, InputNumber, Segmented, Skeleton, Space, Tag, TextArea, useFormController, useFormValue } from "@topomare/ui";
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {ClimbingInformationEditor} from './ClimbingInformationEditor.js';
@@ -104,8 +105,6 @@ import {insertCreatedPlace,removeDeletedPlace} from './place-feed-updates.js';
 import {RasterLayerPanel} from './RasterLayerPanel.js';
 import {browserLocalStorage} from './browser-storage.js';
 
-
-
 import type {DiscoveryCoverageMode} from '@topomare/rockdev-contracts';
 import type {DiscoveryMapMarker} from "@topomare/rockdev-contracts";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,SEARCH_AREA_RADIUS_DEFAULT_METRES,SEARCH_AREA_RADIUS_MAX_METRES,SEARCH_AREA_RADIUS_MIN_METRES,SearchAreaRadiusMetresSchema,ROCKDEV_ACCESS_V3_CONTRACT} from '@topomare/rockdev-contracts';
@@ -115,29 +114,6 @@ import type {DiscoveryCandidate,DiscoveryScannerHistory,DiscoveryScanCoveragePro
 import type {RockdevPlaceLifecycle,RockdevPlaceFeedResponse,RockdevPlaceKind,RockdevPlaceV5,RockdevPlaceV4} from './current-places.js';
 import {useDiscoveryProgress} from './useDiscoveryProgress.js';
 
-import {
-  Alert,
-  Pagination,
-  Avatar,
-  Checkbox,
-  Button,
-  Card,
-  Collapse,
-  Dropdown,
-  Drawer,
-  Form,
-  Input,
-  InputNumber,
-  Modal,
-  Popover,
-  Segmented,
-  Select,
-  Skeleton,
-  Space,
-  Switch,
-  Tag,
-  Typography,
-} from "antd";
 import {
   Menu,
   ExternalLink,
@@ -188,7 +164,6 @@ import {
 } from "./PlaceMap.js";
 import {PublicationPanel,StagePublicationNotice,usePublicationStatus} from "./PublicationPanel.js";
 import {placePendingReview} from './pending-review.js';
-
 
 import {PlaceCharacteristicsCard} from './PlaceCharacteristicsCard.js';
 import {CollaborativePlaceName} from "./CollaborativePlaceName.js";
@@ -258,7 +233,7 @@ import {
   mapViewportNeedsUpdate,
   type CandidateQueryBounds,
 } from "./site-map-policy.js";
-import {themedConfirm} from './antd-feedback.js';
+import {dialogs} from '@topomare/ui';
 import {COMPACT_WORKSPACE_QUERY} from './compact-layout.js';
 import {PlaceBreadcrumb,placeAncestry} from './PlaceHierarchyNavigation.js';
 import {PlaceChildren} from './PlaceChildren.js';
@@ -534,9 +509,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [submitting, setSubmitting] = useState(false);
   const [pendingOnly,setPendingOnly]=useState(false);
   const creating = useRef(false);
-  const [createForm] = Form.useForm<CreateFields>();
-  const [transitionForm] = Form.useForm<TransitionFields>();
-  const transitionTarget=Form.useWatch('state',transitionForm);
+  const createForm = useFormController<CreateFields>();
+  const createEdited = useRef(false);
+  const transitionForm = useFormController<TransitionFields>();
+  const transitionTarget=useFormValue('state',transitionForm);
   const [viewport, setViewport] = useState<RockdevMapViewport>();
   const [placeFeed, setPlaceFeed] = useState<RockdevPlaceFeedResponse>();
   const [placeFeedError, setPlaceFeedError] = useState<string>();
@@ -627,7 +603,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [terrainTool, setTerrainTool] = useState<TerrainTool>("NONE");
   const [terrainMeasurement, setTerrainMeasurement] = useState<TerrainMeasurement>();
   const [canvasTool, setCanvasTool] = useState<CanvasMapTool>("BROWSE");
-
 
   const [draftMarker, setDraftMarker] = useState<[number, number]>();
   const [searchRadiusPreview,setSearchRadiusPreview]=useState<number>();
@@ -889,9 +864,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const closeMapSelection=useCallback(()=>panelNavigation.current.closePanel(),[]);
   const changeMobileSheet=useCallback((next:SheetDetent)=>{
     if(next==='closed'){
-      if(createOpen&&!createdInline&&!queuedInline&&(createForm.isFieldsTouched()||pendingPhotos(manualPhotos).length>0)){
-        themedConfirm({title:t("Close this place draft?"),content:t("Your unfinished draft will be kept so you can resume it later."),
-          okText:t("Close draft"),cancelText:t("Keep editing"),onOk:()=>panelNavigation.current.closePanel()});
+      if(createOpen&&!createdInline&&!queuedInline&&(createEdited.current||pendingPhotos(manualPhotos).length>0)){
+        dialogs.confirm({ title:t("Close this place draft?"), content:t("Your unfinished draft will be kept so you can resume it later."), cancelLabel: t("Keep editing"), confirm: { label: t("Close draft"), onPress: ()=>panelNavigation.current.closePanel() } });
         return;
       }
       // Swiping the sheet away is Close: it never leaves a mode or an empty panel behind.
@@ -912,7 +886,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   useEffect(()=>{
     const escape=(event:globalThis.KeyboardEvent)=>{
       if(event.key!=='Escape'||event.defaultPrevented||!compactLayout||!panelOpen||
-        [...document.querySelectorAll('.ant-modal-wrap,.ant-image-preview-wrap')].some(element=>element.getClientRects().length>0))return;
+        [...document.querySelectorAll('[role=dialog],[role=alertdialog]')].some(element=>element.getClientRects().length>0))return;
       event.preventDefault();
       changeMobileSheet(nextSheetDetent(sheetDetent,'down',hasSheetSelection));
     };
@@ -935,14 +909,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(!bootstrap?.capabilities.canAdmin)return;
     setProviderPreference({actorId:offline.actorId,value});writeMapProviderPreference(mapControlSessionStorage(),offline.actorId,value);
   };
-  const createKind = Form.useWatch("kind", createForm);
-  const createLongitude = Form.useWatch("longitude", createForm);
-  const createLatitude = Form.useWatch("latitude", createForm);
-  const createRadius = Form.useWatch("radiusMetres", createForm);
-  const createUnlocated = Form.useWatch("unlocated", createForm);
+  const createKind = useFormValue("kind", createForm);
+  const createLongitude = useFormValue("longitude", createForm);
+  const createLatitude = useFormValue("latitude", createForm);
+  const createRadius = useFormValue("radiusMetres", createForm);
+  const createUnlocated = useFormValue("unlocated", createForm);
   const isUnlocatedCreation=createKind==="BOULDER"&&createUnlocated===true&&offline.online&&createParentContextId!==undefined;
-  const createParentPlaceId = Form.useWatch("parentPlaceId", createForm);
-
+  const createParentPlaceId = useFormValue("parentPlaceId", createForm);
 
   useEffect(() => {
     if (!createOpen || createKind === undefined || createLongitude === undefined ||
@@ -964,7 +937,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       });
       setParentCandidatesError(undefined);
       setParentCandidatesLoading(false);
-      createForm.setFieldValue("parentPlaceId", undefined);
+      createForm.setValue("parentPlaceId", undefined);
       return;
     }
 
@@ -972,14 +945,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setParentCandidates(response);
       setParentCandidatesError(undefined);
       setParentCandidatesLoading(false);
-      const currentParentId = createForm.getFieldValue("parentPlaceId") as string | undefined;
+      const currentParentId = createForm.getValue("parentPlaceId") as string | undefined;
       const kept = Boolean(currentParentId && response.candidates.some((candidate) => candidate.placeId === currentParentId));
       if (currentParentId && !kept) {
-        createForm.setFieldValue("parentPlaceId", undefined);
+        createForm.setValue("parentPlaceId", undefined);
       }
       // A cliff needs its sector: the suggested one is taken, as the map cliff editor did; a boulder's group stays optional.
       if (createKind === "CLIFF" && !kept && response.recommendation?.parentPlaceId) {
-        createForm.setFieldValue("parentPlaceId", response.recommendation.parentPlaceId);
+        createForm.setValue("parentPlaceId", response.recommendation.parentPlaceId);
       }
     };
 
@@ -1560,14 +1533,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     // Measure and Inspect own Escape while active (they cancel the tool).
     if(compactLayout||!detailsOpen||!selectedPlace||measuring||inspectingPoint)return;
     const escape=(event:globalThis.KeyboardEvent)=>{
-      if(event.key!=='Escape'||event.defaultPrevented||document.querySelector('.ant-modal-root .ant-modal,.ant-drawer-open,.ant-dropdown:not(.ant-dropdown-hidden),.ant-select-dropdown:not(.ant-select-dropdown-hidden)'))return;
+      if(event.key!=='Escape'||event.defaultPrevented||[...document.querySelectorAll('[role=dialog],[role=alertdialog],[data-ui=dropdown],[data-ui=select-menu]')].some(element=>element.getClientRects().length>0))return;
       // Text entry keeps Escape; checkboxes, switches and buttons (including ones left focused in a closed drawer) do not.
       const target=event.target as HTMLElement|null;
       if(target?.closest('textarea,select,[contenteditable="true"],input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"])'))return;
       event.preventDefault();const parent=selectedAncestry.at(-1);
       if(parent)navigateMapSelection({kind:'PLACE',placeId:parent.placeId});else closeMapSelection();
     };
-    // Capture phase: focus left inside a closed antd drawer would otherwise swallow the key in the drawer's own handler.
+    // Capture phase: focus left inside a closed drawer would otherwise swallow the key in the drawer's own handler.
     window.addEventListener('keydown',escape,true);return()=>window.removeEventListener('keydown',escape,true);
   },[compactLayout,detailsOpen,selectedPlace,selectedAncestry,navigateMapSelection,closeMapSelection,measuring,inspectingPoint]);
   useEffect(()=>{
@@ -1707,7 +1680,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     setSubmitting(true);
     setError(undefined);
     try {
-      const values = await createForm.validateFields();
+      const values = await createForm.validate();
       if (values.kind!=='BOULDER'&&values.kind!=='CLIFF'&&pendingPhotos(manualPhotos).length) throw new Error("Remove the selected photos before creating a different kind of place.");
       if (values.kind==='CLIFF'?!canCreateRoped:!creatableKinds.includes(values.kind)) throw new Error("This place kind is not available with your current access");
       const placeName=resolvePlaceCreationName({
@@ -1750,7 +1723,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         setCreatedInline({placeId:saved.id,name:saved.name,kind:'CLIFF'});
         if(bootstrap?.capabilities.canAddPhoto)void photoUploads.upload(manualPhotosKey);
         setCreateParentContextId(undefined);setParentCandidates(undefined);setDraftMarker(undefined);setCanvasTool("BROWSE");
-        createForm.resetFields();setSelectedPlaceId(saved.id);setSelectedPlaceRecord(undefined);setDetailsOpen(false);
+        createEdited.current=false;createForm.reset();setSelectedPlaceId(saved.id);setSelectedPlaceRecord(undefined);setDetailsOpen(false);
         refreshPlaces();setActionStatus("Cliff saved and shared with RockDB.");
         return;
       }
@@ -1768,7 +1741,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         setQueuedInline({batchId:batch.batchId,name:placeName,
           featureId:(batch.schemaVersion===9||batch.schemaVersion===10)&&batch.operations[0]?.kind==="BOULDER_CREATE"?
             batch.operations[0].localPlaceId:""});
-        setDraftMarker(undefined);setCanvasTool("BROWSE");createForm.resetFields();
+        setDraftMarker(undefined);setCanvasTool("BROWSE");createEdited.current=false;createForm.reset();
         setActionStatus("Geotagged Boulder saved in your offline queue. Its original coordinates will sync on reconnect.");
         return;
       }
@@ -1818,7 +1791,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setParentCandidates(undefined);
       setDraftMarker(undefined);
       setCanvasTool("BROWSE");
-      createForm.resetFields();
+      createEdited.current=false;createForm.reset();
       setQuery("");
       setInventoryLifecycle(undefined);
       setSelectedPlaceId(createdPlace?.placeId);
@@ -1842,7 +1815,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     const place = transitionPlaceRecord;
     if (!place || !transitionMutationId) return;
     let values: TransitionFields;
-    try { values = await transitionForm.validateFields(); } catch { return; }
+    try { values = await transitionForm.validate(); } catch { return; }
     if (values.state === place.lifecycle) {
       setError("Choose a different place stage");
       return;
@@ -1869,7 +1842,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       }
       setTransitionPlaceRecord(undefined);
       setTransitionMutationId(undefined);
-      transitionForm.resetFields();
+      transitionForm.reset();
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not transition place");
     } finally { setSubmitting(false); }
@@ -1882,7 +1855,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setTransitionPlaceRecord(detail?.place ?? place);
       setTransitionCapability(detail?.capabilities.lifecycle);
       setTransitionMutationId(crypto.randomUUID());
-      transitionForm.resetFields();
+      transitionForm.reset();
     } catch (error) { setError(error instanceof Error ? error.message : "Could not load this place"); }
   };
 
@@ -1902,7 +1875,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(createdInline||queuedInline){setCreatedInline(undefined);setQueuedInline(undefined);setCreateMutationId(undefined);}
     if(createMutationId&&!createdInline&&!queuedInline){
       if(method||pickedCoordinate){cancelPhotoRead();setProposalMethod(method??'map');}
-      if(pickedCoordinate){manualPositionChanged();createForm.setFieldsValue({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});}
+      if(pickedCoordinate){manualPositionChanged();createForm.patchValues({longitude:Number(pickedCoordinate[0].toFixed(6)),latitude:Number(pickedCoordinate[1].toFixed(6)),unlocated:false});}
       setCreateOpen(true);return createMutationId;
     }
     const allowedKind = kind==='CLIFF'?(canCreateRoped?kind:creatableKinds.includes('BOULDER')?'BOULDER':undefined):creatableKinds.includes(kind) ? kind : creatableKinds[0];
@@ -1919,8 +1892,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       ? parent.kind === "BOULDER" ? parent.location?.coordinates : parent.labelPoint?.coordinates
       : undefined;
     const coordinate = method==='photo'?undefined:pickedCoordinate ?? draftMarker ?? parentCoordinate;
-    createForm.resetFields();
-    createForm.setFieldsValue({
+    createEdited.current=false;createForm.reset();
+    createForm.patchValues({
       kind: allowedKind,
       featureKind:"BOULDER",
       radiusMetres: SEARCH_AREA_RADIUS_DEFAULT_METRES,
@@ -1939,7 +1912,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const climbingPlaceKind=():'BOULDER'|'CLIFF'=>creatableKinds.includes('BOULDER')?'BOULDER':'CLIFF';
   const startAdd=(intent:AddIntent)=>{
     if(intent==='CLIMBING_FACILITY'){setFacilityEditor(draftMarker?{coordinate:draftMarker}:{});return;}
-    const draftKind=createForm.getFieldValue('kind');
+    const draftKind=createForm.getValue('kind');
     if(createMutationId&&!createdInline&&!queuedInline&&(intent==='SEARCH_AREA')!==(draftKind==='SEARCH_AREA')){
       setError(intent==='CLIMBING_PLACE'?'Finish or discard your current scouting area before adding a climbing place.':'Finish or discard your current climbing place before marking a scouting area.');
       openPanel('create',{keepSelection:true,next:{createOpen:true}});setCreateOpen(true);openPanelFull();return;
@@ -1953,7 +1926,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       setPositionLocating(true);
       navigator.geolocation.getCurrentPosition(position=>{setPositionLocating(false);const coordinate:[number,number]=[position.coords.longitude,position.coords.latitude];
         locationFix.current={coordinate:[Number(coordinate[0].toFixed(6)),Number(coordinate[1].toFixed(6))],accuracy:Math.round(position.coords.accuracy*10)/10,observedAt:new Date(position.timestamp).toISOString()};
-        createForm.setFieldsValue({longitude:Number(coordinate[0].toFixed(6)),latitude:Number(coordinate[1].toFixed(6)),unlocated:false});
+        createForm.patchValues({longitude:Number(coordinate[0].toFixed(6)),latitude:Number(coordinate[1].toFixed(6)),unlocated:false});
         setDraftMarker(coordinate);setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
         setPhotoImportNotice(position.coords.accuracy>50?'Current location recorded, but GPS accuracy is low. Check the position on the map.':'Current location recorded. Adjust it on the map if needed.');},
       ()=>{setPositionLocating(false);setPhotoImportNotice('GPS is unavailable. Pick the position on the map or enter coordinates.');},
@@ -1962,7 +1935,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   };
 
   const applyPhotoGps=(coordinate:[number,number])=>{
-    createForm.setFieldsValue({longitude:Number(coordinate[0].toFixed(6)),latitude:Number(coordinate[1].toFixed(6)),unlocated:false});
+    createForm.patchValues({longitude:Number(coordinate[0].toFixed(6)),latitude:Number(coordinate[1].toFixed(6)),unlocated:false});
     setPhotoGps(coordinate);setPendingPhotoGps(undefined);setDraftMarker(coordinate);
     setDiscoveryLocate(current=>({coordinate,revision:(current?.revision??0)+1}));
     setPhotoImportNotice('Photo GPS records the camera location. Check or correct the position before creating the place.');
@@ -1972,11 +1945,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     if(!['image/jpeg','image/png','image/webp'].includes(file.type)||!file.size||file.size>(offline.online?64:32)*1024**2){
       setError(`Choose a JPEG, PNG, or WebP photo no larger than ${offline.online?64:32} MiB.`);return;
     }
-    if(createMutationId&&!createdInline&&!queuedInline&&createForm.getFieldValue('kind')!=='BOULDER'){
+    if(createMutationId&&!createdInline&&!queuedInline&&createForm.getValue('kind')!=='BOULDER'){
       setError('Finish or discard your current place draft before proposing a Boulder from a photo.');openPanel('create',{keepSelection:true,next:{createOpen:true}});setCreateOpen(true);return;
     }
     const hadCoordinates=!!createMutationId&&!createdInline&&!queuedInline&&
-      (Number.isFinite(createForm.getFieldValue('longitude'))||Number.isFinite(createForm.getFieldValue('latitude')));
+      (Number.isFinite(createForm.getValue('longitude'))||Number.isFinite(createForm.getValue('latitude')));
     const mutationId=openCreate('BOULDER');if(!mutationId)return;
     try{
       const key=manualPhotoKey(mutationId),prior=proposalPhotoAttachment.current;
@@ -2070,7 +2043,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})}
     threeDLoading={cesiumLoading}/></>;
   const mapLegendRasters=<>
-    {rasterSource?<Alert type="info" message={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>}/>:null}
+    {rasterSource?<Alert tone="info" title={t("Candidate source is pinned")} action={<Button size="small" onClick={()=>setRasterSource(undefined)}>{t("Use current")}</Button>} />:null}
     <RasterLayerPanel compact layers={raster.layers} states={activeRasterStates} onChange={setActiveRasterStates}
       rockTypes={raster.rockTypes}
       {...(viewport?{viewport}:{})} onOpenMap={setLegendMap}
@@ -2080,27 +2053,23 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   </>;
   const mapInteractionNotices=<>
     {draftMarker&&!editorMap&&!createOpen?<div className="draft-marker-sheet">
-      <Typography.Text strong>{t("Draft marker")}</Typography.Text>
-      <Typography.Text type="secondary">{draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}</Typography.Text>
-      {nearbyDraftPlace?<Alert type="warning" showIcon message={t("Existing location within {distance} m",{distance:Math.round(nearbyDraftPlace.distance)})} description={t("Open it instead of creating a duplicate.")}/>:null}
+      <BodyText strong>{t("Draft marker")}</BodyText>
+      <BodyText type="secondary">{draftMarker[1].toFixed(6)}, {draftMarker[0].toFixed(6)}</BodyText>
+      {nearbyDraftPlace?<Alert tone="warning" withIcon title={t("Existing location within {distance} m",{distance:Math.round(nearbyDraftPlace.distance)})} detail={t("Open it instead of creating a duplicate.")} />:null}
       <Space wrap size="small">
         {nearbyDraftPlace?<Button size="small" onClick={()=>selectMapPlace(nearbyDraftPlace.place.placeId)}>{t("Open nearby")}</Button>:creatableKinds.includes('BOULDER')?<Button size="small" icon={<MapPinPlus size={15}/>} onClick={()=>openCreate('BOULDER')}>{t("Add boulder")}</Button>:null}
         <Button size="small" onClick={()=>setCanvasTool('PLACE_MARKER')}>{t("Move")}</Button>
-        <Button size="small" danger onClick={()=>{setDraftMarker(undefined);setCanvasTool('BROWSE');}}>{t("Remove")}</Button>
+        <Button size="small" destructive onClick={()=>{setDraftMarker(undefined);setCanvasTool('BROWSE');}}>{t("Remove")}</Button>
       </Space>
     </div>:null}
-    {trailFacts?<Alert type="info" closable onClose={()=>setTrailFacts(undefined)} message={trailFacts.name??trailFacts.ref??t('Mapped trail segment')}
-      description={[trailFacts.trailClass?t(trailFacts.trailClass.toLocaleLowerCase().replaceAll('_',' ')):undefined,trailFacts.surface?t(trailFacts.surface):undefined,
+    {trailFacts?<Alert tone="info" dismissible onDismiss={()=>setTrailFacts(undefined)} title={trailFacts.name??trailFacts.ref??t('Mapped trail segment')} detail={[trailFacts.trailClass?t(trailFacts.trailClass.toLocaleLowerCase().replaceAll('_',' ')):undefined,trailFacts.surface?t(trailFacts.surface):undefined,
         trailFacts.accessClass?t('access: {value1}',{value1:t(trailFacts.accessClass.toLocaleLowerCase())}):undefined,
-        t('Mapped trail segment—not a route recommendation. Unknown access does not imply permission.')].filter(Boolean).join(' · ')}/>:null}
+        t('Mapped trail segment—not a route recommendation. Unknown access does not imply permission.')].filter(Boolean).join(' · ')} />:null}
   </>;
   const candidateLayerMessage=!offline.online?'Discovery candidates need an online connection.':detectorError??detectorStatusError;
-  const connectivityAlert=!offline.online?<Alert className="rockdev-alert" type="warning" showIcon
-    message={t("Connection required for live Rockdev actions")}
-    description={offlineFieldEnabled&&offline.unlocked?
+  const connectivityAlert=!offline.online?<Alert className="rockdev-alert" tone="warning" withIcon title={t("Connection required for live Rockdev actions")} detail={offlineFieldEnabled&&offline.unlocked?
       t("You can save a geotagged Boulder draft now. Reconnect to refresh records and sync saved work."):
-      t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")}
-    action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>}/>:null;
+      t("Reconnect to refresh records and save changes. Any protected field draft stays on this device.")} action={<Button onClick={()=>setReloadVersion(value=>value+1)}>{t("Retry")}</Button>} />:null;
   // Rockexplorer's one rule for the sheet's share of the map; its MapView reads the same detent from the panel host.
   const mapBottomInset=mapSheetInset(panelOpen,sheetDetent,window.innerHeight,compactLayout);
   // Switching Map and List keeps an open place, candidate or editor; tools, modes and map-only surfaces close.
@@ -2136,7 +2105,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const resumeTrailDraft=()=>{setPathWorkspaceView('trails');showTrails();authoredTrails.begin();};
   // Live editor drafts resume through their owning editor; device-registered drafts are merged in My work.
   const liveDrafts:LiveDraft[]=[
-    ...(createMutationId&&!createdInline&&!queuedInline&&!createOpen?[{id:'place-create',kind:'PLACE_CREATE' as const,title:String(createForm.getFieldValue('name')||'Unfinished new place'),detail:'Saved on this device',onResume:resumePlaceDraft,onDiscard:()=>{createForm.resetFields();setCreateMutationId(undefined);}}]:[]),
+    ...(createMutationId&&!createdInline&&!queuedInline&&!createOpen?[{id:'place-create',kind:'PLACE_CREATE' as const,title:String(createForm.getValue('name')||'Unfinished new place'),detail:'Saved on this device',onResume:resumePlaceDraft,onDiscard:()=>{createEdited.current=false;createForm.reset();setCreateMutationId(undefined);}}]:[]),
     ...(positionTarget&&!positionOpen?[{id:'position',kind:'POSITION' as const,title:positionTarget.name,detail:'Saved on this device',onResume:showPositionDraft,onDiscard:()=>{setPositionTarget(undefined);setRestoredPosition(undefined);}}]:[]),
     ...(geometryIntent&&!geometryOpen?[{id:'boundary',kind:'BOUNDARY' as const,title:'Unsaved boundary',detail:'Saved on this device',onResume:showGeometryDraft,onDiscard:()=>{setGeometryIntent(undefined);setRestoredGeometry(undefined);}}]:[]),
     ...(authoredTrails.draft&&!(authoredTrails.open&&authoredTrails.editing)?[{id:'trail',kind:'TRAIL' as const,title:authoredTrails.draft.name||'Unnamed trail',
@@ -2147,14 +2116,14 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   const [positionDraft,setPositionDraft]=useState<PositionDraft>(),[geometryDraft,setGeometryDraft]=useState<GeometryDraft>();
   const [restoredPosition,setRestoredPosition]=useState<PositionDraft>(),[restoredGeometry,setRestoredGeometry]=useState<GeometryDraft>();
   const [draftsRestored,setDraftsRestored]=useState(false);
-  const createFields=Form.useWatch([],createForm) as Partial<CreateFields>|undefined;
+  const createFields=useFormValue([],createForm) as Partial<CreateFields>|undefined;
   useEffect(()=>{const actor=offline.actorId;if(!actor)return;let active=true;setDraftsRestored(false);
     void (async()=>{
       const place=await readWorkspaceDraft<{mutationId:string;fields:Partial<CreateFields>}>(actor,'place-create').catch(()=>undefined);
       const position=await readWorkspaceDraft<{place:unknown;draft:PositionDraft}>(actor,'position').catch(()=>undefined);
       const boundary=await readWorkspaceDraft<{intent:ContainerGeometryIntent;draft:GeometryDraft}>(actor,'boundary').catch(()=>undefined);
       if(!active)return;
-      if(place?.payload&&!createMutationId){createForm.setFieldsValue(place.payload.fields);setCreateMutationId(place.payload.mutationId);}
+      if(place?.payload&&!createMutationId){createForm.patchValues(place.payload.fields);setCreateMutationId(place.payload.mutationId);}
       if(position?.payload&&!positionTarget){const parsed=RockdevPlaceV5Schema.safeParse(position.payload.place);
         if(parsed.success&&parsed.data.kind==='BOULDER'){setRestoredPosition(position.payload.draft);setPositionTarget(parsed.data);}}
       if(boundary?.payload&&!geometryIntent){setRestoredGeometry(boundary.payload.draft);setGeometryIntent(boundary.payload.intent);}
@@ -2168,7 +2137,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
     return window.setTimeout(()=>void saveWorkspaceDraft({id,actorId:actor,kind,title,updatedAt:new Date().toISOString(),resume:{panel:'work'},payload}).catch(()=>undefined),500);
   },[offline.actorId,draftsRestored]);
   const placeDraftOpen=Boolean(createMutationId&&!createdInline&&!queuedInline);
-  useEffect(()=>{const timer=keepDraft('place-create','PLACE_CREATE',String(createFields?.name||'Unfinished new place'),placeDraftOpen?{mutationId:createMutationId,fields:createForm.getFieldsValue(true)}:undefined);return()=>window.clearTimeout(timer);},[keepDraft,placeDraftOpen,createMutationId,createFields]);
+  useEffect(()=>{const timer=keepDraft('place-create','PLACE_CREATE',String(createFields?.name||'Unfinished new place'),placeDraftOpen?{mutationId:createMutationId,fields:createForm.getValue([])}:undefined);return()=>window.clearTimeout(timer);},[keepDraft,placeDraftOpen,createMutationId,createFields]);
   useEffect(()=>{const timer=keepDraft('position','POSITION',positionTarget?.name??'',positionTarget&&positionDraft?{place:positionTarget,draft:positionDraft}:undefined);return()=>window.clearTimeout(timer);},[keepDraft,positionTarget,positionDraft]);
   useEffect(()=>{const timer=keepDraft('boundary','BOUNDARY','Unsaved boundary',geometryIntent&&geometryDraft?{intent:geometryIntent,draft:geometryDraft}:undefined);return()=>window.clearTimeout(timer);},[keepDraft,geometryIntent,geometryDraft]);
 
@@ -2219,23 +2188,18 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
   ];
 
   const globalNotices=<>
-      {actionStatus ? <Alert className="rockdev-alert" type="info" showIcon message={t(actionStatus)} /> : null}
+      {actionStatus ? <Alert className="rockdev-alert" tone="info" withIcon title={t(actionStatus)} /> : null}
       {mainView==='browse'?connectivityAlert:null}
-      {queuedInline&&!createOpen?<Alert className="rockdev-alert" type="info" message={t("Boulder creation is queued for sync")} action={<Button onClick={()=>{openPanel('create',{keepSelection:true,next:{createOpen:true}});setCreateOpen(true);openPanelFull();}}>{t("View queued boulder")}</Button>}/>:null}
+      {queuedInline&&!createOpen?<Alert className="rockdev-alert" tone="info" title={t("Boulder creation is queued for sync")} action={<Button onClick={()=>{openPanel('create',{keepSelection:true,next:{createOpen:true}});setCreateOpen(true);openPanelFull();}}>{t("View queued boulder")}</Button>} />:null}
       {bootstrap && (bootstrap.epochs.hierarchy !== 2 || bootstrap.epochs.activeClients !== 2)
-        ? <Alert className="rockdev-alert" type="info" showIcon message={t("Workspace update in progress")}
-            description={t("Editing will become available when the update finishes.")} /> : null}
+        ? <Alert className="rockdev-alert" tone="info" withIcon title={t("Workspace update in progress")} detail={t("Editing will become available when the update finishes.")} /> : null}
       {applicationUpdateAvailable || bootstrapContractMismatch || catalogContractMismatch ? (
-        <Alert className="rockdev-alert" type="warning" showIcon message={t("Update Rockdev")}
-          description={applicationUpdateError ? tm(applicationUpdateError) : offline.online
+        <Alert className="rockdev-alert" tone="warning" withIcon title={t("Update Rockdev")} detail={applicationUpdateError ? tm(applicationUpdateError) : offline.online
             ? t(applicationUpdateAvailable ? "An update is ready for this page. Save any unfinished edits, then update. Protected field drafts will be kept." : "This page cannot read the current Rockdev data. Save any unfinished edits, then update. Protected field drafts will be kept.")
-            : t("Go online to update this page. Protected field drafts will be kept.")}
-          action={<Button disabled={!offline.online} loading={applicationUpdating}
-            onClick={() => void applyApplicationUpdate()}>{t("Update Rockdev")}</Button>} />
+            : t("Go online to update this page. Protected field drafts will be kept.")} action={<Button disabled={!offline.online} busy={applicationUpdating} onClick={() => void applyApplicationUpdate()}>{t("Update Rockdev")}</Button>} />
       ) : null}
-      {error&&!(createOpen&&!createdInline&&!queuedInline) ? <Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)} /> : null}
-      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" type="error" showIcon message={t("Workspace unavailable")} description={tm(bootstrapError)}
-        action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
+      {error&&!(createOpen&&!createdInline&&!queuedInline) ? <Alert className="rockdev-alert" tone="error" withIcon title={t("Rockdev request failed")} detail={tm(error)} /> : null}
+      {bootstrapError && !bootstrapContractMismatch ? <Alert className="rockdev-alert" tone="error" withIcon title={t("Workspace unavailable")} detail={tm(bootstrapError)} action={<Button onClick={() => setReloadVersion(current => current + 1)}>{t("Retry")}</Button>} /> : null}
   </>;
   const stackedBack=useMemo(()=>panelBackText?{label:panelBackText,onBack:()=>panelNavigation.current.backPanel()}:undefined,[panelBackText]);
   return (
@@ -2249,18 +2213,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           else openWorkspaceSection(destination);
         }}/>
       {/* Phones open the same destination drawer from the app bar; the badge carries the drafts and unsynced changes the drawer lists. */}
-      {compactLayout&&mobileMenuTarget?createPortal(<Button type="text" className="workspace-mobile-menu-toggle" icon={<Menu size={20}/>}
-        aria-label={offline.pendingCount+draftCount?t('Menu, {count} items need attention',{count:offline.pendingCount+draftCount}):t('Menu')}
-        aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>{closeMobileAccountMenu();setMenuOpen(open=>!open);}}>
+      {compactLayout&&mobileMenuTarget?createPortal(<Button variant="text" className="workspace-mobile-menu-toggle" icon={<Menu size={20}/>} aria-label={offline.pendingCount+draftCount?t('Menu, {count} items need attention',{count:offline.pendingCount+draftCount}):t('Menu')} aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>{closeMobileAccountMenu();setMenuOpen(open=>!open);}}>
         {offline.pendingCount+draftCount?<span className="workspace-menu-badge" aria-hidden="true"/>:null}</Button>,mobileMenuTarget):null}
       {accountTarget?createPortal(<div className="workspace-mobile-account-actions workspace-account-actions">
-        <Button type="text" icon={<SlidersHorizontal size={17}/>} aria-current={destination==='preferences'?'page':undefined}
-          onClick={()=>openTaskPanel('preferences')}>{t('Preferences')}</Button>
-        {bootstrap?.capabilities.canAdmin?<Button type="text" icon={<Settings2 size={17}/>} aria-current={destination==='administration'?'page':undefined}
-          onClick={()=>openWorkspaceSection('administration')}>{t('Administration')}</Button>:null}
+        <Button variant="text" icon={<SlidersHorizontal size={17}/>} aria-current={destination==='preferences'?'page':undefined} onClick={()=>openTaskPanel('preferences')}>{t('Preferences')}</Button>
+        {bootstrap?.capabilities.canAdmin?<Button variant="text" icon={<Settings2 size={17}/>} aria-current={destination==='administration'?'page':undefined} onClick={()=>openWorkspaceSection('administration')}>{t('Administration')}</Button>:null}
       </div>,accountTarget):null}
-      <Drawer id="workspace-filters" title={t('Filters')} open={filtersOpen} onClose={()=>setFiltersOpen(false)} placement={compactLayout?'bottom':'right'}
-        height="80dvh" width={420} forceRender><ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/></Drawer>
+      <DrawerPanel id="workspace-filters" title={t('Filters')} open={filtersOpen} onDismiss={()=>setFiltersOpen(false)} side={compactLayout?'bottom':'right'} height="80dvh" width={420}><ResultsFilters value={filterState} actions={filterActions} containerColors={containerAppearance.colors}/></DrawerPanel>
 
       {/* List view shows these at the top of the list and desktop maps inside the map notice stack, so they never cover either;
           only the phone map floats them above the sheet. */}
@@ -2284,11 +2243,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {geologyOutline?<Button onClick={()=>{outlineRequest.current++;setGeologyOutline(undefined);}}>{t('Clear geological unit outline')}</Button>:null}</>}/>:null}
       <LnegSheetLegendDrawer code={legendSheetCode} onClose={()=>setLegendSheetCode(undefined)}/>
       <LnegMapLegendDrawer map={legendMap} onClose={()=>setLegendMap(undefined)}/>
-      <Modal open={accessPathChoices.length>1} title={t('Choose an approach path')} footer={null} onCancel={()=>setAccessPathChoices([])}>
-        <Space direction="vertical" style={{width:'100%'}}>{accessPathChoices.map(choice=><Button key={`${choice.approachId}:${choice.pathId}`}
-          onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`,choice.sectorId)}>{choice.name}{accessPathChoices.filter(other=>other.name===choice.name).length>1?` · ${t('Route {value1}',{value1:accessPathChoices.filter(other=>other.name===choice.name).indexOf(choice)+1})}`:''}
+      <DialogPanel open={accessPathChoices.length>1} title={t('Choose an approach path')} actions={null} onDismiss={()=>setAccessPathChoices([])}>
+        <Space direction="vertical" style={{width:'100%'}}>{accessPathChoices.map(choice=><Button key={`${choice.approachId}:${choice.pathId}`} onClick={()=>openAccessCard(`access-path-${choice.approachId}-${choice.pathId}`,choice.sectorId)}>{choice.name}{accessPathChoices.filter(other=>other.name===choice.name).length>1?` · ${t('Route {value1}',{value1:accessPathChoices.filter(other=>other.name===choice.name).indexOf(choice)+1})}`:''}
           {choice.preferred?` · ${t('Preferred')}`:''}</Button>)}</Space>
-      </Modal>
+      </DialogPanel>
       <ExplorerWorkspace workspaceRef={mapWorkspace} navigating={route.navigating}
         className={`rockdev-map-workspace${!panelOpen?' panel-collapsed':''}${mainView==='browse'?' place-inventory-mode':''}`}
         view={mainView==='map'?'map':'list'} onView={value=>changeMainView(value==='map'?'map':'browse')}
@@ -2297,9 +2255,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           if(mainView==='map'&&searching){openPanel('search',{next:{searching:true}});setWorkspace('places');openPanelFull();}
           else if(mainView!=='map'||panelSurface(panelSnapshotRef.current)==='search')closePanel();}}
         loading={loading} onRefresh={()=>setReloadVersion(current=>current+1)} filtersOpen={filtersOpen} onFilters={()=>setFiltersOpen(open=>!open)}
-        leading={!compactLayout?<Button className="workspace-menu-toggle" type="text" icon={<Menu size={20}/>} aria-label={t('Menu')}
-          aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>setMenuOpen(open=>!open)}/>:null}
-        actions={<>{canvasTool!=='BROWSE'?<Button type="primary" onClick={()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');}}>{t(canvasTool.replaceAll('_',' ').toLowerCase())} · {t('Done')}</Button>:null}
+        leading={!compactLayout?<Button className="workspace-menu-toggle" variant="text" icon={<Menu size={20}/>} aria-label={t('Menu')} aria-expanded={menuOpen} aria-controls="workspace-menu" onClick={()=>setMenuOpen(open=>!open)} />:null}
+        actions={<>{canvasTool!=='BROWSE'?<Button variant="primary" onClick={()=>{setCanvasTool('BROWSE');setTerrainTool('NONE');}}>{t(canvasTool.replaceAll('_',' ').toLowerCase())} · {t('Done')}</Button>:null}
           {draftCount?<Button onClick={()=>openTaskPanel('work')}>{t('{count} drafts',{count:draftCount})}</Button>:null}</>}
         chips={<AppliedFilterChips value={filterState} actions={filterActions}/>}
         list={<>        {mainView==='browse'||browseVisited?<ListSurface hidden={mainView!=='browse'} views={<ExploreQuickViews value={quickView} onChange={chooseQuickView}/>}>
@@ -2324,10 +2281,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         map={<>        <section className="rockdev-results" hidden={mainView!=='map'} aria-label={t("Development locations")} aria-busy={loading}>
           <div>
               <div className="rockdev-map-frame">
-                {inspectingPoint?<Alert className="map-tool-hint" type="info" showIcon message={t('Click the map to inspect a point.')}
-                  action={<Button size="small" onClick={()=>setInspectingPoint(false)}>{t('Cancel')}</Button>}/>:null}
-                {measuring&&distancePoints.length===0?<Alert className="map-tool-hint" type="info" showIcon message={t('Click the map to start measuring.')}
-                  action={<Button size="small" onClick={()=>setMeasuring(false)}>{t('Cancel')}</Button>}/>:null}
+                {inspectingPoint?<Alert className="map-tool-hint" tone="info" withIcon title={t('Click the map to inspect a point.')} action={<Button size="small" onClick={()=>setInspectingPoint(false)}>{t('Cancel')}</Button>} />:null}
+                {measuring&&distancePoints.length===0?<Alert className="map-tool-hint" tone="info" withIcon title={t('Click the map to start measuring.')} action={<Button size="small" onClick={()=>setMeasuring(false)}>{t('Cancel')}</Button>} />:null}
                 {distancePoints.length>0?<DistanceMeasurePanel points={distancePoints} measuring={measuring} onUndo={()=>setDistancePoints(p=>p.slice(0,-1))}
                   onFinish={()=>setMeasuring(false)} onClear={()=>{setDistancePoints([]);setMeasuring(false);}}/>:null}
                 <WorkspaceMap navigation={navigation.state} navigationMode={navigation.mode} onNavigationPan={()=>navigation.controller.follow(false)} poiCategories={poiPreferences.categories}
@@ -2406,7 +2361,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     if(route.consumeMapPoint([longitude,latitude]))return;
                     if(editorMap){editorMap.onCoordinatePick(longitude,latitude);return;}
                     manualPositionChanged();
-                    createForm.setFieldsValue({
+                    createForm.patchValues({
                       longitude: Number(longitude.toFixed(6)),
                       latitude: Number(latitude.toFixed(6)),
                     });
@@ -2467,28 +2422,20 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   {!compactLayout&&mainView==='map'?globalNotices:null}
                   {mapInteractionNotices}
                   {connectivityAlert}
-                  {!offline.online&&unavailableOfflineFilter?<Alert type="info" message={t("Reconnect for problem, approach or archive filters")}/>:null}
-                  {view==="MAP"&&placeFeed?.truncated?<Alert type="warning" message={t("More places are in this view than can be displayed. Zoom in, or use search to find a place.")}/>:null}
+                  {!offline.online&&unavailableOfflineFilter?<Alert tone="info" title={t("Reconnect for problem, approach or archive filters")} />:null}
+                  {view==="MAP"&&placeFeed?.truncated?<Alert tone="warning" title={t("More places are in this view than can be displayed. Zoom in, or use search to find a place.")} />:null}
                   {view==="MAP"&&offline.online&&viewport&&(viewport.east-viewport.west>10||viewport.north-viewport.south>10)?
-                    <Alert type="info" message={t("Regions are visible across the supported map. Zoom in to load detailed places.")}/>:null}
-                  {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert type="warning" showIcon message={t("Map data is unavailable")} description={mapCatalogError}
-                    action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>}/>:null}
-                  {placeFeedError&&view==="MAP"?<Alert type="warning" showIcon message={t("Place hierarchy feed is unavailable")} description={placeFeedError}/>:null}
-                  {hierarchy.error&&view==='MAP'?<Alert type="warning" message={t('Map context is incomplete')} description={hierarchy.error}/>:null}
-                  {cesiumError&&!cesiumNoticeExpired?<Alert type="info" className="google-map-error" message={tm(cesiumError)}/>:null}
+                    <Alert tone="info" title={t("Regions are visible across the supported map. Zoom in to load detailed places.")} />:null}
+                  {mapCatalogError&&!catalogContractMismatch&&view==="MAP"?<Alert tone="warning" withIcon title={t("Map data is unavailable")} detail={mapCatalogError} action={<Button onClick={()=>setReloadVersion(current=>current+1)}>{t("Retry")}</Button>} />:null}
+                  {placeFeedError&&view==="MAP"?<Alert tone="warning" withIcon title={t("Place hierarchy feed is unavailable")} detail={placeFeedError} />:null}
+                  {hierarchy.error&&view==='MAP'?<Alert tone="warning" title={t('Map context is incomplete')} detail={hierarchy.error} />:null}
+                  {cesiumError&&!cesiumNoticeExpired?<Alert tone="info" className="google-map-error" title={tm(cesiumError)} />:null}
                 </div>
               </div>
               {terrainMeasurement ? (
-                <Alert
-                  className="terrain-measurement"
-                  type="info"
-                  showIcon
-                  message={terrainMeasurementText(terrainMeasurement)}
-                  description={terrainMeasurement.kind==='PROFILE'?<TerrainProfileView samples={terrainMeasurement.samples}/>:undefined}
-                />
+                <Alert className="terrain-measurement" tone="info" withIcon title={terrainMeasurementText(terrainMeasurement)} detail={terrainMeasurement.kind==='PROFILE'?<TerrainProfileView samples={terrainMeasurement.samples}/>:undefined} />
               ) : null}
           </div>
-
 
         </section>
 
@@ -2498,14 +2445,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {compactLayout&&scanMapActive?<div className="discovery-selection-summary">
             {selectingScanCells?<ScanCellSelectionTools mode={prioritySelection.mode} onMode={prioritySelection.setMode}/>:null}
             <span role="status">{t(selectingScanCells?'{count} cells selected':'Select dataset items on the map',{count:prioritySelection.cells.length.toLocaleString(dateLocale)})}</span>
-            <Button type="primary" onClick={()=>{setSelectingScanCells(false);setPickingObjects(false);}}>{t('Done')}</Button>
+            <Button variant="primary" onClick={()=>{setSelectingScanCells(false);setPickingObjects(false);}}>{t('Done')}</Button>
             <Button onClick={()=>{if(scanMapSession.current)prioritySelection.replace(scanMapSession.current.cells);setSelectingScanCells(false);setPickingObjects(false);setObjectPreview(undefined);}}>{t('Cancel')}</Button>
           </div>:null}
           {/* Discovery and Administration are modes, not panels: closing them closes the panel and returns to place browsing. */}
           {workspace!=='places'?<div className="workspace-panel-chrome">
-            {panelBackText?<Button type="text" size="small" className="workspace-panel-back" onClick={backPanel}><span>{panelBackText}</span></Button>:null}
-            <Button type="text" size="small" className="workspace-mode-close" icon={<X size={17}/>}
-              aria-label={t(workspace==='discovery'?'Close Discovery':'Close Administration')} onClick={closePanel}>{t('Close')}</Button>
+            {panelBackText?<Button variant="text" size="small" className="workspace-panel-back" onClick={backPanel}><span>{panelBackText}</span></Button>:null}
+            <Button variant="text" size="small" className="workspace-mode-close" icon={<X size={17}/>} aria-label={t(workspace==='discovery'?'Close Discovery':'Close Administration')} onClick={closePanel}>{t('Close')}</Button>
           </div>:null}
           <WorkspacePanel open={taskPanel==='offline'} title={t("Offline")} onClose={closePanel}>
             <Tag color={offline.syncing?"blue":offline.pendingCount?"orange":offline.snapshot?"green":"default"}>
@@ -2543,7 +2489,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             <PreferencesPanel onOpenOffline={()=>openTaskPanel('offline')} mapDefaults={<Space direction="vertical">
               <MapBasemapControl value={mapAppearance.twoD.basemap} disabled={false} onChange={basemap=>setMapAppearance(current=>({...current,twoD:{...current.twoD,basemap}}))}/>
               <Checkbox checked={mapAppearance.twoD.approaches} onChange={event=>setMapAppearance(current=>({...current,twoD:{...current.twoD,approaches:event.target.checked}}))}>{t('Show approach paths')}</Checkbox>
-              <Typography.Text type="secondary">{t('Map choices are remembered on this device.')}</Typography.Text></Space>}/>
+              <BodyText type="secondary">{t('Map choices are remembered on this device.')}</BodyText></Space>}/>
           </WorkspacePanel>
           {mainView==='map'&&hasSearch?<SearchResults recordLabel="Rockdev places" geography={query.trim()?geographicSearchResults:null} records={<UnifiedSearchResults q={query} {...(inventoryKind?{kind:inventoryKind}:{})}
             {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})} archive={browseArchive} includeBusted={includeBusted} filters={characteristicFilters}
@@ -2560,7 +2506,6 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                   setActionStatus(error instanceof Error?error.message:'Could not locate this candidate');});
             }}/>}/>:null}
 
-
           {bootstrap?.capabilities.canAdmin&&adminVisited?<div className="workspace-administration" hidden={workspace!=='administration'}>
             <WorkflowHeading title={t('Administration')} description={t('Manage sources, providers and workspace behavior.')}/>
             <TaskSections label={t('Administration sections')} active={adminSections[0]??'providers'}
@@ -2568,7 +2513,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             ...(importsAccess.access?.permissions.configure?[{key:'imports',label:t('Import processing'),children:
               <ImportProcessingSettings key={importsAccess.access.actorId} canOperate={importsAccess.access.permissions.operate} active={workspace==='administration'&&panelOpen&&adminSections.includes('imports')}/>}]:[]),
             {key:'providers',label:t('Providers and diagnostics'),children:<>
-              <Alert type="info" showIcon message={t('Accounts and budgets apply to everyone. Renderer testing applies to this tab only.')}/>
+              <Alert tone="info" withIcon title={t('Accounts and budgets apply to everyone. Renderer testing applies to this tab only.')} />
               <ProviderAccountsPanel active={workspace==='administration'&&panelOpen&&adminSections.includes('providers')}/>
               <MapProviderPanel preference={effectiveProviderPreference} onPreference={changeProviderPreference} viewMode={effectiveViewMode}
                 onOpen={()=>{setMainView('map');changeMapViewMode('CESIUM_3D');}}
@@ -2577,12 +2522,12 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {...(map3DConfiguration.value?.development?.active?{onDevelopmentProvider:changeDevelopmentProvider}:{})}
                 {...(cesiumUnavailableReason?{threeDUnavailableReason:cesiumUnavailableReason}:{})} threeDLoading={cesiumLoading}/></>},
             {key:'appearance',label:t('Shared appearance'),children:<>
-              <Alert type="info" showIcon message={t('Changes here apply to everyone.')}/>
+              <Alert tone="info" withIcon title={t('Changes here apply to everyone.')} />
               <MapBehaviorKey/>
               <ContainerColors policy={containerAppearance.policy} online={offline.online} loading={containerAppearance.loading} error={containerAppearance.error}
                 onReload={containerAppearance.refresh} onSave={containerAppearance.save}/></>},
             {key:'grouping',label:t('Geographic grouping'),children:<>
-              <Alert type="warning" showIcon message={t('Changes here apply to everyone and can move existing places between groups. Preview before applying.')}/>
+              <Alert tone="warning" withIcon title={t('Changes here apply to everyone and can move existing places between groups. Preview before applying.')} />
               <GroupingDistances canEdit online={offline.online} onApplied={refreshPlaces}/></>},
             {key:'datasets',label:t('Datasets and acquisition'),children:<>
               <ScanningDatasetsAdminPanel online={offline.online} active={workspace==='administration'&&panelOpen&&adminSections.includes('datasets')} onChanged={thematic.refresh}/>
@@ -2599,16 +2544,16 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               onScanning={()=>discoveryNavigation.navigate('scans')} onMark={()=>openCreate('SEARCH_AREA')}
               onChanged={()=>{setDetectorReloadVersion(v=>v+1);setReloadVersion(v=>v+1);}}/>:null}
             {discoveryNavigation.view==='overview'?<section className="discovery-overview" aria-label={t('LiDAR coverage')}>
-              <Typography.Title level={4}>{t('LiDAR coverage in this view')}</Typography.Title>
+              <Heading level={4}>{t('LiDAR coverage in this view')}</Heading>
               <p role="status">{t('{count} candidates in this view',{count:visibleDetectorCandidates.length.toLocaleString(dateLocale)})}</p>
               <p>{t(!offline.online?'Offline · last received status':discoveryProgress.coverageUpdating?'Checking coverage…':discoveryProgress.error&&!discoveryProgress.coverage?'Coverage status unavailable. Open Activity to retry.':!discoveryProgress.coverage?.summary||discoveryProgress.coverage.summary.stage==='NO_COVERAGE'?'No LiDAR coverage here. Imported and hand-marked opportunities may still be available.':discoveryProgress.coverage.summary.stage==='NOT_SCANNED'?'Not scanned by the current scanner revision. Older results remain available in Scanner history.':discoveryProgress.coverage.summary.stage==='PARTIAL'?'Partial coverage · scan the remaining eligible area':discoveryProgress.coverage.summary.stage==='SKIPPED'?'This area is excluded by the processing rules.':['SCANNED','READY'].includes(discoveryProgress.coverage.summary.stage)?'Coverage available in this view':'Survey processing is in progress.')}</p>
               {discoveryProgress.progress?<p>{t('{running} running · {queued} queued',{running:discoveryProgress.progress.scans.running,queued:discoveryProgress.progress.scans.queued})}</p>:null}
-              {discoveryProgress.error?<Alert type="warning" message={t(discoveryProgress.error)}/>:null}
-              {discoveryProgress.progress?.problems.length?<Alert type="warning" message={t('Some scans need attention. Open Activity for recovery actions.')}/>:null}
-              <Space wrap><Button type="primary" onClick={()=>discoveryNavigation.navigate('candidates')}>{t('Find candidates')}</Button>
+              {discoveryProgress.error?<Alert tone="warning" title={t(discoveryProgress.error)} />:null}
+              {discoveryProgress.progress?.problems.length?<Alert tone="warning" title={t('Some scans need attention. Open Activity for recovery actions.')} />:null}
+              <Space wrap><Button variant="primary" onClick={()=>discoveryNavigation.navigate('candidates')}>{t('Find candidates')}</Button>
                 <Button onClick={()=>discoveryNavigation.navigate('scans')}>{t('Create a scan')}</Button>
                 <Button onClick={()=>discoveryNavigation.navigate('activity')}>{t('View activity')}</Button></Space>
-              <Collapse items={[{key:'scanner',label:t('Scanner readiness and detectors'),children:<ScannerDetectorsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}]}/>
+              <Accordion sections={[{key:'scanner',label:t('Scanner readiness and detectors'),children:<ScannerDetectorsPanel online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}/>}]} />
             </section>:null}
           </>:null}
           <div hidden={workspace!=='discovery'||discoveryNavigation.view!=='scans'}>{scansVisited||workspace==='discovery'&&discoveryNavigation.view==='scans'?<ManualScanningSelectionsPanel active={active&&workspace==='discovery'&&discoveryNavigation.view==='scans'} online={offline.online} canAdmin={bootstrap?.capabilities.canAdmin===true}
@@ -2639,8 +2584,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
           {geographicSelection?<WorkspacePanel open title={geographicSelection.name} onClose={closePanel}>
             <Space direction="vertical" size="small" className="site-detail-stack">
               <Tag>{t(isCoordinateEntry(geographicSelection)?"Coordinates":"Map place")}</Tag>
-              <Typography.Text type="secondary">{geographicResultContext(geographicSelection,t)}</Typography.Text>
-              <Typography.Text>{geographicSelection.location.coordinates[1].toFixed(6)}, {geographicSelection.location.coordinates[0].toFixed(6)}</Typography.Text>
+              <BodyText type="secondary">{geographicResultContext(geographicSelection,t)}</BodyText>
+              <BodyText>{geographicSelection.location.coordinates[1].toFixed(6)}, {geographicSelection.location.coordinates[0].toFixed(6)}</BodyText>
               <Space wrap><Button size="small" icon={<Crosshair size={14}/>} onClick={() => setGeographicLocateRevision(value => value + 1)}>{t("Locate")}</Button></Space>
             </Space>
           </WorkspacePanel>:null}
@@ -2649,123 +2594,103 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               mounted when closed so draft fields and photo state survive. */}
           {createOpen||createMutationId||createdInline||queuedInline?<WorkspacePanel open={createOpen&&!offlinePanelOpen} title={createdInline?createdInline.name:queuedInline?queuedInline.name:t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add climbing place')} onClose={closePanel}>
             {createdInline?<>
-              <Alert type="success" message={t(createdInline.kind==='CLIFF'?"Cliff saved":"Boulder saved")} description={t(createdInline.kind==='CLIFF'?"Add photos and draw its routes now or return later.":"Add photos and topos now or return later.")} action={<Button onClick={()=>{
+              <Alert tone="success" title={t(createdInline.kind==='CLIFF'?"Cliff saved":"Boulder saved")} detail={t(createdInline.kind==='CLIFF'?"Add photos and draw its routes now or return later.":"Add photos and topos now or return later.")} action={<Button onClick={()=>{
                 setCreateOpen(false);setCanvasTool('BROWSE');setPlaceTab('climbing');selectMapPlace(createdInline.placeId);
-              }}>{t("Open place")}</Button>}/>
+              }}>{t("Open place")}</Button>} />
               <RockdevMediaPanel placeId={createdInline.placeId} placeKind={createdInline.kind} compact active={createOpen&&!offlinePanelOpen}
                 {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>
             </>:queuedInline?<>
-              <Alert type="success" message={t("Geotagged Boulder queued for sync")} description={t("Your coordinates and notes are saved in the encrypted queue. Open Offline & Sync to review its receipt.")}/>
-              {queuedReceiptStage === "FAILED" || queuedReceiptStage === "QUARANTINED" ? <Alert type="warning" message={t("This sync needs attention. Open Offline & Sync to inspect its receipt.")}/> : null}
-              {syncedPlaceError ? <Alert type="warning" message={syncedPlaceError} action={<Button onClick={() => setSyncedPlaceRetry(value => value + 1)}>{t("Try again")}</Button>}/> : null}
+              <Alert tone="success" title={t("Geotagged Boulder queued for sync")} detail={t("Your coordinates and notes are saved in the encrypted queue. Open Offline & Sync to review its receipt.")} />
+              {queuedReceiptStage === "FAILED" || queuedReceiptStage === "QUARANTINED" ? <Alert tone="warning" title={t("This sync needs attention. Open Offline & Sync to inspect its receipt.")} /> : null}
+              {syncedPlaceError ? <Alert tone="warning" title={syncedPlaceError} action={<Button onClick={() => setSyncedPlaceRetry(value => value + 1)}>{t("Try again")}</Button>} /> : null}
               <SavedPhotoDrafts batchId={queuedInline.batchId}/>
               <Button onClick={()=>setCreateOpen(false)}>{t("Close")}</Button>
             </>:<>
             <section className="rockdev-tool-section create-location-card" aria-labelledby="create-location-title" data-proposal-method={proposalMethod}>
-              <Typography.Title id="create-location-title" level={5}>
+              <Heading id="create-location-title" level={5}>
                 {t(createKind==='SEARCH_AREA'?'Mark scouting area':'Add climbing place')}
-              </Typography.Title>
-              {!isUnlocatedCreation?<Segmented block aria-label={t('Position from')} value={proposalMethod} onChange={value=>choosePositionSource(value as typeof proposalMethod)}
-                options={[{value:'map',label:t('Map')},{value:'location',label:t('My location')},
-                  ...((createKind==='BOULDER'||createKind==='CLIFF')&&offlineFieldEnabled&&canProposePhoto?[{value:'photo',label:t('Photo')}]:[]),{value:'coordinates',label:t('Coordinates')}]}/>:null}
-              <Typography.Paragraph type="secondary">
+              </Heading>
+              {!isUnlocatedCreation?<Segmented block aria-label={t('Position from')} value={proposalMethod} onChange={value=>choosePositionSource(value as typeof proposalMethod)} options={[{value:'map',label:t('Map')},{value:'location',label:t('My location')},
+                  ...((createKind==='BOULDER'||createKind==='CLIFF')&&offlineFieldEnabled&&canProposePhoto?[{value:'photo',label:t('Photo')}]:[]),{value:'coordinates',label:t('Coordinates')}]} />:null}
+              <BodyParagraph type="secondary">
                 {t(isUnlocatedCreation?"This Boulder will remain unlocated until you record its position. It can receive protected photos in the meantime."
                   :proposalMethod==='photo'?"Choose a photo to use its GPS position, then check the location before creating the place."
                   :proposalMethod==='location'?(positionLocating?'Finding your location…':'Your current GPS position is used. Click the map to adjust it.')
                   :proposalMethod==='map'?"Click the map to place it. Click again or edit the coordinates to adjust it."
                   :"Enter the latitude and longitude of the place. You can also adjust its position on the map.")}
-              </Typography.Paragraph>
-              {photoImportBusy?<Typography.Paragraph role="status">{t("Reading photo GPS…")}</Typography.Paragraph>:null}
+              </BodyParagraph>
+              {photoImportBusy?<BodyParagraph role="status">{t("Reading photo GPS…")}</BodyParagraph>:null}
               {proposalMethod==='photo'&&(createKind==='BOULDER'||createKind==='CLIFF')?<>
                 <PhotoSourcePicker label="Proposal location photo" inputLabel="Choose geotagged proposal photo" cameraLabel="Take proposal photo"
                   chooseLabel={manualPhotos.photos.some(photo=>photo.id===proposalPhotoAttachment.current?.id)?'Replace geotagged photo':'Choose geotagged photo'}
                   disabled={submitting||photoImportBusy||!(offline.online?bootstrap?.capabilities.canAddPhoto:offline.canCapture('rockdev.photo.add'))}
                   onFiles={async files=>{if(files[0])await importPhotoProposal(files[0],true);}}/>
                 {manualPhotos.photos.filter(photo=>photo.id===proposalPhotoAttachment.current?.id).map(photo=>
-                  <Typography.Text key={photo.id}>{t('Location photo: {name}',{name:photo.name})}</Typography.Text>)}
+                  <BodyText key={photo.id}>{t('Location photo: {name}',{name:photo.name})}</BodyText>)}
               </>:null}
-              {(proposalMethod==='photo'||proposalMethod==='location')&&photoImportNotice?<Alert type="info" message={t(photoImportNotice)}/>:null}
+              {(proposalMethod==='photo'||proposalMethod==='location')&&photoImportNotice?<Alert tone="info" title={t(photoImportNotice)} />:null}
               {proposalMethod==='photo'&&pendingPhotoGps?<Space wrap><Button size="small" onClick={()=>{setPendingPhotoGps(undefined);setPhotoImportNotice('Draft coordinates kept. The photo is attached.');}}>{t("Keep current coordinates")}</Button>
                 <Button size="small" onClick={()=>applyPhotoGps(pendingPhotoGps)}>{t("Use photo coordinates")}</Button></Space>:null}
-              <Form<CreateFields> form={createForm} layout="vertical" disabled={submitting||photoImportBusy} onFinish={() => void submitCreate()}
-                onValuesChange={changed=>{
+              <Form<CreateFields> controller={createForm} layout="vertical" disabled={submitting||photoImportBusy} onValidSubmit={() => void submitCreate()} onValuesChange={changed=>{
+                createEdited.current=true;
                   if('longitude' in changed||'latitude' in changed)manualPositionChanged();
                   if('kind' in changed&&changed.kind!=='BOULDER'&&changed.kind!=='CLIFF'){cancelPhotoRead();if(proposalMethod==='photo')setProposalMethod('coordinates');}
                 }}>
-                {createKind==="BOULDER"&&offline.online&&createParentContextId?<Form.Item name="unlocated" valuePropName="checked">
-                  <Checkbox>{t("Leave this Boulder unlocated")}</Checkbox></Form.Item>:null}
+                {createKind==="BOULDER"&&offline.online&&createParentContextId?<Field name="unlocated" bindChecked>
+                  <Checkbox>{t("Leave this Boulder unlocated")}</Checkbox></Field>:null}
                 <div className="create-location-grid">
                   {/* A climbing place is a boulder or a cliff, chosen here; a scouting area is a different task. */}
-                  {createKind==='BOULDER'||createKind==='CLIFF'?<Form.Item name="kind" label={t("What is it?")} rules={[{ required: true }]} className="create-kind-choice">
+                  {createKind==='BOULDER'||createKind==='CLIFF'?<Field name="kind" label={t("What is it?")} rules={[{ required: true }]} className="create-kind-choice">
                     <Segmented block options={[{value:'BOULDER',label:t('Boulder'),disabled:!creatableKinds.includes('BOULDER')},
-                      {value:'CLIFF',label:t('Cliff'),disabled:!canCreateRoped||!offline.online}]}/></Form.Item>
-                    :<Form.Item name="kind" hidden rules={[{ required: true }]}><Input/></Form.Item>}
-                  {createKind==='CLIFF'?<Form.Item name="routeKinds" label={t("Kinds of routes")} extra={t("Leave empty if you don't know yet.")}>
-                    <Checkbox.Group options={[{value:'sport',label:t('Sport')},{value:'trad',label:t('Trad')},{value:'multipitch',label:t('Multi-pitch')}]}/></Form.Item>:null}
-                  <Form.Item name="name" label={t("Location name (optional)")} rules={[{ max: 240 }]}>
+                      {value:'CLIFF',label:t('Cliff'),disabled:!canCreateRoped||!offline.online}]} /></Field>
+                    :<Field name="kind" hidden rules={[{ required: true }]}><Input /></Field>}
+                  {createKind==='CLIFF'?<Field name="routeKinds" label={t("Kinds of routes")} description={t("Leave empty if you don't know yet.")}>
+                    <CheckboxGroup options={[{value:'sport',label:t('Sport')},{value:'trad',label:t('Trad')},{value:'multipitch',label:t('Multi-pitch')}]} /></Field>:null}
+                  <Field name="name" label={t("Location name (optional)")} rules={[{ max: 240 }]}>
                     <Input autoFocus placeholder={t("Automatic from type and coordinates")} />
-                  </Form.Item>
-                  <Form.Item name="latitude" label={t("Latitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -90, max: 90 }]}>
+                  </Field>
+                  <Field name="latitude" label={t("Latitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -90, max: 90 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
-                  </Form.Item>
-                  <Form.Item name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
+                  </Field>
+                  <Field name="longitude" label={t("Longitude")} hidden={isUnlocatedCreation} rules={[{ required: !isUnlocatedCreation, type: "number", min: -180, max: 180 }]}>
                     <InputNumber className="coordinate-input" precision={6} />
-                  </Form.Item>
-                  {createKind==="SEARCH_AREA"?<Form.Item name="searchTarget" label={t("Search for")} initialValue="BOULDERS"
-                    extra={t("The map marks it with a magnifying glass over a boulder or over a cliff.")}>
-                    <Segmented aria-label={t("Search for")} options={[{value:"BOULDERS",label:t("Boulders")},{value:"CLIFFS",label:t("Cliffs")}]}/>
-                  </Form.Item>:null}
-                  {createKind==="SEARCH_AREA"?<Form.Item name="radiusMetres" label={t("Radius (m)")} initialValue={SEARCH_AREA_RADIUS_DEFAULT_METRES}
-                    extra={t("Circle around the marked point. From 5 to 500 m.")}
-                    rules={[{required:true,type:"number",min:SEARCH_AREA_RADIUS_MIN_METRES,max:SEARCH_AREA_RADIUS_MAX_METRES}]}>
-                    <InputNumber className="coordinate-input" min={SEARCH_AREA_RADIUS_MIN_METRES} max={SEARCH_AREA_RADIUS_MAX_METRES} step={1} precision={0}/>
-                  </Form.Item>:null}
+                  </Field>
+                  {createKind==="SEARCH_AREA"?<Field name="searchTarget" label={t("Search for")} initialValue="BOULDERS" description={t("The map marks it with a magnifying glass over a boulder or over a cliff.")}>
+                    <Segmented aria-label={t("Search for")} options={[{value:"BOULDERS",label:t("Boulders")},{value:"CLIFFS",label:t("Cliffs")}]} />
+                  </Field>:null}
+                  {createKind==="SEARCH_AREA"?<Field name="radiusMetres" label={t("Radius (m)")} initialValue={SEARCH_AREA_RADIUS_DEFAULT_METRES} description={t("Circle around the marked point. From 5 to 500 m.")} rules={[{required:true,type:"number",min:SEARCH_AREA_RADIUS_MIN_METRES,max:SEARCH_AREA_RADIUS_MAX_METRES}]}>
+                    <InputNumber className="coordinate-input" min={SEARCH_AREA_RADIUS_MIN_METRES} max={SEARCH_AREA_RADIUS_MAX_METRES} step={1} precision={0} />
+                  </Field>:null}
                 </div>
                 {createKind !== "REGION"&&offline.online ? (
-                  <Form.Item name="parentPlaceId" label={t(createKind==='CLIFF'?"Sector":"Group (optional)")}
-                    rules={createKind==='CLIFF'?[{required:true,message:t('Choose the sector this cliff belongs to')}]:[]}>
-                    <Select
-                      allowClear
-                      showSearch
-                      loading={parentCandidatesLoading}
-                      optionFilterProp="label"
-                      placeholder={t(createKind==='CLIFF'?"Choose the sector this cliff belongs to":"Standalone place")}
-                      options={parentCandidates?.candidates.map((candidate) => ({
+                  <Field name="parentPlaceId" label={t(createKind==='CLIFF'?"Sector":"Group (optional)")} rules={createKind==='CLIFF'?[{required:true,message:t('Choose the sector this cliff belongs to')}]:[]}>
+                    <ComboBox clearable searchable loading={parentCandidatesLoading} searchField="label" placeholder={t(createKind==='CLIFF'?"Choose the sector this cliff belongs to":"Standalone place")} options={parentCandidates?.candidates.map((candidate) => ({
                         value: candidate.placeId,
                         label: isUnlocatedCreation?candidate.breadcrumbs.map(part=>part.name).join(" › "):`${candidate.breadcrumbs.map((part) => part.name).join(" › ")} · ${
                           candidate.containmentStatus === "COVERS"
                             ? t("covers point") : candidate.distanceMetres===null?t("Position unknown"):`${Math.round(candidate.distanceMetres)} m outside`
                         }`,
-                      })) ?? []}
-                    />
-                  </Form.Item>
+                      })) ?? []} />
+                  </Field>
                 ) : null}
                 {createKind === "BOULDER" || createKind === "CLIFF" ? (
-                  <Form.Item name="notes" label={t("Working notes")} rules={[{ max: 10_000 }]}>
-                    <Input.TextArea rows={3} />
-                  </Form.Item>
+                  <Field name="notes" label={t("Working notes")} rules={[{ max: 10_000 }]}>
+                    <TextArea rows={3} />
+                  </Field>
                 ) : null}
                 {!isUnlocatedCreation&&selectedCreateParent?.containmentStatus === "OUTSIDE" ? (
-                  <Alert
-                    type="warning"
-                    showIcon
-                    message={t("Point is outside the selected parent footprint")}
-                    description={t("Creation remains allowed. Confirm that the active parent and coordinates are intentional.")}
-                  />
+                  <Alert tone="warning" withIcon title={t("Point is outside the selected parent footprint")} detail={t("Creation remains allowed. Confirm that the active parent and coordinates are intentional.")} />
                 ) : null}
                 {parentCandidatesError ? (
-                  <Alert type="warning" showIcon message={t("Group suggestions unavailable")}
-                    description={parentCandidatesError} />
+                  <Alert tone="warning" withIcon title={t("Group suggestions unavailable")} detail={parentCandidatesError} />
                 ) : null}
                 {(createKind==='BOULDER'||createKind==='CLIFF')&&createMutationId?<PhotoPicker draftKey={manualPhotosKey}
                   canAdd={offline.online?bootstrap?.capabilities.canAddPhoto===true:offline.canCapture("rockdev.photo.add")}
                   disabled={submitting} online={offline.online}/>:null}
-                {createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length?<Alert type="warning" message={t("Remove selected boulder photos before saving another place kind.")}
-                  action={<Button onClick={()=>photoUploads.discard(manualPhotosKey)}>{t("Remove photos")}</Button>}/>:null}
-                {error?<Alert className="rockdev-alert" type="error" showIcon message={t("Rockdev request failed")} description={tm(error)}/>:null}
+                {createKind!=='BOULDER'&&pendingPhotos(manualPhotos).length?<Alert tone="warning" title={t("Remove selected boulder photos before saving another place kind.")} action={<Button onClick={()=>photoUploads.discard(manualPhotosKey)}>{t("Remove photos")}</Button>} />:null}
+                {error?<Alert className="rockdev-alert" tone="error" withIcon title={t("Rockdev request failed")} detail={tm(error)} />:null}
                 <Space wrap size="small">
-                  <Button size="small" type="primary" htmlType="submit" loading={submitting}
-                    disabled={photoImportBusy || (createKind==='CLIFF'?!canCreateRoped||!offline.online:!creatableKinds.includes(createKind)) || Boolean(createParentPlaceId && selectedCreateParent === undefined) || (createKind!=='BOULDER'&&createKind!=='CLIFF'&&pendingPhotos(manualPhotos).length>0)}>
+                  <Button size="small" variant="primary" type="submit" busy={submitting} disabled={photoImportBusy || (createKind==='CLIFF'?!canCreateRoped||!offline.online:!creatableKinds.includes(createKind)) || Boolean(createParentPlaceId && selectedCreateParent === undefined) || (createKind!=='BOULDER'&&createKind!=='CLIFF'&&pendingPhotos(manualPhotos).length>0)}>
                     {t(createKind==='SEARCH_AREA'?'Create scouting area':createKind==='CLIFF'?'Create cliff':'Create boulder')}
                   </Button>
                   <Button size="small" onClick={() => {
@@ -2780,7 +2705,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                     setCreateParentContextId(undefined);
                     setParentCandidates(undefined);
                     setParentCandidatesError(undefined);
-                    createForm.resetFields();
+                    createEdited.current=false;createForm.reset();
                   }}>{t("Discard draft")}</Button>
                 </Space>
               </Form>
@@ -2795,12 +2720,11 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
             advanced={lidarOnly?<details><summary>{t('Advanced LiDAR options')}</summary>
               <ScannerRevisionHistory history={scannerHistory} selected={scannerRevisions} onChange={changeScannerRevisions} error={scannerHistoryError} online={offline.online}/>
               <Checkbox checked={detectorExcluded} onChange={e=>setDetectorExcluded(e.target.checked)}>{t('Show excluded candidates')}</Checkbox>
-              <label>{t('Minimum ranking score')}<InputNumber aria-label={t('Minimum discovery ranking score')} min={0} max={1} step={0.05} value={detectorMinimumScore} onChange={v=>setDetectorMinimumScore(v??0)}/></label>
+              <label>{t('Minimum ranking score')}<InputNumber aria-label={t('Minimum discovery ranking score')} min={0} max={1} step={0.05} value={detectorMinimumScore} onChange={v=>setDetectorMinimumScore(v??0)} /></label>
               <p>{t('Ranking scores order candidates; they are not probabilities.')}</p>
             </details>:null}/>:null}
 
         </ExplorerPanelHost></>}/>
-
 
       <PathAuthoringContext.Provider value={{source:pathSource,sources:pathSources,location:location.source,...(displayMapCatalog?{catalog:displayMapCatalog}:{})}}>
       <TrailPanel model={authoredTrails} onClosed={closePanel} canEdit={canEditTrails} onMapChange={setTrailMap} visible={!offlinePanelOpen&&mainView==='map'}
@@ -2824,13 +2748,13 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </WorkspacePanel>
       <WorkspacePanel title={mapHitDetail?markedMapName(mapHitDetail.name,mapHitDetail.properties,t):t('Object details')} open={!offlinePanelOpen&&!!mapHitDetail&&mainView==='map'}
         compact={compactLayout&&sheetDetent==='peek'} {...selectionBack} onClose={closeMapSelection}>
-        {mapHitDetail?<Space direction="vertical"><Typography.Text>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</Typography.Text>
-          {mapHitDetail.context?<Typography.Text type="secondary">{mapHitDetail.context}</Typography.Text>:null}
-          {mapHitDetail.kind==='AUTHORITY_ROUTE'?<AuthorityRouteDetails value={mapHitDetail.properties?.authorityRoute}/>:mapHitDetail.kind==='TRAIL'||mapHitDetail.kind==='ROAD'?<Typography.Text>{t('Authority status: unverified')}</Typography.Text>:null}
-          {mapHitDetail.objectType==='Via ferrata'?<Typography.Text>{mapHitDetail.properties?.via_ferrata_scale!==undefined?
-            t('Via ferrata difficulty: {grade}',{grade:String(mapHitDetail.properties.via_ferrata_scale)}):t('Via ferrata difficulty not recorded')}</Typography.Text>:null}
+        {mapHitDetail?<Space direction="vertical"><BodyText>{t(mapHitDetail.objectType)}{mapHitDetail.stage?` · ${t(mapHitDetail.stage)}`:''}</BodyText>
+          {mapHitDetail.context?<BodyText type="secondary">{mapHitDetail.context}</BodyText>:null}
+          {mapHitDetail.kind==='AUTHORITY_ROUTE'?<AuthorityRouteDetails value={mapHitDetail.properties?.authorityRoute}/>:mapHitDetail.kind==='TRAIL'||mapHitDetail.kind==='ROAD'?<BodyText>{t('Authority status: unverified')}</BodyText>:null}
+          {mapHitDetail.objectType==='Via ferrata'?<BodyText>{mapHitDetail.properties?.via_ferrata_scale!==undefined?
+            t('Via ferrata difficulty: {grade}',{grade:String(mapHitDetail.properties.via_ferrata_scale)}):t('Via ferrata difficulty not recorded')}</BodyText>:null}
           {Object.entries(mapHitDetail.properties??{}).filter(([key,value])=>!key.startsWith('rd_')&&!['unverified','unverifiedName','nameUnverifiedReason','nameUnverifiedNote'].includes(key)&&(typeof value==='string'||typeof value==='number'||typeof value==='boolean')).slice(0,64)
-            .map(([key,value])=><Typography.Text key={key}>{key}: {String(value).slice(0,300)}</Typography.Text>)}
+            .map(([key,value])=><BodyText key={key}>{key}: {String(value).slice(0,300)}</BodyText>)}
           {mapHitDetail.activate?<Button onClick={()=>{const hit=mapHitDetail;setMapHitDetail(undefined);setDetailsOpen(!!selectedPlaceId);hit.activate?.();}}>{t('Open details')}</Button>:null}
           {(()=>{const target=mapHitDetail.context==='OpenStreetMap'&&canEditTrails&&offline.online?parseOsmObjectReference(mapHitDetail.id,mapHitDetail.kind==='POI'?'node':'way'):undefined;
             return target?<Button icon={<MapIcon size={15}/>} onClick={()=>{setOsmIntent({key:crypto.randomUUID(),view:'new',edit:target});openTaskPanel('osm');}}>{t('Edit in OpenStreetMap')}</Button>:null;})()}
@@ -2845,8 +2769,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {...selectionBack} onClose={closeMapSelection}
       >
         {selectedPlace&&offlineBoulderDraftIds.has(selectedPlace.placeId)?
-          <Alert type="info" showIcon message={t("Saved on this device")}
-            description={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")}/>:null}
+          <Alert tone="info" withIcon title={t("Saved on this device")} detail={t("This geotagged Boulder is waiting in the offline queue. Open Offline & Sync to see its receipt and retry when connected.")} />:null}
         {selectedPlaceId&&!offlineBoulderDraftIds.has(selectedPlaceId) ? (
           <PlaceDetailContent>
             {(()=>{
@@ -2876,7 +2799,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
                 {...(drawpileConfigurationError ? { drawpileConfigurationError } : {})}
               />
             ) : null}</>,tide=<PlaceCharacteristicsCard key={`characteristics:${selectedPlace.placeId}`} place={{...selectedPlace,characteristics:selectedPlace.characteristics.filter(value=>value.key==='TIDE_DEPENDENT')}} online={offline.online} onChanged={refreshPlaces}/>;
-                actions=<Space wrap><Dropdown trigger={['click']} menu={{items:[
+                actions=<Space wrap><ActionMenu activation="click" actions={[
               ...(selectedPlace.kind==='CLIMBING_FACILITY'?[{key:'facility',label:t('Edit climbing gym'),icon:<Pencil size={15}/>,disabled:!offline.online||!bootstrap?.capabilities.canCurate}]:[]),
               {key:'rename',label:t('Rename'),icon:<Pencil size={15}/>,disabled:!canRenamePlace(selectedPlace)},
               ...((selectedPlace.kind==='BOULDER'||selectedPlace.kind==='SEARCH_AREA')?[{key:'stage',label:t('Change stage'),icon:<Replace size={15}/>,
@@ -2890,10 +2813,10 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               ...(selectedSketchCluster?[{key:'sketch',label:t('Correct sketch placement'),icon:<Move size={15}/>,
                 disabled:offline.online?!bootstrap?.capabilities.canCurate:!offline.canCapture('rockdev.curate')}]:[]),
               {key:'osm',label:t('Add to OpenStreetMap'),icon:<MapIcon size={15}/>,disabled:!offline.online||!canEditTrails||selectedPlace.kind==='BOULDER'&&!selectedPlace.location},
-              {type:'divider'},
+              {key:'management-divider',type:'divider'},
               {key:'delete',label:t(selectedPlace.source==='ROCKEXPLORER'?'Archive place':'Delete mistaken place'),icon:<Trash2 size={15}/>,danger:true,
                 disabled:!offline.online||selectedPlace.management.deletion.status!=='ALLOWED'},
-            ],onClick:({key})=>{
+            ]} onAction={(key)=>{
               if(key==='facility')setFacilityEditor({id:selectedPlace.placeId});
               if(key==='rename')openRenamePlace(selectedPlace);
               if(key==='stage')openTransition(selectedPlace);
@@ -2905,22 +2828,21 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               if(key==='osm'){const point=selectedPlace.kind==='BOULDER'?selectedPlace.location?.coordinates:selectedPlace.labelPoint?.coordinates;
                 requestWorkspaceOpen({panel:'osm',osmPoint:{...(point?{coordinate:[point[0],point[1]] as [number,number]}:{}),name:selectedPlace.name,subject:{kind:'PLACE',id:selectedPlace.placeId},
                   preset:selectedPlace.kind==='BOULDER'?'CLIMBING_BOULDER':selectedPlace.kind==='SECTOR'||selectedPlace.kind==='CLIFF'?'CLIMBING_CRAG':'CLIMBING_SITE'}});}
-            }}}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></Dropdown>
+            }}><Button icon={<MoreVertical size={16}/>}>{t('Manage')}</Button></ActionMenu>
               <Button onClick={()=>setPlaceAction('sync')}>{t('Sync')}</Button><Button onClick={()=>setPlaceAction('rockdb')}>{t('Open in RockDB')}</Button>
             </Space>;
                 content={
                   ...(rock?{climbing:edit(<>{roped}{media}</>)}:{}),
                   ...(container?{places:edit(<>{roped}{media}</>)}:{}),
-                  ...(kind==='SECTOR'?{access:edit(<>{tide}{information('approach')}{selectedPlace.kind==='SECTOR'?<Button type="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open approaches in Paths')}</Button>:null}</>)}:{}),
+                  ...(kind==='SECTOR'?{access:edit(<>{tide}{information('approach')}{selectedPlace.kind==='SECTOR'?<Button variant="primary" onClick={()=>openSectorPaths.current(selectedPlace)}>{t('Open approaches in Paths')}</Button>:null}</>)}:{}),
                   details:edit(<>{selectedPlace.kind==='SEARCH_AREA'?<SearchAreaProspectSummary prospect={placeProspect(selectedPlace)} consumption={'record' in selectedPlace?selectedPlace.record.searchArea?.consumption:undefined}/>:null}{selectedPlace.kind==='SEARCH_AREA'?<SearchAreaRadiusField place={selectedPlace} online={offline.online}
               canEdit={bootstrap?.capabilities.canCreate===true} onPreview={setSearchRadiusPreview}
               onSaved={place=>{setSelectedPlaceRecord(place);setSearchRadiusPreview(undefined);
                 setActionStatus("Search area radius updated.");refreshPlaces();}}/>:null}{selectedPlace.kind === "BOULDER" && !selectedPlace.location ? (
-              <Alert type="info" showIcon message={t("This Boulder has not been positioned yet. It can still receive protected photos.")} />
+              <Alert tone="info" withIcon title={t("This Boulder has not been positioned yet. It can still receive protected photos.")} />
             ) : null}{kind!=='SECTOR'?tide:null}{information('details')}</>),
                   ...(kind!=='CLIMBING_FACILITY'||selectedPlace.management.deletion.status==='BLOCKED'?{sources:edit(<>{selectedPlace.kind!=='CLIMBING_FACILITY'?<PlaceDiscoverySource placeId={selectedPlace.placeId} online={offline.online} onOpen={selectDetectorCandidate}/>:null}{selectedPlace.management.deletion.status === "BLOCKED" ? (
-              <details className="workspace-management"><summary>{t("Deletion restrictions")}</summary><Alert type="warning" showIcon message={t("Deletion is blocked")}
-                description={selectedPlace.management.deletion.blockers
+              <details className="workspace-management"><summary>{t("Deletion restrictions")}</summary><Alert tone="warning" withIcon title={t("Deletion is blocked")} detail={selectedPlace.management.deletion.blockers
                   .map((blocker) => blocker === "HAS_DISCOVERY_EVIDENCE" ? t("Scan evidence is retained with the archived place.") : t(blocker.toLowerCase().replaceAll("_", " "))).join(" · ")} /></details>
             ) : null}</>)}:{}),
                 };
@@ -2930,19 +2852,19 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               content={content} actions={actions} onShownSection={setShownSection} canEditClimb={bootstrap?.capabilities.canDrawTopo}
               onReviewChange={accepted=>{if(accepted)setActionStatus('Submitted. This record is no longer pending review.');refreshPlaces();}}/>
             {!selectedPlace&&(selectedPlaceLoading||selectedPlaceError)?<details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
-              {selectedPlaceError?<Alert type="warning" message={t('Could not refresh the selected place')} description={selectedPlaceError}/>:<Skeleton active/>}</details>:null}
-              {selectedPlace?<>{placeAction==='sync'?<Modal open title={t('Sync')} footer={null} onCancel={()=>setPlaceAction(undefined)}>
+              {selectedPlaceError?<Alert tone="warning" title={t('Could not refresh the selected place')} detail={selectedPlaceError} />:<Skeleton />}</details>:null}
+              {selectedPlace?<>{placeAction==='sync'?<DialogPanel open title={t('Sync')} actions={null} onDismiss={()=>setPlaceAction(undefined)}>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
               placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion} onSettled={refreshPlaces} /> : null}
-            <Collapse items={[{key:'technical',label:t('Technical details'),children:<Space direction="vertical" className="site-detail-stack">
-              <Typography.Text type="secondary">{t('Aggregate revision')} {selectedPlace.aggregateRevision} · {t('geometry revision')} {selectedPlace.geometryRevision}</Typography.Text>
-              {collaborationUnavailable?<Alert type="warning" showIcon message={collaborationUnavailable}/>:null}
+            <Accordion sections={[{key:'technical',label:t('Technical details'),children:<Space direction="vertical" className="site-detail-stack">
+              <BodyText type="secondary">{t('Aggregate revision')} {selectedPlace.aggregateRevision} · {t('geometry revision')} {selectedPlace.geometryRevision}</BodyText>
+              {collaborationUnavailable?<Alert tone="warning" withIcon title={collaborationUnavailable} />:null}
               {placeCollaborators.length?<Space wrap aria-label={t('Editors currently working here')}>{placeCollaborators.map(item=>{const label=collaboratorLabels.get(item.actor_user_id)??item.actor_user_id;return <Tag key={`${item.actor_user_id}:${item.field_key}`} title={label}><Avatar size="small">{label.slice(0,2).toUpperCase()}</Avatar> {label} · {item.field_key.replaceAll('_',' ').toLowerCase()}</Tag>;})}</Space>:null}
-              {placeActivity.length?<Typography.Text type="secondary" aria-label={t('Recent collaboration activity')}>{placeActivity.join(' · ')}</Typography.Text>:null}
-            </Space>}]}/>
-            </Modal>:null}
-              {placeAction==="rockdb"?<Modal open title="RockDB" footer={null} onCancel={()=>setPlaceAction(undefined)}><PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion} {...('record' in selectedPlace&&selectedPlace.record.review==='PENDING'?{review:'PENDING' as const}:{})}/></Modal>:null}</>:null}</>;
+              {placeActivity.length?<BodyText type="secondary" aria-label={t('Recent collaboration activity')}>{placeActivity.join(' · ')}</BodyText>:null}
+            </Space>}]} />
+            </DialogPanel>:null}
+              {placeAction==="rockdb"?<DialogPanel open title="RockDB" actions={null} onDismiss={()=>setPlaceAction(undefined)}><PublicationPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} revision={reloadVersion} {...('record' in selectedPlace&&selectedPlace.record.review==='PENDING'?{review:'PENDING' as const}:{})}/></DialogPanel>:null}</>:null}</>;
             })()}
           </PlaceDetailContent>
         ) : null}
@@ -2951,7 +2873,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       {ropedPlace?<RopedPlaceEditor key={ropedPlace.mode==='EDIT'?ropedPlace.id:'create:'+ropedPlace.kind} intent={ropedPlace} open={!offlinePanelOpen} online={offline.online}
         onMapChange={setRopedPlaceMap} onClose={()=>setRopedPlace(undefined)} onDone={result=>{setRopedPlace(undefined);
           if(result){setActionStatus(result.notice);refreshPlaces();if(result.created&&result.kind==='CLIFF')selectMapPlace(result.id);}}}/>:null}
-      {ropedPick?<div className="draft-marker-sheet" role="status"><Typography.Text>{t('Click the map to place {value1}',{value1:ropedPick.label})}</Typography.Text>
+      {ropedPick?<div className="draft-marker-sheet" role="status"><BodyText>{t('Click the map to place {value1}',{value1:ropedPick.label})}</BodyText>
         <Button size="small" onClick={()=>{ropedPick.resolve(undefined);setRopedPick(undefined);}}>{t('Cancel')}</Button></div>:null}
       {sketchCluster?<SketchClusterEditor key={sketchCluster.parentPlaceId} cluster={sketchCluster} open={positionOpen&&!offlinePanelOpen} onMapChange={setPositionMap}
         onClose={()=>{setSketchCluster(undefined);closePanel();}} onDone={notice=>{
@@ -2978,8 +2900,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         compact={compactLayout&&sheetDetent==='peek'}
         {...selectionBack} onClose={closeMapSelection}
       >
-        {detectorDetailsError?<Alert type="warning" message={detectorDetailsError}/>:null}
-        {!selectedDetectorCandidate&&!detectorDetailsError?<Skeleton active/>:null}
+        {detectorDetailsError?<Alert tone="warning" title={detectorDetailsError} />:null}
+        {!selectedDetectorCandidate&&!detectorDetailsError?<Skeleton />:null}
         {selectedDetectorCandidate ? (
           <DetectorReviewPanel
             online={offline.online}
@@ -3010,61 +2932,35 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
       </WorkspacePanel>
 
       {facilityEditor?<FacilityEditor {...facilityEditor} canPublish={bootstrap?.capabilities.canCurate===true} onClose={()=>setFacilityEditor(undefined)} onSaved={id=>{refreshPlaces();selectMapPlace(id);}}/>:null}
-      <Modal
-        className="workflow-compact-dialog" title={renamePlaceRecord ? t("Rename {value1}", {value1: t(renamePlaceRecord.kind.toLowerCase())}) : t("Rename place")}
-        open={renamePlaceRecord !== undefined}
-        okText={t("Close")}
-        onOk={() => setRenamePlaceRecord(undefined)}
-        onCancel={() => setRenamePlaceRecord(undefined)}
-        destroyOnHidden
-      >
+      <ConfirmationDialog className="workflow-compact-dialog" title={renamePlaceRecord ? t("Rename {value1}", {value1: t(renamePlaceRecord.kind.toLowerCase())}) : t("Rename place")} open={renamePlaceRecord !== undefined} onDismiss={() => setRenamePlaceRecord(undefined)} unmountOnClose confirm={{ label: t("Close"), onPress: () => setRenamePlaceRecord(undefined) }}>
         <Space direction="vertical" className="site-detail-stack">
-          <Typography.Text type="secondary">
+          <BodyText type="secondary">
             {renamePlaceRecord?.kind === "BOULDER" ? t("Use the name climbers use for this individual Boulder.") : t("Use a geographic container name; do not use an individual Boulder name.")}
-          </Typography.Text>
+          </BodyText>
           {renamePlaceRecord?<CollaborativePlaceName key={renamePlaceRecord.placeId}
             placeId={renamePlaceRecord.placeId} initialName={renamePlaceRecord.name}
             onSaved={()=>{setActionStatus("Place name saved; projection pending");setReloadVersion(value=>value+1);}}/>:null}
         </Space>
-      </Modal>
+      </ConfirmationDialog>
 
-      <Modal
-        title={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive place?":"Delete mistaken place?")}
-        open={deletePlaceRecord !== undefined}
-        okText={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive place":"Delete permanently")}
-        okButtonProps={{ danger: true }}
-        confirmLoading={placeCorrectionBusy}
-        onOk={() => void submitPlaceDelete()}
-        onCancel={() => { setDeletePlaceRecord(undefined); setDeleteMutationId(undefined); }}
-        destroyOnHidden
-      >
-        <Alert type="warning" showIcon message={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Confirm archive":"Confirm permanent deletion")}
-          description={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive {value1} and retain its records and history.":"This marks {value1} as a permanent user-confirmed mistake. Audit, action, snapshot, and outbox evidence is retained.", {value1: deletePlaceRecord?.name ?? "the place"})} />
-      </Modal>
+      <ConfirmationDialog title={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive place?":"Delete mistaken place?")} open={deletePlaceRecord !== undefined} onDismiss={() => { setDeletePlaceRecord(undefined); setDeleteMutationId(undefined); }} unmountOnClose confirm={{ label: t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive place":"Delete permanently"), ...({ destructive: true }), busy: placeCorrectionBusy, onPress: () => void submitPlaceDelete() }}>
+        <Alert tone="warning" withIcon title={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Confirm archive":"Confirm permanent deletion")} detail={t(deletePlaceRecord?.source==='ROCKEXPLORER'?"Archive {value1} and retain its records and history.":"This marks {value1} as a permanent user-confirmed mistake. Audit, action, snapshot, and outbox evidence is retained.", {value1: deletePlaceRecord?.name ?? "the place"})} />
+      </ConfirmationDialog>
 
-      <Modal
-        title={transitionPlaceRecord ? t("Change stage · {value1}", {value1: transitionPlaceRecord.name}) : t("Change place stage")}
-        open={transitionPlaceRecord !== undefined}
-        okText={t("Apply transition")}
-        okButtonProps={{ disabled: offline.online && (!transitionCapability || transitionCapability.transport === "BLOCKED") }}
-        confirmLoading={submitting}
-        onOk={() => void submitTransition()}
-        onCancel={() => {
+      <ConfirmationDialog title={transitionPlaceRecord ? t("Change stage · {value1}", {value1: transitionPlaceRecord.name}) : t("Change place stage")} open={transitionPlaceRecord !== undefined} onDismiss={() => {
           setTransitionPlaceRecord(undefined);
           setTransitionMutationId(undefined);
-          transitionForm.resetFields();
-        }}
-        destroyOnHidden
-      >
-        {transitionCapability?.transport === "BLOCKED" ? <Alert type="warning" showIcon message={transitionCapability.reason} /> : null}
+          transitionForm.reset();
+        }} unmountOnClose confirm={{ label: t("Apply transition"), ...({ disabled: offline.online && (!transitionCapability || transitionCapability.transport === "BLOCKED") }), busy: submitting, onPress: () => void submitTransition() }}>
+        {transitionCapability?.transport === "BLOCKED" ? <Alert tone="warning" withIcon title={transitionCapability.reason} /> : null}
         {transitionPlaceRecord?<StagePublicationNotice status={transitionPublication.status} from={transitionPlaceRecord.lifecycle} to={transitionTarget}/>:null}
-        <Form<TransitionFields> form={transitionForm} layout="vertical">
-          <Form.Item name="state" label={t("New stage")} rules={[{ required: true }]}>
-            <Select options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle && allowedPlaceStages(transitionPlaceRecord?.kind??'BOULDER').some(stage=>stage===option.value))} />
-          </Form.Item>
+        <Form<TransitionFields> controller={transitionForm} layout="vertical">
+          <Field name="state" label={t("New stage")} rules={[{ required: true }]}>
+            <ComboBox options={stateOptions.filter((option) => option.value !== transitionPlaceRecord?.lifecycle && allowedPlaceStages(transitionPlaceRecord?.kind??'BOULDER').some(stage=>stage===option.value))} />
+          </Field>
 
         </Form>
-      </Modal>
+      </ConfirmationDialog>
     </PanelBackContext.Provider></ExplorerProvider>
   );
 }

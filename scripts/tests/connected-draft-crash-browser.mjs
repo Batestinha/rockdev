@@ -19,7 +19,7 @@ const { outputFiles } = await build({
   absWorkingDir: root,
   stdin: { contents: `import React from 'react';
     import {createRoot} from 'react-dom/client';
-    import {ConfigProvider} from 'antd';
+    import {Application} from '@topomare/ui';
     import {RockdevOfflineProvider} from './apps/rockdev-web/src/RockdevOfflineContext.tsx';
     import {CollaborativeProblemEditor} from './apps/rockdev-web/src/CollaborativeProblemEditor.tsx';
     import {saveConnectedDraft,readConnectedDraft,clearConnectedDraft} from './apps/rockdev-web/src/connected-draft-store.ts';
@@ -27,7 +27,7 @@ const { outputFiles } = await build({
     const problem={id:'${problemId}',problemName:'Fixture line',gradeValue:null,
       description:'Fixture description',characteristics:[]};
     createRoot(document.getElementById('root')).render(
-      React.createElement(ConfigProvider,null,
+      React.createElement(Application,null,
         React.createElement(RockdevOfflineProvider,{session:{authenticated:true,
           user:{id:'${actorId}',displayName:'Synthetic operator'}}},
           React.createElement(CollaborativeProblemEditor,{problem,onActivity:()=>{}}))));`,

@@ -1,6 +1,6 @@
 import {useGeographyProfile} from './geography-profile.js';
 import {LocationControl} from '@topomare/rockexplorer';
-import {Button} from 'antd';
+
 import {LocateFixed,LoaderCircle} from 'lucide-react';
 import {useLanguage} from './language.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';

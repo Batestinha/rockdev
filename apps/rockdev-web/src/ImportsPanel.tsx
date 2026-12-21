@@ -1,3 +1,4 @@
+import { Accordion, Alert, BodyText, Button, ComboBox, Empty, Field, Form, ListRow, LoadingIndicator, Pager, RecordList, SearchField, Segmented, Space, TextArea } from "@topomare/ui";
 import {ImportArchive} from './ImportArchive.js';
 import {ImportCaptureBrowser} from './ImportCaptureBrowser.js';
 import {ImportProposalBatch} from './ImportProposalBatch.js';
@@ -5,7 +6,7 @@ import {ImportLedgerStatus,SourceImportStatus} from './ImportLedgerStatus.js';
 import {ImportCategoryManager,SourceDetailsEditor} from './ImportSourceDetails.js';
 import {useImportData as useData} from './use-import-data.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Collapse,Empty,Form,Input,List,Pagination,Segmented,Select,Space,Spin,Typography} from 'antd';
+
 import {ProblemDetails,WorkspacePanel} from '@topomare/rockexplorer';
 import {z} from 'zod';
 import {useLanguage} from './language.js';
@@ -34,9 +35,9 @@ export function useImportAccess(actor:string|undefined,online:boolean,visible:bo
 }
 function LoadState({error}:{error?:Error|undefined}) {
   const {t}=useLanguage();
-  if(!error)return <Spin aria-label={t('Loading')}/>;
+  if(!error)return <LoadingIndicator aria-label={t('Loading')} />;
   const denied=error instanceof ImportsError&&[401,403].includes(error.status);
-  return <Alert type={denied?'info':'error'} showIcon message={t(denied?'Your account cannot access these sources.':'Unable to load source information.')}/>;
+  return <Alert tone={denied?'info':'error'} withIcon title={t(denied?'Your account cannot access these sources.':'Unable to load source information.')} />;
 }
 function valueText(value:unknown):string {
   if(value==null)return '';
@@ -101,67 +102,60 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
     }finally{setSaving(false);}
   };
   const pageControl=(total:number,limit:number,offset:number,change:(offset:number)=>void)=>total>limit?
-    <Pagination size="small" current={Math.floor(offset/limit)+1} total={total} pageSize={limit} showSizeChanger={false} onChange={page=>change((page-1)*limit)}/>:null;
+    <Pager page={Math.floor(offset/limit)+1} total={total} pageSize={limit} onPageChange={page=>change((page-1)*limit)} />:null;
   const showList=()=> <Space direction="vertical" className="workspace-panel-content">
-    {access?.permissions.operate?<Collapse activeKey={adding?['add']:[]} onChange={key=>setAdding(key.length>0)} items={[{key:'add',label:t('Add source'),
-      children:<ImportSourceForm actor={access.actorId} onChanged={()=>setRefresh(n=>n+1)} onAdded={openSource}/>} ]}/>:null}
-    <Input.Search aria-label={t('Search sources')} placeholder={t('Search sources')} allowClear defaultValue={loc.search} key={loc.search}
-      onSearch={search=>onChange({...loc,search:search.trim()||undefined,offset:0})}/>
+    {access?.permissions.operate?<Accordion value={adding?['add']:[]} onValueChange={key=>setAdding(key.length>0)} sections={[{key:'add',label:t('Add source'),
+      children:<ImportSourceForm actor={access.actorId} onChanged={()=>setRefresh(n=>n+1)} onAdded={openSource}/>} ]} />:null}
+    <SearchField aria-label={t('Search sources')} placeholder={t('Search sources')} allowClear defaultValue={loc.search} key={loc.search} onSearch={search=>onChange({...loc,search:search.trim()||undefined,offset:0})} />
     <Space wrap>
-      <Select allowClear placeholder={t('All statuses')} aria-label={t('Source status')} value={loc.section} onChange={section=>onChange({...loc,section,offset:0})}
-        options={(['processing','ready_for_review','reviewed'] as const).filter(v=>mode!=='automatic'||v!=='ready_for_review'||v===loc.section)
-          .map(value=>({value,label:t(value==='processing'?'Processing':value==='ready_for_review'?'Ready for review':mode==='automatic'?'Source preparation complete':'Reviewed')+' · '+(list?.data?.sections?.[value]??'…')}))}/>
-      <Select allowClear showSearch optionFilterProp="label" placeholder={t('All categories')} aria-label={t('Source category')} value={loc.category}
-        onChange={category=>onChange({...loc,category,offset:0})} options={[{value:'uncategorised',label:t('Uncategorised')},...(list?.data?.categories??[]).map(c=>({value:c.id,label:c.name}))]}/>
+      <ComboBox clearable placeholder={t('All statuses')} aria-label={t('Source status')} value={loc.section} onChange={section=>onChange({...loc,section,offset:0})} options={(['processing','ready_for_review','reviewed'] as const).filter(v=>mode!=='automatic'||v!=='ready_for_review'||v===loc.section)
+          .map(value=>({value,label:t(value==='processing'?'Processing':value==='ready_for_review'?'Ready for review':mode==='automatic'?'Source preparation complete':'Reviewed')+' · '+(list?.data?.sections?.[value]??'…')}))} />
+      <ComboBox clearable searchable searchField="label" placeholder={t('All categories')} aria-label={t('Source category')} value={loc.category} onChange={category=>onChange({...loc,category,offset:0})} options={[{value:'uncategorised',label:t('Uncategorised')},...(list?.data?.categories??[]).map(c=>({value:c.id,label:c.name}))]} />
     </Space>
-    {list?.data?.paused?<Alert type="info" showIcon message={t('Import processing is paused')}/>:null}
-    {list?.data?<><List locale={{emptyText:list.data.sections?.pending&&list.data.items.length===0?t('Preparing source summaries…'):t('No matching sources')}} dataSource={list.data.items} renderItem={row=><List.Item key={row.id}>
+    {list?.data?.paused?<Alert tone="info" withIcon title={t('Import processing is paused')} />:null}
+    {list?.data?<><RecordList emptyMessage={list.data.sections?.pending&&list.data.items.length===0?t('Preparing source summaries…'):t('No matching sources')} records={list.data.items} renderRow={row=><ListRow key={row.id}>
       <Space direction="vertical" size={0} style={{marginInlineStart:row.parentId?20:0}}>
-        {row.parentId?<Typography.Text type="secondary">{t('Linked source')}{(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId))?' · '+(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId)):''}</Typography.Text>:null}
-        <Button type="link" onClick={()=>openSource(row.id,row.name,row.version)}>{row.name}</Button>
-        <Typography.Text type="secondary">{t(row.kind==='web'?'Website':'File')}
+        {row.parentId?<BodyText type="secondary">{t('Linked source')}{(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId))?' · '+(list.data?.items.find(p=>p.id===row.parentId)?.name??names.current.get(row.parentId)):''}</BodyText>:null}
+        <Button variant="link" onClick={()=>openSource(row.id,row.name,row.version)}>{row.name}</Button>
+        <BodyText type="secondary">{t(row.kind==='web'?'Website':'File')}
           {row.categoryIds?.map(id=>list.data?.categories?.find(c=>c.id===id)?.name).filter(Boolean).map(name=>' · '+name)}
-          {row.processing?' · '+t('Processing'):''}</Typography.Text>
+          {row.processing?' · '+t('Processing'):''}</BodyText>
         {row.climbs?<SourceImportStatus climbs={row.climbs} showReview={mode!=='automatic'}/>:null}
-      </Space></List.Item>}/>
+      </Space></ListRow>} />
       {pageControl(list.data.total,list.data.limit,loc.offset??0,offset=>onChange({...loc,offset}))}
-      <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button></>:<LoadState error={list?.error}/>}
-    {access?.permissions.configure?<Collapse items={[{key:'categories',label:t('Manage source categories'),children:<ImportCategoryManager onSaved={()=>setRefresh(n=>n+1)}/>} ]}/>:null}
-    <Button type="link" onClick={()=>onNavigate({archive:true})}>{t('Open read-only import archive')}</Button>
+      <Button variant="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button></>:<LoadState error={list?.error}/>}
+    {access?.permissions.configure?<Accordion sections={[{key:'categories',label:t('Manage source categories'),children:<ImportCategoryManager onSaved={()=>setRefresh(n=>n+1)}/>} ]} />:null}
+    <Button variant="link" onClick={()=>onNavigate({archive:true})}>{t('Open read-only import archive')}</Button>
   </Space>;
   const showSource=()=>{
     const data=inventory?.data,sector=data?.sectors.find(s=>s.id===data.sectorId);
     return <Space direction="vertical" className="workspace-panel-content">
-      <Segmented value={tab} options={(['climbs','proposals','evidence','history'] as const).map((value,i)=>({value,label:t(['Climbs','Proposals','Evidence','History'][i]!)}))}
-        onChange={value=>onChange({...loc,tab:value as ImportTab,page:0})}/>
-      {tab==='climbs'?data?<>{data.sectors.length?<Select aria-label={t('Sector')} value={data.sectorId??undefined} options={data.sectors.map(s=>({value:s.id,label:s.name??t('Unnamed sector')}))}
-        onChange={sector=>onChange({...loc,sector,page:0})}/>:null}
+      <Segmented value={tab} options={(['climbs','proposals','evidence','history'] as const).map((value,i)=>({value,label:t(['Climbs','Proposals','Evidence','History'][i]!)}))} onChange={value=>onChange({...loc,tab:value as ImportTab,page:0})} />
+      {tab==='climbs'?data?<>{data.sectors.length?<ComboBox aria-label={t('Sector')} value={data.sectorId??undefined} options={data.sectors.map(s=>({value:s.id,label:s.name??t('Unnamed sector')}))} onChange={sector=>onChange({...loc,sector,page:0})} />:null}
         {data.entries.length?data.entries.map(row=><ProblemDetails key={row.id} name={row.name??t('Unnamed climb')} label={row.label??undefined}
           onOpen={row.canonicalId&&(row.applications.rockdev?.available||row.ownerRevision!=null||row.receipt)?()=>onRecord(row.canonicalId!):undefined}
           notice={<><ImportLedgerStatus row={row}/>
-            {row.evidence.length?<Collapse ghost items={[{key:'source',label:t('Source evidence'),children:row.evidence.map((item,i)=>
-              <div key={i}>{item.pageId?<ImportEvidence page={item.pageId} number={item.pageNumber} quote={item.quote}/>:item.quote}</div>)}]}/>:null}</>}/>):<Empty description={t('No verified climb inventory yet')}/>}
+            {row.evidence.length?<Accordion flat sections={[{key:'source',label:t('Source evidence'),children:row.evidence.map((item,i)=>
+              <div key={i}>{item.pageId?<ImportEvidence page={item.pageId} number={item.pageNumber} quote={item.quote}/>:item.quote}</div>)}]} />:null}</>}/>):<Empty description={t('No verified climb inventory yet')} />}
         {pageControl(sector?.entries??0,data.limit,loc.page??0,page=>onChange({...loc,page}))}</>:inventory?.error instanceof ImportsError&&inventory.error.status===404?
-        <Empty description={t('No verified climb inventory yet')}/>:<LoadState error={inventory?.error}/>:null}
-      {tab==='proposals'?<Select aria-label={t('Proposal status')} value={loc.state??'awaiting_review'} onChange={state=>onChange({...loc,state,page:0})}
-        options={(['awaiting_review','approved','sent_back'] as const).map((value,i)=>({value,label:t(['Awaiting review','Approved','Sent back'][i]!)}))}/>:null}
-      {tab==='proposals'?queue?.data&&source?<><Select allowClear aria-label={t('Sector')} placeholder={t('All sectors')} value={loc.proposalSector}
-          onChange={proposalSector=>onChange({...loc,proposalSector,page:0})} options={(queue.data.sectors??[]).map(s=>({value:s.id??'__unassigned__',label:s.name??t('Unnamed sector')}))}/>
+        <Empty description={t('No verified climb inventory yet')} />:<LoadState error={inventory?.error}/>:null}
+      {tab==='proposals'?<ComboBox aria-label={t('Proposal status')} value={loc.state??'awaiting_review'} onChange={state=>onChange({...loc,state,page:0})} options={(['awaiting_review','approved','sent_back'] as const).map((value,i)=>({value,label:t(['Awaiting review','Approved','Sent back'][i]!)}))} />:null}
+      {tab==='proposals'?queue?.data&&source?<><ComboBox clearable aria-label={t('Sector')} placeholder={t('All sectors')} value={loc.proposalSector} onChange={proposalSector=>onChange({...loc,proposalSector,page:0})} options={(queue.data.sectors??[]).map(s=>({value:s.id??'__unassigned__',label:s.name??t('Unnamed sector')}))} />
         <ImportProposalBatch key={[source,loc.state,loc.page,loc.proposalSector,queue.data.runId,mode].join('/')} source={source} data={queue.data}
           canReview={!!access?.permissions.review&&!!mode&&mode!=='automatic'&&queue.data.mode!==null&&queue.data.mode!=='unverified'&&(!loc.state||loc.state==='awaiting_review')}
           empty={loc.state&&loc.state!=='awaiting_review'?'No proposals with this status':'No proposals awaiting review'} onOpen={proposal=>onNavigate({...loc,proposal})} onSaved={()=>setRefresh(v=>v+1)}/>
         {pageControl(queue.data.total,50,loc.page??0,page=>onChange({...loc,page}))}
-        <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh proposals')}</Button></>:<LoadState error={queue?.error}/>:null}
+        <Button variant="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh proposals')}</Button></>:<LoadState error={queue?.error}/>:null}
       {tab==='evidence'&&source?<ImportCaptureBrowser key={source} source={source} version={loc.version} onVersion={version=>onChange({...loc,version,sector:undefined,page:0})}/>:null}
-      {tab==='history'?log?.data?<><List locale={{emptyText:t('No processing history yet')}} dataSource={log.data.items} renderItem={item=><List.Item key={item.id}>
-        <Space direction="vertical" size={0}><Typography.Text>{t(item.stage)} · {t(item.outcome)}</Typography.Text>
-          {item.summary?<Typography.Text>{item.summary}</Typography.Text>:null}{item.finishedAt||item.startedAt?<Typography.Text type="secondary">
-            {new Date((item.finishedAt??item.startedAt)!).toLocaleString(dateLocale)}</Typography.Text>:null}</Space></List.Item>}/>
+      {tab==='history'?log?.data?<><RecordList emptyMessage={t('No processing history yet')} records={log.data.items} renderRow={item=><ListRow key={item.id}>
+        <Space direction="vertical" size={0}><BodyText>{t(item.stage)} · {t(item.outcome)}</BodyText>
+          {item.summary?<BodyText>{item.summary}</BodyText>:null}{item.finishedAt||item.startedAt?<BodyText type="secondary">
+            {new Date((item.finishedAt??item.startedAt)!).toLocaleString(dateLocale)}</BodyText>:null}</Space></ListRow>} />
         {pageControl(log.data.total,25,loc.page??0,page=>onChange({...loc,page}))}</>:<LoadState error={log?.error}/>:null}
-      {source?<Collapse items={[{key:'settings',label:t('Source settings'),children:<Space direction="vertical" className="workspace-panel-content">
+      {source?<Accordion sections={[{key:'settings',label:t('Source settings'),children:<Space direction="vertical" className="workspace-panel-content">
         <SourceDetailsEditor key={source} source={source} editable={!!access?.permissions.operate} onSaved={()=>setRefresh(v=>v+1)}/>
-        <ImportSettings key={source+'-monitor'} source={source} sourceName={name??undefined} onRetired={()=>{setRefresh(v=>v+1);onChange({search:loc.search,offset:loc.offset,category:loc.category,section:loc.section});}} editable={!!access?.permissions.operate} canReview={!!access?.permissions.review}/></Space>} ]}/>:null}
-      <Button type="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button>
+        <ImportSettings key={source+'-monitor'} source={source} sourceName={name??undefined} onRetired={()=>{setRefresh(v=>v+1);onChange({search:loc.search,offset:loc.offset,category:loc.category,section:loc.section});}} editable={!!access?.permissions.operate} canReview={!!access?.permissions.review}/></Space>} ]} />:null}
+      <Button variant="text" onClick={()=>setRefresh(v=>v+1)}>{t('Refresh')}</Button>
     </Space>;
   };
   const showProposal=()=>{
@@ -177,37 +171,36 @@ export function ImportsPanel({open,online,access,error,location:loc,onChange,onN
     };
     return <Space direction="vertical" className="workspace-panel-content">
       <ProblemDetails name={p.climb.name??t('Unnamed climb')} grade={proposalGrade(p.climb.grade,t)??valueText(p.climb.grade)} description={typeof fields?.description==='string'?fields.description:undefined}
-        badges={<Typography.Text>{t('Import proposal')}{p.sector.name?' · '+p.sector.name:''}</Typography.Text>}/>
-      {replaced?<Alert type="info" showIcon message={t(reassembling===p.id?'Correction saved. The climb is being assembled again.':'This version of the proposal has been replaced.')}
-        action={<Button onClick={()=>onChange({...loc,proposal:undefined,tab:'proposals',state:'awaiting_review',page:0})}>{t('View awaiting proposals')}</Button>}/>:null}
-      {p.state==='sent_back'&&p.sentBackWith?<Alert type="info" message={t('Sent back for correction')} description={p.sentBackWith}/>:null}
-      {p.returnedWith?.length?<Alert type="info" message={t('Correction completed')} description={p.returnedWith.join(' ')}/>:null}
+        badges={<BodyText>{t('Import proposal')}{p.sector.name?' · '+p.sector.name:''}</BodyText>}/>
+      {replaced?<Alert tone="info" withIcon title={t(reassembling===p.id?'Correction saved. The climb is being assembled again.':'This version of the proposal has been replaced.')} action={<Button onClick={()=>onChange({...loc,proposal:undefined,tab:'proposals',state:'awaiting_review',page:0})}>{t('View awaiting proposals')}</Button>} />:null}
+      {p.state==='sent_back'&&p.sentBackWith?<Alert tone="info" title={t('Sent back for correction')} detail={p.sentBackWith} />:null}
+      {p.returnedWith?.length?<Alert tone="info" title={t('Correction completed')} detail={p.returnedWith.join(' ')} />:null}
       {detail?.data?.records?<ProposedPhotos proposal={p.id} records={detail.data.records} name={p.climb.name??t('Unnamed climb')}/>:null}
-      {p.changes.length?<List header={t('Proposed changes')} dataSource={p.changes} renderItem={change=>{
+      {p.changes.length?<RecordList header={t('Proposed changes')} records={p.changes} renderRow={change=>{
         const target=detail?.data?.records?.find(record=>record.id===change.recordId);
         const label=change.field.replace(/([a-z])([A-Z])/g,'$1 $2').replace(/^./,letter=>letter.toUpperCase());
         const show=(value:unknown)=>((change.field==='grade'?proposalGrade(value,t):undefined)??valueText(value))||t('Not recorded');
-        return <List.Item><Space direction="vertical" size={0}><Typography.Text strong>{[typeof target?.fields.name==='string'?target.fields.name:undefined,t(label)].filter(Boolean).join(' · ')}</Typography.Text>
-          <Typography.Text>{show(change.before)} → {show(change.after)}</Typography.Text></Space></List.Item>;
-      }}/>:null}
-      {detail?.data?.records?.length?<Collapse items={[{key:'records',label:t('Proposed records'),children:
-        <ImportRecordPreview key={p.id} records={detail.data.records} proposal={p}/>}]}/>:null}
-      {p.moreChanges?<Typography.Text>{t('The change list is shortened. Download the proposed records for all values.')}</Typography.Text>:null}
-      {p.openFacts.length?<List header={t('Readings to review')} dataSource={p.openFacts} renderItem={fact=><List.Item>
+        return <ListRow><Space direction="vertical" size={0}><BodyText strong>{[typeof target?.fields.name==='string'?target.fields.name:undefined,t(label)].filter(Boolean).join(' · ')}</BodyText>
+          <BodyText>{show(change.before)} → {show(change.after)}</BodyText></Space></ListRow>;
+      }} />:null}
+      {detail?.data?.records?.length?<Accordion sections={[{key:'records',label:t('Proposed records'),children:
+        <ImportRecordPreview key={p.id} records={detail.data.records} proposal={p}/>}]} />:null}
+      {p.moreChanges?<BodyText>{t('The change list is shortened. Download the proposed records for all values.')}</BodyText>:null}
+      {p.openFacts.length?<RecordList header={t('Readings to review')} records={p.openFacts} renderRow={fact=><ListRow>
         <ImportReadingEditor key={fact.factId+p.reviewSha256} proposal={p.id} fact={fact} digest={p.reviewSha256} format={valueText}
           path={'/sources/'+source+'/climb-proposals/'+p.id+'/edits'} onChanged={readingChanged}
-          canEdit={canReview} disabled={saving} onBusy={setSaving}/></List.Item>}/>:null}
-      {detail?.data?.evidence.length?<Collapse items={[{key:'evidence',label:t('Source evidence'),children:detail.data.evidence.map(e=>
-        <div key={e.revisionId}>{<ImportEvidence page={e.pageId} number={e.pageNumber} image={!!e.imageUrl} quote={valueText(e.value)}/>}</div>)}]}/>:null}
+          canEdit={canReview} disabled={saving} onBusy={setSaving}/></ListRow>} />:null}
+      {detail?.data?.evidence.length?<Accordion sections={[{key:'evidence',label:t('Source evidence'),children:detail.data.evidence.map(e=>
+        <div key={e.revisionId}>{<ImportEvidence page={e.pageId} number={e.pageNumber} image={!!e.imageUrl} quote={valueText(e.value)}/>}</div>)}]} />:null}
       {notice?<div role="status">{notice}</div>:null}
       {canReview?<Form layout="vertical">
-        <Form.Item label={t('Correction requested')}><Input.TextArea value={feedback} aria-label={t('Correction requested')} maxLength={4000} onChange={event=>setFeedback(event.target.value)}/></Form.Item>
+        <Field label={t('Correction requested')}><TextArea value={feedback} aria-label={t('Correction requested')} maxLength={4000} onChange={event=>setFeedback(event.target.value)} /></Field>
         <Space wrap><Button disabled={!feedback.trim()||saving} onClick={()=>void decide('sent_back')}>{t('Send back')}</Button>
-          <Button type="primary" disabled={saving} onClick={()=>void decide('approved')}>{t('Approve proposal')}</Button></Space></Form>:null}
+          <Button variant="primary" disabled={saving} onClick={()=>void decide('approved')}>{t('Approve proposal')}</Button></Space></Form>:null}
     </Space>;
   };
   return <WorkspacePanel open={open} title={loc.archive?t('Import archive'):source?loc.proposal?t('Import proposal'):name??t('Source'):t('Sources & imports')}
     onClose={onClose} scrollKey={importPanelKey(loc)+':'+tab+':'+(loc.sector??'')+':'+(loc.page??loc.offset??0)}>
-    {!online?<Alert type="info" message={t('Connect to view sources and imports.')}/>:!access?<LoadState error={error}/>:loc.archive?<ImportArchive loc={loc} onChange={onChange} onNavigate={onNavigate}/>:loc.proposal?showProposal():source?showSource():showList()}
+    {!online?<Alert tone="info" title={t('Connect to view sources and imports.')} />:!access?<LoadState error={error}/>:loc.archive?<ImportArchive loc={loc} onChange={onChange} onNavigate={onNavigate}/>:loc.proposal?showProposal():source?showSource():showList()}
   </WorkspacePanel>;
 }

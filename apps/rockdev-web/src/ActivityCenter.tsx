@@ -1,7 +1,8 @@
+import { Alert, Badge, BodyText, Button, ButtonGroup, DrawerPanel, ListRow, ListRowContent, RecordList, Space, Tag } from "@topomare/ui";
 import {useExplorerReady} from '@topomare/rockexplorer/map/use-explorer-ready';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Badge,Button,Drawer,List,Space,Tag,Typography} from 'antd';
+
 import {Activity} from 'lucide-react';
 import type {z} from 'zod';
 import type {ScanningNotificationSchema,WorkItemV1} from '@topomare/rockdev-contracts';
@@ -64,49 +65,44 @@ export function ActivityCenter({canAdmin}:{canAdmin:boolean}){
     }
   },[open,statusReady,work.feed,work.error,attentionCount,runningCount,offline.syncing]);
   const badge=attentionCount||unread;
-  const workRow=(item:WorkItemV1)=><List.Item key={item.id} actions={[<Button key="open" size="small" onClick={()=>go(workItemOpenRequest(item.resume))}>{t('Open')}</Button>]}>
-    <List.Item.Meta title={<Space wrap><span>{item.title}</span><Tag>{t(workKindLabel[item.kind])}</Tag></Space>}
-      description={<>{item.detail?<span>{item.detail} · </span>:null}<time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString(dateLocale)}</time></>}/></List.Item>;
-  const queueRow=(entry:RockdevOfflineQueueEntry)=><List.Item key={entry.batch.batchId} actions={[<Button key="open" size="small" onClick={()=>go({panel:'offline'})}>{t('Open')}</Button>]}>
-    <List.Item.Meta title={<Space wrap><span>{t('Saved changes on this device')}</span><Tag>{t('Sync')}</Tag></Space>}
-      description={<>{entry.error&&offlineEntryNeedsAttention(entry)?<span>{tm(entry.error)} · </span>:null}<time dateTime={entry.batch.createdAt}>{new Date(entry.batch.createdAt).toLocaleString(dateLocale)}</time></>}/></List.Item>;
-  const scanRow=(item:Notification)=><List.Item key={item.id} actions={[<a key="open" href={item.href}>{t('Open scan and map')}</a>,
+  const workRow=(item:WorkItemV1)=><ListRow key={item.id} actions={[<Button key="open" size="small" onClick={()=>go(workItemOpenRequest(item.resume))}>{t('Open')}</Button>]}>
+    <ListRowContent title={<Space wrap><span>{item.title}</span><Tag>{t(workKindLabel[item.kind])}</Tag></Space>} description={<>{item.detail?<span>{item.detail} · </span>:null}<time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString(dateLocale)}</time></>} /></ListRow>;
+  const queueRow=(entry:RockdevOfflineQueueEntry)=><ListRow key={entry.batch.batchId} actions={[<Button key="open" size="small" onClick={()=>go({panel:'offline'})}>{t('Open')}</Button>]}>
+    <ListRowContent title={<Space wrap><span>{t('Saved changes on this device')}</span><Tag>{t('Sync')}</Tag></Space>} description={<>{entry.error&&offlineEntryNeedsAttention(entry)?<span>{tm(entry.error)} · </span>:null}<time dateTime={entry.batch.createdAt}>{new Date(entry.batch.createdAt).toLocaleString(dateLocale)}</time></>} /></ListRow>;
+  const scanRow=(item:Notification)=><ListRow key={item.id} actions={[<a key="open" href={item.href}>{t('Open scan and map')}</a>,
     ...(!item.read?[<Button key="read" size="small" disabled={!online||busy} onClick={()=>void act(()=>scanningRequest('/v1/rockdev/notifications/read',{ids:[item.id]}))}>{t('Mark read')}</Button>]:[])]}>
-    <List.Item.Meta title={<Space wrap><Typography.Text strong={!item.read}>{t('{value1} completed',{value1:item.name})}</Typography.Text><Tag>{t('Scan')}</Tag></Space>}
-      description={<><time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleString(dateLocale)}</time> · {t('{value1} / {value2} resolved · {value3} skipped · {value4} unavailable',
-        {value1:item.counts.resolved,value2:item.counts.total,value3:item.counts.skipped,value4:item.counts.unavailable})}{item.paused?` · ${t('Progression paused at completion')}`:''}</>}/></List.Item>;
+    <ListRowContent title={<Space wrap><BodyText strong={!item.read}>{t('{value1} completed',{value1:item.name})}</BodyText><Tag>{t('Scan')}</Tag></Space>} description={<><time dateTime={item.completedAt}>{new Date(item.completedAt).toLocaleString(dateLocale)}</time> · {t('{value1} / {value2} resolved · {value3} skipped · {value4} unavailable',
+        {value1:item.counts.resolved,value2:item.counts.total,value3:item.counts.skipped,value4:item.counts.unavailable})}{item.paused?` · ${t('Progression paused at completion')}`:''}</>} /></ListRow>;
   return <>
-    <Badge count={badge}><Button aria-label={t('Activity: {count} need attention, {unread} unread',{count:attentionCount,unread})}
-      icon={<Activity size={19}/>} onClick={()=>{initialBucket.current=online&&(!statusReady||!work.feed&&!work.error);setBucket(attentionCount?'attention':runningCount||offline.syncing?'running':'recent');setOpen(true);}}/></Badge>
-    <Drawer title={t('Activity')} open={open} onClose={()=>{initialBucket.current=false;setOpen(false);}} width={460}>
+    <Badge count={badge}><Button aria-label={t('Activity: {count} need attention, {unread} unread',{count:attentionCount,unread})} icon={<Activity size={19}/>} onClick={()=>{initialBucket.current=online&&(!statusReady||!work.feed&&!work.error);setBucket(attentionCount?'attention':runningCount||offline.syncing?'running':'recent');setOpen(true);}} /></Badge>
+    <DrawerPanel title={t('Activity')} open={open} onDismiss={()=>{initialBucket.current=false;setOpen(false);}} width={460}>
       <Space direction="vertical" style={{width:'100%'}}>
-        {!online?<Alert type="info" message={t('Connect to refresh scans and RockDB delivery. Changes saved on this device are listed below.')}/>:null}
-        {error?<Alert type="error" message={tm(error)}/>:null}
-        {work.error?<Alert type="warning" message={tm(work.error)}/>:null}
-        <Space.Compact block>{(['attention','running','recent'] as const).map(key=><Button key={key} type={bucket===key?'primary':'default'} aria-pressed={bucket===key} onClick={()=>{initialBucket.current=false;setBucket(key);}}>
-          {t(key==='attention'?'Needs attention':key==='running'?'Running':'Recent')}{key==='attention'&&attentionCount?` (${attentionCount})`:''}</Button>)}</Space.Compact>
+        {!online?<Alert tone="info" title={t('Connect to refresh scans and RockDB delivery. Changes saved on this device are listed below.')} />:null}
+        {error?<Alert tone="error" title={tm(error)} />:null}
+        {work.error?<Alert tone="warning" title={tm(work.error)} />:null}
+        <ButtonGroup block>{(['attention','running','recent'] as const).map(key=><Button key={key} variant={bucket===key?'primary':'default'} aria-pressed={bucket===key} onClick={()=>{initialBucket.current=false;setBucket(key);}}>
+          {t(key==='attention'?'Needs attention':key==='running'?'Running':'Recent')}{key==='attention'&&attentionCount?` (${attentionCount})`:''}</Button>)}</ButtonGroup>
         {bucket==='attention'?<>
-          {canAdmin&&queuePaused?<Alert type="warning" showIcon message={t('The scan selection queue is paused.')}
-            action={<Button size="small" onClick={()=>go({panel:'discovery',discoveryView:'scans'})}>{t('Open Discovery')}</Button>}/>:null}
-          <List size="small" dataSource={queueAttention} renderItem={queueRow} locale={{emptyText:' '}}/>
-          <List size="small" dataSource={workBy('NEEDS_ATTENTION')} renderItem={workRow} locale={{emptyText:' '}}/>
-          {!attentionCount?<Typography.Text type="secondary">{t('Nothing needs your attention.')}</Typography.Text>:null}
+          {canAdmin&&queuePaused?<Alert tone="warning" withIcon title={t('The scan selection queue is paused.')} action={<Button size="small" onClick={()=>go({panel:'discovery',discoveryView:'scans'})}>{t('Open Discovery')}</Button>} />:null}
+          <RecordList size="small" records={queueAttention} renderRow={queueRow} emptyMessage={' '} />
+          <RecordList size="small" records={workBy('NEEDS_ATTENTION')} renderRow={workRow} emptyMessage={' '} />
+          {!attentionCount?<BodyText type="secondary">{t('Nothing needs your attention.')}</BodyText>:null}
         </>:null}
         {bucket==='running'?<>
-          {offline.syncing?<Alert type="info" showIcon message={t('Sending changes saved on this device…')}/>:null}
-          <List size="small" dataSource={queueRunning} renderItem={queueRow} locale={{emptyText:' '}}/>
-          <List size="small" dataSource={workBy('RUNNING')} renderItem={workRow} locale={{emptyText:' '}}/>
-          {!queueRunning.length&&!workBy('RUNNING').length&&!offline.syncing?<Typography.Text type="secondary">{t('Nothing is running.')}</Typography.Text>:null}
+          {offline.syncing?<Alert tone="info" withIcon title={t('Sending changes saved on this device…')} />:null}
+          <RecordList size="small" records={queueRunning} renderRow={queueRow} emptyMessage={' '} />
+          <RecordList size="small" records={workBy('RUNNING')} renderRow={workRow} emptyMessage={' '} />
+          {!queueRunning.length&&!workBy('RUNNING').length&&!offline.syncing?<BodyText type="secondary">{t('Nothing is running.')}</BodyText>:null}
         </>:null}
         {bucket==='recent'?<>
           <Button disabled={!online||busy||unread===0} onClick={()=>void act(()=>scanningRequest('/v1/rockdev/notifications/read',{throughSequence:highWater}))}>{t('Mark all read')}</Button>
-          <List size="small" dataSource={items} renderItem={scanRow} locale={{emptyText:t('Scan completions will appear here.')}}/>
+          <RecordList size="small" records={items} renderRow={scanRow} emptyMessage={t('Scan completions will appear here.')} />
           <Space>{pageBefore?<Button disabled={!online||busy} onClick={()=>setPageBefore(undefined)}>{t('Latest notifications')}</Button>:null}
-            {before?<Button loading={busy} disabled={!online} onClick={()=>setPageBefore(before)}>{t('Older notifications')}</Button>:null}</Space>
-          <List size="small" dataSource={[...workBy('RECENT'),]} renderItem={workRow} locale={{emptyText:' '}}/>
-          <List size="small" dataSource={queueRecent} renderItem={queueRow} locale={{emptyText:' '}}/>
+            {before?<Button busy={busy} disabled={!online} onClick={()=>setPageBefore(before)}>{t('Older notifications')}</Button>:null}</Space>
+          <RecordList size="small" records={[...workBy('RECENT'),]} renderRow={workRow} emptyMessage={' '} />
+          <RecordList size="small" records={queueRecent} renderRow={queueRow} emptyMessage={' '} />
         </>:null}
       </Space>
-    </Drawer>
+    </DrawerPanel>
   </>;
 }

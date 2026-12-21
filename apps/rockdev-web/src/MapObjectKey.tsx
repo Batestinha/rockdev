@@ -1,8 +1,8 @@
+import { BodyText } from "@topomare/ui";
 import type {DiscoverySources} from '@topomare/rockdev-contracts';
 import {opportunityClassLabel} from './opportunity-class-label.js';
-import {Typography} from 'antd';
-import {MapVectorSymbol} from './MapVectorSymbol.js';
 
+import {MapVectorSymbol} from './MapVectorSymbol.js';
 
 import {LegendToggleRow,SectorAccessLegend,LegendHelp,useExplorerLanguage,DIRECT_OPPORTUNITY_HELP,AREA_OPPORTUNITY_HELP,SEARCH_AREA_LEGEND_HELP,OPPORTUNITY_LEGEND_HELP} from '@topomare/rockexplorer';
 import {mapVectorKindGroups,mapVectorSections,toggleMapVectorGroup,type MapVectorKind} from './map-vector-filter.js';
@@ -26,7 +26,7 @@ export function MapObjectKey({kinds,places=true,candidates=true,sources}:{source
       (group.id==='MACHINE_BOULDER'?candidates:group.id==='BOULDER'||group.id==='SECTOR'||group.id==='AREA'||group.id==='REGION'?places:places||candidates));
     if(!groups.length)return null;
     return <section className="map-key-object-group" aria-label={t(section.title)} key={section.title}>
-      <Typography.Text strong>{t(section.title)}</Typography.Text>
+      <BodyText strong>{t(section.title)}</BodyText>
       <LegendHelp label={t(section.title)}>{t(section.title==='Search areas'?SEARCH_AREA_LEGEND_HELP:section.title==='Opportunities'?OPPORTUNITY_LEGEND_HELP:section.description)}</LegendHelp>
       {groups.map(group=>{const label=opportunityClassLabel(group.id,t(group.label),sources);return <div key={group.id}><span className="legend-row"><MapVectorSymbol kind={group.id}/><span>{label.short}</span>{kindHelp(group.id,label.sources,t)?<LegendHelp label={label.short}>{kindHelp(group.id,label.sources,t)!}</LegendHelp>:null}</span>{group.id==='SECTOR'?<SectorAccessLegend/>:null}</div>;})}
     </section>;

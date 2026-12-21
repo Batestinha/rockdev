@@ -1,5 +1,6 @@
+import { Accordion, Alert, BodyText, Button, Field, Form, ListRow, LoadingIndicator, PasswordField, RecordList, Space } from "@topomare/ui";
 import {useCallback,useEffect,useState} from 'react';
-import {Alert,Button,Collapse,Form,Input,List,Space,Spin,Typography} from 'antd';
+
 import {providerSettings as settings} from './import-provider-settings.js';
 import {ImportRoutingEditor} from './ImportRoutingEditor.js';
 import {ImportAutomation,AddImportAccount,ImportAccountControls,ImportNotices} from './ImportOperatorControls.js';
@@ -17,7 +18,7 @@ const states:Record<string,string>={disabled:'Disabled',reauth_required:'Sign-in
 const waiting=(state:string)=>['queued','running','awaiting_user'].includes(state);
 
 function ProviderSignIn({id,onClose}:{id:string;onClose:()=>void}) {
-  const {t}=useLanguage(),path='/agent-connections/'+id+'/login';
+  const {t,tm}=useLanguage(),path='/agent-connections/'+id+'/login';
   const [status,setStatus]=useState<z.infer<typeof session>>(),[code,setCode]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [attempt,setAttempt]=useState(0);
   useEffect(()=>{
@@ -45,19 +46,19 @@ function ProviderSignIn({id,onClose}:{id:string;onClose:()=>void}) {
   }
   const uri=status?.verificationUri?.startsWith('https://')?status.verificationUri:null;
   return <Space direction="vertical" className="workspace-panel-content">
-    {error?<Alert type="error" message={t(error)} action={<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>}/>:null}
-    {!status&&!error?<Spin/>:null}
+    {error?<Alert tone="error" title={tm(error)} action={<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>} />:null}
+    {!status&&!error?<LoadingIndicator />:null}
     {status&&waiting(status.state)?<>
-      <Typography.Text role="status">{t(uri?'Complete sign-in with the provider.':'Waiting for the provider sign-in page.')}</Typography.Text>
+      <BodyText role="status">{t(uri?'Complete sign-in with the provider.':'Waiting for the provider sign-in page.')}</BodyText>
       {uri?<a href={uri} target="_blank" rel="noopener noreferrer">{t('Open provider sign-in')}</a>:null}
-      {status.userCode?<Typography.Text copyable>{status.userCode}</Typography.Text>:null}
-      {status.needsCode?<Form layout="vertical" onFinish={()=>void submit('code')}><Form.Item label={t('Provider authorization code')}>
-        <Input.Password aria-label={t('Provider authorization code')} autoComplete="off" maxLength={4096} value={code} onChange={e=>setCode(e.target.value)}/></Form.Item>
-        <Button htmlType="submit" disabled={!code} loading={busy}>{t('Complete sign-in')}</Button></Form>:null}
-      {status.sessionId?<Button onClick={()=>void submit('cancel')} loading={busy}>{t('Cancel sign-in')}</Button>:null}
-    </>:status?<><Typography.Text role="status">{t(status.state==='connected'?'Provider sign-in complete.':status.state==='failed'?'Provider sign-in failed.':status.state==='cancelled'?'Sign-in cancelled.':'Sign in using this provider account.')}</Typography.Text>
-      <Button onClick={()=>void submit('start')} loading={busy}>{t(status.state==='connected'?'Sign in again':'Start sign-in')}</Button></>:null}
-    <Button type="text" onClick={onClose}>{t('Close')}</Button>
+      {status.userCode?<BodyText copyable>{status.userCode}</BodyText>:null}
+      {status.needsCode?<Form layout="vertical" onValidSubmit={()=>void submit('code')}><Field label={t('Provider authorization code')}>
+        <PasswordField aria-label={t('Provider authorization code')} autoComplete="off" maxLength={4096} value={code} onChange={e=>setCode(e.target.value)} /></Field>
+        <Button type="submit" disabled={!code} busy={busy}>{t('Complete sign-in')}</Button></Form>:null}
+      {status.sessionId?<Button onClick={()=>void submit('cancel')} busy={busy}>{t('Cancel sign-in')}</Button>:null}
+    </>:status?<><BodyText role="status">{t(status.state==='connected'?'Provider sign-in complete.':status.state==='failed'?'Provider sign-in failed.':status.state==='cancelled'?'Sign-in cancelled.':'Sign in using this provider account.')}</BodyText>
+      <Button onClick={()=>void submit('start')} busy={busy}>{t(status.state==='connected'?'Sign in again':'Start sign-in')}</Button></>:null}
+    <Button variant="text" onClick={onClose}>{t('Close')}</Button>
   </Space>;
 }
 
@@ -81,18 +82,18 @@ export function ImportProcessingSettings({active,canOperate=false}:{active:boole
     <WorkflowSection title={t('Import provider accounts')}>
       {data?(adding?<AddImportAccount onReload={reloadData} revision={data.revision} onCancel={()=>setAdding(false)} onAdded={id=>{setAdding(false);setSelected(id);reloadData();}}/>:
         <Button onClick={()=>setAdding(true)}>{t('Add provider account')}</Button>):null}
-      {error?<Alert type="error" message={t('Could not load import providers.')} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>}/>:!data?<Spin/>:
-        <List dataSource={data.accounts} locale={{emptyText:t('No import provider accounts')}} renderItem={row=><List.Item key={row.id}>
+      {error?<Alert tone="error" title={t('Could not load import providers.')} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>} />:!data?<LoadingIndicator />:
+        <RecordList records={data.accounts} emptyMessage={t('No import provider accounts')} renderRow={row=><ListRow key={row.id}>
           <Space direction="vertical"><Space wrap><ImportProviderIdentity account={row}/>
-            <Typography.Text type="secondary">{t(states[row.connectionState??row.state]??'Verification pending')}</Typography.Text>
+            <BodyText type="secondary">{t(states[row.connectionState??row.state]??'Verification pending')}</BodyText>
             <Button aria-expanded={selected===row.id} onClick={()=>setSelected(selected===row.id?undefined:row.id)}>{t(row.accessType==='subscription'?'Manage sign-in':'Manage account')}</Button></Space>
             {selected===row.id&&row.accessType==='subscription'?<ProviderSignIn key={row.id} id={row.id} onClose={()=>{setSelected(undefined);setReload(n=>n+1);}}/>:null}
-            {row.cooldown?<Typography.Text type="secondary">{t('Temporarily unavailable')} · {t('Retry in')} {Math.ceil(row.cooldown.seconds/60)} {t('minutes')}</Typography.Text>:null}
+            {row.cooldown?<BodyText type="secondary">{t('Temporarily unavailable')} · {t('Retry in')} {Math.ceil(row.cooldown.seconds/60)} {t('minutes')}</BodyText>:null}
             {selected===row.id?<><ImportProviderBudget key={row.id+'-'+data.revision} account={row} revision={data.revision} onChanged={reloadData}/>
               <ImportAccountControls key={row.id} account={row} data={data} onChanged={reloadData}/></>:null}</Space>
-        </List.Item>}/>}
+        </ListRow>} />}
     </WorkflowSection>
-    <Collapse items={[{key:'notices',label:t('Import notifications'),children:<ImportNotices/>}]}/>
+    <Accordion sections={[{key:'notices',label:t('Import notifications'),children:<ImportNotices/>}]} />
     {data?<ImportRoutingEditor data={data} onReload={reloadData}/>:null}
   </Space>;
 }

@@ -1,4 +1,5 @@
-import {Select,type SelectProps} from "antd";
+import { ComboBox, type ComboBoxProps } from "@topomare/ui";
+
 import {useLanguage} from "./language.js";
 
 export const fontGrades = [
@@ -7,11 +8,9 @@ export const fontGrades = [
 ] as const;
 export type FontGrade = typeof fontGrades[number];
 const options = fontGrades.map(value=>({value,label:value}));
-type Props = Pick<SelectProps<string|undefined>,"id"|"value"|"onChange"|"onFocus"|"onBlur"|"disabled"|"aria-label">;
+type Props = Pick<ComboBoxProps<string|undefined>,"id"|"value"|"onChange"|"onFocus"|"onBlur"|"disabled"|"aria-label">;
 
 export function FontGradeSelect(props:Props){
   const {t}=useLanguage();
-  return <Select<string|undefined> {...props} value={props.value||undefined} style={{width:"100%"}}
-    allowClear showSearch virtual={false} options={options} placeholder={t("Choose a grade")}
-    filterOption={(search,option)=>String(option?.value??"").toUpperCase().includes(search.trim().toUpperCase())}/>;
+  return <ComboBox<string|undefined> {...props} value={props.value||undefined} style={{width:"100%"}} clearable searchable options={options} placeholder={t("Choose a grade")} filter={(search,option)=>String(option?.value??"").toUpperCase().includes(search.trim().toUpperCase())} />;
 }

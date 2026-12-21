@@ -1,3 +1,6 @@
+import "../src/ui.css";
+import { Button } from "@topomare/ui";
+import { AppearanceProvider } from "@topomare/ui";
 import oldTelpark from './fixtures/telpark-california.json';
 import promenade from './fixtures/telpark-west-promenade.json';
 const telpark=new URLSearchParams(location.search).has('promenade')?promenade:oldTelpark;
@@ -5,7 +8,7 @@ import {RockdevOfflineProvider} from '../src/RockdevOfflineContext.js';
 // Isolated regression fixture: the actual map and editors, with no live account.
 import {useMemo,useState} from 'react';
 import {createRoot} from 'react-dom/client';
-import {Button,ConfigProvider,theme} from 'antd';
+
 import maplibregl from 'maplibre-gl';
 import type {ApproachCoordinate,ApproachSection} from '@topomare/rockdev-contracts';
 import {snapApproach} from '@topomare/rockdev-contracts';
@@ -57,7 +60,7 @@ function Fixture(){
     onPaths:choices=>fixture.pathClicks.push(choices.map(choice=>choice.pathId)),
   },[sector]);
   const cancel=()=>setTool(undefined);fixture.point=point;fixture.editing=Boolean(mapEditing);fixture.overlaySector=`sector-${sector}`;
-  return <ConfigProvider theme={{algorithm:theme.darkAlgorithm}}><main className="access-browser-fixture">
+  return <AppearanceProvider app="fixture" theme={"dark"}><main className="access-browser-fixture">
     <div className="fixture-map" hidden={!active}><PlaceMap active={active} hierarchyPlaces={[]} overlaySourceIds={[]} terrainEnabled={false} terrainTool="NONE"
       namesEnabled={false} poisEnabled={false} coordinatePicking={Boolean(mapEditing)} online={false} onSelect={()=>undefined}
       cameraRequest={camera} onCoordinatePick={(lng,lat)=>mapEditing?.onCoordinatePick(lng,lat)}
@@ -73,20 +76,20 @@ function Fixture(){
         <Button onClick={()=>setFitRevision(value=>value+1)}>Show all access</Button>
         <Button onClick={()=>setSector('b')}>Open Sector B</Button><Button onClick={()=>setSector('none')}>Close selection</Button></>:null}
       {tool==='parking'?<ApproachEditorSurface open title="Place parking"
-        onCancel={cancel} onOk={cancel} okText="Save" okButtonProps={{disabled:!point}}>
+        onDismiss={cancel} confirm={{onPress:cancel,label:"Save",disabled:!point}}>
         <ApproachMap editing online={false} center={center} endpoints={point?[{id:'point',name:'Selected position',coordinate:point}]:[]} onPick={setPoint}/>
         <output aria-label="Selected coordinate">{JSON.stringify(point)}</output>
       </ApproachEditorSurface>:null}
-      {tool==='telpark'?<ApproachEditorSurface open title="Telpark to Praia da Califórnia" onCancel={cancel} footer={null}>
+      {tool==='telpark'?<ApproachEditorSurface open title="Telpark to Praia da Califórnia" onDismiss={cancel}>
         <ApproachDrawingEditor online={false} network={telpark.network} start={telpark.parking as ApproachCoordinate} sectorBoundary={{name:'Praia da Califórnia',footprint:telpark.sector as GeoJSON.Polygon}} onHistory={rememberHistory}
           onSave={async sections=>{fixture.saved.push(sections);cancel();}}/>
       </ApproachEditorSurface>:null}
-      {tool==='path'?<ApproachEditorSurface open title="Draw a complete Sector approach" onCancel={cancel} footer={null}>
+      {tool==='path'?<ApproachEditorSurface open title="Draw a complete Sector approach" onDismiss={cancel}>
         <ApproachDrawingEditor online={false} network={null} start={center} initialSections={saved} onHistory={rememberHistory}
           onSave={async sections=>{fixture.saved.push(sections);setSaved(sections);cancel();}}/>
       </ApproachEditorSurface>:null}
     </WorkspaceApproachMapContext.Provider></PlaceDetailContent></aside>
-  </main></ConfigProvider>;
+  </main></AppearanceProvider>;
 }
 const style=document.createElement('style');style.textContent=`
   body{margin:0;background:#102018}.access-browser-fixture{display:grid;grid-template-columns:minmax(0,1fr) 340px;height:100vh;gap:8px}

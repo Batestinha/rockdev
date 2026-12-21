@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, BodyText, Button, ButtonGroup, Checkbox, ComboBox, ConfirmationDialog, Field, Form, InputNumber, LoadingIndicator, Space } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Alert,Button,Checkbox,Form,Modal,InputNumber,Select,Space,Spin,Typography} from 'antd';
+
 import {z} from 'zod';
 import {ImportsError,jsonBody,mode,readImports} from './imports-api.js';
 import {useLanguage} from './language.js';
@@ -12,7 +13,7 @@ const units=[{value:1440,label:'Days'},{value:60,label:'Hours'},{value:1,label:'
 const naturalUnit=(minutes:number)=>units.find(unit=>minutes%unit.value===0)!.value;
 
 export function ImportSettings({source,active=true,editable=true,canReview=false,sourceName,onRetired}:{source?:string;active?:boolean;editable?:boolean;canReview?:boolean;sourceName?:string|undefined;onRetired?:()=>void}) {
-  const {t}=useLanguage();
+  const {t,tm}=useLanguage();
   const [withdrawal,setWithdrawal]=useState<string>(),[confirm,setConfirm]=useState(false),[withdrawError,setWithdrawError]=useState(false);
   const [saved,setSaved]=useState<Schedule>(),[detail,setDetail]=useState<z.infer<typeof monitoring>>();
   const [quantity,setQuantity]=useState<number|null>(1),[unit,setUnit]=useState(1440),[enabled,setEnabled]=useState(true);
@@ -73,36 +74,34 @@ export function ImportSettings({source,active=true,editable=true,canReview=false
       setConfirm(false);setDetail(previous=>previous&&({...previous,retired:true}));onRetired?.();
     } catch {setWithdrawError(true);} finally {setBusy(false);}
   }
-  const feedback=<>{error?<Alert type="error" showIcon message={t(error)} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>}/>:null}
-    {notice?<Typography.Text role="status">{t(notice)}</Typography.Text>:null}</>;
-  if(!saved)return error?feedback:<Spin/>;
-  if(detail?.retired)return <Typography.Text>{t('Source retired')}</Typography.Text>;
+  const feedback=<>{error?<Alert tone="error" withIcon title={tm(error)} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>} />:null}
+    {notice?<BodyText role="status">{t(notice)}</BodyText>:null}</>;
+  if(!saved)return error?feedback:<LoadingIndicator />;
+  if(detail?.retired)return <BodyText>{t('Source retired')}</BodyText>;
   return <Space direction="vertical" className="workspace-panel-content">
-    {!source||detail?.url?<Form layout="vertical" onFinish={()=>void save('schedule')}>
-      {!source?<Form.Item label={t('Default import scope')}><Select aria-label={t('Default import scope')} value={scope} disabled={!editable||busy} onChange={setScope}
-        options={scopes.options.map((value,i)=>({value,label:t(['This page','This section','Whole website'][i]!)}))}/></Form.Item>:null}
-      {source?<Form.Item><Checkbox checked={enabled} disabled={!editable||busy} onChange={e=>setEnabled(e.target.checked)}>{t('Check this website for updates')}</Checkbox></Form.Item>:null}
-      {enabled?<Form.Item label={t('Check every')} {...(!valid?{validateStatus:'error' as const,help:t('Choose an interval from 5 minutes to 365 days.')}: {})}>
-        <Space.Compact><InputNumber aria-label={t('Check every')} value={quantity} min={1} precision={0} disabled={!editable||busy} onChange={setQuantity}/>
-          <Select aria-label={t('Time unit')} value={unit} disabled={!editable||busy} onChange={setUnit} options={units.map(u=>({...u,label:t(u.label)}))}/></Space.Compact>
-      </Form.Item>:null}
-      {editable?<Button htmlType="submit" disabled={!valid||(saved.minutes===minutes&&saved.scope===scope)} loading={busy}>{t(source?'Save schedule':'Save source defaults')}</Button>:null}
+    {!source||detail?.url?<Form layout="vertical" onValidSubmit={()=>void save('schedule')}>
+      {!source?<Field label={t('Default import scope')}><ComboBox aria-label={t('Default import scope')} value={scope} disabled={!editable||busy} onChange={setScope} options={scopes.options.map((value,i)=>({value,label:t(['This page','This section','Whole website'][i]!)}))} /></Field>:null}
+      {source?<Field><Checkbox checked={enabled} disabled={!editable||busy} onChange={e=>setEnabled(e.target.checked)}>{t('Check this website for updates')}</Checkbox></Field>:null}
+      {enabled?<Field label={t('Check every')} {...(!valid?{validateStatus:'error' as const,help:t('Choose an interval from 5 minutes to 365 days.')}: {})}>
+        <ButtonGroup><InputNumber aria-label={t('Check every')} value={quantity} min={1} precision={0} disabled={!editable||busy} onChange={setQuantity} />
+          <ComboBox aria-label={t('Time unit')} value={unit} disabled={!editable||busy} onChange={setUnit} options={units.map(u=>({...u,label:t(u.label)}))} /></ButtonGroup>
+      </Field>:null}
+      {editable?<Button type="submit" disabled={!valid||(saved.minutes===minutes&&saved.scope===scope)} busy={busy}>{t(source?'Save schedule':'Save source defaults')}</Button>:null}
     </Form>:null}
     {source&&detail?<Space direction="vertical">
-      <Typography.Text strong>{t('Climb review')}</Typography.Text>
-      {detail.operationMode==='review_all'?<Typography.Text>{t('Every climb requires review under the current import mode.')}</Typography.Text>:<>
+      <BodyText strong>{t('Climb review')}</BodyText>
+      {detail.operationMode==='review_all'?<BodyText>{t('Every climb requires review under the current import mode.')}</BodyText>:<>
         <Checkbox checked={reviewAll} disabled={!canReview||busy} onChange={e=>setReviewAll(e.target.checked)}>{t('Require review for every climb from this source')}</Checkbox>
-        <Typography.Text type="secondary">{t(detail.operationMode==='automatic'?'Pending climbs are reviewed in RockDev before publication.':'Reviewers check assembled proposals before delivery.')}</Typography.Text>
-        {canReview?<Button disabled={reviewAll===!detail.autoPublish} loading={busy} onClick={()=>void save('review')}>{t('Save review setting')}</Button>:null}
+        <BodyText type="secondary">{t(detail.operationMode==='automatic'?'Pending climbs are reviewed in RockDev before publication.':'Reviewers check assembled proposals before delivery.')}</BodyText>
+        {canReview?<Button disabled={reviewAll===!detail.autoPublish} busy={busy} onClick={()=>void save('review')}>{t('Save review setting')}</Button>:null}
       </>}
     </Space>:null}
-    {source&&editable?<><Button danger onClick={()=>{setWithdrawal(value=>value??crypto.randomUUID());setWithdrawError(false);setConfirm(true);}}>{t('Retire source')}</Button>
-      <Modal open={confirm} title={t('Retire source')} okText={t('Retire source')} cancelText={t('Cancel')} okButtonProps={{danger:true}}
-        confirmLoading={busy} cancelButtonProps={{disabled:busy}} closable={!busy} maskClosable={!busy} onCancel={()=>{if(!busy)setConfirm(false);}} onOk={()=>void retire()}>
-        <Typography.Paragraph strong>{sourceName??source}</Typography.Paragraph>
-        <Typography.Paragraph>{t('Future checks will stop and the source’s climb contributions will enter withdrawal. Its evidence and history are kept.')}</Typography.Paragraph>
-        {withdrawError?<Alert type="error" message={t('Could not confirm retirement. Retry to recover the receipt.')}/>:null}
-      </Modal></>:null}
+    {source&&editable?<><Button destructive onClick={()=>{setWithdrawal(value=>value??crypto.randomUUID());setWithdrawError(false);setConfirm(true);}}>{t('Retire source')}</Button>
+      <ConfirmationDialog open={confirm} title={t('Retire source')} cancelLabel={t('Cancel')} cancelButton={{disabled:busy}} closable={!busy} dismissOnOutsidePress={!busy} onDismiss={()=>{if(!busy)setConfirm(false);}} confirm={{ label: t('Retire source'), destructive:true, busy: busy, onPress: ()=>void retire() }}>
+        <BodyParagraph strong>{sourceName??source}</BodyParagraph>
+        <BodyParagraph>{t('Future checks will stop and the source’s climb contributions will enter withdrawal. Its evidence and history are kept.')}</BodyParagraph>
+        {withdrawError?<Alert tone="error" title={t('Could not confirm retirement. Retry to recover the receipt.')} />:null}
+      </ConfirmationDialog></>:null}
     {feedback}
   </Space>;
 }

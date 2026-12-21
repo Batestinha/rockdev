@@ -69,7 +69,7 @@ try{
  const nativeUntil=Date.now()+310000;while(Date.now()<nativeUntil&&!await page.evaluate(()=>Boolean(window.nativeValidation)))await page.waitForTimeout(250);
  const native=await page.evaluate(()=>window.nativeValidation);await writeFile(join(args.output,'native.json'),JSON.stringify(native,null,2)+'\n');assert(native?.passed,JSON.stringify(native));record(stage,{checks:native.checks,implementationSha256:native.implementationSha256});}
  if(args.checks!=='native'){const validation=await page.evaluate(()=>window.rescanValidation);
- await page.locator('.scanner-revision-history .ant-collapse-header').click();
+ await page.locator('.scanner-revision-history [data-ui=collapse-header]').click();
  await page.waitForTimeout(250);
  const old=validation.snapshots.history.revisions.find(r=>r.id===validation.snapshots.older.scannerRevision.id),current=validation.snapshots.history.currentRevision;
  const selected=()=>page.evaluate(()=>JSON.parse(document.querySelector('[data-revision-selection]').textContent));
@@ -80,7 +80,7 @@ try{
  assert(!(await selected()).includes(old.id));record('history-keyboard-toggle');
  await page.locator(oldSelector).click();
  const dimensions=await page.evaluate(()=>({viewport:innerWidth,pageWidth:document.documentElement.scrollWidth,
-   targets:[...document.querySelectorAll('.scanner-revision-history .ant-checkbox-wrapper')].map(e=>e.getBoundingClientRect().height)}));
+   targets:[...document.querySelectorAll('.scanner-revision-history [data-ui=checkbox]')].map(e=>e.getBoundingClientRect().height)}));
  assert(dimensions.targets.every(h=>h>=44));assert(dimensions.pageWidth<=dimensions.viewport+1);record('history-touch-targets-and-reflow',dimensions);
  await page.screenshot({path:join(args.output,'scanner-history.png')});
  for(const state of ['older','superseded']){

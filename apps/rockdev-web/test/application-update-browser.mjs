@@ -88,7 +88,7 @@ else {
     dialog=await open();
     await Promise.all([page.waitForEvent('load'),dialog.getByRole('button',{name:'Atualizar RockDev',exact:true}).click()]).catch(async error=>{
       console.log('update failure',await page.evaluate(async()=>{const r=await navigator.serviceWorker.getRegistration();return {
-        online:navigator.onLine,text:document.querySelector('.ant-modal')?.textContent,
+        online:navigator.onLine,text:document.querySelector('[data-ui=modal]')?.textContent,
         active:r?.active?.state,waiting:r?.waiting?.state,installing:r?.installing?.state,
         controlled:navigator.serviceWorker.controller?.state,same:r?.active===navigator.serviceWorker.controller};}));
       await page.screenshot({path:resolve(output,browserName+'-failure.png'),animations:'disabled'});throw error;

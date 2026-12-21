@@ -88,31 +88,31 @@ try{
  await until(()=>page.evaluate(()=>document.querySelectorAll('.activity-task-title').length===2));
  assert(await page.evaluate(()=>document.body.innerText.includes('Praia fixture')&&document.body.innerText.includes('Paused')&&!document.body.innerText.includes('Source acquisition')));record(stage);
  await page.locator('.activity-task-title').first().click();
- stage='request-details';await until(()=>page.evaluate(()=>document.querySelector('.ant-drawer-body')?.innerText.includes('Cell outcomes')));
- assert(await page.evaluate(()=>[...document.querySelectorAll('.ant-drawer-body a')].some(a=>a.href.includes('scanRequest=')&&a.href.includes('discoveryView=scans'))));
- assert(await page.evaluate(()=>document.querySelector('.ant-drawer-body').innerText.includes('Resume the scan queue in RockDev')));
+ stage='request-details';await until(()=>page.evaluate(()=>document.querySelector('[data-ui=drawer-body]')?.innerText.includes('Cell outcomes')));
+ assert(await page.evaluate(()=>[...document.querySelectorAll('[data-ui=drawer-body] a')].some(a=>a.href.includes('scanRequest=')&&a.href.includes('discoveryView=scans'))));
+ assert(await page.evaluate(()=>document.querySelector('[data-ui=drawer-body]').innerText.includes('Resume the scan queue in RockDev')));
  await page.screenshot({path:join(args.output,'request-details.png')});record(stage);
- await page.locator('.ant-drawer-close').click();
- await until(()=>page.evaluate(()=>!document.querySelector('.ant-drawer-open')));
+ await page.locator('[data-ui=drawer-close]').click();
+ await until(()=>page.evaluate(()=>!document.querySelector('[data-ui=drawer]')));
  await page.evaluate(()=>{window.fixtureInputs=[];for(const type of ['pointerdown','pointerup','click','touchstart'])document.addEventListener(type,e=>window.fixtureInputs.push({type,tag:e.target.tagName,role:e.target.getAttribute('role'),text:e.target.textContent.slice(0,80)}),true);
   document.querySelector('[data-activity-view="history"]').scrollIntoView({block:'center',inline:'center'});});
  await page.waitForTimeout(400);
  if(args.browser==='waydroid-chromium')await page.locator('[data-activity-view="history"]').tap();
  else await page.locator('[data-activity-view="history"]').click();
  stage='history-period';await until(()=>page.evaluate(()=>!!document.querySelector('[aria-label="History period"]')));
- await page.locator('div.ant-select[aria-label="History period"] .ant-select-selector').click();
- const clickText=async text=>{await page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden) .ant-select-item-option[title="'+text+'"]').click();};
+ await page.locator('[role=combobox][aria-label="History period"]').click();
+ const clickText=async text=>{await page.getByRole('option',{name:text,exact:true}).click();};
  await clickText('Last 7 days');await until(()=>Promise.resolve(requests.some(q=>q.includes('since='))));
  await until(()=>page.evaluate(()=>document.body.innerText.includes('Superseded')));record(stage);
  await page.screenshot({path:join(args.output,'history.png')});
- await page.locator('div.ant-select[aria-label="History period"] .ant-select-selector').click();await clickText('Last 30 days');
+ await page.locator('[role=combobox][aria-label="History period"]').click();await clickText('Last 30 days');
  await until(()=>Promise.resolve(requests.some(q=>{const since=new URLSearchParams(q).get('since');return since&&Date.now()-Date.parse(since)>29*86400000;})));record('thirty-day-history');
  partial=true;stage='partial-source';await page.goto('http://127.0.0.1:'+port+'/activity?view=active');
  await until(()=>page.evaluate(()=>document.body.innerText.includes('Some activity sources are unavailable')));
  assert(await page.evaluate(()=>document.querySelectorAll('.activity-task-title').length===2));record(stage);partial=false;
 
- stage='portuguese-light';await page.locator('.theme-picker .ant-select-selector').click();await clickText('Light');
- await page.locator('.language-picker .ant-select-selector').click();await clickText('Português');
+ stage='portuguese-light';await page.locator('.theme-picker [data-ui=select]').click();await clickText('Light');
+ await page.locator('.language-picker [data-ui=select]').click();await clickText('Português');
  await until(()=>page.evaluate(()=>document.body.innerText.includes('Pausado')||document.body.innerText.includes('Em pausa')));
  await page.screenshot({path:join(args.output,'paused-pt-light.png')});record(stage);
  const layout=await page.evaluate(()=>({width:innerWidth,contentWidth:document.documentElement.scrollWidth}));assert(layout.contentWidth<=layout.width+1);record('reflow',layout);
@@ -120,7 +120,7 @@ try{
 }catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,6500);report.stage=stage;process.exitCode=1;
  if(stage==='machine-login')report.loginStructure=await page?.evaluate(()=>({origin:location.origin,path:location.pathname,title:document.title,
   username:!!document.querySelector('#username'),mfa:!!document.querySelector('#topomare-mfa-code'),canvas:!!document.querySelector('canvas'),
-  signIn:!!document.querySelector('a[href*="/auth/login"]'),errorTitle:document.querySelector('.ant-result-title')?.textContent})).catch(()=>({unavailable:true}));
+  signIn:!!document.querySelector('a[href*="/auth/login"]'),errorTitle:document.querySelector('[data-ui=result] h2')?.textContent})).catch(()=>({unavailable:true}));
  if(authenticated){report.fixtureInputs=await page?.evaluate(()=>window.fixtureInputs).catch(()=>undefined);await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}}
 finally{
  if(context)await Promise.race([context.close().catch(()=>{}),new Promise(resolve=>setTimeout(resolve,15000))]);if(webdriver)await webdriver.close().catch(()=>{});if(device)await device.close().catch(()=>{});

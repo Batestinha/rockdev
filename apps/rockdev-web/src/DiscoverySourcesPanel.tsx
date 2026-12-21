@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, Button, ComboBox, Heading, Input, Space, Tag } from "@topomare/ui";
 import {useRef,useState} from 'react';
-import {Alert,Button,Input,Select,Space,Tag,Typography} from 'antd';
+
 import {discoveryGeoJson,type DiscoverySources,type DiscoveryImportPreview,type DiscoveryAreaType} from '@topomare/rockdev-contracts';
 import {discoveryPost} from './detector-review-api.js';
 import {builtInSourceLabels} from './discovery-opportunities.js';
@@ -51,29 +52,29 @@ export function DiscoverySourcesPanel({value,error,online,canAdmin,canMark,onRef
   const disabled=!online||busy;
   const mapping={idField,nameField,areaType};
   return <section className="site-detail-stack discovery-sources" aria-label={t('Discovery sources')}>
-    <Space wrap><Typography.Title level={4}>{t('Sources')}</Typography.Title><Button disabled={disabled} onClick={onRefresh}>{t('Refresh')}</Button>
+    <Space wrap><Heading level={4}>{t('Sources')}</Heading><Button disabled={disabled} onClick={onRefresh}>{t('Refresh')}</Button>
       {canAdmin?<Button disabled={disabled} onClick={()=>setEditor({revision:0,label:'',attribution:'',referenceUrl:''})}>{t('Add source')}</Button>:null}</Space>
-    <Typography.Paragraph>{t('Each source contributes opportunities. Review the evidence and record what you find in the field.')}</Typography.Paragraph>
-    {!online?<Alert type="info" message={t('Connect to update sources. Last received information is shown.')}/>:null}
-    {error||failure?<Alert type="warning" message={tm(failure??error??'')}/>:null}
+    <BodyParagraph>{t('Each source contributes opportunities. Review the evidence and record what you find in the field.')}</BodyParagraph>
+    {!online?<Alert tone="info" title={t('Connect to update sources. Last received information is shown.')} />:null}
+    {error||failure?<Alert tone="warning" title={tm(failure??error??'')} />:null}
     {!value&&!error?<p role="status">{t('Loading sources…')}</p>:null}
     {canAdmin&&editor?<section className="discovery-source-editor" aria-label={t('Source details')}>
-      <label>{t('Source name')}<Input value={editor.label} maxLength={200} onChange={e=>setEditor({...editor,label:e.target.value})}/></label>
-      <label>{t('Attribution')}<Input value={editor.attribution} maxLength={200} onChange={e=>setEditor({...editor,attribution:e.target.value})}/></label>
-      <label>{t('Reference URL (optional)')}<Input type="url" value={editor.referenceUrl} maxLength={500} onChange={e=>setEditor({...editor,referenceUrl:e.target.value})}/></label>
+      <label>{t('Source name')}<Input value={editor.label} maxLength={200} onChange={e=>setEditor({...editor,label:e.target.value})} /></label>
+      <label>{t('Attribution')}<Input value={editor.attribution} maxLength={200} onChange={e=>setEditor({...editor,attribution:e.target.value})} /></label>
+      <label>{t('Reference URL (optional)')}<Input type="url" value={editor.referenceUrl} maxLength={500} onChange={e=>setEditor({...editor,referenceUrl:e.target.value})} /></label>
       <Space><Button disabled={disabled||!editor.label.trim()||!editor.attribution.trim()} onClick={()=>void run(async()=>{
         const result=await post('/v1/rockdev/discovery/sources',{requestId:crypto.randomUUID(),...(editor.key?{key:editor.key}:{}),expectedRevision:editor.revision,
           label:editor.label,attribution:editor.attribution,referenceUrl:editor.referenceUrl||null}) as {key:string};setEditor(undefined);setUpload(result.key);
       })}>{t('Save source')}</Button><Button disabled={busy} onClick={()=>setEditor(undefined)}>{t('Cancel')}</Button></Space>
     </section>:null}
-    <article className="discovery-source-card"><Typography.Title level={5}>{t('Marked by people')}</Typography.Title>
+    <article className="discovery-source-card"><Heading level={5}>{t('Marked by people')}</Heading>
       <p>{t('Search areas marked directly on the map, with notes and records of boulders found inside.')}</p>
       <Space><Button onClick={()=>onShow('MANUAL')}>{t('Show opportunities')}</Button><Button disabled={!canMark} onClick={onMark}>{t('Mark search area')}</Button></Space>
     </article>
     {value?.sources.map(source=>{
       const title=builtInSourceLabels[source.key]??source.label,working=source.jobs.some(j=>['QUEUED','RUNNING','ACTIVATING'].includes(j.state));
       return <article className="discovery-source-card" key={source.key} aria-label={title}>
-        <Space wrap><Typography.Title level={5}>{t(title)}</Typography.Title><Tag>{t(source.enabled?'Enabled':'Disabled')}</Tag></Space>
+        <Space wrap><Heading level={5}>{t(title)}</Heading><Tag>{t(source.enabled?'Enabled':'Disabled')}</Tag></Space>
         <p>{t(descriptions[source.key]??'A custom dataset imported as opportunities for field review.')}</p>
         {source.attribution?<p>{source.attribution}</p>:null}
         {source.activeSnapshot?<><p>{t('{count} records in the active import',{count:source.activeSnapshot.records})}</p>
@@ -97,10 +98,9 @@ export function DiscoverySourcesPanel({value,error,online,canAdmin,canMark,onRef
             void file.text().then(text=>{if(revision!==fileRevision.current)return;setDocument(JSON.parse(text));setFileName(file.name);setFailure(undefined);})
               .catch(()=>setFailure('Choose a valid GeoJSON file.'));
           }}/>
-          <label>{t('ID field (blank uses feature ID)')}<Input value={idField} onChange={e=>{setIdField(e.target.value);setLocalPreview(undefined);}}/></label>
-          <label>{t('Name field (optional)')}<Input value={nameField} onChange={e=>{setNameField(e.target.value);setLocalPreview(undefined);}}/></label>
-          <label>{t('Area classification')}<Select value={areaType} style={{width:'100%'}} onChange={v=>{setAreaType(v);setLocalPreview(undefined);}}
-            options={[['UNCLASSIFIED','Imported search area'],['COMPLEX_CLUSTER','Rock clusters'],['ROCKFALL_RECEIVING','Rockfall receiving areas'],['EXPOSED_BEDROCK','Exposed bedrock']].map(([value,label])=>({value,label:t(label!)}))}/></label>
+          <label>{t('ID field (blank uses feature ID)')}<Input value={idField} onChange={e=>{setIdField(e.target.value);setLocalPreview(undefined);}} /></label>
+          <label>{t('Name field (optional)')}<Input value={nameField} onChange={e=>{setNameField(e.target.value);setLocalPreview(undefined);}} /></label>
+          <label>{t('Area classification')}<ComboBox value={areaType} style={{width:'100%'}} onChange={v=>{setAreaType(v);setLocalPreview(undefined);}} options={[['UNCLASSIFIED','Imported search area'],['COMPLEX_CLUSTER','Rock clusters'],['ROCKFALL_RECEIVING','Rockfall receiving areas'],['EXPOSED_BEDROCK','Exposed bedrock']].map(([value,label])=>({value,label:t(label!)}))} /></label>
           <Space><Button disabled={disabled||document===undefined} onClick={()=>{try{setLocalPreview(discoveryGeoJson(document,mapping));setFailure(undefined);}catch(e){setFailure(e instanceof Error?e.message:'Invalid GeoJSON.');}}}>{t('Check file')}</Button>
             <Button disabled={disabled||!localPreview||localPreview.invalid>0||working} onClick={()=>void run(async()=>{
               await post(`/v1/rockdev/discovery/sources/${source.key}/imports`,{requestId:crypto.randomUUID(),expectedRevision:source.revision,fileName,document,mapping});
@@ -112,14 +112,13 @@ export function DiscoverySourcesPanel({value,error,online,canAdmin,canMark,onRef
         {source.jobs.map(importJob=><details key={importJob.id} open={['QUEUED','RUNNING','PREVIEW','ACTIVATING','FAILED'].includes(importJob.state)}>
           <summary>{t(importJob.stage)} · {new Date(importJob.createdAt).toLocaleString(dateLocale)}</summary>
           {importJob.total!==null?<p role="status">{importJob.processed} / {importJob.total}</p>:null}
-          {importJob.failure?<Alert type="warning" message={tm(importJob.failure)}/>:null}
+          {importJob.failure?<Alert tone="warning" title={tm(importJob.failure)} />:null}
           {importJob.preview?<><p>{t('{added} added · {changed} changed · {removed} removed · {unchanged} unchanged',
             {added:importJob.preview.added,changed:importJob.preview.changed,removed:importJob.preview.removed,unchanged:importJob.preview.unchanged})}</p>
             <ImportPreviewMap features={importJob.preview.features}/>{importJob.preview.sampled?<p>{t('Preview shows up to 100 records. Complex outlines may be simplified.')}</p>:null}
             {importJob.preview.errors.map((e,i)=><p key={i}>{e}</p>)}
             <p>{t('Activation replaces this source’s current snapshot. Reviewed places and their evidence are preserved.')}</p></>:null}
-          {canAdmin&&importJob.state==='PREVIEW'?<Button type="primary" disabled={disabled||working||!source.enabled||source.custom&&!!importJob.preview?.invalid}
-            onClick={()=>void run(async()=>{await post(`/v1/rockdev/discovery/imports/${importJob.id}/activate`,{requestId:crypto.randomUUID(),expectedRevision:source.revision});})}>{t('Activate import')}</Button>:null}
+          {canAdmin&&importJob.state==='PREVIEW'?<Button variant="primary" disabled={disabled||working||!source.enabled||source.custom&&!!importJob.preview?.invalid} onClick={()=>void run(async()=>{await post(`/v1/rockdev/discovery/imports/${importJob.id}/activate`,{requestId:crypto.randomUUID(),expectedRevision:source.revision});})}>{t('Activate import')}</Button>:null}
           {canAdmin&&importJob.state==='FAILED'?<Button disabled={disabled||working||!source.enabled} onClick={()=>void run(async()=>{
             await post(`/v1/rockdev/discovery/imports/${importJob.id}/retry`,{requestId:crypto.randomUUID(),expectedRevision:source.revision});})}>{t('Retry import')}</Button>:null}
         </details>)}

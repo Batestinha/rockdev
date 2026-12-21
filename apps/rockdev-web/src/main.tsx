@@ -1,14 +1,10 @@
-import '@ant-design/v5-patch-for-react-19';
+import { AppearanceProvider, Application } from "@topomare/ui";
 import { useWorkspacePreferences } from "./use-workspace-preferences.js";
-import {applicationTheme} from './application-theme.js';
 import { initializePreferences } from "./workspace-preferences.js";
-import "antd/dist/reset.css";
+import "./ui.css";
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { App as AntdApp, ConfigProvider } from "antd";
-import { ThemedFeedbackBridge } from "./antd-feedback.js";
-import enUS from "antd/locale/en_US.js";
-import ptPT from "antd/locale/pt_PT.js";
+
 import { App } from "./App.js";
 import { LanguageProvider, useLanguage } from "./language.js";
 import { initializeRockdevApplicationUpdates } from "./application-update.js";
@@ -30,12 +26,10 @@ if ("caches" in globalThis) void caches.keys().then(names => Promise.all(names
 
 // Keep shell typography independent of fonts loaded by the map provider.
 function LocalizedApplication() {
-  const { theme, language } = useWorkspacePreferences();
-  return <ConfigProvider locale={language === "pt" ? ptPT.default : enUS.default}
-    getPopupContainer={() => document.body}
-    theme={applicationTheme(theme)}>
-    <AntdApp component={false}><ThemedFeedbackBridge /><App /></AntdApp>
-  </ConfigProvider>;
+  const { theme } = useWorkspacePreferences();
+  return <AppearanceProvider app="topomare-rockdev" theme={theme}>
+    <Application component={false}><App /></Application>
+  </AppearanceProvider>;
 }
 
 ReactDOM.createRoot(document.getElementById("root")!).render(

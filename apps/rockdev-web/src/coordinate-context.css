@@ -5,7 +5,7 @@
 .coordinate-detail-section article a { color:var(--workspace-102a43); text-decoration:underline; }
 .coordinate-detail-section details { margin-top:8px; }
 .coordinate-detail-section summary { cursor:pointer; }
-.coordinate-detail-section .ant-typography { margin-bottom:0; }
+.coordinate-detail-section :is([data-ui=text],[data-ui=title],[data-ui=paragraph],[data-ui=link]) { margin-bottom:0; }
 .thematic-layer-row { padding:7px 0; }
 .thematic-layer-row > details { margin:6px 0 0 24px; font-size:12px; }
 .land-overlay-legend { display:grid; gap:5px; margin:8px 0; }

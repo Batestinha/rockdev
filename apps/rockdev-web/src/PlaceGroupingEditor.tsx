@@ -1,6 +1,7 @@
+import { Alert, BodyParagraph, BodyText, Button, Checkbox, CheckboxGroup, ComboBox, ConfirmationDialog, Input, Space } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Input,Modal,Select,Space,Typography} from 'antd';
+
 import {RockdevPlaceGroupingResponseSchema} from '@topomare/rockdev-contracts';
 import {type RockdevPlaceV4} from './current-places.js';
 import {discoveryPost} from './detector-review-api.js';
@@ -34,20 +35,17 @@ export function PlaceGroupingEditor({place,online,onChanged}:{place:RockdevPlace
   }catch(e){setError(e instanceof Error?e.message:'Could not save grouping');}finally{setBusy(false);}};
   if(place.kind==='SEARCH_AREA')return null;
   return <><Button disabled={!online||place.source!=='DIRECT'} onClick={()=>setOpen(true)}>{t("Configure grouping")}</Button>
-    <Modal centered title={t("Configure grouping · {value1}", {value1: place.name})} open={open} onCancel={()=>setOpen(false)} onOk={()=>void save()}
-      confirmLoading={busy} okText={t("Save grouping")} okButtonProps={{disabled:!online||busy||(!parentMode&&!selected.length)||(target==='NEW'&&!name.trim())}}>
+    <ConfirmationDialog title={t("Configure grouping · {value1}", {value1: place.name})} open={open} onDismiss={()=>setOpen(false)} confirm={{ onPress: ()=>void save(), busy: busy, label: t("Save grouping"), disabled:!online||busy||(!parentMode&&!selected.length)||(target==='NEW'&&!name.trim()) }}>
       <Space direction="vertical" style={{width:'100%'}}>
-        <Typography.Paragraph>{t("Chosen memberships stay fixed. New qualifying neighbours can still join a sector automatically.")}</Typography.Paragraph>
-        {place.kind!=='BOULDER'&&place.kind!=='REGION'?<Select aria-label={t("Grouping action")} value={mode} onChange={v=>{setMode(v);setTarget('STANDALONE');}}
-          options={[{value:'MEMBERS',label:t("Move, split or merge physical objects")},{value:'PARENT',label:t("Change this group’s parent")}]}/>:null}
-        {!parentMode?<><Typography.Text>{t("Select objects to move. Select all to merge into another sector; select some to split into a new sector.")}</Typography.Text>
-          <Checkbox.Group value={selected} onChange={values=>setSelected(values as string[])} style={{display:'flex',flexDirection:'column',gap:8}}>
+        <BodyParagraph>{t("Chosen memberships stay fixed. New qualifying neighbours can still join a sector automatically.")}</BodyParagraph>
+        {place.kind!=='BOULDER'&&place.kind!=='REGION'?<ComboBox aria-label={t("Grouping action")} value={mode} onChange={v=>{setMode(v);setTarget('STANDALONE');}} options={[{value:'MEMBERS',label:t("Move, split or merge physical objects")},{value:'PARENT',label:t("Change this group’s parent")}]} />:null}
+        {!parentMode?<><BodyText>{t("Select objects to move. Select all to merge into another sector; select some to split into a new sector.")}</BodyText>
+          <CheckboxGroup value={selected} onChange={values=>setSelected(values as string[])} style={{display:'flex',flexDirection:'column',gap:8}}>
             {members.map(p=><Checkbox value={p.placeId} key={p.placeId} disabled={p.source!=='DIRECT'}><Space><PlaceSymbol protectionStyle={'protectionStyle' in p?p.protectionStyle:undefined} kind={p.kind} lifecycle={p.lifecycle} prospect={placeProspect(p)} {...(p.kind==='BOULDER'?{featureKind:p.featureKind}:{})}/>{p.name}{p.source!=='DIRECT' ? t(" · Managed in field project") : ''}</Space></Checkbox>)}
-          </Checkbox.Group></>:null}
-        <Select aria-label={t("Target group")} style={{width:'100%'}} showSearch optionFilterProp="label" value={target} onChange={setTarget}
-          options={[{value:'STANDALONE',label:t("Standalone")},...(!parentMode?[{value:'NEW',label:t("New sector (split selected objects)")}]:[]),...targets.map(p=>({value:p.placeId,label:`${p.kind.toLowerCase()} · ${p.name}`}))]}/>
-        {target==='NEW'?<Input aria-label={t("New sector name")} value={name} maxLength={240} placeholder={t("New sector name")} onChange={e=>setName(e.target.value)}/>:null}
-        {error?<Alert type="error" message={tm(error)}/>:null}
+          </CheckboxGroup></>:null}
+        <ComboBox aria-label={t("Target group")} style={{width:'100%'}} searchable searchField="label" value={target} onChange={setTarget} options={[{value:'STANDALONE',label:t("Standalone")},...(!parentMode?[{value:'NEW',label:t("New sector (split selected objects)")}]:[]),...targets.map(p=>({value:p.placeId,label:`${p.kind.toLowerCase()} · ${p.name}`}))]} />
+        {target==='NEW'?<Input aria-label={t("New sector name")} value={name} maxLength={240} placeholder={t("New sector name")} onChange={e=>setName(e.target.value)} />:null}
+        {error?<Alert tone="error" title={tm(error)} />:null}
       </Space>
-    </Modal></>;
+    </ConfirmationDialog></>;
 }

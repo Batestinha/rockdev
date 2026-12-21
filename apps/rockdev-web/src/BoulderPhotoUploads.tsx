@@ -1,6 +1,7 @@
+import { Alert, Button } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import { useEffect,useState } from "react";
-import { Alert, Button } from "antd";
+
 import { PhotoPicker, usePhotoUploads } from "./PhotoUploads.js";
 import { boulderPhotoKey, pendingPhotos } from "./photo-upload-queue.js";
 import {SavedPhotoDrafts} from "./SavedPhotoDrafts.js";
@@ -39,10 +40,10 @@ export function BoulderPhotoUploads({ boulderId, canAdd, available, photos }: {
   return <>
     <PhotoPicker draftKey={key} canAdd={allowed} disabled={!available||saving} online={offline.online} uploadOnSelect />
     {!offline.online && allowed && available && pendingPhotos(draft).length > 0 ?
-      <Button type="primary" loading={saving||draft.running} onClick={()=>void save()}>{t("Save photos on device")}</Button> : null}
-    {error?<Alert type="error" message={tm(error)}/>:null}
+      <Button variant="primary" busy={saving||draft.running} onClick={()=>void save()}>{t("Save photos on device")}</Button> : null}
+    {error?<Alert tone="error" title={tm(error)} />:null}
     <SavedPhotoDrafts boulderId={boulderId}/>
     {offline.online && canAdd && available && pendingPhotos(draft).some(photo => photo.state === "SELECTED") ?
-      <Button loading={draft.running} onClick={() => void queue.upload(key)}>{t("Upload selected photos")}</Button> : null}
+      <Button busy={draft.running} onClick={() => void queue.upload(key)}>{t("Upload selected photos")}</Button> : null}
   </>;
 }

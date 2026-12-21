@@ -1,3 +1,4 @@
+import "../src/ui.css";
 import {osmSources} from './osm-fixture.js';
 // Isolated browser fixture: actual React/MapLibre, local fake Google SDK, no accounts.
 import React, { useEffect, useMemo, useState } from "react";

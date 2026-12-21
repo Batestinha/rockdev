@@ -56,7 +56,7 @@ try{
   const visible=await page.evaluate(()=>({
    text:document.querySelector('.live-detection-activity').innerText,
    currentCounts:[...document.querySelectorAll('.discovery-scan-overview strong')].map(e=>Number(e.textContent.replace(/\D/g,''))),
-   bar:document.querySelector('.live-detection-activity [aria-label="Finished scan jobs"] .ant-progress-bg')?.style.width??null,
+   bar:document.querySelector('.live-detection-activity [aria-label="Finished scan jobs"] [role=progressbar]')?.style.width??null,
    history:document.querySelector('.discovery-scan-history')?.innerText??null,
    historyOpen:document.querySelector('.discovery-scan-history')?.open??false,
   }));

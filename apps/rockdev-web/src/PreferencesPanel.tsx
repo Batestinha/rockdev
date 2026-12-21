@@ -1,4 +1,5 @@
-import {Alert,Button,Space,Switch,Tag,Typography} from 'antd';
+import { Alert, BodyParagraph, BodyText, Button, Space, Switch, Tag } from "@topomare/ui";
+
 import type {ReactNode} from 'react';
 import {useLanguage} from './language.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
@@ -16,14 +17,13 @@ export function PreferencesPanel({mapDefaults,onOpenOffline}:{mapDefaults:ReactN
     <Group title={t('Language and theme')} scope={t('All Topomare apps in this browser')}><WorkspacePreferences/></Group>
     <Group title={t('Map defaults')} scope={t('This device')}>{mapDefaults}</Group>
     <Group title={t('Device protection')} scope={t('This device and account')}>
-      <Typography.Paragraph>{t(!offline.configured?'Offline storage is being prepared on this device.':offline.keyMode==='DEVICE'?'Saved work opens by itself on this device. Add a PIN if others use this browser profile.':offline.unlocked?'A PIN protects saved work on this device.':'Enter your PIN to open saved work.')}</Typography.Paragraph>
+      <BodyParagraph>{t(!offline.configured?'Offline storage is being prepared on this device.':offline.keyMode==='DEVICE'?'Saved work opens by itself on this device. Add a PIN if others use this browser profile.':offline.unlocked?'A PIN protects saved work on this device.':'Enter your PIN to open saved work.')}</BodyParagraph>
       <Space wrap><Button onClick={onOpenOffline}>{t('Manage offline storage')}</Button></Space>
     </Group>
     <Group title={t('Mobile data')} scope={t('This device and account')}>
-      {offline.unlocked?<Space><Switch aria-label={t('Allow large media sync on mobile data')} checked={offline.mobileDataAllowed===true}
-        loading={offline.mobileDataAllowed===undefined} onChange={checked=>void offline.setMobileDataAllowed(checked)}/>
-        <Typography.Text>{t('Allow large media sync on mobile data')}</Typography.Text></Space>
-        :<Alert type="info" message={t('Unlock offline storage to change this setting.')}/>}
+      {offline.unlocked?<Space><Switch aria-label={t('Allow large media sync on mobile data')} checked={offline.mobileDataAllowed===true} busy={offline.mobileDataAllowed===undefined} onChange={checked=>void offline.setMobileDataAllowed(checked)} />
+        <BodyText>{t('Allow large media sync on mobile data')}</BodyText></Space>
+        :<Alert tone="info" title={t('Unlock offline storage to change this setting.')} />}
     </Group>
   </Space>;
 }

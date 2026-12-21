@@ -1,5 +1,6 @@
+import { Alert, Button, ComboBox, ConfirmationDialog, Field, Form, Heading, Input, InputNumber, Space, TextArea } from "@topomare/ui";
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {Alert,Button,Form,Input,InputNumber,Modal,Select,Space,Typography} from 'antd';
+
 import {PlaceSymbol} from '@topomare/rockexplorer';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {canonicalValue,type ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
@@ -34,36 +35,35 @@ export function FacilityEditor({id,coordinate,onClose,onSaved}:{id?:string;coord
   const payload=canonicalValue(commands);if(pending.current?.payload!==payload)pending.current={payload,mutationId:crypto.randomUUID()};
   await saveClimbingBatch({mutationId:pending.current.mutationId,reason:'Edit climbing gym',commands});onSaved(next.id);onClose();
  }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}};
- const field=(label:string,control:ReactNode)=><Form.Item label={t(label)}>{control}</Form.Item>;
- const text=(label:string,key:'address'|'accessNotes'|'openingHours')=>field(label,<Input.TextArea aria-label={t(label)} value={f?.[key]} maxLength={key==='accessNotes'?2000:1000} autoSize={{minRows:1,maxRows:5}} onChange={e=>change({[key]:e.target.value})}/>);
- return <Modal open width={680} title={t(id?'Edit climbing gym':'Add climbing gym')} onCancel={onClose} onOk={()=>void save()} confirmLoading={busy} okButtonProps={{disabled:!record||!record.name.trim()}} destroyOnHidden>
-  {error?<Alert type="error" message={error} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>}/>:null}
-  {record&&f?<Form component="div" layout="vertical">
+ const field=(label:string,control:ReactNode)=><Field label={t(label)}>{control}</Field>;
+ const text=(label:string,key:'address'|'accessNotes'|'openingHours')=>field(label,<TextArea aria-label={t(label)} value={f?.[key]} maxLength={key==='accessNotes'?2000:1000} autoSize={{minRows:1,maxRows:5}} onChange={e=>change({[key]:e.target.value})} />);
+ return <ConfirmationDialog open width={680} title={t(id?'Edit climbing gym':'Add climbing gym')} onDismiss={onClose} unmountOnClose confirm={{ onPress: ()=>void save(), busy: busy, disabled:!record||!record.name.trim() }}>
+  {error?<Alert tone="error" title={error} action={<Button onClick={()=>setReload(n=>n+1)}>{t('Reload')}</Button>} />:null}
+  {record&&f?<Form asGroup layout="vertical">
    <PlaceSymbol kind="CLIMBING_FACILITY" facility={f} size={64}/>
-   {field('Name',<Input aria-label={t('Name')} value={record.name} maxLength={240} onChange={e=>update({name:e.target.value})}/>)}
+   {field('Name',<Input aria-label={t('Name')} value={record.name} maxLength={240} onChange={e=>update({name:e.target.value})} />)}
    {text('Address','address')}
-   <Space wrap>{field('Latitude',<InputNumber<number> aria-label={t('Latitude')} min={-90} max={90} value={latitude} onChange={setLatitude}/>)}
-    {field('Longitude',<InputNumber<number> aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude}/>)}
-    {field('Position uncertainty (m)',<InputNumber<number> aria-label={t('Position uncertainty (m)')} min={0} max={20000000} value={uncertainty} onChange={setUncertainty}/>)}</Space>
-   {field('Operating status',<Select aria-label={t('Operating status')} value={f.status} options={Object.entries(facilityStatusLabels).map(([value,label])=>({value,label:t(label)}))} onChange={status=>change({status})}/>)}
-   {field('Public access',<Select aria-label={t('Public access')} value={f.access} options={Object.entries(facilityAccessLabels).map(([value,label])=>({value,label:t(label)}))} onChange={access=>change({access})}/>)}
+   <Space wrap>{field('Latitude',<InputNumber aria-label={t('Latitude')} min={-90} max={90} value={latitude} onChange={setLatitude} />)}
+    {field('Longitude',<InputNumber aria-label={t('Longitude')} min={-180} max={180} value={longitude} onChange={setLongitude} />)}
+    {field('Position uncertainty (m)',<InputNumber aria-label={t('Position uncertainty (m)')} min={0} max={20000000} value={uncertainty} onChange={setUncertainty} />)}</Space>
+   {field('Operating status',<ComboBox aria-label={t('Operating status')} value={f.status} options={Object.entries(facilityStatusLabels).map(([value,label])=>({value,label:t(label)}))} onChange={status=>change({status})} />)}
+   {field('Public access',<ComboBox aria-label={t('Public access')} value={f.access} options={Object.entries(facilityAccessLabels).map(([value,label])=>({value,label:t(label)}))} onChange={access=>change({access})} />)}
    {text('Access notes','accessNotes')}
-   {field('Website',<Input type="url" aria-label={t('Website')} value={f.website??''} maxLength={2048} onChange={e=>change({website:e.target.value||null})}/>)}
+   {field('Website',<Input type="url" aria-label={t('Website')} value={f.website??''} maxLength={2048} onChange={e=>change({website:e.target.value||null})} />)}
    {text('Opening hours','openingHours')}
-   {(['bouldering','lead','topRope','autoBelay'] as const).map(key=><div key={key}>{field({bouldering:'Bouldering',lead:'Lead climbing',topRope:'Top rope',autoBelay:'Auto belay'}[key],<Select aria-label={t({bouldering:'Bouldering',lead:'Lead climbing',topRope:'Top rope',autoBelay:'Auto belay'}[key])} value={f[key]===null?'UNKNOWN':f[key]?'YES':'NO'} options={['UNKNOWN','YES','NO'].map(value=>({value,label:t(value==='UNKNOWN'?'Not recorded':value==='YES'?'Yes':'No')}))} onChange={value=>change({[key]:value==='UNKNOWN'?null:value==='YES'})}/>)}</div>)}
-   {field('Training boards',<Select mode="multiple" aria-label={t('Training boards')} value={f.boards} options={Object.entries(facilityBoardLabels).map(([value,label])=>({value,label:t(label)}))} onChange={boards=>change({boards,...(boards.length?{bouldering:true}:{})})}/>)}
-   {field('Description',<Input.TextArea aria-label={t('Description')} value={record.description} maxLength={10000} autoSize={{minRows:2,maxRows:6}} onChange={e=>update({description:e.target.value})}/>)}
-   {field('Last verified',<Input type="date" aria-label={t('Last verified')} value={f.verifiedAt?.slice(0,10)??''} onChange={e=>change({verifiedAt:e.target.value?e.target.value+'T12:00:00Z':null})}/>)}
-   <Alert type={verification.due?'warning':'info'} message={t(verification.due?'Verification due':'Next verification')+(verification.due?'':': '+verification.dueAt!.slice(0,10))}
-    description={<>{t('Gyms are reverified every three months. Reported changes can be corrected immediately.')}<br/>{t('Confirm operating status and public access before marking verified.')}</>}/>
+   {(['bouldering','lead','topRope','autoBelay'] as const).map(key=><div key={key}>{field({bouldering:'Bouldering',lead:'Lead climbing',topRope:'Top rope',autoBelay:'Auto belay'}[key],<ComboBox aria-label={t({bouldering:'Bouldering',lead:'Lead climbing',topRope:'Top rope',autoBelay:'Auto belay'}[key])} value={f[key]===null?'UNKNOWN':f[key]?'YES':'NO'} options={['UNKNOWN','YES','NO'].map(value=>({value,label:t(value==='UNKNOWN'?'Not recorded':value==='YES'?'Yes':'No')}))} onChange={value=>change({[key]:value==='UNKNOWN'?null:value==='YES'})} />)}</div>)}
+   {field('Training boards',<ComboBox multiple aria-label={t('Training boards')} value={f.boards} options={Object.entries(facilityBoardLabels).map(([value,label])=>({value,label:t(label)}))} onChange={boards=>change({boards,...(boards.length?{bouldering:true}:{})})} />)}
+   {field('Description',<TextArea aria-label={t('Description')} value={record.description} maxLength={10000} autoSize={{minRows:2,maxRows:6}} onChange={e=>update({description:e.target.value})} />)}
+   {field('Last verified',<Input type="date" aria-label={t('Last verified')} value={f.verifiedAt?.slice(0,10)??''} onChange={e=>change({verifiedAt:e.target.value?e.target.value+'T12:00:00Z':null})} />)}
+   <Alert tone={verification.due?'warning':'info'} title={t(verification.due?'Verification due':'Next verification')+(verification.due?'':': '+verification.dueAt!.slice(0,10))} detail={<>{t('Gyms are reverified every three months. Reported changes can be corrected immediately.')}<br/>{t('Confirm operating status and public access before marking verified.')}</>} />
    <Button onClick={()=>change({verifiedAt:new Date().toISOString()})}>{t('Mark verified today')}</Button>
-   <Typography.Title level={5}>{t('Sources')}</Typography.Title>
+   <Heading level={5}>{t('Sources')}</Heading>
    {f.references.map((ref,i)=><div key={i}>
-    {field('Source URL',<Input type="url" aria-label={t('Source URL')} value={ref.url} maxLength={2048} onChange={e=>change({references:f.references.map((r,j)=>j===i?{...r,url:e.target.value}:r)})}/>)}
-    {field('Source notes',<Input aria-label={t('Source notes')} value={ref.note} maxLength={2000} onChange={e=>change({references:f.references.map((r,j)=>j===i?{...r,note:e.target.value}:r)})}/>)}
+    {field('Source URL',<Input type="url" aria-label={t('Source URL')} value={ref.url} maxLength={2048} onChange={e=>change({references:f.references.map((r,j)=>j===i?{...r,url:e.target.value}:r)})} />)}
+    {field('Source notes',<Input aria-label={t('Source notes')} value={ref.note} maxLength={2000} onChange={e=>change({references:f.references.map((r,j)=>j===i?{...r,note:e.target.value}:r)})} />)}
     <Button onClick={()=>change({references:f.references.filter((_,j)=>j!==i)})}>{t('Remove source')}</Button>
    </div>)}
    <Button disabled={f.references.length>=32} onClick={()=>change({references:[...f.references,{url:'',note:'',checkedAt:new Date().toISOString()}]})}>{t('Add source')}</Button>
   </Form>:null}
- </Modal>;
+ </ConfirmationDialog>;
 }

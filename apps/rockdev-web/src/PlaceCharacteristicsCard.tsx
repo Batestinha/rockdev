@@ -1,6 +1,7 @@
+import { Alert, BodyParagraph, Button, Card, ComboBox, ConfirmationDialog, Field, Form, Input, InputNumber, useFormController } from "@topomare/ui";
 import type {CharacteristicMutationValue,CharacteristicReadValue} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV5} from './current-places.js';
-import {Alert,Button,Card,Form,Input,InputNumber,Modal,Select,Typography} from 'antd';
+
 import {Pencil} from 'lucide-react';
 import {useEffect,useRef,useState} from 'react';
 import {commitField,focusField,readField,releaseField} from './collaboration-api.js';
@@ -20,7 +21,7 @@ export function PlaceCharacteristicsCard({place,online,onChanged}:{place:Rockdev
   const [characteristics,setCharacteristics]=useState<CharacteristicReadValue[]>(place.characteristics);
   const [open,setOpen]=useState(false),[busy,setBusy]=useState(false),[queued,setQueued]=useState(false);
   const [error,setError]=useState<string>(),[notice,setNotice]=useState<string>();
-  const base=useRef<{revision:number;value:unknown}|undefined>(undefined),[form]=Form.useForm<TideFields>();
+  const base=useRef<{revision:number;value:unknown}|undefined>(undefined),form=useFormController<TideFields>();
   const workspace=offline.snapshot?.workspace;
   const offlineRevision=(workspace?.schemaVersion===11||workspace?.schemaVersion===12||workspace?.schemaVersion===13)?workspace.fieldRevisions.find(field=>
     field.recordKind==="PLACE"&&field.recordId===place.placeId&&field.fieldKey==="CHARACTERISTIC_TIDE_DEPENDENT")?.revision:undefined;
@@ -35,14 +36,14 @@ export function PlaceCharacteristicsCard({place,online,onChanged}:{place:Rockdev
       base.current=saved?{revision:saved.fieldRevision,value:saved.value}:undefined;
       const source=saved?saved.value as {value?:{maximumUsableHeightMetres?:number;referenceStation?:string}}|null:
         tide?.key==="TIDE_DEPENDENT"?tide:null;
-      form.resetFields();form.setFieldsValue({enabled:Boolean(source),
+      form.reset();form.patchValues({enabled:Boolean(source),
         ...(source?.value?.maximumUsableHeightMetres!==undefined?{heightMetres:source.value.maximumUsableHeightMetres}:{}),
         ...(source?.value?.referenceStation!==undefined?{referenceStation:source.value.referenceStation}:{})});
       setOpen(true);setError(undefined);setNotice(undefined);
     }catch(caught){setError(caught instanceof Error?caught.message:"Could not load the current tide value");}
   };
   const save=async()=>{
-    const values=await form.validateFields();
+    const values=await form.validate();
     const desired:CharacteristicMutationValue|undefined=values.enabled?{key:"TIDE_DEPENDENT",valueSchemaVersion:1,value:{
       ...(values.heightMetres?{maximumUsableHeightMetres:values.heightMetres,referenceStation:values.referenceStation?.trim(),datum:"CHART_DATUM" as const}:{})}}:undefined;
     const current=online?base.current?.value??null:tide?directMutation(tide):undefined;
@@ -75,17 +76,17 @@ export function PlaceCharacteristicsCard({place,online,onChanged}:{place:Rockdev
   return <>
     <Card size="small" title={t("Characteristics")} extra={canEdit&&!queued?<Button size="small" icon={<Pencil size={14}/>} onClick={()=>void begin()}>{t("Edit")}</Button>:null}>
       <CharacteristicTags values={characteristics}/>
-      <Typography.Paragraph type="secondary">{t("Absence means not recorded. Place characteristics do not automatically apply to descendants.")}</Typography.Paragraph>
+      <BodyParagraph type="secondary">{t("Absence means not recorded. Place characteristics do not automatically apply to descendants.")}</BodyParagraph>
     </Card>
-    {notice?<Alert type="success" showIcon message={tm(notice)}/>:null}
-    {error?<Alert type="error" showIcon message={t("Characteristic changes were not saved")} description={tm(error)}/>:null}
-    <Modal title={t("Tide characteristic")} open={open} confirmLoading={busy} onOk={()=>void save()} onCancel={()=>setOpen(false)} destroyOnHidden>
-      <Form<TideFields> form={form} layout="vertical"><Form.Item name="enabled" label={t("Recorded value")}><Select options={[{value:true,label:t("Tide dependent")},{value:false,label:t("Not recorded")}]}/></Form.Item>
-        <Form.Item noStyle shouldUpdate>{({getFieldValue})=>getFieldValue("enabled")?<>
-          <Form.Item name="heightMetres" label={t("Maximum usable tide height (metres)")} rules={[{type:"number",min:0.01,max:20}]}><InputNumber min={0.01} max={20} step={0.1}/></Form.Item>
-          <Form.Item noStyle shouldUpdate>{({getFieldValue:read})=>read("heightMetres")?<Form.Item name="referenceStation" label={t("Reference station")} rules={[{required:true,whitespace:true,max:240}]}><Input suffix={t("chart datum")} placeholder={t("Cascais")}/></Form.Item>:null}</Form.Item>
-        </>:null}</Form.Item>
+    {notice?<Alert tone="success" withIcon title={tm(notice)} />:null}
+    {error?<Alert tone="error" withIcon title={t("Characteristic changes were not saved")} detail={tm(error)} />:null}
+    <ConfirmationDialog title={t("Tide characteristic")} open={open} onDismiss={()=>setOpen(false)} unmountOnClose confirm={{ busy: busy, onPress: ()=>void save() }}>
+      <Form<TideFields> controller={form} layout="vertical"><Field name="enabled" label={t("Recorded value")}><ComboBox options={[{value:true,label:t("Tide dependent")},{value:false,label:t("Not recorded")}]} /></Field>
+        <Field unwrapped>{({getValue})=>getValue("enabled")?<>
+          <Field name="heightMetres" label={t("Maximum usable tide height (metres)")} rules={[{type:"number",min:0.01,max:20}]}><InputNumber min={0.01} max={20} step={0.1} /></Field>
+          <Field unwrapped>{({getValue:read})=>read("heightMetres")?<Field name="referenceStation" label={t("Reference station")} rules={[{required:true,whitespace:true,max:240}]}><Input suffix={t("chart datum")} placeholder={t("Cascais")} /></Field>:null}</Field>
+        </>:null}</Field>
       </Form>
-    </Modal>
+    </ConfirmationDialog>
   </>;
 }

@@ -1,8 +1,9 @@
+import { Alert, Button, Space } from "@topomare/ui";
 import {approachDraftLayers} from './approach-draft-layers.js';
 import {useLanguage} from './language.js';
 import {useContext,useEffect,useRef,useState,type ComponentProps} from 'react';
 import {WorkspaceApproachMapContext,WorkspaceApproachMapControls,approachMapDraft} from './workspace-approach-map.js';
-import {Button,Space,Alert} from 'antd';
+
 import maplibregl,{type GeoJSONSource,type Map as MapLibreMap,type Marker} from 'maplibre-gl';
 import {type ApproachCoordinate,type ApproachSection,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
 import {catalogStyle} from './PlaceMap.js';
@@ -72,6 +73,6 @@ function StandaloneApproachMap({catalog,online,center,drawing,candidate,snapLink
       <Button onClick={()=>{if(!navigator.geolocation){setLocationError('GPS positioning is unavailable.');return;}
         navigator.geolocation.getCurrentPosition(position=>{setLocationError(undefined);const point:ApproachCoordinate=[position.coords.longitude,position.coords.latitude];
           map.current?.easeTo({center:point,zoom:17});if(!callbacks.current.readOnly)callbacks.current.onPick(point);},error=>setLocationError(error.message),{enableHighAccuracy:true,timeout:15000});}}>{t("Use my location")}</Button></Space>
-    {locationError?<Alert type="warning" message={locationError}/>:null}
+    {locationError?<Alert tone="warning" title={locationError} />:null}
   </div>;
 }

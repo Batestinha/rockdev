@@ -1,5 +1,6 @@
+import { Accordion, Alert, BodyParagraph, BodyText, Button, Space, Tag } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Alert,Button,Collapse,Space,Tag,Typography} from 'antd';
+
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {z} from 'zod';
 import {ClimbingSourceReviewSchema,SourceReviewFieldSchema} from '@topomare/rockexplorer/climbing/source-review';
@@ -33,7 +34,7 @@ export function CatalogSourceDetails({recordId,online}:{recordId:string;online:b
    setError(undefined);setVersion(v=>v+1);
   }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setSaving(false);}
  };
- if(!source)return error?<Alert type="warning" message={tm(error)}/>:null;
+ if(!source)return error?<Alert tone="warning" title={tm(error)} />:null;
  const valueText=(value:unknown):string=>{
   if(value===null||value===undefined)return t('Not supplied');
   if(typeof value==='string'||typeof value==='number'||typeof value==='boolean')return String(value);
@@ -56,41 +57,41 @@ export function CatalogSourceDetails({recordId,online}:{recordId:string;online:b
   return polygon.success?t('Mapped boundary'):t('Source evidence');
  };
  const fieldLabel=(key:string)=>t(({name:'Name',description:'Description',grade:'Grade',stage:'Stage',characteristics:'Characteristics',information:'Climbing information',spatial:'Location',location:'Location',footprint:'Boundary',spatial_observation:'Location',subject_relation:'Parent',sourceClaims:'Source evidence',unsupportedSubject:'Place type'} as Record<string,string>)[key]??key);
- if('evidence' in source)return <Collapse items={[{key:'source',label:t('Source and changes'),children:<Space direction="vertical" style={{width:'100%'}}>
+ if('evidence' in source)return <Accordion sections={[{key:'source',label:t('Source and changes'),children:<Space direction="vertical" style={{width:'100%'}}>
   {source.sources.some(s=>s.withdrawn)?<Tag>{t('Source withdrawn · local work retained')}</Tag>:null}
   {source.sources.some(s=>s.scannerDerived)?<Tag>{t('Scanner lineage retained')}</Tag>:null}
-  {error?<Alert type="warning" message={tm(error)}/>:null}
+  {error?<Alert tone="warning" title={tm(error)} />:null}
   {source.fields.map(field=><Space direction="vertical" key={field.field}>
-   <Typography.Text strong>{fieldLabel(field.field)}{field.corrected?` · ${t('Local value')}`:''}</Typography.Text>
-   <Typography.Text>{t('Local value')}: {valueText(field.currentValue)}</Typography.Text>
-   <Typography.Text>{t('Source value')}: {valueText(field.sourceValue)}</Typography.Text>
+   <BodyText strong>{fieldLabel(field.field)}{field.corrected?` · ${t('Local value')}`:''}</BodyText>
+   <BodyText>{t('Local value')}: {valueText(field.currentValue)}</BodyText>
+   <BodyText>{t('Source value')}: {valueText(field.sourceValue)}</BodyText>
    {field.conflictingSources?<Tag>{t('Sources disagree')}</Tag>:null}
    <Space><Button disabled={!online||saving} onClick={()=>void resolveShared(field.field,'LOCAL')}>{t('Keep local')}</Button>
     <Button disabled={!online||saving||!field.corrected} onClick={()=>void resolveShared(field.field,'INCOMING')}>{t('Use source')}</Button></Space>
   </Space>)}
   {source.evidence.facts.map(({fact})=><Space direction="vertical" key={fact.revisionId} size={0}>
-   <Typography.Text strong>{fieldLabel(fact.field)}{fact.uncertain?` · ${t('Uncertain')}`:''}</Typography.Text>
-   <Typography.Text>{valueText(fact.value)}</Typography.Text>
-   {fact.citation.pageNumber!==null?<Typography.Text type="secondary">{t('Page {number}',{number:fact.citation.pageNumber})}</Typography.Text>:null}
-   {fact.citation.sourceText?<Typography.Paragraph type="secondary" ellipsis={{rows:3,expandable:true}}>{fact.citation.sourceText}</Typography.Paragraph>:null}
+   <BodyText strong>{fieldLabel(fact.field)}{fact.uncertain?` · ${t('Uncertain')}`:''}</BodyText>
+   <BodyText>{valueText(fact.value)}</BodyText>
+   {fact.citation.pageNumber!==null?<BodyText type="secondary">{t('Page {number}',{number:fact.citation.pageNumber})}</BodyText>:null}
+   {fact.citation.sourceText?<BodyParagraph type="secondary" ellipsis={{rows:3,expandable:true}}>{fact.citation.sourceText}</BodyParagraph>:null}
   </Space>)}
  </Space>}]} />;
- return <Collapse items={[{key:'source',label:t('Source and changes'),children:<Space direction="vertical" style={{width:'100%'}}>
-  <Typography.Text>{source.binding.source_subject_id}</Typography.Text>
+ return <Accordion sections={[{key:'source',label:t('Source and changes'),children:<Space direction="vertical" style={{width:'100%'}}>
+  <BodyText>{source.binding.source_subject_id}</BodyText>
   {source.binding.withdrawn_at?<Tag>{t('Source withdrawn · local work retained')}</Tag>:null}
   {source.binding.scanner_derived?<Tag>{t('Scanner lineage retained')}</Tag>:null}
-  {error?<Alert type="warning" message={tm(error)}/>:null}
-  {source.conflicts.map(c=><Alert key={c.id} type="warning" message={t('Source changed: {field}',{field:fieldLabel(c.field)})} description={<Space direction="vertical">
-   <Typography.Text>{t('Local value')}: {valueText(c.currentValue)}</Typography.Text>
-   <Typography.Text>{t('Source value')}: {valueText(c.incoming_value)}</Typography.Text>
+  {error?<Alert tone="warning" title={tm(error)} />:null}
+  {source.conflicts.map(c=><Alert key={c.id} tone="warning" title={t('Source changed: {field}',{field:fieldLabel(c.field)})} detail={<Space direction="vertical">
+   <BodyText>{t('Local value')}: {valueText(c.currentValue)}</BodyText>
+   <BodyText>{t('Source value')}: {valueText(c.incoming_value)}</BodyText>
    <Space><Button onClick={()=>void resolve(c.id,'LOCAL',c.expectedLocalSha256)}>{t('Keep local')}</Button>
     {['name','description','location','footprint','grade'].includes(c.field)?<Button onClick={()=>void resolve(c.id,'INCOMING',c.expectedLocalSha256)}>{t('Use source')}</Button>:null}</Space>
-  </Space>}/>)}
+  </Space>} />)}
   {source.claims.map(claim=><Space direction="vertical" key={claim.revisionId} size={0}>
-   <Typography.Text strong>{fieldLabel(claim.field)}{claim.uncertain?` · ${t('Uncertain')}`:''}</Typography.Text>
-   <Typography.Text>{valueText(claim.value)}</Typography.Text>
-   {claim.citation.pageNumber!==null?<Typography.Text type="secondary">{t('Page {number}',{number:claim.citation.pageNumber})}</Typography.Text>:null}
-   {claim.citation.sourceText?<Typography.Paragraph type="secondary" ellipsis={{rows:3,expandable:true}}>{claim.citation.sourceText}</Typography.Paragraph>:null}
+   <BodyText strong>{fieldLabel(claim.field)}{claim.uncertain?` · ${t('Uncertain')}`:''}</BodyText>
+   <BodyText>{valueText(claim.value)}</BodyText>
+   {claim.citation.pageNumber!==null?<BodyText type="secondary">{t('Page {number}',{number:claim.citation.pageNumber})}</BodyText>:null}
+   {claim.citation.sourceText?<BodyParagraph type="secondary" ellipsis={{rows:3,expandable:true}}>{claim.citation.sourceText}</BodyParagraph>:null}
   </Space>)}
  </Space>}]} />;
 }

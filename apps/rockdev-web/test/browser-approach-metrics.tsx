@@ -1,3 +1,5 @@
+import "../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {createApproachRecordV3,ApproachCreateRequestV3Schema,editApproachPathV3,RockdevMapCatalogV4Schema,type PathSectionMetadata,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
@@ -9,7 +11,7 @@ import {MapLegend} from '../src/MapLegend.js';
 import {discoveryMarkerImage} from '../src/discovery-marker.js';
 import {markerImage,placeMarkerKey} from '../src/presentation-registry.js';
 import {candidateArtwork,loadPlaceArtwork,placeArtworkLoaded} from '../src/place-artwork.js';
-import {ConfigProvider,theme} from 'antd';
+
 import '../src/styles.css';
 
 const fixtureTheme=new URLSearchParams(location.search).get('theme')==='light'?'light':'dark';
@@ -64,4 +66,4 @@ function Fixture(){
     </section>
   </main>;
 }
-createRoot(document.getElementById('root')!).render(<ConfigProvider theme={{algorithm:fixtureTheme==='dark'?theme.darkAlgorithm:theme.defaultAlgorithm}}><LanguageProvider><Fixture/></LanguageProvider></ConfigProvider>);
+createRoot(document.getElementById('root')!).render(<AppearanceProvider app="fixture" theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><LanguageProvider><Fixture/></LanguageProvider></AppearanceProvider>);

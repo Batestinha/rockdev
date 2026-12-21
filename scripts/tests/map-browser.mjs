@@ -145,11 +145,11 @@ async function capture(name){
 async function search(q){
   await action(`window.mapFixture.setSearchVisible(true);window.mapFixture.setQ(${JSON.stringify(q)})`);
   await delay(250);
-  await eventually(()=>evaluate(`(()=>{const section=document.querySelector('[aria-label="Place search results"]');return section?.getAttribute('aria-busy')==='false'&&!!section.querySelector('.ant-list-item')})()`),45000);
-  return evaluate(`(()=>{const section=document.querySelector('[aria-label="Place search results"]');return{query:document.querySelector('[aria-label="Place search"]').value,text:section.innerText,groups:[...section.querySelectorAll('section[aria-labelledby]')].map(group=>({title:group.querySelector('h5')?.innerText,names:[...group.querySelectorAll('.ant-list-item .ant-btn')].map(button=>button.innerText)}))}})()`);
+  await eventually(()=>evaluate(`(()=>{const section=document.querySelector('[aria-label="Place search results"]');return section?.getAttribute('aria-busy')==='false'&&!!section.querySelector('[data-ui=list-item]')})()`),45000);
+  return evaluate(`(()=>{const section=document.querySelector('[aria-label="Place search results"]');return{query:document.querySelector('[aria-label="Place search"]').value,text:section.innerText,groups:[...section.querySelectorAll('section[aria-labelledby]')].map(group=>({title:group.querySelector('h5')?.innerText,names:[...group.querySelectorAll('[data-ui=list-item] [data-ui=button]')].map(button=>button.innerText)}))}})()`);
 }
 async function selectFirstGeographic(){
-  await action(`(()=>{const group=[...document.querySelectorAll('section[aria-labelledby]')].find(section=>section.querySelector('h5')?.innerText==='Places & POIs');const button=group?.querySelector('.ant-list-item .ant-btn');if(!button)throw Error('No geographic selection button');button.click()})()`);
+  await action(`(()=>{const group=[...document.querySelectorAll('section[aria-labelledby]')].find(section=>section.querySelector('h5')?.innerText==='Places & POIs');const button=group?.querySelector('[data-ui=list-item] [data-ui=button]');if(!button)throw Error('No geographic selection button');button.click()})()`);
   await eventually(()=>evaluate("!!window.mapFixture.geographicSelection"));await delay(650);await ready();
   const located=await evaluate(`(()=>{const entry=window.mapFixture.geographicSelection,m=window.mapFixture.map;return{entry,center:m.getCenter().toArray(),contains:m.getBounds().contains(entry.location.coordinates),marker:!!document.querySelector('[aria-label="Map place: '+CSS.escape(entry.name)+'"]')}})()`);
   if(!located.contains||!located.marker)throw new Error("Selected geographic result was not located with its distinct marker");return located;
@@ -206,7 +206,7 @@ try{
       if(visible.groups.length!==2||visible.groups[0].title!=="Rockdev places"||visible.groups[1].title!=="Places & POIs")throw new Error("Search result types are not visibly distinguished");
       const located=await selectFirstGeographic();results.push({q,visible,located,snapshot:actual.geographic.snapshot});await capture(`search-${q.replaceAll(' ','-')}`);
     }
-    await action(`(()=>{const scope=[...document.querySelectorAll('.ant-segmented-item')].find(item=>item.innerText==='Places & POIs');if(!scope)throw Error('Missing geographic search scope');scope.click()})()`);
+    await action(`(()=>{const scope=[...document.querySelectorAll('[role=radio]')].find(item=>item.innerText==='Places & POIs');if(!scope)throw Error('Missing geographic search scope');scope.click()})()`);
     const scoped=await search("Funchal");if(scoped.groups.length!==1||scoped.groups[0].title!=="Places & POIs")throw new Error("Geographic scope retains Rockdev results");
     await writeFile(join(output,"search-results.json"),JSON.stringify({results,scoped},null,2)+"\n");
   }

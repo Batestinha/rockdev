@@ -1,6 +1,8 @@
+import "../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 import {createRoot} from 'react-dom/client';
 import {useState} from 'react';
-import {ConfigProvider,theme} from 'antd';
+
 import {RockdevOfflineProvider} from '../src/RockdevOfflineContext.js';
 import {PhotoUploadsProvider} from '../src/PhotoUploads.js';
 import {ScannerRevisionHistory} from '../src/ScannerRevisionHistory.js';
@@ -9,7 +11,6 @@ import {LanguageProvider,useLanguage} from '../src/language.js';
 import {initializePreferences} from '../src/workspace-preferences.js';
 import {zeroStatus} from '../../../scripts/tests/workspace-discovery-fixtures.mjs';
 import type {DiscoveryCandidate,DiscoveryScannerHistory} from '@topomare/rockdev-contracts';
-import 'antd/dist/reset.css';
 import '../src/styles.css';
 type Result={passed:boolean;checks:{name:string;passed:boolean}[];snapshots?:{history:DiscoveryScannerHistory}&Record<string,DiscoveryCandidate>;error?:string};
 initializePreferences({language:'en',theme:'light'});
@@ -17,7 +18,7 @@ function Fixture(){
  const {setLanguage}=useLanguage();
  const [result,setResult]=useState<Result>(),[selected,setSelected]=useState('stale'),[busy,setBusy]=useState(false);
  const [dark,setDark]=useState(false),[revisions,setRevisions]=useState<string[]>();
- return <ConfigProvider theme={{algorithm:dark?theme.darkAlgorithm:theme.defaultAlgorithm}}><main style={{maxWidth:700,padding:16,margin:'auto',background:dark?'#141414':'white',color:dark?'white':'#222'}}>
+ return <AppearanceProvider app="fixture" theme={document.documentElement.dataset.theme === "dark" ? "dark" : "light"}><main style={{maxWidth:700,padding:16,margin:'auto',background:dark?'#141414':'white',color:dark?'white':'#222'}}>
   <h1>Rescan replacement verification</h1><button data-run disabled={busy} onClick={()=>{setBusy(true);void fetch('/__validation/postgis',{method:'POST'}).then(r=>r.json()).then(value=>{
    (window as unknown as {rescanValidation:Result}).rescanValidation=value;setResult(value);setBusy(false);
   });}}>Run verification</button>
@@ -30,6 +31,6 @@ function Fixture(){
    <output data-revision-selection style={{overflowWrap:"anywhere"}}>{JSON.stringify(revisions??[result.snapshots.history.currentRevision])}</output>
    <DetectorReviewPanel online={true} canReview={true} status={zeroStatus} candidate={result.snapshots[selected]}/></>:null}
   <details><summary>Validation evidence</summary><pre style={{whiteSpace:'pre-wrap'}}>{JSON.stringify(result?.checks??result,null,2)}</pre></details>
- </main></ConfigProvider>;
+ </main></AppearanceProvider>;
 }
 createRoot(document.getElementById('root')!).render(<LanguageProvider><RockdevOfflineProvider session={{authenticated:true,user:{id:"10000000-0000-4000-8000-000000000099",displayName:"Isolated rescan fixture"}}}><PhotoUploadsProvider><Fixture/></PhotoUploadsProvider></RockdevOfflineProvider></LanguageProvider>);

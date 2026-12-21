@@ -1,4 +1,5 @@
-import { Alert, Image, Space, Typography } from "antd";
+import { Alert, BodyText, Button, DialogPanel, Space } from "@topomare/ui";
+
 import { useEffect, useState } from "react";
 import { CandidateSourceRecordSchema, type CandidateOrigin, type CandidateSourceRecord } from "@topomare/rockdev-contracts";
 import { discoveryJson } from "./detector-review-api.js";
@@ -37,21 +38,31 @@ export function SourceCavePhotos({ candidateId, photos }: { candidateId: string;
   const { t } = useLanguage();
   const [current, setCurrent] = useState(0);
   const [visible, setVisible] = useState(false);
+  const [zoom, setZoom] = useState(1);
   if (!photos.length) return null;
   return <>
-    <Typography.Text type="secondary">{t("These cave photographs come from the source record. They do not count as Rockdev boulder photos.")}</Typography.Text>
-    <Image.PreviewGroup items={photos.map(photo => ({ src: sourceCavePhotoUrl(candidateId, photo), alt: photo.caption }))}
-      preview={{ visible, current, onChange: setCurrent, onVisibleChange: setVisible,
-        countRender: (index, total) => <span>{index} / {total} · {photos[index - 1]?.caption}{photos[index - 1]?.author ? ` · ${photos[index - 1]!.author}` : ''}</span> }}>
+    <BodyText type="secondary">{t("These cave photographs come from the source record. They do not count as Rockdev boulder photos.")}</BodyText>
     {photos.map((photo, index) => <figure className="candidate-source-photo" key={`${photo.role}:${photo.id}`}>
       <button type="button" className="candidate-source-photo-open" aria-label={t('Enlarge source image: {caption}', { caption: photo.caption })}
-        onClick={() => { setCurrent(index); setVisible(true); }}>
+        onClick={() => { setCurrent(index); setZoom(1); setVisible(true); }}>
         <img loading="lazy" alt={photo.caption} src={sourceCavePhotoUrl(candidateId, photo)}/>
         <span>{t('Enlarge image')}</span>
       </button>
-      <figcaption><Typography.Text>{photo.caption}</Typography.Text>{photo.author ? <Typography.Text type="secondary"> · {photo.author}</Typography.Text> : null}</figcaption>
+      <figcaption><BodyText>{photo.caption}</BodyText>{photo.author ? <BodyText type="secondary"> · {photo.author}</BodyText> : null}</figcaption>
     </figure>)}
-    </Image.PreviewGroup>
+    {visible && photos[current] && <DialogPanel open title={photos[current].caption} onDismiss={()=>setVisible(false)}
+      width="min(96vw, 1280px)" actions={<>
+        <Button aria-label={t('Zoom out')} disabled={zoom<=1} onClick={()=>setZoom(zoom/2)}>−</Button>
+        <Button aria-label={t('Zoom in')} disabled={zoom>=8} onClick={()=>setZoom(zoom*2)}>+</Button>
+        <Button disabled={current===0} onClick={()=>{setZoom(1);setCurrent(current-1);}}>{t('Previous')}</Button>
+        <span aria-live="polite">{current+1} / {photos.length} · {photos[current].author}</span>
+        <Button disabled={current+1===photos.length} onClick={()=>{setZoom(1);setCurrent(current+1);}}>{t('Next')}</Button>
+      </>}>
+      <div style={{overflow:'auto',maxHeight:'75vh'}} tabIndex={0} role="region" aria-label={photos[current].caption}>
+        <img alt={photos[current].caption} src={sourceCavePhotoUrl(candidateId,photos[current])}
+          style={{margin:'auto',width:zoom*100+'%',maxWidth:'none',objectFit:'contain'}} />
+      </div>
+    </DialogPanel>}
   </>;
 }
 
@@ -72,12 +83,12 @@ export function CandidateOriginSummary({ origin, candidateId, online = false }: 
   }, [candidateId, online, origin.pipeline, origin.recordUrl]);
   const fields = source && source.fields.length ? source.fields : storedFields(origin);
   const photos = online && candidateId ? source?.photos ?? [] : [];
-  return <Alert type="info" message={t(pipelineLabels[origin.pipeline]??'Imported dataset')} description={<Space direction="vertical">
-    <Typography.Text strong>{origin.label}</Typography.Text>
+  return <Alert tone="info" title={t(pipelineLabels[origin.pipeline]??'Imported dataset')} detail={<Space direction="vertical">
+    <BodyText strong>{origin.label}</BodyText>
     {candidateId ? <SourceCavePhotos candidateId={candidateId} photos={photos}/> : null}
-    {fields.map(field => <div key={`${field.label}:${field.value}`}><Typography.Text type="secondary">{t(field.label)}</Typography.Text> {field.value}</div>)}
-    {reading ? <Typography.Text type="secondary">{t("Reading the source record…")}</Typography.Text> : null}
-    <Typography.Text type="secondary">{origin.attribution}</Typography.Text>
-    <Typography.Text type="secondary">{t("Imported records are leads, not measured geometry. Confirm the rock and its access in the field.")}</Typography.Text>
-  </Space>}/>;
+    {fields.map(field => <div key={`${field.label}:${field.value}`}><BodyText type="secondary">{t(field.label)}</BodyText> {field.value}</div>)}
+    {reading ? <BodyText type="secondary">{t("Reading the source record…")}</BodyText> : null}
+    <BodyText type="secondary">{origin.attribution}</BodyText>
+    <BodyText type="secondary">{t("Imported records are leads, not measured geometry. Confirm the rock and its access in the field.")}</BodyText>
+  </Space>} />;
 }

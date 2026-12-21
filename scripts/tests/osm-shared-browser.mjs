@@ -79,17 +79,17 @@ try{
       if(scenario.curator){
         await page.getByText(t('Shared OSM account')+': '+(scenario.connected?'Synthetic shared mapper':t('Unavailable')),{exact:true}).waitFor();
         assert.equal(await page.getByRole('button',{name:/Connect OSM account|Reconnect OSM account|Ligar conta OSM|Voltar a ligar conta OSM/}).count(),0);
-        await page.locator('.osm-workspace .ant-list-item',{hasText:'Synthetic access point'}).getByRole('button').first().click();
+        await page.locator('.osm-workspace [data-ui=list-item]',{hasText:'Synthetic access point'}).getByRole('button').first().click();
         await page.getByLabel(t('Changeset comment'),{exact:true}).fill('Validate a synthetic access point in the isolated browser fixture');
         await page.getByRole('checkbox',{name:t('I may release these facts and this geometry publicly under the OSM contributor terms. Private notes, photographs and raw tracks are excluded.')}).check();
         await page.getByRole('button',{name:t('Prepare exact changes'),exact:true}).click();
         await page.getByRole('button',{name:t('Approve reviewed changes'),exact:true}).click();
-        await page.locator('.ant-modal-confirm-btns .ant-btn-primary').click();
+        await page.locator('[data-ui=modal-footer] [data-variant=primary]').click();
         await page.getByRole('dialog').waitFor({state:'hidden'});
         const publish=page.getByRole('button',{name:t('Publish to OSM'),exact:true});await publish.waitFor();
         if(scenario.connected){
           assert(await publish.isEnabled());await publish.click();
-          await page.locator('.ant-modal-confirm-btns .ant-btn-primary').click();
+          await page.locator('[data-ui=modal-footer] [data-variant=primary]').click();
           await page.locator(`a[href="${origin}/changeset/901"]`).waitFor();
           assert.equal(candidate.state,'PUBLISHED');
         }else{
@@ -103,7 +103,7 @@ try{
         assert(!report.requests.some(r=>r.path.endsWith('/account')));
       }
       assert.deepEqual(report.pageErrors,[]);assert.deepEqual(report.fixtureErrors,[]);
-      assert.equal(await page.locator('.ant-alert-error:visible').count(),0);
+      assert.equal(await page.locator('[data-ui=alert][data-type=error]:visible').count(),0);
       assert(!report.requests.some(r=>/connect|callback/u.test(r.path)));
       if(output)await page.screenshot({path:join(output,scenario.name+'.png'),fullPage:true});
       results.push({...scenario,passed:true,requests:report.requests});

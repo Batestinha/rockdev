@@ -89,8 +89,8 @@ try{
   });
   assert.equal(boundary.progress,200);assert.equal(boundary.feedback,args.role==='admin'?200:403);assert.equal(boundary.accounts,args.role==='admin'?200:403);record(stage,boundary);
   stage='fresh-startup-deadline';const startedAt=Date.now();
-  await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
-  await page.locator('.ant-select-item-option').filter({hasText:/^Google Maps 3D$/u}).click();
+  await page.getByRole('combobox',{name:'Development renderer',exact:true}).click();
+  await page.locator('[data-ui=select-option]').filter({hasText:/^Google Maps 3D$/u}).click();
   await page.locator('[data-map-renderer="google-maps"] iframe').waitFor({state:'visible',timeout:remainingStartupMs(startedAt)});
   const frame=await googleMapFrame(page);
   await frame.waitForFunction(()=>{const s=window.__rockdevGoogleLive?.snapshot();return s?.native&&s.connected&&s.steady&&s.draws>0&&s.textures>0;},

@@ -1,6 +1,7 @@
+import { Alert, BodyText, Button, Card, Image, Space, Tag } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {useEffect,useState} from "react";
-import {Alert,Button,Card,Image,Space,Tag,Typography} from "antd";
+
 import type {RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {OfflinePhotoReplacementConfirmation} from "./OfflinePhotoReplacement.js";
@@ -25,10 +26,10 @@ function SavedMarkup({operation}:{operation:MarkupDraft}){
     }catch(caught){setError(caught instanceof Error?caught.message:"The saved drawing could not open");}
   };
   return <Card size="small" aria-label={t("Device drawing {value1}", {value1: operation.problem.problemName??operation.localProblemId})}>
-    <Typography.Text>{operation.problem.problemName??t("Device drawing")}</Typography.Text>
+    <BodyText>{operation.problem.problemName??t("Device drawing")}</BodyText>
     {url?<OfflinePhotoMarkup image={operation.markup.image} reference={operation.photo} url={url}/>:
       <Button onClick={()=>void open()}>{t("Open device drawing")}</Button>}
-    {error?<Alert type="warning" message={tm(error)}/>:null}
+    {error?<Alert tone="warning" title={tm(error)} />:null}
   </Card>;
 }
 function Photo({operation,status,batchId}:{operation:PhotoDraft;status?:string|undefined;batchId:string}){
@@ -46,16 +47,16 @@ function Photo({operation,status,batchId}:{operation:PhotoDraft;status?:string|u
   };
   return <Card size="small" aria-label={t("Device photo {value1}", {value1: operation.photo.fileName})}>
     <Space direction="vertical" className="site-detail-stack">
-      <Space wrap><Typography.Text>{operation.photo.fileName}</Typography.Text>
+      <Space wrap><BodyText>{operation.photo.fileName}</BodyText>
         <Tag color={status==="APPLIED"?"green":["REJECTED","REVOKED","STALE"].includes(status??"")?"orange":"blue"}>
           {status==="APPLIED" ? t("Saved in Rockdev") : status==="REVOKED" ? t("Grant required") : status==="REJECTED" ? t("Needs review") : t("Saved on device")}
         </Tag></Space>
-      <Typography.Text type="secondary">{t("{value1} MiB · {value2} × {value3} px", {value1: (operation.photo.byteSize/1048576).toFixed(1), value2: operation.photo.width, value3: operation.photo.height})}</Typography.Text>
-      {url?<Image src={url} alt={t("Device photo {value1}", {value1: operation.photo.fileName})} className="boulder-photo rockdev-saved-photo"/>:
+      <BodyText type="secondary">{t("{value1} MiB · {value2} × {value3} px", {value1: (operation.photo.byteSize/1048576).toFixed(1), value2: operation.photo.width, value3: operation.photo.height})}</BodyText>
+      {url?<Image src={url} alt={t("Device photo {value1}", {value1: operation.photo.fileName})} className="boulder-photo rockdev-saved-photo" />:
         <Button onClick={()=>void open()}>{t("Open device photo")}</Button>}
-      {error?<Alert type="warning" message={tm(error)}/>:null}
+      {error?<Alert tone="warning" title={tm(error)} />:null}
       {url&&operation.kind==="PHOTO_REPLACEMENT"?<>{[...operation.sourceProblems].sort((a,b)=>BigInt(a.stableCode.slice(1))<BigInt(b.stableCode.slice(1))?-1:1).map((problem,index)=><div key={problem.problemId}>
-        <Typography.Text>{problem.stableCode} · {problem.name??t("Carried problem")}</Typography.Text>
+        <BodyText>{problem.stableCode} · {problem.name??t("Carried problem")}</BodyText>
         <OfflinePhotoMarkup image={{sha256:operation.photo.sha256,width:operation.photo.width,height:operation.photo.height}}
           reference={{referenceKind:"JOURNAL_PHOTO",batchId,operationId:operation.operationId,localPhotoId:operation.localPhotoId}}
           url={url} carriedProblem={problem} carriedNumber={index+1}/></div>)}

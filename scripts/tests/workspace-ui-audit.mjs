@@ -6,9 +6,9 @@ import {join} from 'node:path';
 // Runs in the page: every visible, outermost interactive control with its geometry and problems.
 const inspect=`(()=>{
   const shown=e=>{const r=e.getBoundingClientRect(),s=getComputedStyle(e);
-    return r.width>1&&r.height>1&&s.visibility!=='hidden'&&s.display!=='none'&&Number(s.opacity)>0.05&&!e.closest('[hidden],[aria-hidden=true],.ant-tooltip,.sr-only,[inert]');};
+    return r.width>1&&r.height>1&&s.visibility!=='hidden'&&s.display!=='none'&&Number(s.opacity)>0.05&&!e.closest('[hidden],[aria-hidden=true],[data-ui=tooltip],.sr-only,[inert]');};
   const label=e=>(e.getAttribute('aria-label')||e.innerText||e.getAttribute('title')||e.getAttribute('placeholder')||e.value||'').trim().replace(/\\s+/g,' ').slice(0,90);
-  const all=[...document.querySelectorAll('button,a[href],[role=button],[role=tab],[role=menuitem],[role=switch],input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,summary,.ant-select,.ant-segmented-item,.ant-checkbox-wrapper,.ant-radio-button-wrapper,.maplibregl-ctrl button')].filter(shown);
+  const all=[...document.querySelectorAll('button,a[href],[role=button],[role=tab],[role=menuitem],[role=switch],input:not([type=hidden]):not([type=radio]):not([type=checkbox]),select,summary,[data-ui=select],[role=radio],[data-ui=checkbox],[data-ui=radio-button],.maplibregl-ctrl button')].filter(shown);
   // Content of a closed <details> keeps layout but is neither painted nor focusable.
   const collapsed=e=>{const d=e.closest('details:not([open])');return !!d&&e.closest('summary')?.parentElement!==d;};
   const controls=all.filter(e=>!collapsed(e)&&!all.some(o=>o!==e&&o.contains(e)));
@@ -21,7 +21,7 @@ const inspect=`(()=>{
   const scrollable=n=>{const s=getComputedStyle(n);return /(auto|scroll)/.test(s.overflowY+s.overflowX)&&(n.scrollHeight>n.clientHeight+1||n.scrollWidth>n.clientWidth+1);};
   const rows=controls.map(e=>{const full=e.getBoundingClientRect(),r=visibleRect(e);const problems=[];
     const visibleShare=r.width*r.height/Math.max(1,full.width*full.height);
-    if(visibleShare>0.3&&(full.left<-1||full.right>innerWidth+1)&&!e.closest('.ant-segmented,[class*=scroll]'))problems.push('beyond-viewport-x');
+    if(visibleShare>0.3&&(full.left<-1||full.right>innerWidth+1)&&!e.closest('[data-ui=segmented],[class*=scroll]'))problems.push('beyond-viewport-x');
     let clipper=null;for(let n=e.parentElement;n&&n!==document.documentElement;n=n.parentElement){const s=getComputedStyle(n);
       if(/(hidden|clip)/.test(s.overflowX+s.overflowY)&&!scrollable(n)){const c=n.getBoundingClientRect();
         const w=Math.max(0,Math.min(full.right,c.right)-Math.max(full.left,c.left)),h=Math.max(0,Math.min(full.bottom,c.bottom)-Math.max(full.top,c.top));
@@ -51,7 +51,7 @@ export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime
     const data=await evaluate(inspect);report.push({state:name,...data});console.log(JSON.stringify({state:name,problems:data.problems.length,duplicates:data.duplicates.length,overlaps:data.overlaps.length}));};
   // Click the first visible control whose accessible text matches; returns false when absent.
   const press=async(pattern,scope='body')=>evaluate(`(()=>{const re=new RegExp(${JSON.stringify(pattern)},'i');
-    const e=[...document.querySelector(${JSON.stringify(scope)})?.querySelectorAll('button,[role=button],[role=tab],summary,.ant-segmented-item,a[href],[role=menuitem]')??[]]
+    const e=[...document.querySelector(${JSON.stringify(scope)})?.querySelectorAll('button,[role=button],[role=tab],summary,[role=radio],a[href],[role=menuitem]')??[]]
       .find(e=>e.getClientRects().length&&re.test((e.getAttribute('aria-label')||e.innerText||'').trim()));if(!e)return false;e.click();return true;})()`);
   const step=async(name,actions)=>{try{for(const a of actions){const ok=await a();if(ok===false)throw Error('control not found');}await snap(name);}
     catch(error){report.push({state:name,unreachable:String(error)});console.log(JSON.stringify({state:name,unreachable:String(error)}));}};
@@ -65,7 +65,7 @@ export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime
     const base=`${query}map=-9.09066,38.44043,13,0`;
     await reset(base);
     await step(`${device}-01-map`,[]);
-    report.push({state:`${device}-layout`,boxes:await evaluate(`[...['.ant-layout','.app-shell-content','.rockdev-map-workspace','.rockdev-results','.rockdev-results > div','.rockdev-map-frame','[data-map-renderer=maplibre]','.site-map-surface','.site-map','.maplibregl-canvas','.workspace-task-rail','.workspace-top-bar','#workspace-context']].map(sel=>{
+    report.push({state:`${device}-layout`,boxes:await evaluate(`[...['[data-ui=layout]','.app-shell-content','.rockdev-map-workspace','.rockdev-results','.rockdev-results > div','.rockdev-map-frame','[data-map-renderer=maplibre]','.site-map-surface','.site-map','.maplibregl-canvas','.workspace-task-rail','.workspace-top-bar','#workspace-context']].map(sel=>{
       const e=document.querySelector(sel);if(!e)return {sel,missing:true};const r=e.getBoundingClientRect(),c=getComputedStyle(e);
       return {sel,rect:[r.left,r.top,r.width,r.height].map(Math.round),position:c.position,display:c.display,height:c.height,offsetParent:e.offsetParent?.className?.toString().slice(0,60)??null,hidden:e.hidden};})`)});
     await step(`${device}-02-measure`,[()=>press('^Medir distância$','.map-toolbar')]);
@@ -80,7 +80,7 @@ export async function runWorkspaceUiAudit({cdp,evaluate,eventually,delay,runtime
     await step(`${device}-05-list`,[()=>press('^Lista$')]);
     await step(`${device}-06-filters`,[()=>press('^Filtros$')]);
     await reset(base);
-    await step(`${device}-07-place`,[()=>press('^Lista$'),async()=>{await delay(800);return evaluate(`(()=>{const e=[...document.querySelectorAll('.ant-tree-node-content-wrapper a,.ant-tree-title a,.browse-result a,.ant-list-item a, .ant-tree-title button')].find(e=>e.getClientRects().length);if(!e)return false;e.click();return true;})()`);}]);
+    await step(`${device}-07-place`,[()=>press('^Lista$'),async()=>{await delay(800);return evaluate(`(()=>{const e=[...document.querySelectorAll('[role=treeitem] > div a,[role=treeitem] button a,.browse-result a,[data-ui=list-item] a, [role=treeitem] button button')].find(e=>e.getClientRects().length);if(!e)return false;e.click();return true;})()`);}]);
     for(const [index,dest] of [['08','work'],['09','paths'],['10','discovery'],['11','offline'],['11b','osm']]){
       await reset(base);
       await step(`${device}-${index}-${dest}`,[()=>evaluate(`(()=>{const e=[...document.querySelectorAll('[data-destination=${dest}]')].find(e=>e.getClientRects().length);if(!e)return false;e.click();return true;})()`)]);

@@ -103,7 +103,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  const destination=async name=>{const toggle=page.locator('.workspace-menu-toggle');
   if(await toggle.isVisible()&&await toggle.getAttribute('aria-expanded')==='false')await toggle.click();
   await page.locator('.workspace-task-rail button[data-destination]').filter({hasText:new RegExp('^'+name+'$')}).click();};
- const openTrails=async()=>{await destination('Paths');await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.getByRole('button',{name:'Draw trail',exact:true}).first().click();};
+ const openTrails=async()=>{await destination('Paths');await page.locator('[role=radio]').filter({hasText:/^Trails$/}).click();await page.getByRole('button',{name:'Draw trail',exact:true}).first().click();};
  checkpoint('open-offline');await destination('Offline');
  await page.getByRole('button',{name:'Enable offline access',exact:true}).click();
  await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByLabel('Confirm PIN',{exact:true}).fill('123456');
@@ -133,8 +133,8 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('Actual production bundle draws a free trail, moves its first endpoint, closes a loop, survives zoom and saves independently');
  if(process.env.ROCKDEV_TEST_AUTHORED_TRAILS_3D==='1'){
   const select=async name=>{
-   await page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})}).locator('.ant-select-selector').click();
-   await page.locator('.ant-select-item-option').filter({hasText:new RegExp('^'+name+'$')}).click();
+   await page.getByRole('combobox',{name:'Development renderer',exact:true}).click();
+   await page.locator('[data-ui=select-option]').filter({hasText:new RegExp('^'+name+'$')}).click();
   };
   checkpoint('cesium-trail');await select('Cesium ion');
   await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
@@ -164,7 +164,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  assert.equal(fixture.writes.length,2);assert.equal([...fixture.records.values()][0].revision,2);assert.equal([...fixture.records.values()][0].name,'Sesimbra trail 1');
  functional.push('Clearing a trail name receives a stable locality name and number without blocking Save');
  // The trail card lists what OpenStreetMap still needs for each section and offers the contribution.
- await panel.locator('.trail-osm-section .ant-collapse-header').click();
+ await panel.locator('.trail-osm-section [data-ui=collapse-header]').click();
  await panel.locator('.trail-osm-checklist li').first().waitFor();
  assert.match(await panel.locator('.trail-osm-checklist').innerText(),/Section 1[\s\S]*details missing/);
  assert(await panel.getByRole('button',{name:'Contribute to OpenStreetMap',exact:true}).isEnabled());
@@ -193,7 +193,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('Actual compiled Sector panel exposes Draw approach with parking and no access points');
  await page.screenshot({path:join(output,'draw-approach-restored.png')});
  const approach=page.getByRole('region',{name:'Draw an approach to this sector',exact:true});
- await approach.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Parking attachment (optional)',exact:true})}).locator('.ant-select-selector').click();
+ await approach.getByRole('combobox',{name:'Parking attachment (optional)',exact:true}).click();
  await page.getByText('Existing parking without access point',{exact:true}).last().click();
  await nativeMapSnapshot(page,'maplibre');await add([-9.1495,38.75]);
  await page.waitForFunction(()=>!document.body.textContent.includes('Finding the mapped path…'));
@@ -251,8 +251,8 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  await add([near[0]-.0001,near[1]+.0001]);await maybeNewTrail();await add(near);await page.getByRole('button',{name:'Path point 2',exact:true}).waitFor();
  await panel.getByText('Connect to or follow an existing path',{exact:true}).click();
  await panel.getByRole('button',{name:'Find nearby shared paths',exact:true}).click();
- const pathSelect=panel.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Shared trail section',exact:true})});
- await pathSelect.locator('.ant-select-selector').click();await page.locator('.ant-select-item-option').filter({hasText:existing.path.segmentId.slice(0,8)}).click();
+ const pathSelect=panel.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'Shared trail section',exact:true})});
+ await pathSelect.getByRole('combobox').click();await page.locator('[data-ui=select-option]').filter({hasText:existing.path.segmentId.slice(0,8)}).click();
  await panel.getByRole('button',{name:'Join drawing at the nearest point on this path',exact:true}).click();
  await page.waitForFunction(()=>document.body.textContent.includes('Entry point'));
  await page.waitForTimeout(500);assert.equal(fixture.networkEdits.length,1);
@@ -274,7 +274,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  await page.reload({waitUntil:'domcontentloaded'});await page.locator('canvas.maplibregl-canvas').waitFor();
  await destination('Offline');await page.getByRole('button',{name:'Unlock offline workspace',exact:true}).click();
  await page.getByLabel('6–12 digit PIN',{exact:true}).fill('123456');await page.getByRole('button',{name:'Unlock',exact:true}).click();await page.getByRole('button',{name:'Lock',exact:true}).waitFor();
- await destination('Paths');await page.locator('.ant-segmented-item-label').filter({hasText:/^Trails$/}).click();await page.waitForTimeout(2000);
+ await destination('Paths');await page.locator('[role=radio]').filter({hasText:/^Trails$/}).click();await page.waitForTimeout(2000);
  await panel.getByRole('button',{name:'Draw trail',exact:true}).waitFor();assert.equal(await panel.getByRole('button',{name:'Resume drawing',exact:true}).count(),0);
  await page.screenshot({path:join(output,'discard-after-confirm.png')});
  functional.push('Discard cancellation retains the drawing; immediate reload after editor clearance preserves encrypted deletion through PIN unlock');

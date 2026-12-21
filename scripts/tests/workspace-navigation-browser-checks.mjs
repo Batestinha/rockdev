@@ -14,7 +14,7 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
   // The toolbar's Route tool is the panel's only entry point; a closed panel is not rendered.
   const panel=page.locator('.rockdev-navigation-panel'),routeTool=page.locator('.map-toolbar button[aria-pressed]').first();
   await routeTool.waitFor({timeout:60000});
-  // Ant Design retains the fading loading icon in the accessible name until
+  // The browser can retain the fading loading icon in the accessible name until
   // its animation finishes. Disabled-state checks still gate real clicks.
   const calculate=language=>panel.getByRole('button',{name:language==='pt'?/Calcular itinerário$/:/Calculate route$/});
   assert.equal(await panel.count(),0,'Navigation starts closed');
@@ -80,7 +80,7 @@ export async function runWorkspaceNavigationChecks(page,{functional,output,setNa
   assert.equal(await panel.getByRole('button',{name:'Recenter',exact:true}).count(),0);
   for(const [mode,label] of [['walking','Walking'],['cycling','Cycling'],['car','Car']]){
     // Travel mode is a segmented control with icons.
-    await panel.locator('.ant-segmented-item').filter({hasText:label}).click();
+    await panel.locator('[role=radio]').filter({hasText:label}).click();
     const response=await calculateRoute(calculate('en'));
     assert.equal(response.request().postDataJSON().mode,mode);
     await start.waitFor();assert.equal(await panel.locator('[role="alert"]').count(),0);

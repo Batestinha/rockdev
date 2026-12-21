@@ -95,8 +95,13 @@ try{
  },{binding,provider:args.provider,probe:installGoogleRenderFrameProbe.toString()});
  await tapControl('.rockdev-map-legend > summary');
  if(args.provider==='google-maps'){
-  await page.evaluate(()=>{const input=document.querySelector('[role="combobox"][aria-label="Development renderer"]');input?.closest('.ant-select')?.setAttribute('data-mobile-renderer','true');});
-  await tapControl('[data-mobile-renderer] .ant-select-selector');await tapControl('.ant-select-item-option[title="Google Maps 3D"]');
+  await page.evaluate(()=>{const input=document.querySelector('[role="combobox"][aria-label="Development renderer"]');input?.closest('[data-ui=select]')?.setAttribute('data-mobile-renderer','true');});
+  await tapControl('[data-mobile-renderer] [role=combobox]');
+  await until(()=>page.evaluate(()=>[...document.querySelectorAll('[data-ui=select-option]')].some(option=>{
+   if(option.textContent.trim()!=='Google Maps 3D')return false;
+   option.setAttribute('data-google-option','true');return true;
+  })));
+  await tapControl('[data-google-option]');
  }
  // Selecting a development provider also enables 3D. Do not toggle it off.
  if(!await page.evaluate(()=>document.querySelector('[role="switch"][aria-label="Enable 3D view"]')?.getAttribute('aria-checked')==='true'))

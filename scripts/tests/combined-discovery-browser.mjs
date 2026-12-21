@@ -153,8 +153,8 @@ try{
     if(role==='admin'){
       const adminUrl=new URL(url);adminUrl.searchParams.set('panel','administration');await page.goto(adminUrl.href);
       const title=language==='pt'?'Processamento e aprendizagem da descoberta':'Discovery processing & learning';
-      await eventually(()=>page.evaluate(title=>[...document.querySelectorAll('.ant-collapse-header')].some(e=>e.textContent.includes(title)),title));
-      await page.evaluate(title=>{[...document.querySelectorAll('.ant-collapse-header')].find(e=>e.textContent.includes(title)).setAttribute('data-community-panel','true');},title);
+      await eventually(()=>page.evaluate(title=>[...document.querySelectorAll('[data-ui=collapse-header]')].some(e=>e.textContent.includes(title)),title));
+      await page.evaluate(title=>{[...document.querySelectorAll('[data-ui=collapse-header]')].find(e=>e.textContent.includes(title)).setAttribute('data-community-panel','true');},title);
       await page.locator('[data-community-panel]').click();
       const copy=language==='pt'?'As confirmações e correções habituais':'Ordinary place confirmations and corrections';
       await eventually(()=>page.evaluate(copy=>document.body.textContent.includes(copy),copy));

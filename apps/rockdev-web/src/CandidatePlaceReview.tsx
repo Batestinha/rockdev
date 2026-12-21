@@ -1,8 +1,9 @@
+import { Alert, BodyParagraph, BodyText, Button, ComboBox, Heading, Input, Space } from "@topomare/ui";
 import {opportunityDefinition} from '@topomare/rockexplorer/climbing/place-domain';
 import {loadRopedSectors} from './roped-api.js';
 import {useLanguage} from './language.js';
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Input,Select,Space,Typography} from 'antd';
+
 import type {DiscoveryCandidate,DiscoveryPlaceReviewRequest} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV4,RockdevPlaceLifecycle} from './current-places.js';
 import {candidateDisplay,lifecyclePresentation} from './presentation-registry.js';
@@ -30,15 +31,13 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
   },[candidate.objectId]);
   const savedId=candidate.reviewedPlaceId??draft.placeId;
   if(savedId)return <section aria-label={t("Saved development place")} className="candidate-place-review">
-    <Alert type="success" message={t("Place stage: {value1}", {value1: lifecyclePresentation[(savedPlace?.lifecycle??candidate.status) as RockdevPlaceLifecycle]?.label??'Saved'})}
-      description={t("This candidate is now a development place. Add photos and topos here or return later.")}
-      action={<Button onClick={()=>onOpen?.(savedId)}>{t("Open place")}</Button>}/>
+    <Alert tone="success" title={t("Place stage: {value1}", {value1: lifecyclePresentation[(savedPlace?.lifecycle??candidate.status) as RockdevPlaceLifecycle]?.label??'Saved'})} detail={t("This candidate is now a development place. Add photos and topos here or return later.")} action={<Button onClick={()=>onOpen?.(savedId)}>{t("Open place")}</Button>} />
     {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<RockdevMediaPanel placeId={savedId} {...(candidate.candidateKind==='POTENTIAL_CLIFF'?{placeKind:'CLIFF'}:{})} compact
       {...(drawpileClientOrigin?{drawpileClientOrigin}:{})} {...(drawpileConfigurationError?{drawpileConfigurationError}:{})}/>:null}
   </section>;
   if(candidate.superseded)return null;
-  if(consumed||candidate.status==='BUSTED')return <Alert type="info" message={t('Busted opportunity')} description={t('This opportunity was consumed negatively. It is hidden unless busted opportunities are shown.')}/>;
-  if(definition.scope==='AREA')return <section aria-label={t('Area opportunity')}><Typography.Paragraph>{t('Creating or importing a boulder inside this area consumes it successfully. The new boulder retains its opportunity provenance.')}</Typography.Paragraph><Button disabled={!online||!canReview} loading={busy} onClick={()=>void bust()}>{t('Mark opportunity busted')}</Button>{error?<Alert type="error" message={tm(error)}/>:null}</section>;
+  if(consumed||candidate.status==='BUSTED')return <Alert tone="info" title={t('Busted opportunity')} detail={t('This opportunity was consumed negatively. It is hidden unless busted opportunities are shown.')} />;
+  if(definition.scope==='AREA')return <section aria-label={t('Area opportunity')}><BodyParagraph>{t('Creating or importing a boulder inside this area consumes it successfully. The new boulder retains its opportunity provenance.')}</BodyParagraph><Button disabled={!online||!canReview} busy={busy} onClick={()=>void bust()}>{t('Mark opportunity busted')}</Button>{error?<Alert tone="error" title={tm(error)} />:null}</section>;
   const blockedPhotos=pendingPhotos(draft).length>0&&(stage==='BUSTED'||['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind));
   const save=async()=>{
     if(saving.current||blockedPhotos)return;
@@ -53,20 +52,19 @@ export function CandidatePlaceReview({candidate,online,canReview,canTransition,c
     finally{saving.current=false;setBusy(false);}
   };
   return <section aria-label={t("Review candidate into place")} className="candidate-place-review">
-    <Typography.Title level={5}>{t("Review into a development place")}</Typography.Title>
-    <Typography.Paragraph>{t('Convert this direct opportunity into its corresponding climbing place. The opportunity disappears and its provenance stays with the place.')}{['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind) ? t(" This will be saved as a search area. It identifies a place to look for boulders.") : null}</Typography.Paragraph>
+    <Heading level={5}>{t("Review into a development place")}</Heading>
+    <BodyParagraph>{t('Convert this direct opportunity into its corresponding climbing place. The opportunity disappears and its provenance stays with the place.')}{['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind) ? t(" This will be saved as a search area. It identifies a place to look for boulders.") : null}</BodyParagraph>
     <Space direction="vertical" className="site-detail-stack">
-      <label>{t("Place name")}<Input aria-label={t("Reviewed place name")} value={name} maxLength={240} disabled={busy} onChange={e=>setName(e.target.value)}/></label>
-      {candidate.candidateKind==='POTENTIAL_CLIFF'?<label>{t('Sector')}<Select aria-label={t('Cliff sector')} showSearch optionFilterProp="label" value={parentId} options={sectors} onChange={setParentId}/></label>:null}
-      <label>{t("Place stage")}<Select aria-label={t("Reviewed place stage")} className="site-detail-stack" value={stage} disabled={busy} onChange={setStage}
-        options={Object.entries(lifecyclePresentation).filter(([value])=>value==='DEVELOPMENT_STARTED').map(([value,item])=>({value,label:t(item.label),disabled:value!=='DEVELOPMENT_STARTED'&&!canTransition}))}/></label>
+      <label>{t("Place name")}<Input aria-label={t("Reviewed place name")} value={name} maxLength={240} disabled={busy} onChange={e=>setName(e.target.value)} /></label>
+      {candidate.candidateKind==='POTENTIAL_CLIFF'?<label>{t('Sector')}<ComboBox aria-label={t('Cliff sector')} searchable searchField="label" value={parentId} options={sectors} onChange={setParentId} /></label>:null}
+      <label>{t("Place stage")}<ComboBox aria-label={t("Reviewed place stage")} className="site-detail-stack" value={stage} disabled={busy} onChange={setStage} options={Object.entries(lifecyclePresentation).filter(([value])=>value==='DEVELOPMENT_STARTED').map(([value,item])=>({value,label:t(item.label),disabled:value!=='DEVELOPMENT_STARTED'&&!canTransition}))} /></label>
       {!['CLIFF_TO_APRON','SCOUTING_AREA'].includes(candidate.candidateKind)?<PhotoPicker draftKey={draftKey} canAdd={canAddPhoto} disabled={busy} selectDisabled={stage==='BUSTED'} online={online}/>:null}
-      {blockedPhotos?<Alert type="warning" message={t("Remove the selected photos before saving this place as Busted.")}/>:null}
-      {error?<Alert type="error" message={tm(error)}/>:null}
-      <Button type="primary" loading={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos||candidate.candidateKind==='POTENTIAL_CLIFF'&&!parentId} onClick={()=>void save()}>{t("Save")}</Button>
+      {blockedPhotos?<Alert tone="warning" title={t("Remove the selected photos before saving this place as Busted.")} />:null}
+      {error?<Alert tone="error" title={tm(error)} />:null}
+      <Button variant="primary" busy={busy} disabled={!online||!canReview||!name.trim()||blockedPhotos||candidate.candidateKind==='POTENTIAL_CLIFF'&&!parentId} onClick={()=>void save()}>{t("Save")}</Button>
       <Button disabled={!online||!canReview||busy} onClick={()=>void bust()}>{t('Mark opportunity busted')}</Button>
-      {!canReview?<Typography.Text type="secondary">{t("Place creation permission is required to review candidates.")}</Typography.Text>:null}
-      <Typography.Text type="secondary">{["CLIFF_TO_APRON","SCOUTING_AREA"].includes(candidate.candidateKind) ? t("A search area does not assert that an individual boulder exists.") : candidate.candidateKind==='POTENTIAL_CLIFF'?t('This is a scanner lead. Record an independent field observation before treating it as established.'): t("The first saved photo moves the boulder into early development automatically.")}</Typography.Text>
+      {!canReview?<BodyText type="secondary">{t("Place creation permission is required to review candidates.")}</BodyText>:null}
+      <BodyText type="secondary">{["CLIFF_TO_APRON","SCOUTING_AREA"].includes(candidate.candidateKind) ? t("A search area does not assert that an individual boulder exists.") : candidate.candidateKind==='POTENTIAL_CLIFF'?t('This is a scanner lead. Record an independent field observation before treating it as established.'): t("The first saved photo moves the boulder into early development automatically.")}</BodyText>
     </Space>
   </section>;
 }

@@ -1,4 +1,5 @@
-import {Button,Checkbox,InputNumber,Popover,Select,Space,Typography} from "antd";
+import { BodyText, Button, Checkbox, ComboBox, InputNumber, Popover } from "@topomare/ui";
+
 import {CHARACTERISTIC_FILTER_CATALOG,CharacteristicFilterQueryV2Schema,
   type CharacteristicFilterQueryV2} from "@topomare/rockdev-contracts";
 import {useLanguage} from "./language.js";
@@ -22,16 +23,10 @@ export const CharacteristicFilterControl=memo(function CharacteristicFilterContr
           onChange(event.target.checked?CharacteristicFilterQueryV2Schema.parse([...value,{key:entry.key}]):
             value.filter(filter=>filter.key!==entry.key));
         }}>{t(entry.label)}</Checkbox>
-        <Typography.Text type="secondary">{t(entry.description)}</Typography.Text>
+        <BodyText type="secondary">{t(entry.description)}</BodyText>
         {selected?entry.facets.map(facet=><label key={facet.id}>{t(facet.label)}
-          {facet.kind==="stars"?<Select mode="multiple" aria-label={`${t(entry.label)} ${t(facet.label)}`} allowClear
-            value={(value.find(filter=>filter.key===entry.key&&filter.facetId===facet.id)?.value as number[]|undefined)??[]}
-            options={[1,2,3].map(stars=>({value:stars,label:t("{count} stars",{count:stars})}))}
-            onChange={stars=>update(entry.key,facet.id,stars.length?stars:undefined)}/>
-            :<InputNumber aria-label={`${t(entry.label)} ${t(facet.label)}`} min={facet.minimum??0} max={facet.maximum??100000} step={facet.minimum===0.01?0.1:1}
-              {...("unit" in facet&&facet.unit?{addonAfter:facet.unit}:{})}
-              value={(value.find(filter=>filter.key===entry.key&&filter.facetId===facet.id)?.value as number|undefined)??null}
-              onChange={number=>update(entry.key,facet.id,number??undefined)}/>}</label>):null}
+          {facet.kind==="stars"?<ComboBox multiple aria-label={`${t(entry.label)} ${t(facet.label)}`} clearable value={(value.find(filter=>filter.key===entry.key&&filter.facetId===facet.id)?.value as number[]|undefined)??[]} options={[1,2,3].map(stars=>({value:stars,label:t("{count} stars",{count:stars})}))} onChange={stars=>update(entry.key,facet.id,stars.length?stars:undefined)} />
+            :<InputNumber aria-label={`${t(entry.label)} ${t(facet.label)}`} min={facet.minimum??0} max={facet.maximum??100000} step={facet.minimum===0.01?0.1:1} {...("unit" in facet&&facet.unit?{addonAfter:facet.unit}:{})} value={(value.find(filter=>filter.key===entry.key&&filter.facetId===facet.id)?.value as number|undefined)??null} onChange={number=>update(entry.key,facet.id,number??undefined)} />}</label>):null}
       </section>;
     })}
     {value.length?<Button size="small" onClick={()=>onChange([])}>{t("Clear characteristics")}</Button>:null}

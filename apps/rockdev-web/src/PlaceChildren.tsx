@@ -1,5 +1,6 @@
+import { Alert, Button, LoadingIndicator } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Alert,Button,Spin} from 'antd';
+
 import {PlaceChildList} from '@topomare/rockexplorer';
 import type {RockdevPlaceV4} from './current-places.js';
 import {loadPlaceTreeChildren} from './place-api.js';
@@ -21,8 +22,8 @@ export function PlaceChildren({placeId,online,offlinePlaces,revision,onSelect,on
   return()=>controller.abort();
  },[placeId,online,offlinePlaces,revision,retry]);
  if(state.id!==placeId)return null;
- return <>{state.loading?<Spin size="small" aria-label={t('Loading')}/>:null}
-  {state.error?<Alert type="warning" message={t('Could not load related places')} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>}/>:null}
+ return <>{state.loading?<LoadingIndicator size="small" aria-label={t('Loading')} />:null}
+  {state.error?<Alert tone="warning" title={t('Could not load related places')} action={<Button onClick={()=>setRetry(n=>n+1)}>{t('Retry')}</Button>} />:null}
   <PlaceChildList children={state.places} onSelect={onSelect} onHighlight={onHighlight}/>
  </>;
 }

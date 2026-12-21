@@ -1,9 +1,10 @@
+import { Alert, BodyParagraph, BodyText, Button, Descriptions, InputNumber, Slider, Space, TextArea } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {WorkspacePanel} from "./WorkspacePanel.js";
 import type {WorkspaceMapEditing} from "./workspace-map-editing.js";
 import {RockdevBoulderPositionRequestSchema} from '@topomare/rockdev-contracts';
 import type {RockdevPlaceV4,RockdevPlaceV5} from './current-places.js';
-import {Alert,Button,Descriptions,Input,InputNumber,Slider,Space,Typography} from "antd";
+
 import {RotateCcw} from "lucide-react";
 import {useCallback,useEffect,useMemo,useState} from "react";
 import {loadPlaceDetail,loadPlaceTreeChildren,positionBoulder} from "./place-api.js";
@@ -122,34 +123,29 @@ export function SketchClusterEditor({cluster,open,onMapChange,onClose,onDone}:{
   const changed=transform.east!==0||transform.north!==0||transform.rotationDegrees!==0||transform.scale!==1;
   return <WorkspacePanel title={t("Correct sketch placement")} open={open} onClose={()=>{if(!busy)onClose();}}>
     <Space direction="vertical" size="middle" style={{width:"100%"}}>
-      {error?<Alert type="error" message={tm(error)}/>:null}
-      <Typography.Paragraph>{cluster.parentName?t("The sketch-placed Boulders of {value1} move as one body: drag the handle on the map to shift them, then turn and resize the arrangement below. Their drawn arrangement is kept.",{value1:cluster.parentName})
-        :t("The sketch-placed Boulders move as one body: drag the handle on the map to shift them, then turn and resize the arrangement below. Their drawn arrangement is kept.")}</Typography.Paragraph>
+      {error?<Alert tone="error" title={tm(error)} />:null}
+      <BodyParagraph>{cluster.parentName?t("The sketch-placed Boulders of {value1} move as one body: drag the handle on the map to shift them, then turn and resize the arrangement below. Their drawn arrangement is kept.",{value1:cluster.parentName})
+        :t("The sketch-placed Boulders move as one body: drag the handle on the map to shift them, then turn and resize the arrangement below. Their drawn arrangement is kept.")}</BodyParagraph>
       <Descriptions size="small" column={1} items={[
         {key:"count",label:t("Sketch-placed Boulders"),children:loadingChildren?t("Loading…"):String(pending.length)},
         {key:"shift",label:t("Shift"),children:t("{value1} m",{value1:translationMetres(transform).toFixed(1)})},
-      ]}/>
+      ]} />
       <label>{t("Rotation (degrees, clockwise)")}
         <Space style={{width:"100%"}} align="center">
-          <Slider style={{width:180}} min={-180} max={180} step={0.5} value={transform.rotationDegrees} disabled={busy}
-            onChange={value=>setTransform(current=>({...current,rotationDegrees:value}))}/>
-          <InputNumber aria-label={t("Rotation (degrees, clockwise)")} min={-180} max={180} step={0.5} value={transform.rotationDegrees} disabled={busy}
-            onChange={value=>setTransform(current=>({...current,rotationDegrees:value??0}))}/>
+          <Slider style={{width:180}} min={-180} max={180} step={0.5} value={transform.rotationDegrees} disabled={busy} onChange={value=>setTransform(current=>({...current,rotationDegrees:value}))} />
+          <InputNumber aria-label={t("Rotation (degrees, clockwise)")} min={-180} max={180} step={0.5} value={transform.rotationDegrees} disabled={busy} onChange={value=>setTransform(current=>({...current,rotationDegrees:value??0}))} />
         </Space></label>
       <label>{t("Scale")}
         <Space style={{width:"100%"}} align="center">
-          <Slider style={{width:180}} min={SKETCH_SCALE_RANGE[0]} max={SKETCH_SCALE_RANGE[1]} step={0.01} value={transform.scale} disabled={busy}
-            marks={{1:"1×"}} onChange={value=>setTransform(current=>({...current,scale:clampSketchScale(value)}))}/>
-          <InputNumber aria-label={t("Scale")} min={SKETCH_SCALE_RANGE[0]} max={SKETCH_SCALE_RANGE[1]} step={0.05} value={transform.scale} disabled={busy}
-            onChange={value=>setTransform(current=>({...current,scale:clampSketchScale(value??1)}))}/>
+          <Slider style={{width:180}} min={SKETCH_SCALE_RANGE[0]} max={SKETCH_SCALE_RANGE[1]} step={0.01} value={transform.scale} disabled={busy} marks={{1:"1×"}} onChange={value=>setTransform(current=>({...current,scale:clampSketchScale(value)}))} />
+          <InputNumber aria-label={t("Scale")} min={SKETCH_SCALE_RANGE[0]} max={SKETCH_SCALE_RANGE[1]} step={0.05} value={transform.scale} disabled={busy} onChange={value=>setTransform(current=>({...current,scale:clampSketchScale(value??1)}))} />
         </Space></label>
       <Button icon={<RotateCcw size={16}/>} disabled={busy||!changed} onClick={()=>setTransform(IDENTITY_SKETCH_TRANSFORM)}>{t("Reset to the sketch placement")}</Button>
-      <Input.TextArea aria-label={t("Correction reason")} placeholder={t("Reason for this correction (applied to every Boulder)")} maxLength={2000}
-        value={reason} disabled={busy} onChange={event=>setReason(event.target.value)}/>
-      <Typography.Text type="secondary">{offline.online?t("Saving positions every Boulder of the cluster by hand; Mergin-synchronized Boulders go through Mergin.")
-        :t("Saving keeps these positions on your device until Rockdev checks them when connected.")}</Typography.Text>
+      <TextArea aria-label={t("Correction reason")} placeholder={t("Reason for this correction (applied to every Boulder)")} maxLength={2000} value={reason} disabled={busy} onChange={event=>setReason(event.target.value)} />
+      <BodyText type="secondary">{offline.online?t("Saving positions every Boulder of the cluster by hand; Mergin-synchronized Boulders go through Mergin.")
+        :t("Saving keeps these positions on your device until Rockdev checks them when connected.")}</BodyText>
       <Space wrap>
-        <Button type="primary" loading={busy} disabled={loadingChildren||!changed||points.length<2} onClick={()=>void submit()}>{t("Save {value1} Boulder positions",{value1:points.length})}</Button>
+        <Button variant="primary" busy={busy} disabled={loadingChildren||!changed||points.length<2} onClick={()=>void submit()}>{t("Save {value1} Boulder positions",{value1:points.length})}</Button>
         <Button disabled={busy} onClick={()=>onDone()}>{t("Discard draft")}</Button>
       </Space>
     </Space>

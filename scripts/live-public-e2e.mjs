@@ -399,8 +399,8 @@ async function run(role,mobile){
     await step('notifications',async()=>{
       await page.getByRole('button',{name:/^Notifications, \d+ unread$/u}).click();
       await page.getByText('Notifications',{exact:true}).last().waitFor({timeout:10000});
-      const open=await page.locator('.ant-drawer').isVisible();
-      await page.locator('.ant-drawer-close').click();
+      const open=await page.locator('[data-ui=drawer]').isVisible();
+      await page.locator('[data-ui=drawer-close]').click();
       return {open};
     });
     await step('role-capabilities',async()=>{

@@ -1,3 +1,4 @@
+import "../src/ui.css";
 import {useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {PhotoSourcePicker} from '../src/PhotoSourcePicker.js';

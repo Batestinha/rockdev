@@ -24,7 +24,7 @@ const surfaces=[['map','/?view=map','.site-map'],['browse','/?view=browse','.roc
   ['place',`/?place=${place}&tab=overview`,'#workspace-context'],['access',`/?place=${phoneSector.placeId}&tab=access`,'#workspace-context'],
   ['media',`/?place=${place}&tab=media`,'#workspace-context'],['discovery','/?panel=discovery','#workspace-context'],
   ['administration','/?panel=administration','#workspace-context'],['offline','/?panel=offline','#workspace-context'],
-  ['paths','/?view=map','#workspace-context'],['notifications','/?view=map','.ant-drawer-open .ant-drawer-content']];
+  ['paths','/?view=map','#workspace-context'],['notifications','/?view=map','[data-ui=drawer]']];
 
 for(const engine of engines){
   let browser;
@@ -82,7 +82,7 @@ for(const engine of engines){
       page.on('response',response=>{const url=new URL(response.url());if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/platform-api/'))
         report.requests.push({method:response.request().method(),path:url.pathname,query:url.search,status:response.status()});});
       await context.tracing.start({screenshots:true,snapshots:true,sources:false});
-      // Inspect the settled surface, including portal drawers and Ant Design's
+      // Inspect the settled surface, including portal drawers and the application's
       // loading-mask/theme transitions. A fixed sleep sampled intermediate
       // colors and controls still moving outside the viewport on CI.
       const settle=async()=>{
@@ -112,7 +112,7 @@ for(const engine of engines){
               indexedDB:'indexedDB' in window,webCrypto:!!crypto.subtle,opfs:!!navigator.storage?.getDirectory},
             mapCanvas:!!document.querySelector('canvas.maplibregl-canvas'),
             inspectorHidden:document.querySelector('#workspace-context')?.hidden,
-            overlayErrors:[...document.querySelectorAll('.thematic-layer-panel .ant-alert-error')].map(element=>element.textContent),
+            overlayErrors:[...document.querySelectorAll('.thematic-layer-panel [data-ui=alert][data-type=error]')].map(element=>element.textContent),
             smallTargets:controls.filter(c=>!c.disabled&&(c.width<44||c.height<44))};
         });
         if(name==='map')assert.equal(data.inspectorHidden,true,'A fresh map must keep its empty inspector closed');

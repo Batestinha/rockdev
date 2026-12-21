@@ -159,7 +159,7 @@ async function savedRockTypesPaint(){
 try{
  await step('public-login',async()=>{
   if(resumed){await page.goto(location,{waitUntil:'domcontentloaded'});
-   await page.locator('nav[aria-label="Views"],a[href*="/platform-api/v1/auth/login"],.ant-card:has(h2)').first().waitFor({timeout:45000});
+   await page.locator('nav[aria-label="Views"],a[href*="/platform-api/v1/auth/login"],[data-ui=card]:has(h2)').first().waitFor({timeout:45000});
    if(await page.getByRole('heading',{name:'RockDev offline',exact:true}).isVisible()){
     await unlock();return {resumedProfile:true,nativeOfflineUnlock:true};
    }
@@ -246,7 +246,7 @@ try{
   if(options['import-pack']){
    await openAdvanced();await area.locator('input[type="file"]').setInputFiles(options['import-pack']);
    await Promise.race([area.getByText('Available offline',{exact:true}).first().waitFor({timeout:180000}),
-    area.locator('.ant-alert-error').waitFor({timeout:180000}).then(async()=>{throw Error('Map import rejected: '+(await area.locator('.ant-alert-error').innerText()).slice(0,200));})]);
+    area.locator('[data-ui=alert][data-type=error]').waitFor({timeout:180000}).then(async()=>{throw Error('Map import rejected: '+(await area.locator('[data-ui=alert][data-type=error]').innerText()).slice(0,200));})]);
    await area.getByRole('button',{name:'Save or resume protected photos for this area',exact:true}).click();
    await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
    assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
@@ -274,14 +274,14 @@ try{
   }return null;},selection.requestId);}
   assert.equal(pack.schemaVersion,8);
   if(previousTerminalPack){assert.notEqual(pack.packId,previousTerminalPack.packId);
-   await area.locator('.ant-alert-error').waitFor({state:'hidden',timeout:30000});}
+   await area.locator('[data-ui=alert][data-type=error]').waitFor({state:'hidden',timeout:30000});}
   // Real packs verify the national archive at a paced rate and yield the
   // shared work lane between files. Queue delay can exceed an hour;
   // a terminal pack failure still rejects immediately.
   const preparationTimeout=90*60*1000;
   // Save area offline continues from preparation into download, verification and photos without further input.
-  await Promise.race([area.locator('.ant-alert-success').getByText('Available offline',{exact:true}).waitFor({timeout:preparationTimeout}),
-   area.locator('.ant-alert-error').waitFor({timeout:preparationTimeout}).then(()=>{throw Error('The map pack reached a terminal state before saving');})]);
+  await Promise.race([area.locator('[data-ui=alert][data-type=success]').getByText('Available offline',{exact:true}).waitFor({timeout:preparationTimeout}),
+   area.locator('[data-ui=alert][data-type=error]').waitFor({timeout:preparationTimeout}).then(()=>{throw Error('The map pack reached a terminal state before saving');})]);
   await area.getByText(/protected photos checked/u).waitFor({timeout:180000});
   assert.ok(requests.filter(r=>r.path==='/api/v12/rockdev/offline/workspace'&&r.status===200).length>refreshCount);
   const manifest=await page.evaluate(async id=>{
@@ -341,8 +341,8 @@ try{
    await page.getByRole('button',{name:'Offline',exact:true}).click();
    await page.getByRole('region',{name:'Offline',exact:true}).getByRole('button',{name:'Queue and receipts',exact:true}).click();
    const queue=page.getByRole('region',{name:'Offline queue and receipts',exact:true});
-   await queue.locator('.ant-collapse-header').first().click();
-   const text=await queue.locator('.ant-descriptions-item').filter({hasText:'Batch'}).first().innerText();
+   await queue.locator('[data-ui=collapse-header]').first().click();
+   const text=await queue.locator('[data-ui=descriptions] dl > div').filter({hasText:'Batch'}).first().innerText();
    retainedBatchId=text.match(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/u)?.[0];assert.ok(retainedBatchId);
   }
   for(let i=0;i<120;i++){const applied=receipts.flatMap(r=>r.results??[]).find(r=>r.status==='APPLIED'&&r.assignedNumber&&r.drawingRevisionId);if(applied){
@@ -353,7 +353,7 @@ try{
    }
    const queue=page.getByRole('region',{name:'Offline queue and receipts',exact:true});
    await queue.getByText('Saved in Rockdev',{exact:true}).waitFor({timeout:30000});
-   if(!options['resume-draft'])await queue.locator('.ant-collapse-header').first().click();
+   if(!options['resume-draft'])await queue.locator('[data-ui=collapse-header]').first().click();
    const committedBatch=receipts.find(receipt=>receipt.results.some(result=>result.operationId===applied.operationId));
    await queue.getByText(committedBatch.batchId,{exact:true}).waitFor();
    await queue.getByText('APPLIED',{exact:true}).waitFor();

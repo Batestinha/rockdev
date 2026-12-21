@@ -1,4 +1,5 @@
-import { Alert, Button, Result, Spin } from "antd";
+import { Alert, Button, LoadingIndicator, Result } from "@topomare/ui";
+
 import { LogIn, LogOut } from "lucide-react";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 
@@ -116,26 +117,21 @@ export function AuthGate({
   useEffect(() => void load(), [load]);
 
   if (state.kind === "LOADING") {
-    return <Spin fullscreen tip={labels?.checking ?? "Checking access…"} />;
+    return <LoadingIndicator fullScreen label={labels?.checking ?? "Checking access…"} />;
   }
   if (state.kind === "ANONYMOUS") {
     return (
-      <Result
-        status="info"
-        title={labels?.signInTitle ?? "Sign in to Topomare"}
-        subTitle={labels?.signInDescription ?? "Your account determines which applications and records are available."}
-        extra={<>
-          <Button type="primary" icon={<LogIn size={17} />} href={loginUrl()} onClick={resetSignInAttempt}>
+      <Result status="info" title={labels?.signInTitle ?? "Sign in to Topomare"} subTitle={labels?.signInDescription ?? "Your account determines which applications and records are available."} extra={<>
+          <Button variant="primary" icon={<LogIn size={17} />} href={loginUrl()} onClick={resetSignInAttempt}>
             {labels?.signIn ?? "Sign in"}
           </Button>
           {anonymousExtra ? <div style={{marginTop:12}}>{anonymousExtra}</div> : null}
-        </>}
-      />
+        </>} />
     );
   }
   if (state.kind === "ERROR") {
     return offlineFallback ??
-      <Alert type="error" showIcon message={labels?.sessionError ?? "Could not check your session"} description={state.message} />;
+      <Alert tone="error" withIcon title={labels?.sessionError ?? "Could not check your session"} detail={state.message} />;
   }
   return <>{children(state.session)}</>;
 }
@@ -155,7 +151,7 @@ export function SignOutButton({label="Sign out"}:{label?:string}) {
     }
   };
   return (
-    <Button icon={<LogOut size={16} />} loading={busy} onClick={() => void logout()}>
+    <Button icon={<LogOut size={16} />} busy={busy} onClick={() => void logout()}>
       {label}
     </Button>
   );

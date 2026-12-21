@@ -130,7 +130,7 @@ try{
  stage='label-policy-and-encoded-tiles';const proof=await page.evaluate(()=>window.detailFixture.policyProof());record(stage,proof);
  await page.screenshot({path:join(args.output,'recovered.png')});report.passed=true;
 }catch(error){report.error=stage==='machine-login'?'Machine login failed':String(error.stack).slice(0,4500);report.stage=stage;
- if(stage==='machine-login')report.loginStructure=await page?.evaluate(()=>({origin:location.origin,path:location.pathname,title:document.title,username:!!document.querySelector('#username'),mfa:!!document.querySelector('#topomare-mfa-code'),canvas:!!document.querySelector('canvas'),signIn:!!document.querySelector('a[href*="/auth/login"]'),errorTitle:document.querySelector('.ant-result-title')?.textContent})).catch(()=>({unavailable:true}));
+ if(stage==='machine-login')report.loginStructure=await page?.evaluate(()=>({origin:location.origin,path:location.pathname,title:document.title,username:!!document.querySelector('#username'),mfa:!!document.querySelector('#topomare-mfa-code'),canvas:!!document.querySelector('canvas'),signIn:!!document.querySelector('a[href*="/auth/login"]'),errorTitle:document.querySelector('[data-ui=result] h2')?.textContent})).catch(()=>({unavailable:true}));
  if(authenticated)report.failureState=await page?.evaluate(()=>window.detailFixture?.snapshot()).catch(()=>undefined);process.exitCode=1;if(authenticated)await page?.screenshot({path:join(args.output,'failure.png')}).catch(()=>{});}
 finally{
  if(context)await context.close().catch(()=>{});if(webdriver)await webdriver.close().catch(()=>{});if(device)await device.close().catch(()=>{});

@@ -52,10 +52,10 @@ export async function runWorkspaceLocationChecks(page,{functional,output,counts}
     const enable=page.getByRole('switch',{name:'Enable 3D view',exact:true});if(!await enable.isChecked())await enable.click();
     if(name!=='Cesium ion'){
       // Renderer testing lives in Administration → Providers and diagnostics.
-      const renderer=page.locator('.ant-select').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})});
+      const renderer=page.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'Development renderer',exact:true})});
       if(!await renderer.isVisible())await page.locator('.workspace-account-actions button').filter({hasText:'Administration'}).first().click();
-      await renderer.locator('.ant-select-selector').click();
-      await page.locator('.ant-select-item-option').filter({hasText:name}).click();
+      await renderer.getByRole('combobox').click();
+      await page.locator('[data-ui=select-option]').filter({hasText:name}).click();
     }
     if(name==='Cesium ion')await page.waitForFunction(()=>window.__rockdevCesiumDiagnostics?.().phase==='ready',undefined,{timeout:60000});
     else await page.waitForFunction(()=>document.querySelector('[data-map-renderer="google-maps"] iframe')?.contentWindow?.__rockdevGoogleFixture?.creations===1);

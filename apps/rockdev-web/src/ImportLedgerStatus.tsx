@@ -1,4 +1,5 @@
-import {Collapse,Space,Typography} from 'antd';
+import { Accordion, BodyParagraph, BodyText, Space } from "@topomare/ui";
+
 import {z} from 'zod';
 import {ledger,type sources} from './imports-api.js';
 import {useLanguage} from './language.js';
@@ -26,23 +27,23 @@ export function SourceImportStatus({climbs,showReview}:{climbs:NonNullable<z.inf
     showReview&&awaitingReview>0&&t('{count} awaiting review',{count:awaitingReview}),
     failed>0&&(failed===1?t('1 import issue'):t('{count} import issues',{count:failed})),
   ];
-  return <Typography.Text type="secondary">{details.filter(Boolean).join(' · ')}</Typography.Text>;
+  return <BodyText type="secondary">{details.filter(Boolean).join(' · ')}</BodyText>;
 }
 
 export function ImportLedgerStatus({row}:{row:z.infer<typeof ledger>['entries'][number]}) {
   const {t}=useLanguage();
   const reason=(code:string)=>t(reasons[code]??code.replace(/_/g,' '));
   const version=(n:number|null|undefined)=>n==null?t('Awaiting verification'):t('Revision {number}',{number:n});
-  return <><Typography.Text type="secondary">{t(row.receipt?'Delivered':row.blockers.length?'Processing blocked':'Awaiting verification')}</Typography.Text>
-    {row.blockers.length?<Typography.Paragraph>{row.blockers.map(reason).join(' · ')}</Typography.Paragraph>:null}
+  return <><BodyText type="secondary">{t(row.receipt?'Delivered':row.blockers.length?'Processing blocked':'Awaiting verification')}</BodyText>
+    {row.blockers.length?<BodyParagraph>{row.blockers.map(reason).join(' · ')}</BodyParagraph>:null}
     {[...new Set((row.continuations??[]).map(item=>item.action))].filter(action=>action!=='wait_current_consumer').map(action=>
-      <Typography.Paragraph key={action}>{reason(action)}</Typography.Paragraph>)}
-    <Collapse ghost items={[{key:'verification',label:t('Delivery and verification'),children:<Space direction="vertical" size={2}>
-      {row.workState?<Typography.Text>{reason(row.workState)}</Typography.Text>:null}
-      {row.recovery?<Typography.Text>{reason(row.recovery.state)}</Typography.Text>:null}
-      {row.requirements?.length?<Typography.Text>{t('Required evidence')} · {row.requirements.map(reason).join(' · ')}</Typography.Text>:null}
-      {row.receipt?<Typography.Text>{t('Owner receipt')} · {row.receipt.id} · {version(row.receipt.revision)}</Typography.Text>:null}
-      <Typography.Text>RockExplorer · {version(row.ownerRevision)}</Typography.Text>
-      {(['rockdev','rockdb'] as const).map((key,i)=>{const app=row.applications[key];return <Typography.Text key={key}>{['RockDev','RockDB'][i]} · {app&&!app.available?t('Unavailable'):version(app?.revision)}</Typography.Text>;})}
-    </Space>}]}/></>;
+      <BodyParagraph key={action}>{reason(action)}</BodyParagraph>)}
+    <Accordion flat sections={[{key:'verification',label:t('Delivery and verification'),children:<Space direction="vertical" size={2}>
+      {row.workState?<BodyText>{reason(row.workState)}</BodyText>:null}
+      {row.recovery?<BodyText>{reason(row.recovery.state)}</BodyText>:null}
+      {row.requirements?.length?<BodyText>{t('Required evidence')} · {row.requirements.map(reason).join(' · ')}</BodyText>:null}
+      {row.receipt?<BodyText>{t('Owner receipt')} · {row.receipt.id} · {version(row.receipt.revision)}</BodyText>:null}
+      <BodyText>RockExplorer · {version(row.ownerRevision)}</BodyText>
+      {(['rockdev','rockdb'] as const).map((key,i)=>{const app=row.applications[key];return <BodyText key={key}>{['RockDev','RockDB'][i]} · {app&&!app.available?t('Unavailable'):version(app?.revision)}</BodyText>;})}
+    </Space>}]} /></>;
 }

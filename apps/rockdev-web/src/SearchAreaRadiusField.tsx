@@ -1,4 +1,5 @@
-import { Button, InputNumber, Space, Typography } from "antd";
+import { BodyText, Button, InputNumber, Space } from "@topomare/ui";
+
 import { useEffect, useState } from "react";
 import {SEARCH_AREA_RADIUS_MAX_METRES,SEARCH_AREA_RADIUS_MIN_METRES,SearchAreaRadiusMetresSchema} from '@topomare/rockdev-contracts';
 import {type RockdevPlaceV5} from './current-places.js';
@@ -35,11 +36,11 @@ export function SearchAreaRadiusField({ place, online, canEdit, onSaved, onPrevi
     onPreview?.(undefined);
   }, [place.placeId, place.geometryRevision]);
   useEffect(() => () => onPreview?.(undefined), [onPreview]);
-  if (!place.labelPoint || !place.footprint) return <Typography.Text type="secondary">{t('Not positioned')}</Typography.Text>;
+  if (!place.labelPoint || !place.footprint) return <BodyText type="secondary">{t('Not positioned')}</BodyText>;
   if (measured === undefined) {
-    return <Typography.Text type="secondary">{t("This search area keeps its mapped outline.")}</Typography.Text>;
+    return <BodyText type="secondary">{t("This search area keeps its mapped outline.")}</BodyText>;
   }
-  if (!online || !canEdit) return <Typography.Text>{t("Radius (m)")}: {measured}</Typography.Text>;
+  if (!online || !canEdit) return <BodyText>{t("Radius (m)")}: {measured}</BodyText>;
   const parsed = SearchAreaRadiusMetresSchema.safeParse(radius);
   const changed = parsed.success && parsed.data !== measured;
   const change = (value: number | null) => {
@@ -67,20 +68,12 @@ export function SearchAreaRadiusField({ place, online, canEdit, onSaved, onPrevi
     }
   };
   return <Space direction="vertical" size="small">
-    <Typography.Text>{t("Radius (m)")}</Typography.Text>
+    <BodyText>{t("Radius (m)")}</BodyText>
     <Space wrap>
-      <InputNumber
-        aria-label={t("Radius (m)")}
-        min={SEARCH_AREA_RADIUS_MIN_METRES}
-        max={SEARCH_AREA_RADIUS_MAX_METRES}
-        step={1}
-        precision={0}
-        value={radius ?? null}
-        onChange={value => change(typeof value === "number" && Number.isFinite(value) ? value : null)}
-      />
-      <Button size="small" type="primary" disabled={!changed} loading={saving} onClick={() => void save()}>{t("Save radius")}</Button>
+      <InputNumber aria-label={t("Radius (m)")} min={SEARCH_AREA_RADIUS_MIN_METRES} max={SEARCH_AREA_RADIUS_MAX_METRES} step={1} precision={0} value={radius ?? null} onChange={value => change(typeof value === "number" && Number.isFinite(value) ? value : null)} />
+      <Button size="small" variant="primary" disabled={!changed} busy={saving} onClick={() => void save()}>{t("Save radius")}</Button>
     </Space>
-    <Typography.Text type="secondary">{t("Circle around the marked point. From 5 to 500 m.")}</Typography.Text>
-    {radiusError ? <Typography.Text type="danger">{tm(radiusError)}</Typography.Text> : null}
+    <BodyText type="secondary">{t("Circle around the marked point. From 5 to 500 m.")}</BodyText>
+    {radiusError ? <BodyText type="danger">{tm(radiusError)}</BodyText> : null}
   </Space>;
 }

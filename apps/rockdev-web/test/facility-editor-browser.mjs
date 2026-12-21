@@ -19,7 +19,7 @@ try{
   const control=page.getByRole('combobox',{name,exact:true});
   await control.press('ArrowDown');
   const list=await control.getAttribute('aria-controls');
-  await page.locator('.ant-select-dropdown').filter({has:page.locator('#'+list)}).getByText(value,{exact:true}).click();
+  await page.locator('[data-ui=select-menu]').filter({has:page.locator('#'+list)}).getByText(value,{exact:true}).click();
   await page.keyboard.press('Escape');
  };
  await page.getByRole('textbox',{name:'Name',exact:true}).fill('Trama Plural');

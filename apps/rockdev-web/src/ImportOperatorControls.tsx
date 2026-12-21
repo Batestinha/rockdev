@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, Checkbox, ComboBox, ConfirmAction, Field, Form, Input, LoadingIndicator, PasswordField, Space } from "@topomare/ui";
 import {useEffect,useMemo,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Form,Input,Popconfirm,Select,Space,Spin,Typography} from 'antd';
+
 import {z} from 'zod';
 import {ImportsError,jsonBody,readImports} from './imports-api.js';
 import type {ProviderSettings,ProviderAccount} from './import-provider-settings.js';
@@ -36,10 +37,10 @@ export function ImportAutomation({canOperate,onChanged}:{canOperate:boolean;onCh
     catch(e){setError(message(e));}finally{setBusy(false);setRefresh(n=>n+1);}
   }
   return <WorkflowSection title={t('Global import processing')}>
-    {current?<Space wrap><Typography.Text strong role="status">{t(paused?'Import processing is paused':'Import processing is active')}</Typography.Text>
-      {canOperate?<Popconfirm title={t(paused?'Resume processing for all sources?':'Pause processing for all sources?')} onConfirm={change} okText={t('Confirm')} cancelText={t('Cancel')}>
-        <Button loading={busy}>{t(paused?'Resume processing':'Pause processing')}</Button></Popconfirm>:null}</Space>:data?.error?null:<Spin/>}
-    {error||data?.error?<Alert type="error" message={t(error||'Unable to load source information.')} action={<Button onClick={()=>{setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>}/>:null}
+    {current?<Space wrap><BodyText strong role="status">{t(paused?'Import processing is paused':'Import processing is active')}</BodyText>
+      {canOperate?<ConfirmAction title={t(paused?'Resume processing for all sources?':'Pause processing for all sources?')} cancelLabel={t('Cancel')} confirm={{ onPress: change, label: t('Confirm') }}>
+        <Button busy={busy}>{t(paused?'Resume processing':'Pause processing')}</Button></ConfirmAction>:null}</Space>:data?.error?null:<LoadingIndicator />}
+    {error||data?.error?<Alert tone="error" title={t(error||'Unable to load source information.')} action={<Button onClick={()=>{setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>} />:null}
   </WorkflowSection>;
 }
 
@@ -54,15 +55,15 @@ export function ImportNotices({account}:{account?:string}){
     try{setSaved(await readImports(path,channels,jsonBody('PUT',{...current,[key]:checked,expected:current})));}
     catch(e){setError(message(e));}finally{setBusy(false);}
   }
-  return <Space direction="vertical" size={4}><Typography.Text>{t(account?'Notify me when this account needs sign-in':'Notify me when no provider account can process a task')}</Typography.Text>
+  return <Space direction="vertical" size={4}><BodyText>{t(account?'Notify me when this account needs sign-in':'Notify me when no provider account can process a task')}</BodyText>
     <Space><Checkbox disabled={!current||busy} checked={!!current?.email} onChange={e=>void change('email',e.target.checked)}>{t('Email')}</Checkbox>
       <Checkbox disabled={!current||busy} checked={!!current?.whatsapp} onChange={e=>void change('whatsapp',e.target.checked)}>WhatsApp</Checkbox></Space>
-    {error||result?.error?<Alert type="error" message={t(error||'Unable to load source information.')} action={<Button onClick={()=>{setSaved(undefined);setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>}/>:null}
+    {error||result?.error?<Alert tone="error" title={t(error||'Unable to load source information.')} action={<Button onClick={()=>{setSaved(undefined);setError('');setRefresh(n=>n+1);}}>{t('Reload')}</Button>} />:null}
   </Space>;
 }
 
 export function AddImportAccount({revision,onAdded,onCancel,onReload}:{revision:number;onAdded:(id:string)=>void;onCancel:()=>void;onReload:()=>void}){
-  const {t}=useLanguage(),[provider,setProvider]=useState('openai'),[access,setAccess]=useState<'subscription'|'api'>('subscription');
+  const {t,tm}=useLanguage(),[provider,setProvider]=useState('openai'),[access,setAccess]=useState<'subscription'|'api'>('subscription');
   const [name,setName]=useState(''),[email,setEmail]=useState(''),[secret,setSecret]=useState(''),[endpoint,setEndpoint]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   const requestId=useMemo(()=>crypto.randomUUID(),[name,email,secret,endpoint,access,provider]);
@@ -76,23 +77,21 @@ export function AddImportAccount({revision,onAdded,onCancel,onReload}:{revision:
       setSecret('');onAdded(saved.id);
     }catch(e){setError(message(e));}finally{setBusy(false);}
   }
-  return <Form layout="vertical" disabled={busy} onFinish={()=>void save()}>
-    <Form.Item label={t('Account name')}><Input aria-label={t('Account name')} value={name} maxLength={120} onChange={e=>setName(e.target.value)}/></Form.Item>
-    <Form.Item label={t('Provider')}><Select aria-label={t('Provider')} value={provider} options={providers.map(value=>({value,label:value}))}
-      onChange={v=>{setProvider(v);setSecret('');setEndpoint('');if(!subscriptions.includes(v))setAccess('api');}}/></Form.Item>
-    <Form.Item label={t('Access type')}><Select aria-label={t('Access type')} value={access} options={[{value:'api',label:'API'},...(subscriptions.includes(provider)?[{value:'subscription',label:t('Subscription')}]:[])]}
-      onChange={v=>{setAccess(v);setSecret('');setEndpoint('');}}/></Form.Item>
-    {api?<><Form.Item label={t('Account email')}><Input aria-label={t('Account email')} type="email" autoComplete="off" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></Form.Item>
-      <Form.Item label={t('API credential')}><Input.Password aria-label={t('API credential')} autoComplete="new-password" maxLength={16384} value={secret} onChange={e=>setSecret(e.target.value)}/></Form.Item>
-      <Form.Item label={t('API endpoint')}><Input aria-label={t('API endpoint')} type="url" maxLength={1000} value={endpoint} onChange={e=>setEndpoint(e.target.value)}/></Form.Item></>:null}
-    {error?<Alert type="error" message={t(error)} action={error===stale?<Button onClick={onReload}>{t('Reload')}</Button>:null}/>:null}
-    <Space><Button type="primary" htmlType="submit" loading={busy} disabled={!name.trim()||(api&&(!compatible&&!secret||!!secret&&!email.trim()||compatible&&!endpoint.trim()))}>{t('Add provider account')}</Button>
+  return <Form layout="vertical" disabled={busy} onValidSubmit={()=>void save()}>
+    <Field label={t('Account name')}><Input aria-label={t('Account name')} value={name} maxLength={120} onChange={e=>setName(e.target.value)} /></Field>
+    <Field label={t('Provider')}><ComboBox aria-label={t('Provider')} value={provider} options={providers.map(value=>({value,label:value}))} onChange={v=>{setProvider(v);setSecret('');setEndpoint('');if(!subscriptions.includes(v))setAccess('api');}} /></Field>
+    <Field label={t('Access type')}><ComboBox aria-label={t('Access type')} value={access} options={[{value:'api',label:'API'},...(subscriptions.includes(provider)?[{value:'subscription',label:t('Subscription')}]:[])]} onChange={v=>{setAccess(v);setSecret('');setEndpoint('');}} /></Field>
+    {api?<><Field label={t('Account email')}><Input aria-label={t('Account email')} type="email" autoComplete="off" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)} /></Field>
+      <Field label={t('API credential')}><PasswordField aria-label={t('API credential')} autoComplete="new-password" maxLength={16384} value={secret} onChange={e=>setSecret(e.target.value)} /></Field>
+      <Field label={t('API endpoint')}><Input aria-label={t('API endpoint')} type="url" maxLength={1000} value={endpoint} onChange={e=>setEndpoint(e.target.value)} /></Field></>:null}
+    {error?<Alert tone="error" title={tm(error)} action={error===stale?<Button onClick={onReload}>{t('Reload')}</Button>:null} />:null}
+    <Space><Button variant="primary" type="submit" busy={busy} disabled={!name.trim()||(api&&(!compatible&&!secret||!!secret&&!email.trim()||compatible&&!endpoint.trim()))}>{t('Add provider account')}</Button>
       <Button onClick={()=>{setSecret('');onCancel();}}>{t('Cancel')}</Button></Space>
   </Form>;
 }
 
 function VerifyAccount({account,data,onVerified}:{account:ProviderAccount;data:ProviderSettings;onVerified:()=>void}){
-  const {t}=useLanguage(),[model,setModel]=useState(''),[option,setOption]=useState<string>(),[test,setTest]=useState<z.infer<typeof testResult>>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const {t,tm}=useLanguage(),[model,setModel]=useState(''),[option,setOption]=useState<string>(),[test,setTest]=useState<z.infer<typeof testResult>>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const retry=useRef<{model:string;option:string|undefined;id:string}|undefined>(undefined);
   const options=data.options.filter(v=>v.provider===account.provider&&v.accessType===account.accessType);
   const [attempt,setAttempt]=useState(0),pending=test&&['queued','running'].includes(test.state);
@@ -118,20 +117,18 @@ function VerifyAccount({account,data,onVerified}:{account:ProviderAccount;data:P
       reasoningSettings:options.find(v=>v.id===option)?.reasoningSettings??{},needsVision:true})));retry.current=undefined;}catch{setError('Could not start model verification.');}finally{setBusy(false);}
   }
   return <Space direction="vertical" size={4}>
-    <Form layout="vertical" disabled={busy||!!pending} onFinish={()=>void verify()}>
-      {options.length?<Form.Item label={t('Saved model configuration')}><Select allowClear aria-label={t('Saved model configuration')} value={option}
-        options={options.map(v=>({value:v.id,label:[v.model,...v.reasoning,...v.preferences].join(' · ')}))}
-        onChange={v=>{setOption(v);setModel(options.find(o=>o.id===v)?.model??'');}}/></Form.Item>:null}
-      <Form.Item label={t('Model to verify')}><Input aria-label={t('Model to verify')} value={model} maxLength={160} onChange={e=>{setModel(e.target.value);setOption(undefined);}}/></Form.Item>
-      <Button htmlType="submit" disabled={!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(model.trim())} loading={busy}>{t('Verify model access')}</Button>
+    <Form layout="vertical" disabled={busy||!!pending} onValidSubmit={()=>void verify()}>
+      {options.length?<Field label={t('Saved model configuration')}><ComboBox clearable aria-label={t('Saved model configuration')} value={option} options={options.map(v=>({value:v.id,label:[v.model,...v.reasoning,...v.preferences].join(' · ')}))} onChange={v=>{setOption(v);setModel(options.find(o=>o.id===v)?.model??'');}} /></Field>:null}
+      <Field label={t('Model to verify')}><Input aria-label={t('Model to verify')} value={model} maxLength={160} onChange={e=>{setModel(e.target.value);setOption(undefined);}} /></Field>
+      <Button type="submit" disabled={!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/.test(model.trim())} busy={busy}>{t('Verify model access')}</Button>
     </Form>
-    {test?<Typography.Text role="status">{t('Model verification')} · {t(test.state)}{test.errorCode?' · '+test.errorCode.replace(/_/g,' '):''}</Typography.Text>:null}
-    {error?<Alert type="error" message={t(error)} action={pending?<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>:null}/>:null}
+    {test?<BodyText role="status">{t('Model verification')} · {t(test.state)}{test.errorCode?' · '+test.errorCode.replace(/_/g,' '):''}</BodyText>:null}
+    {error?<Alert tone="error" title={tm(error)} action={pending?<Button onClick={()=>setAttempt(n=>n+1)}>{t('Refresh')}</Button>:null} />:null}
   </Space>;
 }
 
 export function ImportAccountControls({account,data,onChanged}:{account:ProviderAccount;data:ProviderSettings;onChanged:()=>void}){
-  const {t}=useLanguage(),[replacement,setReplacement]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const {t,tm}=useLanguage(),[replacement,setReplacement]=useState<string>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const path='/agent-connections/'+account.id,enabled=account.enabled??account.state!=='disabled';
   const others=data.accounts.filter(v=>v.id!==account.id&&v.provider===account.provider&&v.accessType===account.accessType&&(v.enabled??v.state!=='disabled'));
   async function apply(method:string,suffix:string,body:Record<string,unknown>){
@@ -141,16 +138,16 @@ export function ImportAccountControls({account,data,onChanged}:{account:Provider
   }
   return <Space direction="vertical">
     <Space wrap><Button disabled={busy} onClick={()=>void apply('PATCH','',{enabled:!enabled})}>{t(enabled?'Disable account':'Enable account')}</Button>
-      <Popconfirm title={t('Remove this provider account?')} onConfirm={()=>apply('DELETE','',{confirmConnectionId:account.id})} okText={t('Remove')} cancelText={t('Cancel')}>
-        <Button danger disabled={busy}>{t('Remove account')}</Button></Popconfirm></Space>
+      <ConfirmAction title={t('Remove this provider account?')} cancelLabel={t('Cancel')} confirm={{ onPress: ()=>apply('DELETE','',{confirmConnectionId:account.id}), label: t('Remove') }}>
+        <Button destructive disabled={busy}>{t('Remove account')}</Button></ConfirmAction></Space>
     <VerifyAccount account={account} data={data} onVerified={onChanged}/>
-    <Form.Item label={t('Replace provider account')}><Space direction="vertical">
-      <Typography.Text type="secondary">{t('Add an account with the new credentials and verify its models. Switching moves its routing preferences and disables the old account.')}</Typography.Text>
-      <Select aria-label={t('Replacement account')} placeholder={t('Replacement account')} value={replacement} disabled={busy} options={others.map(v=>({value:v.id,label:v.name}))} onChange={setReplacement}/>
-      <Popconfirm title={t('Switch routing to this replacement?')} okText={t('Confirm')} cancelText={t('Cancel')} onConfirm={()=>apply('POST','/replace',{replacementId:replacement})}>
-        <Button disabled={!replacement||busy}>{t('Use replacement account')}</Button></Popconfirm>
-    </Space></Form.Item>
+    <Field label={t('Replace provider account')}><Space direction="vertical">
+      <BodyText type="secondary">{t('Add an account with the new credentials and verify its models. Switching moves its routing preferences and disables the old account.')}</BodyText>
+      <ComboBox aria-label={t('Replacement account')} placeholder={t('Replacement account')} value={replacement} disabled={busy} options={others.map(v=>({value:v.id,label:v.name}))} onChange={setReplacement} />
+      <ConfirmAction title={t('Switch routing to this replacement?')} cancelLabel={t('Cancel')} confirm={{ label: t('Confirm'), onPress: ()=>apply('POST','/replace',{replacementId:replacement}) }}>
+        <Button disabled={!replacement||busy}>{t('Use replacement account')}</Button></ConfirmAction>
+    </Space></Field>
     <ImportNotices account={account.id}/>
-    {error?<Alert type="error" message={t(error)} action={error===stale?<Button onClick={onChanged}>{t('Reload')}</Button>:null}/>:null}
+    {error?<Alert tone="error" title={tm(error)} action={error===stale?<Button onClick={onChanged}>{t('Reload')}</Button>:null} />:null}
   </Space>;
 }

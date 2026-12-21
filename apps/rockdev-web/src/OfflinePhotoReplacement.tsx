@@ -1,7 +1,8 @@
+import { Alert, BodyText, Button, ConfirmAction, Space } from "@topomare/ui";
 import {useLanguage} from './language.js';
 import {ZodError} from "zod";
 import {useState} from "react";
-import {Alert,Button,Popconfirm,Space,Typography} from "antd";
+
 import {ROCKDEV_OFFLINE_MARKUP_MAXIMUM_PIXELS,type RockdevOfflineOperationV9} from "@topomare/rockdev-contracts";
 import {useRockdevOffline} from "./RockdevOfflineContext.js";
 import {photoDeclaration} from "./media-api.js";
@@ -43,14 +44,14 @@ export function OfflinePhotoReplacementCapture({photoId,boulderId}:{photoId:stri
   };
   return <Space direction="vertical" className="site-detail-stack">
     {!selecting?<Button onClick={()=>setSelecting(true)}>{t("Replace saved photo on device")}</Button>:<>
-      <Typography.Text>{t("The original photo and problem details remain available. Redraw each carried problem before confirming the replacement.")}</Typography.Text>
+      <BodyText>{t("The original photo and problem details remain available. Redraw each carried problem before confirming the replacement.")}</BodyText>
       <PhotoSourcePicker label="Replacement photo selection" inputLabel="Replacement photo" disabled={saving}
         onFiles={files=>{setFile(files[0]);setError(undefined);}}/>
-      {file?<Typography.Text>{file.name}</Typography.Text>:null}
-      <Space><Button type="primary" loading={saving} disabled={!file} onClick={()=>void save()}>{t("Save replacement on device")}</Button>
+      {file?<BodyText>{file.name}</BodyText>:null}
+      <Space><Button variant="primary" busy={saving} disabled={!file} onClick={()=>void save()}>{t("Save replacement on device")}</Button>
         <Button disabled={saving} onClick={()=>{setSelecting(false);setFile(undefined);}}>{t("Cancel")}</Button></Space>
     </>}
-    {error?<Alert type="warning" message={tm(error)}/>:null}
+    {error?<Alert tone="warning" title={tm(error)} />:null}
   </Space>;
 }
 
@@ -71,16 +72,12 @@ export function OfflinePhotoReplacementConfirmation({operation,batchId}:{operati
       replacement:{batchId,operationId:operation.operationId,localReplacementId:operation.localReplacementId}}]);
   }catch(caught){setError(caught instanceof ZodError?caught.issues[0]?.message:caught instanceof Error?caught.message:"Confirmation could not be retained");}finally{setSaving(false);}};
   return <Space direction="vertical" className="site-detail-stack">
-    <Typography.Text>{t("{value1} of {value2} carried problems drawn on device", {value1: drawn.size, value2: operation.sourceProblems.length})}</Typography.Text>
-    {confirmation?<Alert type={confirmation.receipt?.status==="APPLIED"?"success":
-        ["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"")?"warning":"info"}
-      message={confirmation.receipt?.status==="APPLIED" ? t("Replacement confirmed in Rockdev") : ["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"") ? t("Replacement needs review") : t("Confirmation saved on device")}
-      description={["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"") ? t("Review the original photo's replacement when connected. The device photo and drawings remain available here.") : t("Rockdev verifies the native drawing and current grants before publishing. Original photo and problem versions are retained.")}/>:
-      <Popconfirm title={t("Confirm this replacement when connected?")} okText={t("Save confirmation")} cancelText={t("Keep draft")}
-        description={t("Rockdev will verify every carried drawing before replacing the active photo. Original versions remain in history.")}
-        onConfirm={()=>void confirm()}>
-        <Button loading={saving} disabled={!complete||!offline.canCapture("rockdev.photo.add")||!offline.canCapture("rockdev.topo.draw")}>{t("Confirm replacement when connected")}</Button>
-      </Popconfirm>}
-    {error?<Alert type="warning" message={tm(error)}/>:null}
+    <BodyText>{t("{value1} of {value2} carried problems drawn on device", {value1: drawn.size, value2: operation.sourceProblems.length})}</BodyText>
+    {confirmation?<Alert tone={confirmation.receipt?.status==="APPLIED"?"success":
+        ["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"")?"warning":"info"} title={confirmation.receipt?.status==="APPLIED" ? t("Replacement confirmed in Rockdev") : ["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"") ? t("Replacement needs review") : t("Confirmation saved on device")} detail={["STALE","REVOKED","REJECTED"].includes(confirmation.receipt?.status??"") ? t("Review the original photo's replacement when connected. The device photo and drawings remain available here.") : t("Rockdev verifies the native drawing and current grants before publishing. Original photo and problem versions are retained.")} />:
+      <ConfirmAction title={t("Confirm this replacement when connected?")} cancelLabel={t("Keep draft")} detail={t("Rockdev will verify every carried drawing before replacing the active photo. Original versions remain in history.")} confirm={{ label: t("Save confirmation"), onPress: ()=>void confirm() }}>
+        <Button busy={saving} disabled={!complete||!offline.canCapture("rockdev.photo.add")||!offline.canCapture("rockdev.topo.draw")}>{t("Confirm replacement when connected")}</Button>
+      </ConfirmAction>}
+    {error?<Alert tone="warning" title={tm(error)} />:null}
   </Space>;
 }

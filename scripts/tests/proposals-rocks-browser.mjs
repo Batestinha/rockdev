@@ -199,7 +199,7 @@ try{
           await activate(propose);const item=page.getByRole('menuitem',{name:'Add boulder',exact:true});
           if(await item.waitFor({timeout:3000}).then(()=>true,()=>false))await activate(item);
         }
-        await activate(page.locator('.create-location-card .ant-segmented').getByText(method==='From coordinates'?'Coordinates':'Photo',{exact:true}));
+        await activate(page.locator('.create-location-card [data-ui=segmented]').getByText(method==='From coordinates'?'Coordinates':'Photo',{exact:true}));
         await page.locator('[data-proposal-method="'+(method==='From coordinates'?'coordinates':'photo')+'"]').waitFor();
         process.stdout.write(name+': opened '+method+'\n');
       }

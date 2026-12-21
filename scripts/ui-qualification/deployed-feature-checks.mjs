@@ -161,18 +161,18 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     const panel=page.getByRole('region',{name:'Review candidate into place',exact:true});
     await panel.getByRole('textbox',{name:'Reviewed place name',exact:true}).fill(name);
     if(lifecycle){
-      await activate(panel.locator('.ant-select-selector'));
-      const dropdown=page.locator('.ant-select-dropdown:visible');await dropdown.waitFor();
+      await activate(panel.getByRole('combobox'));
+      const dropdown=page.locator('[data-ui=select-menu]:visible');await dropdown.waitFor();
       const input=panel.getByRole('combobox',{name:'Reviewed place stage',exact:true});await input.focus();
       // Use the select's keyboard contract, avoiding a pointer racing its popup
       // animation. Assert the committed selection before submitting the form.
       for(let attempt=0;attempt<4;attempt++){
-        if((await dropdown.locator('.ant-select-item-option-active').innerText()).trim()===lifecycle)break;
+        if((await dropdown.locator('[data-ui=select-option][data-highlighted]').innerText()).trim()===lifecycle)break;
         await input.press('ArrowDown');
       }
-      assert.equal((await dropdown.locator('.ant-select-item-option-active').innerText()).trim(),lifecycle);
+      assert.equal((await dropdown.locator('[data-ui=select-option][data-highlighted]').innerText()).trim(),lifecycle);
       await input.press('Enter');
-      await panel.locator('.ant-select-selection-item').filter({hasText:lifecycle}).waitFor();
+      await panel.getByRole('combobox').filter({hasText:lifecycle}).waitFor();
     }
     const response=page.waitForResponse(r=>new URL(r.url()).pathname===`/api/v7/rockdev/detector/candidates/${id}/review`&&r.request().method()==='POST');
     await activate(panel.getByRole('button',{name:'Save',exact:true}));
@@ -234,13 +234,13 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
       // Source images keep attribution while opening a full-size, keyboard-accessible gallery.
       await page.getByRole('button',{name:'Enlarge source image: Synthetic entrance',exact:true}).focus();
       await page.keyboard.press('Enter');
-      await page.locator('.ant-image-preview-img').waitFor();
-      await eventual(async()=>await page.locator('.ant-image-preview-img').evaluate(img=>img.complete&&img.naturalWidth>0));
-      await page.locator('.ant-image-preview-operations-operation-zoomIn').click();
-      await page.locator('.ant-image-preview-switch-right').click();
-      await page.locator('.ant-image-preview-progress').getByText('Fixture photographer',{exact:false}).waitFor();
+      await page.locator('[data-ui=modal-body] img').waitFor();
+      await eventual(async()=>await page.locator('[data-ui=modal-body] img').evaluate(img=>img.complete&&img.naturalWidth>0));
+      await page.locator('[data-ui=modal-footer] button[aria-label="Zoom in"]').click();
+      await page.locator('[data-ui=modal-footer] button:last-child').click();
+      await page.locator('[data-ui=modal-footer]').getByText('Fixture photographer',{exact:false}).waitFor();
       await page.keyboard.press('Escape');
-      await page.locator('.ant-image-preview-wrap').waitFor({state:'hidden'});
+      await page.locator('[role=dialog]').waitFor({state:'hidden'});
 
       await page.getByText('These cave photographs come from the source record. They do not count as Rockdev boulder photos.',{exact:true}).waitFor();
       assert(upstreamRequests.includes(caveUrl));
@@ -268,7 +268,7 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
       await page.getByText('Reading the source record…',{exact:true}).waitFor({state:'hidden'});
       await page.getByText('Unavailable cave source',{exact:true}).waitFor();
       await page.getByText('Development (m)',{exact:true}).waitFor();
-      assert((await page.locator('.ant-alert-description').filter({hasText:'Unavailable cave source'}).innerText()).includes('47'));
+      assert((await page.locator('[data-ui=alert] > div:first-of-type > div:nth-child(2)').filter({hasText:'Unavailable cave source'}).innerText()).includes('47'));
       assert.equal(await page.locator('.candidate-source-photo').count(),0);
       assert(upstreamRequests.includes(fallbackUrl));assert(await page.locator('.candidate-place-review').getByRole('button',{name:'Save',exact:true}).isEnabled());
     });

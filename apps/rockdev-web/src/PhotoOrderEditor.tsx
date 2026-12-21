@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, Button, ConfirmationDialog, LoadingIndicator, Space } from "@topomare/ui";
 import {useEffect,useRef,useState} from 'react';
-import {Alert,Button,Modal,Space,Spin,Typography} from 'antd';
+
 import {ArrowUp,ArrowDown,GripVertical} from 'lucide-react';
 import type {BoulderPhotoOrder} from '@topomare/rockdev-contracts';
 import {authorizePhotoRead,loadBoulderPhotoOrder,saveBoulderPhotoOrder} from './media-api.js';
@@ -30,19 +31,18 @@ export function PhotoOrderEditor({boulderId,disabled,onChanged}:{boulderId:strin
     catch{setError(t('The photo order could not be saved. Retry, or reload if the photos changed.'));}finally{setBusy(false);}
   };
   return <><Button disabled={disabled??false} onClick={()=>setOpen(true)}>{t('Reorder photos')}</Button>
-    <Modal title={t('Photo order')} open={open} onCancel={()=>{if(!busy)setOpen(false);}} onOk={()=>void save()}
-      okText={t('Save order')} confirmLoading={busy} okButtonProps={{disabled:!order?.canReorder||draft.join(',')===order.photoIds.join(',')}}>
-      <Typography.Paragraph>{t('Drag photos or use the arrows. Problem numbers follow this order, then run left to right within each photo.')}</Typography.Paragraph>
-      {error?<Alert type="error" message={error} action={<Button disabled={busy} onClick={()=>setRefresh(value=>value+1)}>{t('Reload order')}</Button>}/>:null}
-      {!order&&!error?<Spin/>:<ol aria-label={t('Boulder photos')} style={{padding:0,listStyle:'none'}}>{draft.map((id,index)=><li key={id}
+    <ConfirmationDialog title={t('Photo order')} open={open} onDismiss={()=>{if(!busy)setOpen(false);}} confirm={{ onPress: ()=>void save(), label: t('Save order'), busy: busy, disabled:!order?.canReorder||draft.join(',')===order.photoIds.join(',') }}>
+      <BodyParagraph>{t('Drag photos or use the arrows. Problem numbers follow this order, then run left to right within each photo.')}</BodyParagraph>
+      {error?<Alert tone="error" title={error} action={<Button disabled={busy} onClick={()=>setRefresh(value=>value+1)}>{t('Reload order')}</Button>} />:null}
+      {!order&&!error?<LoadingIndicator />:<ol aria-label={t('Boulder photos')} style={{padding:0,listStyle:'none'}}>{draft.map((id,index)=><li key={id}
         draggable={!busy&&order?.canReorder} onDragStart={event=>{dragged.current=id;event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',id);}}
         onDragEnd={()=>{dragged.current=undefined;}} onDragOver={event=>{if(dragged.current&&!busy)event.preventDefault();}}
         onDrop={event=>{event.preventDefault();if(dragged.current&&!busy)move(dragged.current,index);dragged.current=undefined;}}
         style={{display:'flex',alignItems:'center',gap:8,padding:'8px 0',borderBottom:'1px solid var(--rd-border)'}}>
         <GripVertical aria-hidden="true" size={16}/><Thumbnail id={id} label={t('Photo {number}',{number:index+1})}/>
         <span style={{flex:1}}>{t('Photo {number}',{number:index+1})}</span><Space>
-          <Button aria-label={t('Move photo {number} earlier',{number:index+1})} icon={<ArrowUp size={18}/>} disabled={busy||!order?.canReorder||index===0} onClick={()=>move(id,index-1)}/>
-          <Button aria-label={t('Move photo {number} later',{number:index+1})} icon={<ArrowDown size={18}/>} disabled={busy||!order?.canReorder||index===draft.length-1} onClick={()=>move(id,index+1)}/>
+          <Button aria-label={t('Move photo {number} earlier',{number:index+1})} icon={<ArrowUp size={18}/>} disabled={busy||!order?.canReorder||index===0} onClick={()=>move(id,index-1)} />
+          <Button aria-label={t('Move photo {number} later',{number:index+1})} icon={<ArrowDown size={18}/>} disabled={busy||!order?.canReorder||index===draft.length-1} onClick={()=>move(id,index+1)} />
         </Space></li>)}</ol>}
-    </Modal></>;
+    </ConfirmationDialog></>;
 }

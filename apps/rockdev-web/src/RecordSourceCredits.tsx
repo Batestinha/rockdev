@@ -1,5 +1,6 @@
+import { Space, Tag } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Space,Tag} from 'antd';
+
 import {sourceCredits,type SourceCreditItem} from '@topomare/rockexplorer';
 import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {loadClimbingAttribution} from './climbing-record-api.js';

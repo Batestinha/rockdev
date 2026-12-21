@@ -1,5 +1,6 @@
+import { Accordion, Alert, BodyText, Button, Checkbox, ComboBox, InputNumber, Space } from "@topomare/ui";
 import {useContext,useEffect,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Collapse,InputNumber,Select,Space,Typography} from 'antd';
+
 import type {ApproachSection,PathTrack} from '@topomare/rockdev-contracts';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {PathAuthoringContext} from './path-authoring-context.js';
@@ -24,10 +25,10 @@ export function PathTrackPanel({onUse}:{onUse:(section:ApproachSection)=>void}){
   return()=>{owner.release();unsubscribe();document.removeEventListener('visibilitychange',hidden);const value=current.current;if(value?.status==='RECORDING'){const paused:PathTrack={...value,status:'PAUSED'};current.current=paused;writes.current=writes.current.then(()=>callbacks.current.savePathTrack(paused)).catch(()=>undefined);}};
  },[recording,location]);
  const fixes=track?.segments[segment]?.fixes??[];
- return <Collapse items={[{key:'tracks',label:t('GPS recording and GPX'),children:<Space direction="vertical" style={{width:'100%'}}>
-  <Typography.Text>{t('Keep this page visible while recording. Pauses and GPS gaps remain separate; raw tracks stay private on this device.')}</Typography.Text>
-  {!offline.unlocked?<Alert type="info" message={t('Unlock Offline & Sync before recording or importing a track.')}/>:null}
-  {error?<Alert type="warning" message={error}/>:null}
+ return <Accordion sections={[{key:'tracks',label:t('GPS recording and GPX'),children:<Space direction="vertical" style={{width:'100%'}}>
+  <BodyText>{t('Keep this page visible while recording. Pauses and GPS gaps remain separate; raw tracks stay private on this device.')}</BodyText>
+  {!offline.unlocked?<Alert tone="info" title={t('Unlock Offline & Sync before recording or importing a track.')} />:null}
+  {error?<Alert tone="warning" title={error} />:null}
   <Space wrap><Button disabled={!offline.unlocked||!location||recording} onClick={()=>retain(newPathTrack('GPS',{sourceId:'own-gps',edition:'original',kind:'GPS',permission:'ALLOWED',recordedAt:new Date().toISOString()}))}>{t('Start recording')}</Button>
    <Button disabled={!recording} onClick={()=>track&&retain({...track,status:'PAUSED'})}>{t('Pause')}</Button>
    <Button disabled={!offline.unlocked||track?.status!=='PAUSED'} onClick={()=>track&&retain({...track,status:'RECORDING',segments:[...track.segments,{reason:'RESUME',fixes:[]}]})}>{t('Resume')}</Button>
@@ -35,14 +36,12 @@ export function PathTrackPanel({onUse}:{onUse:(section:ApproachSection)=>void}){
   <Checkbox checked={own} onChange={e=>setOwn(e.target.checked)}>{t('I recorded the imported track with GPS and may contribute its geometry.')}</Checkbox>
   <label>{t('Import GPX')}<input aria-label={t('Import GPX')} type="file" accept=".gpx,application/gpx+xml" disabled={!offline.unlocked||recording}
     onChange={e=>{const file=e.target.files?.[0];if(file)void importGpx(file,own).then(value=>{retain(value);setTracks(v=>[value,...v]);setSegment(0);setFirst(0);setLast(value.segments[0]!.fixes.length-1);}).catch(e=>setError(String(e)));e.target.value='';}}/></label>
-  {tracks.length?<Select aria-label={t('Saved GPS track')} value={track?.trackId} disabled={recording} style={{width:'100%'}} options={tracks.map(v=>({value:v.trackId,label:`${v.origin} · ${v.createdAt}`}))}
-    onChange={id=>{setTrack(tracks.find(v=>v.trackId===id));setSegment(0);setFirst(0);setLast(1);}}/>:null}
-  {track?<><Typography.Text role="status">{track.status} · {track.segments.reduce((n,s)=>n+s.fixes.length,0)} {t('recorded points')}</Typography.Text>
-   <Select aria-label={t('Continuous track segment')} value={segment} options={track.segments.map((s,i)=>({value:i,label:`${i+1} · ${s.fixes.length} ${t('points')} · ${s.reason}`}))}
-    onChange={i=>{setSegment(i);setFirst(0);setLast(track.segments[i]!.fixes.length-1);}}/>
-   <Space><label>{t('First point')}<InputNumber min={0} max={Math.max(0,fixes.length-2)} value={first} onChange={v=>v!==null&&setFirst(v)}/></label>
-    <label>{t('Last point')}<InputNumber min={first+1} max={Math.max(1,fixes.length-1)} value={last} onChange={v=>v!==null&&setLast(v)}/></label></Space>
-   {fixes.some(f=>f.accuracyMetres!==null&&f.accuracyMetres>20)?<Typography.Text>{t('This segment contains fixes with accuracy worse than 20 m. Inspect it before using its geometry.')}</Typography.Text>:null}
+  {tracks.length?<ComboBox aria-label={t('Saved GPS track')} value={track?.trackId} disabled={recording} style={{width:'100%'}} options={tracks.map(v=>({value:v.trackId,label:`${v.origin} · ${v.createdAt}`}))} onChange={id=>{setTrack(tracks.find(v=>v.trackId===id));setSegment(0);setFirst(0);setLast(1);}} />:null}
+  {track?<><BodyText role="status">{track.status} · {track.segments.reduce((n,s)=>n+s.fixes.length,0)} {t('recorded points')}</BodyText>
+   <ComboBox aria-label={t('Continuous track segment')} value={segment} options={track.segments.map((s,i)=>({value:i,label:`${i+1} · ${s.fixes.length} ${t('points')} · ${s.reason}`}))} onChange={i=>{setSegment(i);setFirst(0);setLast(track.segments[i]!.fixes.length-1);}} />
+   <Space><label>{t('First point')}<InputNumber min={0} max={Math.max(0,fixes.length-2)} value={first} onChange={v=>v!==null&&setFirst(v)} /></label>
+    <label>{t('Last point')}<InputNumber min={first+1} max={Math.max(1,fixes.length-1)} value={last} onChange={v=>v!==null&&setLast(v)} /></label></Space>
+   {fixes.some(f=>f.accuracyMetres!==null&&f.accuracyMetres>20)?<BodyText>{t('This segment contains fixes with accuracy worse than 20 m. Inspect it before using its geometry.')}</BodyText>:null}
    <Button disabled={recording||fixes.length<2} onClick={()=>{try{onUse(trackSection(track,segment,first,last,offline.actorId));}catch(e){setError(String(e));}}}>{t('Use selected recorded section')}</Button></>:null}
  </Space>}]} />;
 }

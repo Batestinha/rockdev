@@ -1,5 +1,6 @@
+import { Alert, BodyParagraph, BodyText, Button, ComboBox, ConfirmationDialog } from "@topomare/ui";
 import {useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Button,Modal,Select,Space,Typography,Alert} from 'antd';
+
 import {IngestionDetails,AccessRatingTags,type AccessRating} from '@topomare/rockexplorer';
 import {approachGradeSummary,approachExposureStars,approachSteepnessStars,approachDistanceCharacteristic,canonicalJson,type ApproachRecordV3,type ApproachPathRecordV3,
   type ApproachGradeSummary,type RockdevMapCatalog} from '@topomare/rockdev-contracts';
@@ -56,42 +57,42 @@ export function ApproachMetrics({approach,path,catalog,online,onRatings,afterSum
     {owner?<AccessRatingTags values={values.map(value=>value.basis==='estimated'?{...value,stars:undefined,basis:'unknown' as const}:value)}/>:null}
     <IngestionDetails classification={path.classification}/>{afterSummary}{details}</div>;
   return <div ref={element} className="approach-metrics">
-    <Typography.Text className="approach-metrics__summary">{[`${Math.round(path.distanceMetres)} m`,
+    <BodyText className="approach-metrics__summary">{[`${Math.round(path.distanceMetres)} m`,
       elevation?.status==='COMPLETE'&&elevation.ascentMetres!==null?`↑ ${Math.round(elevation.ascentMetres)} m ↓ ${Math.round(elevation.descentMetres??0)} m`:'',
       elevation?.steepestGradePercent!==undefined?t('max {value}%',{value:Math.round(elevation.steepestGradePercent)}):'',
       grades.highestKnownGrade??'',
-      t(values[1]!.stars===3?'low exposure':values[1]!.stars===2?'moderate exposure':values[1]!.stars===1?'high exposure':'exposure unknown')].filter(Boolean).join(' · ')}</Typography.Text>
+      t(values[1]!.stars===3?'low exposure':values[1]!.stars===2?'moderate exposure':values[1]!.stars===1?'high exposure':'exposure unknown')].filter(Boolean).join(' · ')}</BodyText>
     {afterSummary}
     <details className="approach-metrics__details"><summary>{t('Details')}</summary>
       <AccessRatingTags values={values}/>
-      <Button type="link" size="small" onClick={show}>{t('Ratings')}</Button>
+      <Button variant="link" size="small" onClick={show}>{t('Ratings')}</Button>
       {details}
     </details>
-    <Modal open={open} title={t('Approach ratings')} onCancel={()=>setOpen(false)} confirmLoading={saving} okText={onRatings?t('Save'):t('Close')} onOk={()=>{
+    <ConfirmationDialog open={open} title={t('Approach ratings')} onDismiss={()=>setOpen(false)} confirm={{ busy: saving, label: onRatings?t('Save'):t('Close'), onPress: ()=>{
       if(!onRatings||!form){setOpen(false);return;}setSaving(true);setError(undefined);void onRatings(form).then(()=>setOpen(false)).catch(cause=>setError(String(cause))).finally(()=>setSaving(false));
-    }}>
-      {error?<Alert type="error" message={error}/>:null}
-      <Typography.Paragraph>{t('Three stars means shorter, less exposed or gentler. Automatic ratings update with the path. Manual overrides need review after its geometry changes.')}</Typography.Paragraph>
+    } }}>
+      {error?<Alert tone="error" title={error} />:null}
+      <BodyParagraph>{t('Three stars means shorter, less exposed or gentler. Automatic ratings update with the path. Manual overrides need review after its geometry changes.')}</BodyParagraph>
       {onRatings&&form?<div className="approach-rating-fields">
-        <label>{t('Distance')}<Select value={form.distance??0} options={choices} onChange={v=>setForm({...form,distance:v===0?null:v as 1|2|3})}/></label>
-        <label>{t('Exposure')}<Select value={form.exposure==='LOW'?3:form.exposure==='MODERATE'?2:form.exposure==='HIGH'?1:0} options={choices} onChange={v=>setForm({...form,exposure:v===3?'LOW':v===2?'MODERATE':v===1?'HIGH':null})}/></label>
-        <label>{t('Steepness')}<Select value={form.steepness??0} options={choices} onChange={v=>setForm({...form,steepness:v===0?null:v as 1|2|3})}/></label>
+        <label>{t('Distance')}<ComboBox value={form.distance??0} options={choices} onChange={v=>setForm({...form,distance:v===0?null:v as 1|2|3})} /></label>
+        <label>{t('Exposure')}<ComboBox value={form.exposure==='LOW'?3:form.exposure==='MODERATE'?2:form.exposure==='HIGH'?1:0} options={choices} onChange={v=>setForm({...form,exposure:v===3?'LOW':v===2?'MODERATE':v===1?'HIGH':null})} /></label>
+        <label>{t('Steepness')}<ComboBox value={form.steepness??0} options={choices} onChange={v=>setForm({...form,steepness:v===0?null:v as 1|2|3})} /></label>
       </div>:null}
       <table className="approach-rating-table"><thead><tr><th>{t('Rating')}</th><th>★★★</th><th>★★</th><th>★</th></tr></thead><tbody>
         <tr><th>{t('Distance')}</th><td>≤500 m</td><td>≤2 km</td><td>&gt;2 km</td></tr>
         <tr><th>{t('Exposure')} (SAC)</th><td>T1</td><td>T2–T3</td><td>T4–T6</td></tr>
         <tr><th>{t('Steepness')}</th><td>≤8%</td><td>≤15%</td><td>&gt;15%</td></tr>
       </tbody></table>
-      <Typography.Paragraph>{t('Exposure is estimated from the highest known SAC grade, not an official SAC star scale. Ungraded sections remain unknown.')}
-        {grades.ungradedMetres>0?` ${Math.round(grades.ungradedMetres)} m ${t('ungraded')}.`:''}</Typography.Paragraph>
-      <Typography.Paragraph>{t('Steepness uses the steepest sustained terrain gradient over at least 30 m or three sample intervals. Missing coverage leaves it unknown.')}</Typography.Paragraph>
-      {elevation?.status==='COMPLETE'?<Typography.Paragraph>↑{Math.round(elevation.ascentMetres!)} m · ↓{Math.round(elevation.descentMetres!)} m · {t('Average gradient')}: {elevation.meanGradePercent?.toFixed(1)}%</Typography.Paragraph>:<Typography.Paragraph>{t('Ascent/descent unknown')}</Typography.Paragraph>}
+      <BodyParagraph>{t('Exposure is estimated from the highest known SAC grade, not an official SAC star scale. Ungraded sections remain unknown.')}
+        {grades.ungradedMetres>0?` ${Math.round(grades.ungradedMetres)} m ${t('ungraded')}.`:''}</BodyParagraph>
+      <BodyParagraph>{t('Steepness uses the steepest sustained terrain gradient over at least 30 m or three sample intervals. Missing coverage leaves it unknown.')}</BodyParagraph>
+      {elevation?.status==='COMPLETE'?<BodyParagraph>↑{Math.round(elevation.ascentMetres!)} m · ↓{Math.round(elevation.descentMetres!)} m · {t('Average gradient')}: {elevation.meanGradePercent?.toFixed(1)}%</BodyParagraph>:<BodyParagraph>{t('Ascent/descent unknown')}</BodyParagraph>}
       <details><summary>{t('Measurement details')}</summary>
         <p>{grades.distribution.map(row=>`${Math.round(row.distanceMetres)} m ${row.grade??t('Strolling')}`).join(' · ')||t('SAC grade unknown')}</p>
         {exposure?<p>{t('Exposure observation')}: {new Date(exposure.observedAt).toLocaleDateString(dateLocale)} · {reviewed?t('Current path'):t('Needs review')}</p>:null}
         {elevation?.source?<p>{elevation.source.title} · {elevation.source.nativeResolutionMetres} m · {elevation.source.verticalDatum}<br/>{t('Sample spacing')}: {Math.round(elevation.sampleSpacingMetres)} m · {Math.round(elevation.sampledFraction*100)}% {t('covered')}</p>:null}
         <Button size="small" onClick={()=>setRetry(v=>v+1)}>{t('Refresh metrics')}</Button>
       </details>
-    </Modal>
+    </ConfirmationDialog>
   </div>;
 }

@@ -1,16 +1,16 @@
+import "../../../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 import React,{useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {ExplorerProvider} from '@topomare/rockexplorer';
-import {ConfigProvider} from 'antd';
+
 import type {DiscoverySources} from '@topomare/rockdev-contracts';
-import 'antd/dist/reset.css';
 import '@topomare/rockexplorer/styles.css';
 import '../../../src/styles.css';
 import {MapKey} from '../../../src/MapKey.js';
 import {LanguageProvider,useLanguage} from '../../../src/language.js';
 import {mapVectorKinds,mapVectorStages,type MapVectorKind} from '../../../src/map-vector-filter.js';
 import {publishPreferences} from '../../../src/workspace-preferences.js';
-import {applicationTheme} from '../../../src/application-theme.js';
 const language=new URLSearchParams(location.search).get('language')==='pt'?'pt':'en';
 const theme=new URLSearchParams(location.search).get('theme')==='dark'?'dark':'light';
 publishPreferences({language,theme});document.documentElement.lang=language;
@@ -21,4 +21,4 @@ function Legend(){
     bustedSearchAreas:{checked:bustedSearch,onChange:setBustedSearch},bustedOpportunities:{checked:bustedOpportunities,onChange:setBustedOpportunities},
     approaches:true,osmTrails:false,rockdevTrails:false,roads:false,viaFerratas:false,officialRoutes:false,outdoor:false,pois:false,rasters:[],scanCoverage:true}}/></ExplorerProvider>;
 }
-createRoot(document.getElementById('root')!).render(<ConfigProvider theme={applicationTheme(theme)}><LanguageProvider><Legend/></LanguageProvider></ConfigProvider>);
+createRoot(document.getElementById('root')!).render(<AppearanceProvider app="fixture" theme={theme}><LanguageProvider><Legend/></LanguageProvider></AppearanceProvider>);

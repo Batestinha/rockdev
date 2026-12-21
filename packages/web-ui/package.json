@@ -14,9 +14,9 @@
     "typecheck": "tsc -p tsconfig.json --noEmit"
   },
   "dependencies": {
-    "antd": "^5.29.3",
     "lucide-react": "^1.21.0",
-    "react": "^19.2.0"
+    "react": "^19.2.0",
+    "@topomare/ui": "file:../ui"
   },
   "devDependencies": {
     "@types/react": "^19.2.0",

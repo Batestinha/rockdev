@@ -30,7 +30,7 @@ export async function waitForConnectedWorkspace(page){
     const resources=performance.getEntriesByType('resource');
     const received=paths.every(path=>resources.some(entry=>new URL(entry.name).pathname===path&&entry.decodedBodySize>0));
     const offline=/Connection required for live Rockdev actions|É necessária ligação para ações RockDev em tempo real/u.test(document.body.innerText);
-    const refreshing=document.querySelector('button[aria-label="Refresh locations"],button[aria-label="Atualizar locais"]')?.classList.contains('ant-btn-loading');
+    const refreshing=document.querySelector('button[aria-label="Refresh locations"],button[aria-label="Atualizar locais"]')?.matches('[aria-busy=true]');
     return received&&!offline&&!refreshing;
   },null,{timeout:30000});
   await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));

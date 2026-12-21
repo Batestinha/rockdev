@@ -1,5 +1,6 @@
+import { ActionMenu, Alert, Button, Checkbox, ComboBox, ConfirmationDialog, Heading, Input, InputNumber, Space } from "@topomare/ui";
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
-import {Alert,Button,Checkbox,Dropdown,Input,InputNumber,Modal,Select,Space,Typography} from 'antd';
+
 import type {ScanningSelection,ScanningSelectionCommand} from '@topomare/rockdev-contracts';
 import type {usePrioritySelection} from './use-priority-selection.js';
 import {useLanguage} from './language.js';
@@ -117,24 +118,24 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
     {item.preparing?<small role="status">{t('Preparing {done} of {total} cells',{done:item.preparedCount.toLocaleString(dateLocale),total:item.cellCount.toLocaleString(dateLocale)})}</small>:null}
     {!['CANCELLED','COMPLETED'].includes(item.state)?<Space wrap>
       <Button disabled={disabled||step!=='CLOSED'||item.state==='DRAFT'&&!item.cellCount} onClick={()=>item.state==='DRAFT'?editCells(item,true):void run(()=>mutate(item,item.state==='PAUSED'?'RESUME':'PAUSE'))}>{t(item.state==='DRAFT'?'Review':item.state==='PAUSED'?'Resume':'Pause')}</Button>
-      <Dropdown overlayClassName="discovery-actions-menu" trigger={['click']} menu={{items:[
+      <ActionMenu menuClassName="discovery-actions-menu" activation="click" actions={[
         {key:'edit',label:t('Edit cells'),disabled:step!=='CLOSED'},
         {key:'up',label:t('Up'),disabled:!queued.includes(item)||queued[queued.indexOf(item)-1]?.kind!==item.kind},
         {key:'down',label:t('Down'),disabled:!queued.includes(item)||queued[queued.indexOf(item)+1]?.kind!==item.kind},
-        {key:'cancel',label:t('Cancel scan'),danger:true}],onClick:({key})=>{if(key==='edit')editCells(item);else if(key==='cancel')setCancelTarget(item);else move(item,key==='up'?-1:1);}}}>
+        {key:'cancel',label:t('Cancel scan'),danger:true}]} onAction={(key)=>{if(key==='edit')editCells(item);else if(key==='cancel')setCancelTarget(item);else move(item,key==='up'?-1:1);}}>
         <Button disabled={disabled} aria-label={t('Actions for {name}',{name:item.name})}>{t('Actions')}</Button>
-      </Dropdown>
+      </ActionMenu>
     </Space>:null}
   </article>;
   if(!canAdmin)return <p>{t('An administrator can create and manage scans.')}</p>;
   return <section className="discovery-progress-card manual-scanning-selections" aria-label={t('Scans')}>
-    {linkedRequest&&status&&!status.items.some(item=>item.id===linkedRequest)?<Alert type="info" message={t('This scan request is not available.')}/>:null}
-    <Space wrap><Button type="primary" disabled={disabled||step!=='CLOSED'} onClick={()=>setStep('AREA')}>{t('New scan')}</Button>
+    {linkedRequest&&status&&!status.items.some(item=>item.id===linkedRequest)?<Alert tone="info" title={t('This scan request is not available.')} />:null}
+    <Space wrap><Button variant="primary" disabled={disabled||step!=='CLOSED'} onClick={()=>setStep('AREA')}>{t('New scan')}</Button>
       <Button disabled={disabled||!status} onClick={()=>status&&void run(()=>controlScanningSelectionQueue(status.queueGeneration,!status.queuePaused))}>{t(status?.queuePaused?'Resume queue':'Pause queue')}</Button></Space>
     {step!=='CLOSED'?<div className="manual-selection-editor" role="region" aria-label={t('Scan editor')}>
-      <Typography.Title level={4} tabIndex={-1}>{t(step==='AREA'?'Choose area':'Review scan')}</Typography.Title>
-      <label>{t('Selection name')}<Input value={name} maxLength={200} onChange={event=>setName(event.target.value)} disabled={busy}/></label>
-      <label>{t('Selection kind')}<Select value={kind} disabled={!!editing||commands.current.has('create-identity')||disabled} onChange={setKind} options={[{value:'FRESH',label:t('Fresh scan')},{value:'MAINTENANCE',label:t('Maintenance rescan')}]}/></label>
+      <Heading level={4} tabIndex={-1}>{t(step==='AREA'?'Choose area':'Review scan')}</Heading>
+      <label>{t('Selection name')}<Input value={name} maxLength={200} onChange={event=>setName(event.target.value)} disabled={busy} /></label>
+      <label>{t('Selection kind')}<ComboBox value={kind} disabled={!!editing||commands.current.has('create-identity')||disabled} onChange={setKind} options={[{value:'FRESH',label:t('Fresh scan')},{value:'MAINTENANCE',label:t('Maintenance rescan')}]} /></label>
       <Checkbox checked={pauseAfter} disabled={busy} onChange={event=>setPauseAfter(event.target.checked)}>{t('Pause queue after completion')}</Checkbox>
       <p role="status">{pendingDatasetCells!==undefined?t('{count} dataset cells previewed · not yet added',{count:pendingDatasetCells.toLocaleString(dateLocale)}):t('{count} cells selected',{count:selection.cells.length.toLocaleString(dateLocale)})}{selection.busy?' · '+t('Loading cells…'):''}</p>
       {step==='AREA'?<>
@@ -143,36 +144,35 @@ export function ManualScanningSelectionsPanel({online,canAdmin,active=true,selec
           <Button disabled={busy||selection.busy} onClick={clearArea}>{t('Clear')}</Button></Space>
         {selecting?<><ScanCellSelectionTools mode={selection.mode} onMode={selection.setMode}/><p>{t('Tap or drag to select or deselect cells. Use Add or Remove to edit an area. Space-drag pans the map.')}</p></>:null}
         <details><summary>{t('Enter area bounds')}</summary><div className="discovery-bounds">
-          {(['West longitude','South latitude','East longitude','North latitude'] as const).map((label,i)=><label key={label}>{t(label)}<InputNumber value={bounds[i]??null} min={i%2?-90:-180} max={i%2?90:180} onChange={v=>setBounds(old=>old.map((n,j)=>j===i?v:n) as typeof bounds)}/></label>)}
+          {(['West longitude','South latitude','East longitude','North latitude'] as const).map((label,i)=><label key={label}>{t(label)}<InputNumber value={bounds[i]??null} min={i%2?-90:-180} max={i%2?90:180} onChange={v=>setBounds(old=>old.map((n,j)=>j===i?v:n) as typeof bounds)} /></label>)}
           <Button disabled={disabled||bounds.some(v=>v===null)||Number(bounds[0])>=Number(bounds[2])||Number(bounds[1])>=Number(bounds[3])} onClick={()=>{
             const [w,s,e,n]=bounds as [number,number,number,number];void selection.gesture({geometry:{geometry:{type:'Polygon',coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]}},operation:'REPLACE',preview:false});
           }}>{t('Select bounds')}</Button></div></details>
         {objects?<OverlayObjectPicker key={pickerGeneration} {...objects} online={online&&active} disabled={disabled||selection.busy} drafts={editing?[editing]:[]} kind={kind} embedded onPendingCells={setPendingDatasetCells}
           createDraft={saveDraft} onDraftReady={async item=>{keep(item);setName(item.name);if(!await selection.loadSelection(item.id,item.revision))throw Error('Could not load the saved draft. Retry from Scans.');setPendingDatasetCells(undefined);onSelecting(true);}}
           onChanged={async()=>{await refresh();onChanged();}}/>:null}
-        <Button type="primary" disabled={disabled||selection.busy||!selection.cells.length||pendingDatasetCells!==undefined} onClick={review}>{t('Review scan')}</Button>
+        <Button variant="primary" disabled={disabled||selection.busy||!selection.cells.length||pendingDatasetCells!==undefined} onClick={review}>{t('Review scan')}</Button>
       </>:<>
         <p>{t('Selected extent: {extent}',{extent})}</p>
         <p>{t('Geology, settlements, sea and inland water are excluded during processing. Eligible land in partial cells is scanned.')}</p>
         <p>{t(pauseAfter?'Pause queue after completion':'The queue continues after this scan.')}</p>
         {selection.preview?<p>{t('Ready: {count}',{count:selection.preview.cells.filter(cell=>cell.needs==='READY').length})}</p>:null}
-        <Space wrap><Button type="primary" disabled={disabled||selection.busy||!selection.cells.length||notQueued} onClick={()=>save(true)}>{t(editing&&editing.state!=='DRAFT'?'Save changes':'Queue scan')}</Button>
+        <Space wrap><Button variant="primary" disabled={disabled||selection.busy||!selection.cells.length||notQueued} onClick={()=>save(true)}>{t(editing&&editing.state!=='DRAFT'?'Save changes':'Queue scan')}</Button>
           {!editing||editing.state==='DRAFT'?<Button disabled={disabled||selection.busy||notQueued} onClick={()=>save(false)}>{t('Save draft')}</Button>:null}
           <Button disabled={busy||notQueued} onClick={()=>setStep('AREA')}>{t('Back')}</Button></Space>
       </>}
-      <Button danger disabled={busy||!online&&commands.current.has('create-identity')} onClick={()=>{if(commands.current.has('create-identity')&&!editor.current)discard();else resetEditor();}}>{t(editing?'Discard changes':'Discard draft')}</Button>
+      <Button destructive disabled={busy||!online&&commands.current.has('create-identity')} onClick={()=>{if(commands.current.has('create-identity')&&!editor.current)discard();else resetEditor();}}>{t(editing?'Discard changes':'Discard draft')}</Button>
     </div>:null}
-    {notQueued?<Alert type="warning" message={t('Draft saved; not queued')} action={<Button disabled={disabled} onClick={retryQueue}>{t('Retry queue')}</Button>}/>:null}
-    {selection.error?<Alert type="error" message={tm(selection.error)}/>:null}
-    {status?.queuePaused?<Alert type="info" message={t('The selection queue is paused. Running work may finish; no next selection is admitted.')}/>:null}
-    <Typography.Title level={5}>{t('Queue')}</Typography.Title>
+    {notQueued?<Alert tone="warning" title={t('Draft saved; not queued')} action={<Button disabled={disabled} onClick={retryQueue}>{t('Retry queue')}</Button>} />:null}
+    {selection.error?<Alert tone="error" title={tm(selection.error)} />:null}
+    {status?.queuePaused?<Alert tone="info" title={t('The selection queue is paused. Running work may finish; no next selection is admitted.')} />:null}
+    <Heading level={5}>{t('Queue')}</Heading>
     {queued.length?queued.map(row):<p>{t('No queued scans.')}</p>}
     {drafts.length?<details><summary>{t('Drafts')} ({drafts.length})</summary>{drafts.map(row)}</details>:null}
     {history.length?<details><summary>{t('History ({count})',{count:history.length.toLocaleString(dateLocale)})}</summary>{history.map(row)}</details>:null}
-    {notice?<Alert type="success" message={notice}/>:null}{error?<Alert type="error" message={tm(error)}/>:null}
-    <Modal open={!!cancelTarget} title={t('Cancel {name}?',{name:cancelTarget?.name??''})} onCancel={()=>setCancelTarget(undefined)} confirmLoading={busy}
-      okText={t('Cancel scan')} cancelText={t('Keep scan')} onOk={()=>cancelTarget&&void run(async()=>{await mutate(cancelTarget,'CANCEL');setCancelTarget(undefined);})}>
+    {notice?<Alert tone="success" title={notice} />:null}{error?<Alert tone="error" title={tm(error)} />:null}
+    <ConfirmationDialog open={!!cancelTarget} title={t('Cancel {name}?',{name:cancelTarget?.name??''})} onDismiss={()=>setCancelTarget(undefined)} cancelLabel={t('Keep scan')} confirm={{ busy: busy, label: t('Cancel scan'), onPress: ()=>cancelTarget&&void run(async()=>{await mutate(cancelTarget,'CANCEL');setCancelTarget(undefined);}) }}>
       <p>{t('Retained results and evidence remain available.')}</p>
-    </Modal>
+    </ConfirmationDialog>
   </section>;
 }

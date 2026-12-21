@@ -1,9 +1,10 @@
+import { BodyParagraph, BodyText, Button, Checkbox, ComboBox, Field, Heading, Input, InputNumber, Space, useCurrentForm, useFormValue } from "@topomare/ui";
 import {ProblemDescriptionInput} from './ProblemDescriptionInput.js';
 import type {ProblemReference} from '@topomare/rockexplorer';
 import {CharacteristicTags,GradeChip} from '@topomare/rockexplorer';
 import {CHARACTERISTIC_DEFINITIONS} from "@topomare/rockdev-contracts";
 import type {CharacteristicKey,CharacteristicMutationValue,CharacteristicReadValue,CharacteristicStars,RockdevTopoLineRecord} from "@topomare/rockdev-contracts";
-import {Button,Checkbox,Form,Input,InputNumber,Select,Space,Tag,Typography} from "antd";
+
 import {PenLine} from "lucide-react";
 import {useLanguage} from './language.js';
 import {FontGradeSelect} from "./FontGradeSelect.js";
@@ -63,29 +64,25 @@ export function problemCharacteristicFields(values:readonly CharacteristicReadVa
 
 export function TopoProblemFields({metadataDisabled=false,draft=false,references=[]}:{references?:readonly ProblemReference[]|undefined;metadataDisabled?:boolean;draft?:boolean}){
   const {t}=useLanguage();
-  const form=Form.useFormInstance<LineFields>();
-  const highball=Form.useWatch("highball",form);
-  const tide=Form.useWatch("tideDependent",form);
-  const tideHeight=Form.useWatch("tideMaximumHeightMetres",form);
+  const form=useCurrentForm<LineFields>();
+  const highball=useFormValue("highball",form);
+  const tide=useFormValue("tideDependent",form);
+  const tideHeight=useFormValue("tideMaximumHeightMetres",form);
   return <>
-    <Form.Item name="problemName" label={t("Problem name (optional)")} rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled}/></Form.Item>
-    <Form.Item name="gradeValue" label={t("Grade (Font)")}><FontGradeSelect disabled={metadataDisabled}/></Form.Item>
-    <Form.Item name="description" label={t('Description')} rules={[{required:!draft,max:10000,whitespace:!draft}]}>
-      <ProblemDescriptionInput references={references} disabled={metadataDisabled} required={!draft}/></Form.Item>
-    <Typography.Title level={5}>{t("Characteristics")}</Typography.Title>
-    <Form.Item name="landing" label={t("Landing")}>
-      <Select allowClear options={starOptions.map(option=>({...option}))} placeholder={t("Not recorded")}
-        aria-label={t("Landing quality")} popupMatchSelectWidth={false}/>
-    </Form.Item>
-    <Form.Item name="highball" valuePropName="checked"><Checkbox>{t("Highball")}</Checkbox></Form.Item>
-    {highball?<Form.Item name="highballHeightMetres" label={t("Known height (metres)")}
-      rules={[{type:"number",min:0.01,max:100}]}><InputNumber min={0.01} max={100} step={0.1}/></Form.Item>:null}
-    <Form.Item name="tideDependent" valuePropName="checked"><Checkbox>{t("Tide dependent")}</Checkbox></Form.Item>
+    <Field name="problemName" label={t("Problem name (optional)")} rules={[{max:240,whitespace:true}]}><Input autoFocus disabled={metadataDisabled} /></Field>
+    <Field name="gradeValue" label={t("Grade (Font)")}><FontGradeSelect disabled={metadataDisabled}/></Field>
+    <Field name="description" label={t('Description')} rules={[{required:!draft,max:10000,whitespace:!draft}]}>
+      <ProblemDescriptionInput references={references} disabled={metadataDisabled} required={!draft}/></Field>
+    <Heading level={5}>{t("Characteristics")}</Heading>
+    <Field name="landing" label={t("Landing")}>
+      <ComboBox clearable options={starOptions.map(option=>({...option}))} placeholder={t("Not recorded")} aria-label={t("Landing quality")} menuWidth={false} />
+    </Field>
+    <Field name="highball" bindChecked><Checkbox>{t("Highball")}</Checkbox></Field>
+    {highball?<Field name="highballHeightMetres" label={t("Known height (metres)")} rules={[{type:"number",min:0.01,max:100}]}><InputNumber min={0.01} max={100} step={0.1} /></Field>:null}
+    <Field name="tideDependent" bindChecked><Checkbox>{t("Tide dependent")}</Checkbox></Field>
     {tide?<>
-      <Form.Item name="tideMaximumHeightMetres" label={t("Maximum usable tide height (metres)")}
-        rules={[{type:"number",min:0.01,max:20}]}><InputNumber min={0.01} max={20} step={0.1}/></Form.Item>
-      {tideHeight?<Form.Item name="tideReferenceStation" label={t("Reference station")}
-        rules={[{required:true,whitespace:true,max:240}]}><Input placeholder={t("Cascais")} suffix={t("chart datum")}/></Form.Item>:null}
+      <Field name="tideMaximumHeightMetres" label={t("Maximum usable tide height (metres)")} rules={[{type:"number",min:0.01,max:20}]}><InputNumber min={0.01} max={20} step={0.1} /></Field>
+      {tideHeight?<Field name="tideReferenceStation" label={t("Reference station")} rules={[{required:true,whitespace:true,max:240}]}><Input placeholder={t("Cascais")} suffix={t("chart datum")} /></Field>:null}
     </>:null}
   </>;
 }
@@ -96,12 +93,12 @@ export function TopoProblemDetails({line,onEdit}:{line:RockdevTopoLineRecord;onE
   const {t}=useLanguage();
   const presentationName=line.problemName?.trim()||`Problem ${line.stableCode}`;
   return <section className="topo-problem-details" aria-label={presentationName}>
-    <Space wrap><Typography.Text strong>{presentationName}</Typography.Text>{line.gradeValue?<GradeChip grade={line.gradeValue}/>:null}</Space>
-    <Typography.Paragraph className="problem-constraints">{line.description||t("Not recorded")}</Typography.Paragraph>
-    <Typography.Text strong>{t("Characteristics")}</Typography.Text>
+    <Space wrap><BodyText strong>{presentationName}</BodyText>{line.gradeValue?<GradeChip grade={line.gradeValue}/>:null}</Space>
+    <BodyParagraph className="problem-constraints">{line.description||t("Not recorded")}</BodyParagraph>
+    <BodyText strong>{t("Characteristics")}</BodyText>
     <CharacteristicTags values={line.characteristics}/>
-    {line.renamePending?<Typography.Text type="secondary">{t("Updating the layer name in Drawpile…")}</Typography.Text>:null}
-    {!line.drawpileLayerId?<Typography.Text type="secondary">{t("Preparing the drawing layer…")}</Typography.Text>:null}
+    {line.renamePending?<BodyText type="secondary">{t("Updating the layer name in Drawpile…")}</BodyText>:null}
+    {!line.drawpileLayerId?<BodyText type="secondary">{t("Preparing the drawing layer…")}</BodyText>:null}
     {onEdit?<Button icon={<PenLine size={15}/>} onClick={onEdit}>{t("Edit problem")}</Button>:null}
   </section>;
 }

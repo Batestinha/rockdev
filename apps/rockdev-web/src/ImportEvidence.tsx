@@ -1,5 +1,6 @@
+import { BodyParagraph, BodyText, Button } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Button,Typography} from 'antd';
+
 import {PublishedTopos,TopoCard,TopoViewer} from '@topomare/rockexplorer';
 import {MediaReferenceSchema} from '@topomare/rockexplorer/climbing/model';
 import {mediaViews} from '@topomare/rockexplorer/climbing/media-views';
@@ -27,10 +28,10 @@ export function ImportEvidence({page,number,quote,image=true,highlight}:{page:st
     return ()=>controller.abort();
   },[open,page,quote,highlight,t]);
   const label=t('Source page {number}',{number}),path='/api'+importsPath+'/pages/'+page;
-  return <div><Button type="link" aria-expanded={open} onClick={()=>setOpen(!open)}>{t('Page {number}',{number})}</Button>
-    {quote?<Typography.Text>{quote}</Typography.Text>:null}
+  return <div><Button variant="link" aria-expanded={open} onClick={()=>setOpen(!open)}>{t('Page {number}',{number})}</Button>
+    {quote?<BodyText>{quote}</BodyText>:null}
     {open?<div>{image?<TopoViewer url={path+'/image'} alt={label}/>:null}
-      {text?<Typography.Paragraph><MarkedExcerpt text={text} query={(highlight||quote||'').slice(0,200)} limit={3000}/></Typography.Paragraph>:null}
+      {text?<BodyParagraph><MarkedExcerpt text={text} query={(highlight||quote||'').slice(0,200)} limit={3000}/></BodyParagraph>:null}
       <a href={path+'/text'} target="_blank" rel="noreferrer">{t('Open complete text')}</a> · <a href={path+'/original'} download>{t('Download original')}</a>
     </div>:null}
   </div>;

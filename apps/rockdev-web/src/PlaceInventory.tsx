@@ -1,9 +1,10 @@
+import { Alert, BodyParagraph, BodyText, Button, DialogPanel, Space } from "@topomare/ui";
 import {RopedEditor} from './RopedEditor.js';
 import {UndrawnProblemDetails} from './UndrawnProblemDetails.js';
 import {CanonicalRecordPanel} from './CanonicalRecordPanel.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from "react";
-import {Alert,Button,Modal,Space,Typography} from "antd";
+
 import {sourceAssessmentPending,climbLinePendingReason,fieldVerification,ExplorerProvider,ListView,useExplorerBrowse,explorerTree,type ExplorerDataSource,type ExplorerNode,type ExplorerTreeItem} from "@topomare/rockexplorer";
 import "@topomare/rockexplorer/styles.css";
 import {characteristicFiltersRequireRemoteSubjects,matchesCharacteristicPath,shouldIncludeBusted,type CharacteristicFilterQueryV2,type RockdevBrowseNodeV2} from '@topomare/rockdev-contracts';
@@ -43,8 +44,8 @@ function GeologyCell({placeId}:{placeId:string}){
       if(!current.signal.aborted)setValue(error instanceof Error?error.message:t("Geology unavailable"));
     }finally{if(!current.signal.aborted)setLoading(false);}
   };
-  return <Space size="small"><Button size="small" loading={loading} onClick={()=>void load()}>{t("Show mapped unit")}</Button>
-    {value?<Typography.Text>{value}</Typography.Text>:null}</Space>;
+  return <Space size="small"><Button size="small" busy={loading} onClick={()=>void load()}>{t("Show mapped unit")}</Button>
+    {value?<BodyText>{value}</BodyText>:null}</Space>;
 }
 
 export function offlineBrowseNodes(props:Pick<Props,"offlinePlaces"|"query"|"kind"|"stage"|"includeBusted"|"archive"|"sort"|"characteristicFilters"|"pendingReview">):RockdevBrowseNodeV2[]{
@@ -118,11 +119,10 @@ function BrowseClimbDetails({id,name,online,revision,onClose,onPlace,onEdit}:{
   const {t}=useLanguage();
   const [section,setSection]=useState('overview');
   const [shown,setShown]=useState<{host:string;title:string;isHost:boolean}>();
-  return <Modal open destroyOnClose title={shown?.title??name} onCancel={onClose}
-    footer={shown?.isHost===false?null:<Button onClick={onEdit}>{t('Media and editing')}</Button>}>
+  return <DialogPanel open unmountOnClose title={shown?.title??name} onDismiss={onClose} actions={shown?.isHost===false?null:<Button onClick={onEdit}>{t('Media and editing')}</Button>}>
     <CanonicalRecordPanel id={id} online={online} revision={revision} section={section} onSection={setSection}
       onShow={setShown} onPlace={next=>{onClose();onPlace(next);}}/>
-  </Modal>;
+  </DialogPanel>;
 }
 
 export function PlaceInventory(props:Props){
@@ -196,12 +196,11 @@ export function PlaceInventory(props:Props){
     {...(next?{onLoadMore:loadMore}:{})}
     {...(online?{expandedIds:places.expandedIds,onExpandedIds:places.setExpandedIds,onLoadChildren:places.loadChildren,childHasMore:places.childHasMore}:{})}
     columns={[{key:'geology',title:t('Geology'),render:node=>online&&node.mapTargetId?<GeologyCell placeId={node.mapTargetId}/>:"—"}]}
-    footer={candidates.next?<Button loading={candidates.loading} onClick={candidates.loadMore}>{t('Load more opportunities')}</Button>:null}
-    notice={<>{candidates.loading?<Typography.Paragraph role="status" type="secondary">{t('Loading unreviewed opportunities…')}</Typography.Paragraph>:null}
-      {candidates.error?<Alert className="candidate-list-alert" type="warning" message={t('Opportunities unavailable')} description={tm(candidates.error)}
-        action={<Button onClick={candidates.retry}>{t('Retry opportunities')}</Button>}/>:null}
-      {!online?<Alert type="info" message={unavailable?t("Reconnect for problem, approach or archive filters"):
-      t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")}/>:null}</>}
+    footer={candidates.next?<Button busy={candidates.loading} onClick={candidates.loadMore}>{t('Load more opportunities')}</Button>:null}
+    notice={<>{candidates.loading?<BodyParagraph role="status" type="secondary">{t('Loading unreviewed opportunities…')}</BodyParagraph>:null}
+      {candidates.error?<Alert className="candidate-list-alert" tone="warning" title={t('Opportunities unavailable')} detail={tm(candidates.error)} action={<Button onClick={candidates.retry}>{t('Retry opportunities')}</Button>} />:null}
+      {!online?<Alert tone="info" title={unavailable?t("Reconnect for problem, approach or archive filters"):
+      t("Showing downloaded places and recorded characteristics. Reconnect for photos, problems and candidates.")} />:null}</>}
   />{climb?.problemId?<BrowseClimbDetails key={climb.problemId} id={climb.problemId} name={climb.name} online={online}
     revision={refreshVersion} onPlace={props.onOpenPlace} onClose={()=>setClimb(undefined)} onEdit={()=>editClimb(climb)}/>:null}
     {ropedId?<RopedEditor id={ropedId} onClose={()=>setRopedId(undefined)} onSaved={()=>{setRopedId(undefined);retry();}}/>:null}

@@ -15,7 +15,7 @@ describe('readable stage tag text',()=>{
       expect((hi!+.05)/(lo!+.05),color).toBeGreaterThanOrEqual(4.5);
     }
   });
-  it('keeps Ant preset colors under the shared theme',()=>{
+  it('keeps preset colors under the shared theme',()=>{
     expect(tagInk('green')).toBeUndefined();
   });
 });

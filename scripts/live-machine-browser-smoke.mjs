@@ -411,9 +411,9 @@ try{
       'Context coordinates must hit the requested live map area');
     await menu.getByRole('menuitem',{name:'Place a marker here',exact:true}).click();
     const draft=page.locator('.workspace-map-notices .draft-marker-sheet');
-    const draftCoordinate=()=>draft.locator('.ant-typography-secondary').first().textContent();
+    const draftCoordinate=()=>draft.locator('.text-dim-fg').first().textContent();
     const waitForDraftMove=previous=>page.waitForFunction(value=>{
-      const current=document.querySelector('.draft-marker-sheet .ant-typography-secondary')?.textContent;
+      const current=document.querySelector('.draft-marker-sheet .text-dim-fg')?.textContent;
       return current&&current!==value;
     },previous);
     stage='live-draft-repeated-keyboard-edits';

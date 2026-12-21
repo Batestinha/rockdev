@@ -1,7 +1,8 @@
-import {Tag,type TagProps} from 'antd';
+import { Tag, type TagProps } from "@topomare/ui";
 
-// Ant's custom hexadecimal tag colors always use white text. Several map stage
-// colors are too light for that; choose readable ink without changing the map's
+
+// Several custom hexadecimal map stage
+// colors are too light for white text; choose readable ink without changing the map's
 // established stage color or historical presentation identity.
 export function tagInk(background:string):string|undefined{
   if(!/^#[a-f\d]{6}$/iu.test(background))return;
@@ -12,5 +13,5 @@ export function tagInk(background:string):string|undefined{
 }
 export function AccessibleTag({color,style,...props}:TagProps){
   const ink=typeof color==='string'?tagInk(color):undefined;
-  return <Tag {...props} {...(color?{color}:{})} style={{...style,...(ink?{color:ink}:{})}}/>;
+  return <Tag {...props} {...(color?{color}:{})} style={{...style,...(ink?{color:ink}:{})}} />;
 }

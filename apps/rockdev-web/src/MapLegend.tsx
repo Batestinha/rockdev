@@ -1,7 +1,8 @@
+import { BodyText, Button, Slider, Switch } from "@topomare/ui";
 import {POI_CATEGORIES} from './map-annotations.js';
 import {OUTDOOR_DIFFICULTIES,OUTDOOR_NEUTRAL,OUTDOOR_VISIBILITY,OUTDOOR_LANDSCAPES,OUTDOOR_VIA_FERRATA,type RockdevPoiCategory} from '@topomare/rockdev-contracts';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
-import {Button,Checkbox,Slider,Switch,Typography} from 'antd';
+
 import type {DiscoveryCoverageMode,DiscoveryMapMarker,MapLayerDescriptor} from '@topomare/rockdev-contracts';
 import {scanStages} from './discovery-progress.js';
 import {ScanStatusSwatch} from './ScanStatusSwatch.js';
@@ -39,14 +40,14 @@ export interface MapLegendControls {
 }
 export function MapLegend({controls,credits,scanCoverage=false,scanCellSize,...rest}:{controls?:MapLegendControls;credits?:ReactNode;scanCoverage?:boolean;scanCellSize?:number;[key:string]:unknown}){
   const {t,dateLocale}=useLanguage();
-  if(!controls)return <><Typography.Text strong>{t('Rock features')}</Typography.Text><LegendHelp label={t('Development stages')}>{t(LEGEND_LIFECYCLE_DESCRIPTION)}</LegendHelp><MapObjectKey kinds={mapVectorKinds} places={rest.places===true} candidates={rest.candidates===true}/>{Object.values(rest.candidates?candidateStatusPresentation:lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}<MapBehaviorKey/></>;
+  if(!controls)return <><BodyText strong>{t('Rock features')}</BodyText><LegendHelp label={t('Development stages')}>{t(LEGEND_LIFECYCLE_DESCRIPTION)}</LegendHelp><MapObjectKey kinds={mapVectorKinds} places={rest.places===true} candidates={rest.candidates===true}/>{Object.values(rest.candidates?candidateStatusPresentation:lifecyclePresentation).map(item=><span className="legend-row" key={item.label}><span className="legend-symbol" style={{background:item.color}}>{item.glyph}</span>{t(item.label)}</span>)}<MapBehaviorKey/></>;
   return <MapLayers controls={{...controls,credits,extensions:<>
     <details className="legend-control-group" data-map-control-section="analysis"><summary>{t('Analysis')}</summary>
-      <div className="map-tool-toggle"><Typography.Text>{t('Scan coverage')}</Typography.Text><Switch size="small" aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible}/></div>
-      {scanCoverage?<><Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} ariaLabelForHandle={t('Scan coverage opacity')} onChange={v=>controls.onCoverageOpacity(v/100)}/>
+      <div className="map-tool-toggle"><BodyText>{t('Scan coverage')}</BodyText><Switch size="small" aria-label={t('Show scan coverage')} checked={scanCoverage} onChange={controls.onCoverageVisible} /></div>
+      {scanCoverage?<><Slider min={0} max={100} value={Math.round(controls.coverageOpacity*100)} aria-label={t('Scan coverage opacity')} onChange={v=>controls.onCoverageOpacity(v/100)} />
         {(['NOT_SCANNED','READY','PUBLISHING','WAITING_PUBLICATION','SCANNING','DOWNLOADING','QUEUED','PARTIAL','AWAITING_DATA'] as const).map(stage=><span className="legend-row" key={stage}><ScanStatusSwatch stage={stage}/>{t(scanStages[stage].label)}</span>)}
         <p>{scanCellSize&&scanCellSize!==512?t('{size} m summaries. Zoom in for 512 × 512 m cells.',{size:scanCellSize.toLocaleString(dateLocale)}):t('512 × 512 m scan cells.')}</p></>:null}
-      {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button type="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
+      {controls.candidateMessage?<div role="status">{t(controls.candidateMessage)}<Button variant="link" disabled={!controls.candidatesAvailable} aria-label={t('Refresh discovery candidates')} onClick={controls.onCandidatesRefresh}>{t('Refresh')}</Button></div>:null}
     </details>
   </>}}/>;
 }

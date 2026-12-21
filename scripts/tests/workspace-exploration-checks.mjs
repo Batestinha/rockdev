@@ -40,21 +40,21 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     await named(phone?'Carregar mais resultados':'Load more results');
     await eventually(async()=>await count()===36);
     await evaluate("window.__explorationList=document.querySelector('.rockexplorer-list-surface');undefined");
-    await activate(row+' button.ant-btn-link');
+    await activate(row+' button[data-variant=link]');
     await eventually(()=>evaluate(`document.querySelector('.explorer-detail-panel:not([hidden])')?.getAttribute('aria-label')===${JSON.stringify(target.name)}`));
     assert(await evaluate(`document.querySelector(${JSON.stringify(row)})?.getAttribute(${JSON.stringify(phone?'data-selected':'aria-selected')})==='true'`));
     assert(await evaluate(`document.querySelector('.explorer-detail-panel:not([hidden]) .explorer-panel-back').textContent===${JSON.stringify(back)}`));
     await record(prefix+'-search-paging-selection',true);
     const beforeEdit=reads();
-    await activate('.explorer-detail-panel:not([hidden]) .ant-dropdown-trigger');
-    await eventually(()=>evaluate("!!document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item')"));
+    await activate('.explorer-detail-panel:not([hidden]) [aria-haspopup=menu]');
+    await eventually(()=>evaluate("!!document.querySelector('[data-ui=dropdown]:not([hidden]) [data-ui=dropdown-item]')"));
     if(fixtureRole==='viewer'){
-      assert(await evaluate("document.querySelector('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item').getAttribute('aria-disabled')==='true'"));
-      await activate('.explorer-detail-panel:not([hidden]) .ant-dropdown-trigger');
+      assert(await evaluate("document.querySelector('[data-ui=dropdown]:not([hidden]) [data-ui=dropdown-item]').getAttribute('aria-disabled')==='true'"));
+      await activate('.explorer-detail-panel:not([hidden]) [aria-haspopup=menu]');
       assert(!exploration.requests.some(r=>r.method==='PATCH'),'Viewer must not send name writes');
     }else{
-      await activate('.ant-dropdown:not(.ant-dropdown-hidden) .ant-dropdown-menu-item:first-child');
-      const input='.ant-modal:not([style*="display: none"]) input[maxlength="240"]';
+      await activate('[data-ui=dropdown]:not([hidden]) [data-ui=dropdown-item]:first-child');
+      const input='[data-ui=modal]:not([style*="display: none"]) input[maxlength="240"]';
       await eventually(()=>evaluate(`!!document.querySelector(${JSON.stringify(input)})&&!document.querySelector(${JSON.stringify(input)}).disabled`));
       // The dialog can still be animating in when first tapped; tap again until the field takes focus.
       await eventually(async()=>{if(await evaluate(`document.activeElement===document.querySelector(${JSON.stringify(input)})`))return true;
@@ -65,8 +65,8 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
       await cdp('Input.insertText',{text:name});
       await eventually(()=>exploration.requests.some(r=>r.method==='PATCH'&&r.body?.value===name));
       await eventually(async()=>await count()===36&&reads()>=beforeEdit+2&&await evaluate(`document.querySelector(${JSON.stringify(row)})?.textContent.includes(${JSON.stringify(name)})`));
-      await activate('.ant-modal .ant-modal-close');
-      await eventually(()=>evaluate("!document.querySelector('.ant-modal input[maxlength=\"240\"]')"));
+      await activate('[data-ui=modal] [data-ui=modal-close]');
+      await eventually(()=>evaluate("!document.querySelector('[data-ui=modal] input[maxlength=\"240\"]')"));
       assert.equal(target.name,name);
     }
     await record(prefix+'-permissions-and-edit-keeps-loaded-pages',true);

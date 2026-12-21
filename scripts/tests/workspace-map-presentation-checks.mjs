@@ -22,7 +22,7 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   };
   await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===2`));
   await open();
-  const labels=await evaluate("[...document.querySelectorAll('.legend-control-section .ant-segmented-item-label')].map(e=>({label:e.textContent,clipped:e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1,ellipsis:getComputedStyle(e).textOverflow==='ellipsis'}))");
+  const labels=await evaluate("[...document.querySelectorAll('.legend-control-section [role=radio]')].map(e=>({label:e.textContent,clipped:e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1,ellipsis:getComputedStyle(e).textOverflow==='ellipsis'}))");
   assert(labels.length>=2&&labels.every(label=>!label.clipped&&!label.ellipsis),'Basemap labels must remain readable in the legend');
   assert.deepEqual(await states(),[
     {id:'lneg-geological-sheets',visible:false,opacity:.65},{id:'ortofotos',visible:true,opacity:1},
@@ -35,12 +35,12 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
 
   await evaluate(`window.__presentationNative=${map};undefined`);
   const camera=await evaluate(`JSON.stringify([${map}.getCenter().toArray(),${map}.getZoom(),${map}.getBearing()])`);
-  await named('Plain','.legend-control-section .ant-segmented-item');
+  await named('Plain','.legend-control-section [role=radio]');
   await eventually(async()=> (await appearance()).twoD.basemap==='PLAIN');
   assert(await evaluate(`${map}===window.__presentationNative`),'Changing basemap must retain the map');
   assert.equal(await evaluate(`JSON.stringify([${map}.getCenter().toArray(),${map}.getZoom(),${map}.getBearing()])`),camera);
   await reload();assert.equal((await appearance()).twoD.basemap,'PLAIN');
-  await named('Topographic','.legend-control-section .ant-segmented-item');
+  await named('Topographic','.legend-control-section [role=radio]');
   await eventually(async()=> (await appearance()).twoD.basemap==='TOPOGRAPHIC');
   await record('basemap-switch-preserves-native-map-and-camera-and-saves-preference',true);
 

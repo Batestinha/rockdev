@@ -51,7 +51,7 @@ try{
       await open('/?view=map');await shot('map');await checkMapChrome('map');
       const style=await page.evaluate(()=>{const read=selector=>{const element=document.querySelector(selector);if(!element)return null;const cs=getComputedStyle(element);
         return {background:cs.backgroundColor,radius:cs.borderTopLeftRadius,border:cs.borderTopColor};};
-        return {location:read('.workspace-location-button'),tool:read('.map-toolbar .ant-btn:not(.ant-btn-primary)')};});
+        return {location:read('.workspace-location-button'),tool:read('.map-toolbar [data-ui=button]:not([data-variant=primary])')};});
       if(style.location&&style.tool)for(const key of ['background','radius','border'])
         if(style.location[key]!==style.tool[key])fail(`location button ${key} ${style.location[key]} differs from map tools ${style.tool[key]}`);
       const summaries=page.locator('.map-panel-switches > details > summary');
@@ -65,8 +65,8 @@ try{
         const drawer=await page.evaluate(()=>{const nav=document.querySelector('#workspace-menu'),r=nav.getBoundingClientRect(),surface=getComputedStyle(document.documentElement).getPropertyValue('--rd-surface').trim();
           const probe=document.createElement('div');probe.style.color=surface;document.body.append(probe);const expected=getComputedStyle(probe).color;probe.remove();
           return {open:nav.dataset.open,left:r.left,right:r.right,background:getComputedStyle(nav).backgroundColor,expected,focused:nav.contains(document.activeElement),
-            clipped:[...nav.querySelectorAll('.ant-btn')].filter(b=>b.scrollWidth>b.clientWidth+1).map(b=>b.textContent.trim()),
-            small:[...nav.querySelectorAll('.ant-btn')].filter(b=>{const q=b.getBoundingClientRect();return q.height<44||q.width<44;}).map(b=>b.textContent.trim()||b.getAttribute('aria-label'))};});
+            clipped:[...nav.querySelectorAll('[data-ui=button]')].filter(b=>b.scrollWidth>b.clientWidth+1).map(b=>b.textContent.trim()),
+            small:[...nav.querySelectorAll('[data-ui=button]')].filter(b=>{const q=b.getBoundingClientRect();return q.height<44||q.width<44;}).map(b=>b.textContent.trim()||b.getAttribute('aria-label'))};});
         if(drawer.open!=='true')fail('menu drawer did not open');
         if(drawer.left<-1||drawer.right>width+1)fail('menu drawer runs outside the viewport');
         if(drawer.background!==drawer.expected)fail(`menu drawer background ${drawer.background} differs from the surface ${drawer.expected}`);
@@ -78,7 +78,7 @@ try{
       }
       await open('/?view=map&panel=discovery');await shot('discovery');
       // With the side panel open, the Inspect hint must stay clear of the tool row and the zoom control.
-      const inspect=page.locator('.map-toolbar .ant-btn[aria-label="Inspecionar um ponto"]');
+      const inspect=page.locator('.map-toolbar [data-ui=button][aria-label="Inspecionar um ponto"]');
       const compact=await page.evaluate(()=>matchMedia('(max-width: 800px), (max-width: 1000px) and (max-height: 500px)').matches);
       if(!compact&&await inspect.count()){ // Phones cover the tool row with the Discovery sheet.
         await inspect.click();await page.mouse.move(Math.round(width/3),Math.round(height*.7));await page.waitForTimeout(300);await shot('inspect-hint');
@@ -88,7 +88,7 @@ try{
       const discovery=await page.evaluate(()=>{const nav=document.querySelector('.discovery-navigation');if(!nav)return null;
         const surface=nav.closest('.explorer-panel-host');
         return {background:getComputedStyle(nav).backgroundColor,surface:surface?getComputedStyle(surface).backgroundColor:null,
-          overflowing:[...nav.querySelectorAll('.ant-btn')].filter(button=>button.scrollWidth>button.clientWidth+1).map(button=>button.textContent)};});
+          overflowing:[...nav.querySelectorAll('[data-ui=button]')].filter(button=>button.scrollWidth>button.clientWidth+1).map(button=>button.textContent)};});
       if(!discovery)fail('Discovery navigation did not render');
       else{if(discovery.background!==discovery.surface)fail(`Discovery tabs background ${discovery.background} differs from their panel ${discovery.surface}`);
         for(const label of discovery.overflowing)fail(`Discovery tab label overflows: ${label}`);}

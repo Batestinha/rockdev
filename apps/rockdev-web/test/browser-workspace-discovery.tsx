@@ -1,4 +1,5 @@
-import {applicationTheme} from '../src/application-theme.js';
+import "../src/ui.css";
+import { AppearanceProvider } from "@topomare/ui";
 import {useCallback,useState} from 'react';
 import {ActivityCenter} from '../src/ActivityCenter.js';
 import './osm-fixture.js';
@@ -8,10 +9,7 @@ import {labelBrowserProof} from './label-browser-proof.js';
 // and network fixtures supplied by the runner. No authentication or field writes.
 import {AppShell} from '../../../packages/web-ui/src/shell.js';
 import { createRoot } from "react-dom/client";
-import { ConfigProvider } from "antd";
-import enUS from 'antd/locale/en_US.js';
-import ptPT from 'antd/locale/pt_PT.js';
-import 'antd/dist/reset.css';
+
 import {useWorkspacePreferences} from '../src/use-workspace-preferences.js';
 import maplibregl from "maplibre-gl";
 import { RockdevWorkspace } from "../src/RockdevWorkspace.js";
@@ -64,14 +62,13 @@ function FixtureApplication(){
   const {theme,language}=useWorkspacePreferences();
   const [canAdmin,setCanAdmin]=useState(false);
   const onBootstrap=useCallback((value:import('@topomare/rockdev-contracts').RockdevBootstrapV5|undefined)=>setCanAdmin(value?.capabilities.canAdmin===true),[]);
-  return <ConfigProvider locale={language==='pt'?ptPT.default:enUS.default}
-    theme={applicationTheme(theme)}>
+  return <AppearanceProvider app="fixture" theme={theme}>
   <RockdevOfflineProvider session={session}><AppShell title="RockDev" subtitle="Discover · Develop · Sync · Publish"
     userName={phoneFixture?'Synthetic contributor with a long display name':'Synthetic test actor'} showSignOut={phoneFixture}
     actions={<ActivityCenter canAdmin={canAdmin}/>}>
     <RockdevWorkspace onBootstrap={onBootstrap} drawpileClientOrigin="https://drawpile.browser-fixture.invalid" />
   </AppShell></RockdevOfflineProvider>
-</ConfigProvider>;
+</AppearanceProvider>;
 }
 createRoot(document.getElementById("root")!,{onUncaughtError(error,info){
   fixture.reactErrors.push({message:String(error),componentStack:info.componentStack});

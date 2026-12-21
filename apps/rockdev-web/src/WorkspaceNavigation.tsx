@@ -1,4 +1,5 @@
-import {Button} from 'antd';
+import { Button } from "@topomare/ui";
+
 import {BookOpen,ClipboardList,Download,Layers3,Map as MapIcon,Route,ScanSearch,X} from 'lucide-react';
 import {useEffect,useRef,type ReactNode} from 'react';
 import {useLanguage} from './language.js';
@@ -37,10 +38,9 @@ export function WorkspaceNavigation({destination,pendingCount,draftCount,onDesti
     <nav ref={drawer} id="workspace-menu" className="workspace-task-rail workspace-panel-launcher" aria-label={t('Workspaces')} data-open={menuOpen}
       onKeyDown={event=>{if(event.key==='Escape')onMenu(false);}}>
       <span className="workspace-rail-caption"><Layers3 size={16} aria-hidden="true"/>{t('Workspace')}
-        <Button type="text" size="small" className="workspace-menu-close" icon={<X size={16}/>} aria-label={t('Close menu')} onClick={()=>onMenu(false)}/></span>
+        <Button variant="text" size="small" className="workspace-menu-close" icon={<X size={16}/>} aria-label={t('Close menu')} onClick={()=>onMenu(false)} /></span>
       {add?<div className="workspace-rail-add">{add}</div>:null}
-      {tasks.map(task=><Button key={task.key} type="text" icon={task.icon} {...('description' in task?{'aria-description':task.description,title:task.description}:{})}
-        data-destination={task.key} aria-current={destination===task.key?'page':undefined} onClick={()=>{onMenu(false);onDestination(task.key);}}>
+      {tasks.map(task=><Button key={task.key} variant="text" icon={task.icon} {...('description' in task?{'aria-description':task.description,title:task.description}:{})} data-destination={task.key} aria-current={destination===task.key?'page':undefined} onClick={()=>{onMenu(false);onDestination(task.key);}}>
         <span>{task.label}</span>{task.badge}
       </Button>)}
     </nav>

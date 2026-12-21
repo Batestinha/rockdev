@@ -257,7 +257,7 @@ const click = text => evaluate(`(() => { const element = [...document.querySelec
 // Problem actions (edit, archive, restore) live in each problem's ⋮ menu.
 const menu = async text => {
   await evaluate(`(() => { const trigger=[...document.querySelectorAll('.rockexplorer-problem-menu')].find(e => e.getClientRects().length); if (!trigger) throw Error('Problem menu missing'); trigger.click(); })()`);
-  const item = `[...document.querySelectorAll('.ant-dropdown-menu-item')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(text)})`;
+  const item = `[...document.querySelectorAll('[data-ui=dropdown-item]')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(text)})`;
   await eventually(() => evaluate(`Boolean(${item})`));
   await evaluate(`${item}.click()`);
 };
@@ -293,11 +293,11 @@ try {
     await cdp('Page.navigate', { url: base });
   }
   await eventually(() => has('List unavailable'));
-  assert.equal(await evaluate(`document.querySelectorAll('.ant-skeleton').length`), 0, 'Failure must end the loading placeholder');
+  assert.equal(await evaluate(`document.querySelectorAll('[data-ui=skeleton]').length`), 0, 'Failure must end the loading placeholder');
   await click('Retry'); await eventually(() => has('Root 001'));
   await click('Load more results'); await eventually(() => has('List unavailable'));
   await click('Retry'); await eventually(() => has('Root 2'));
-  assert.equal(await evaluate(`document.querySelectorAll('.ant-table-row').length`), 101, 'Retry must preserve the cursor without duplicating rows');
+  assert.equal(await evaluate(`document.querySelectorAll('tbody tr').length`), 101, 'Retry must preserve the cursor without duplicating rows');
   for(const climb of browseClimbs){
     await click(climb.name);
     const selector=`[role="dialog"] .rockexplorer-record-details[data-record-id="${climb.id}"]`;
@@ -305,13 +305,13 @@ try {
     await click('Topos');
     await eventually(()=>evaluate(`document.querySelector(${JSON.stringify(selector)})?.dataset.section==='climbing'`));
     assert.equal(await evaluate(`Boolean(document.querySelector('[role="dialog"] form'))`),false);
-    await evaluate(`document.querySelector('[role="dialog"] .ant-modal-close').click()`);
+    await evaluate(`document.querySelector('[role="dialog"] [data-ui=modal-close]').click()`);
     await eventually(()=>evaluate(`!document.querySelector(${JSON.stringify(selector)})`));
   }
   console.log(JSON.stringify({canonicalBrowseClimbs:browseClimbs.map(climb=>climb.name),passed:true}));
   await click('Tree'); await eventually(() => has('Ungrouped'));
   // A loading button ignores clicks; wait for the tree's first page to settle before paging.
-  await eventually(() => evaluate(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Load more results' && b.getClientRects().length && !b.classList.contains('ant-btn-loading') && !b.disabled)`));
+  await eventually(() => evaluate(`[...document.querySelectorAll('button')].some(b => b.textContent.trim() === 'Load more results' && b.getClientRects().length && !b.matches('[aria-busy=true]') && !b.disabled)`));
   await click('Load more results'); await eventually(() => has('Root 2'));
   await evaluate(`(() => {const row=[...document.querySelectorAll('.explorer-tree-row')]
     .find(element=>[...element.firstElementChild.querySelectorAll('button')].some(button=>button.textContent.trim()==='Root 2'));
@@ -357,7 +357,7 @@ try {
     await menu(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
     await evaluate(`(() => {const input=document.querySelector('textarea#reason');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await click(confirm);await eventually(()=>problemArchived===archived);
-    await eventually(()=>evaluate(`[...document.querySelectorAll('.ant-modal-content')].every(element=>element.getClientRects().length===0)`));
+    await eventually(()=>evaluate(`[...document.querySelectorAll('[data-ui=modal]')].every(element=>element.getClientRects().length===0)`));
   }
   // The editor opens directly on the first unfinished problem (its own list switches between problems).
   await click('Open topo editor');

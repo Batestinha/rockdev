@@ -121,7 +121,7 @@ try{
   assert.equal(await subjectRow().getByText('Pending review',{exact:true}).count(),0);
   assert.equal(await page.getByRole('button',{name:'Submit review',exact:true}).count(),0);
   assert.equal(await rockdb.getByText('Corrected boulder',{exact:true}).count(),1);
-  assert.equal(await page.locator('.ant-alert-error').count(),0);
+  assert.equal(await page.locator('[data-ui=alert][data-type=error]').count(),0);
   assert.deepEqual(errors,[]);
   const saved=await snapshot();
   assert.equal(saved.review,null);

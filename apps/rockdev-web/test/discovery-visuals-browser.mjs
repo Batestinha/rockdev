@@ -314,8 +314,8 @@ try {
     mismatch = resource;
     if (resource === "catalog") await cdp("Page.reload", {ignoreCache:true});
     else await click('[aria-label="Refresh locations"]');
-    await eventually(() => evaluate(`!![...document.querySelectorAll('.ant-alert')].find(a => a.querySelector('.ant-alert-message')?.textContent === 'Update Rockdev')`));
-    const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('.ant-alert')].find(a=>a.querySelector('.ant-alert-message')?.textContent==='Update Rockdev');
+    await eventually(() => evaluate(`!![...document.querySelectorAll('[data-ui=alert]')].find(a => a.querySelector('[data-ui=alert] > div:first-of-type > div:first-child')?.textContent === 'Update Rockdev')`));
+    const banner = await evaluate(`(() => { const a=[...document.querySelectorAll('[data-ui=alert]')].find(a=>a.querySelector('[data-ui=alert] > div:first-of-type > div:first-child')?.textContent==='Update Rockdev');
       return {text:a.innerText,button:[...a.querySelectorAll('button')].some(b=>b.textContent==='Update Rockdev'&&!b.disabled),body:document.body.innerText}; })()`);
     assert(banner.button); assert.match(banner.text, /Protected field drafts will be kept/);
     assert(!/ZodError|invalid_literal|invalid_type|expected.*received/iu.test(banner.body), "Schema internals leaked into UI");
@@ -323,12 +323,12 @@ try {
     mismatch = undefined;
     if (resource === "catalog") await cdp("Page.reload", {ignoreCache:true});
     else await click('[aria-label="Refresh locations"]');
-    await eventually(() => evaluate(`![...document.querySelectorAll('.ant-alert-message')].some(a=>a.textContent==='Update Rockdev')`));
+    await eventually(() => evaluate(`![...document.querySelectorAll('[data-ui=alert] > div:first-of-type > div:first-child')].some(a=>a.textContent==='Update Rockdev')`));
     if(resource==='catalog'){
       await settle(true,3);
     }
     await settle(true, 3);
-    assert(await evaluate("![...document.querySelectorAll('.ant-alert-message')].some(a=>['Workspace unavailable','Rockdev request failed'].includes(a.textContent))"), "A recovered bootstrap must not leave a stale error alert");
+    assert(await evaluate("![...document.querySelectorAll('[data-ui=alert] > div:first-of-type > div:first-child')].some(a=>['Workspace unavailable','Rockdev request failed'].includes(a.textContent))"), "A recovered bootstrap must not leave a stale error alert");
   }
   if (!(await evaluate("document.querySelector('.rockdev-map-legend')?.open")))
     await click('.rockdev-map-legend > summary');
@@ -346,8 +346,8 @@ try {
   assert.equal(legendGroups[1].label,'Search-area candidates');
   assert(['Rock cluster','Rockfall receiving area','Exposed bedrock'].every(label=>legendGroups[1].text.includes(label)));
   await click('nav[aria-label="Side panel sections"] button:first-child');
-  await eventually(() => evaluate("[...document.querySelectorAll('.ant-collapse-header')].some(e=>e.textContent.includes('Map sources & provider health'))"));
-  await evaluate("[...document.querySelectorAll('.ant-collapse-header')].find(e=>e.textContent.includes('Map sources & provider health')).click()");
+  await eventually(() => evaluate("[...document.querySelectorAll('[data-ui=collapse-header]')].some(e=>e.textContent.includes('Map sources & provider health'))"));
+  await evaluate("[...document.querySelectorAll('[data-ui=collapse-header]')].find(e=>e.textContent.includes('Map sources & provider health')).click()");
   await eventually(() => evaluate("document.querySelector('[aria-label=\"Map sources\"]')?.textContent.includes('2 of 2 registered scan jobs completed')"));
   await record("distinct-kind-silhouettes-and-separate-review-badges", true);
   candidatePage.candidates.forEach(c => { c.location.coordinates = [-9.09066, 38.44043]; });
@@ -399,7 +399,7 @@ try {
     if(!f)return false;const p=m.project(f.geometry.coordinates),r=m.getCanvas().getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`));
   await cdp("Input.dispatchMouseEvent",{type:"mousePressed",...lead,button:"left",clickCount:1});
   await cdp("Input.dispatchMouseEvent",{type:"mouseReleased",...lead,button:"left",clickCount:1});
-  await eventually(()=>evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) .ant-alert-message')].some(e=>e.textContent==='Unverified imagery lead')"));
+  await eventually(()=>evaluate("[...document.querySelectorAll('.workspace-detail-panel:not([hidden]) [data-ui=alert] > div:first-of-type > div:first-child')].some(e=>e.textContent==='Unverified imagery lead')"));
   assert(await evaluate("document.querySelector('.workspace-detail-panel:not([hidden])').textContent.includes('has not established that this object is rock')"));
   await record("bootstrap-image-lead-is-explicitly-unverified",true);
   await click('.workspace-detail-panel:not([hidden]) .workspace-panel-heading button');
@@ -419,8 +419,8 @@ try {
   await eventually(() => evaluate("document.querySelector('[aria-label=\"Map sources\"]')?.textContent.includes('0 registered discovery sources · 0 discovery jobs queued.')"));
   await eventually(() => evaluate("!document.body.innerText.includes('Map catalog is unavailable')"));
   await record("completed-acquisition-is-not-misreported-as-scanned-coverage", true);
-  await eventually(()=>evaluate("[...document.querySelectorAll('.ant-checkbox-wrapper')].some(e=>e.textContent==='Show candidates needing review / exclusions')"));
-  await evaluate("[...document.querySelectorAll('.ant-checkbox-wrapper')].find(e=>e.textContent==='Show candidates needing review / exclusions').querySelector('input').click()");
+  await eventually(()=>evaluate("[...document.querySelectorAll('[data-ui=checkbox]')].some(e=>e.textContent==='Show candidates needing review / exclusions')"));
+  await evaluate("[...document.querySelectorAll('[data-ui=checkbox]')].find(e=>e.textContent==='Show candidates needing review / exclusions').querySelector('input').click()");
   const reviewStart=requests.length;
   await click(switchSelector);
   await eventually(()=>requests.slice(reviewStart).some(r=>r.path.endsWith('/candidates/map')&&new URLSearchParams(r.query).get('includeExcluded')==='true'));
@@ -432,7 +432,7 @@ try {
     input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
   await eventually(()=>evaluate("!document.querySelector('.place-inventory-mode')"));
   await eventually(()=>evaluate("[...document.querySelectorAll('button')].some(button=>button.textContent.trim()==='Fixture beach')"));
-  await click('section[aria-label="Place search results"] button.ant-btn-link');
+  await click('section[aria-label="Place search results"] button[data-variant=link]');
   await eventually(()=>evaluate(`(() => {const m=window.workspaceDiscoveryFixture.map,c=m?.getCenter();
     return c&&Math.abs(c.lng+9.08)<.001&&Math.abs(c.lat-38.45)<.001&&
       !!document.querySelector('.maplibregl-marker[aria-label="Map place: Fixture beach"]');})()`));

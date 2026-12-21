@@ -1,3 +1,4 @@
+import { Alert, Avatar, BodyParagraph, BodyText, Button, Card, ConfirmationDialog, DialogPanel, Empty, Field, Form, Heading, Image, Skeleton, Space, Tag, TextArea, useFormController } from "@topomare/ui";
 import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {VerificationSchema} from '@topomare/rockexplorer/climbing/unverified';
 import type {ProblemReference,TopoProblemDetails} from '@topomare/rockexplorer';
@@ -17,9 +18,7 @@ import type {
   RockdevPhotoReplacementDraft,
   RockdevPhotoRecord,
 } from "@topomare/rockdev-contracts";
-import {
-  Alert, Avatar, Button, Card, Collapse, Empty, Form, Image, Input, Modal, Skeleton, Space, Tag, Typography,
-} from "antd";
+
 import { Archive, ImagePlus, Mountain, PenLine, Plus, RotateCcw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
@@ -73,10 +72,10 @@ function SavedPhoto({photo,boulderName,boulderId}:{photo:RockdevPhotoRecord;boul
   };
   return <Card size="small" aria-label={t("Saved photo for {name}",{name:boulderName})}>
     <Space direction="vertical" className="site-detail-stack">
-      <Typography.Text>{t("{value1} · {value2} × {value3} px", {value1: new Date(photo.capturedAt).toLocaleDateString(dateLocale), value2: photo.width, value3: photo.height})}</Typography.Text>
-      {url?<Image src={url} alt={t("Saved photo for {name}",{name:boulderName})} className="boulder-photo rockdev-saved-photo"/>:
-        <Button loading={busy} onClick={()=>void open()}>{t("Open saved photo")}</Button>}
-      {error?<Alert type="warning" message={tm(error)}/>:null}
+      <BodyText>{t("{value1} · {value2} × {value3} px", {value1: new Date(photo.capturedAt).toLocaleDateString(dateLocale), value2: photo.width, value3: photo.height})}</BodyText>
+      {url?<Image src={url} alt={t("Saved photo for {name}",{name:boulderName})} className="boulder-photo rockdev-saved-photo" />:
+        <Button busy={busy} onClick={()=>void open()}>{t("Open saved photo")}</Button>}
+      {error?<Alert tone="warning" title={tm(error)} />:null}
       {url?<OfflinePhotoMarkup image={{sha256:photo.blobSha256,width:photo.width,height:photo.height}}
         reference={{referenceKind:"PHOTO",photoId:photo.id}} url={url}/>:null}
       <OfflinePhotoReplacementCapture photoId={photo.id} boulderId={boulderId}/>
@@ -103,7 +102,7 @@ function problemDetails({problem,variant=false,references,onReference,busy,onEdi
     badges:<>{variant?<Tag>{t('Variant')}</Tag>:null}{problem.archiveState==='ARCHIVED'?<Tag>{t('Archived')}</Tag>:null}
       {problem.archiveState==='ACTIVE'&&!problem.complete?<Tag color="warning">{t('Draft')}</Tag>:null}
       {problem.catalogState==='ATTENTION_REQUIRED'?<Tag color="warning">{t('Sync needs curator attention')}</Tag>:null}</>,
-    notice:problem.editorLease.state==='HELD'?<Typography.Text type="secondary">{t('{name} is editing this problem.',{name:problem.editorLease.editorDisplayName??t('Another person')})}</Typography.Text>:null,
+    notice:problem.editorLease.state==='HELD'?<BodyText type="secondary">{t('{name} is editing this problem.',{name:problem.editorLease.editorDisplayName??t('Another person')})}</BodyText>:null,
     menuActions:[
       ...(problem.archiveState==='ACTIVE'&&!problem.complete&&problem.capabilities.canEditProblem?[{key:'resume',label:t('Resume drawing'),icon:<PenLine size={15}/>,disabled:busy,onSelect:onResume}]:[]),
       ...(problem.archiveState==='ACTIVE'&&problem.capabilities.canEditProblem&&!roped?[{key:'edit',label:t('Edit problem'),icon:<PenLine size={15}/>,disabled:busy,onSelect:onEdit}]:[]),
@@ -136,9 +135,9 @@ export function RockdevMediaPanel({
   const [archiveTarget, setArchiveTarget] = useState<{ id: string; restore: boolean;revision:number }>();
   const [replacementTarget, setReplacementTarget] = useState<{ photoId: string; draft?: RockdevPhotoReplacementDraft }>();
   const [replacementUploading, setReplacementUploading] = useState(false);
-  const [lineForm] = Form.useForm<LineFields>();
-  const [deleteForm] = Form.useForm<DeleteFields>();
-  const [archiveForm] = Form.useForm<ArchiveFields>();
+  const lineForm = useFormController<LineFields>();
+  const deleteForm = useFormController<DeleteFields>();
+  const archiveForm = useFormController<ArchiveFields>();
   const pendingProblemSave = useRef<{ key: string; mutationId: string; observedAt: string } | undefined>(undefined);
   const mediaScope = useRef({ placeId, includeArchived });
   const offline = useRockdevOffline();
@@ -223,7 +222,7 @@ export function RockdevMediaPanel({
   const openProblem = (photoId: string, drawing?: Drawing, problem?: RockdevProblemRecordV3) => {
     setError(undefined); setProblemTarget({ photoId, ...(drawing ? { drawing } : {}), ...(problem ? { problem } : {}) });
     pendingProblemSave.current = undefined;
-    lineForm.setFieldsValue(problem ? {
+    lineForm.patchValues(problem ? {
       problemName: problem.problemName ?? "", gradeValue: problem.gradeValue,
       description: problem.description, landing: undefined, highball: false,
       highballHeightMetres: undefined, tideDependent: false,
@@ -314,7 +313,7 @@ export function RockdevMediaPanel({
   const saveProblem = async (editLine: boolean) => {
     if (!problemTarget || busy) return;
     let values: LineFields;
-    try { values = await lineForm.validateFields(); } catch { return; }
+    try { values = await lineForm.validate(); } catch { return; }
     setBusy(true); setError(undefined);
     try {
       const problemName = values.problemName?.trim() || null;
@@ -331,7 +330,7 @@ export function RockdevMediaPanel({
         description:values.description,observedAt,characteristics:problemCharacteristicMutations(values),
       });
       pendingProblemSave.current = undefined;
-      setProblemTarget(undefined); lineForm.resetFields(); reload();
+      setProblemTarget(undefined); lineForm.reset(); reload();
       if (editLine) await launchEditor(result.problemId,problemTarget.photoId);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Could not save the problem");
@@ -340,19 +339,19 @@ export function RockdevMediaPanel({
 
   const mutateLifecycle = async () => {
     if (!archiveTarget) return;
-    const values = await archiveForm.validateFields();
+    const values = await archiveForm.validate();
     setBusy(true); setError(undefined);
     try {
       await (archiveTarget.restore ? restoreProblem : archiveProblem)(archiveTarget.id, values.reason,archiveTarget.revision);
-      setArchiveTarget(undefined); archiveForm.resetFields(); reload();
+      setArchiveTarget(undefined); archiveForm.reset(); reload();
     } catch (caught) { setError(caught instanceof Error ? caught.message : "Could not change archive state"); }
     finally { setBusy(false); }
   };
 
   const submitDelete = async () => {
     if (!deleteTarget) return;
-    const values = await deleteForm.validateFields(); setBusy(true); setError(undefined);
-    try { await deletePhoto(deleteTarget, values.reason); setDeleteTarget(undefined); deleteForm.resetFields(); reload(); }
+    const values = await deleteForm.validate(); setBusy(true); setError(undefined);
+    try { await deletePhoto(deleteTarget, values.reason); setDeleteTarget(undefined); deleteForm.reset(); reload(); }
     catch (caught) { setError(caught instanceof Error ? caught.message : "Could not delete photo"); }
     finally { setBusy(false); }
   };
@@ -406,7 +405,7 @@ export function RockdevMediaPanel({
   };
 
   const archivedCount = useMemo(() => media?.boulders.reduce((sum, boulder) => sum + boulder.archivedTopoCount, 0) ?? 0, [media]);
-  if (loading && !media) return <Skeleton active />;
+  if (loading && !media) return <Skeleton />;
 
   if(!offline.online){
     const workspace=offline.snapshot?.workspace;
@@ -424,14 +423,14 @@ export function RockdevMediaPanel({
     const boulders=(workspace?.placeHierarchy.places??[]).filter(place=>place.kind==="BOULDER"&&belongs(place.placeId))
       .map(place=>({id:place.placeId,name:place.name,photos:savedBoulders.get(place.placeId)?.photos??[]}));
     return <Space direction="vertical" size="middle" className="site-detail-stack">
-      {!compact?<Typography.Title level={4}>{t("Saved photos")}</Typography.Title>:null}
-      {boulders.length===0?<Empty description={t("No protected photos were saved for this place. Connect and save photos for its map area.")}/>:
+      {!compact?<Heading level={4}>{t("Saved photos")}</Heading>:null}
+      {boulders.length===0?<Empty description={t("No protected photos were saved for this place. Connect and save photos for its map area.")} />:
         boulders.map(boulder=><Card key={boulder.id} size="small" title={`${boulder.name} · ${t("{count} photos",{count:boulder.photos.length})}`}>
           <BoulderPhotoUploads boulderId={boulder.id} canAdd={false} available={true} photos={boulder.photos}/>
           {boulder.photos.length?boulder.photos.map(photo=><SavedPhoto key={photo.id} photo={photo} boulderName={boulder.name} boulderId={boulder.id}/>):
-            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No photos for this boulder")}/>}
+            <Empty compact description={t("No photos for this boulder")} />}
         </Card>)}
-      <Typography.Text type="secondary">{t("Saved originals and problem details are available offline.")}</Typography.Text>
+      <BodyText type="secondary">{t("Saved originals and problem details are available offline.")}</BodyText>
     </Space>;
   }
 
@@ -450,32 +449,29 @@ export function RockdevMediaPanel({
   return <Space direction="vertical" size="middle" className="site-detail-stack">
     {[...new Set(ownStatus.map(line=>line.reason))].map(reason=><ClimbLinePending key={reason} reason={reason} expanded/>)}
     {!compact ? <WorkflowHeading title={t("Photos & Topos")} description={t("Upload photographs, author topos and develop problems.")}/> : null}
-    {error ? <Alert type="error" showIcon message={t("Photo and topo request failed")} description={tm(error)}
-      action={<Button onClick={reload} disabled={!offline.online} loading={loading}>{t("Retry")}</Button>} /> : null}
-    {editorError ? <Alert type="error" showIcon message={t("Problem editor could not open")} description={editorError}
-      closable onClose={() => setEditorError(undefined)} /> : null}
+    {error ? <Alert tone="error" withIcon title={t("Photo and topo request failed")} detail={tm(error)} action={<Button onClick={reload} disabled={!offline.online} busy={loading}>{t("Retry")}</Button>} /> : null}
+    {editorError ? <Alert tone="error" withIcon title={t("Problem editor could not open")} detail={editorError} dismissible onDismiss={() => setEditorError(undefined)} /> : null}
     {archivedCount > 0 && !includeArchived ? <Button icon={<Archive size={16} />} onClick={() => {
       const url = new URL(window.location.href); url.searchParams.set("view", "browse");
       url.searchParams.set("archive", "ARCHIVED"); url.searchParams.set("boulder", media!.boulders.find((boulder) => boulder.archivedTopoCount > 0)!.id);
       window.history.pushState({}, "", url); window.dispatchEvent(new PopStateEvent("popstate"));
     }}>{t("Browse archived problems")}</Button> : null}
-    {!media ? null : media.boulders.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No boulders have been accepted for this location.")} /> :
+    {!media ? null : media.boulders.length === 0 ? <Empty compact description={t("No boulders have been accepted for this location.")} /> :
       <MediaGroups expanded={compact || media.scopeKind === "BOULDER"}
         groups={media.boulders.map((boulder) => ({ id: boulder.id,name:boulder.name,count:boulder.photos.length,
           content: <Space direction="vertical" size="middle" className="site-detail-stack">
-            {boulder.notes ? <Typography.Paragraph>{boulder.notes}</Typography.Paragraph> : null}
+            {boulder.notes ? <BodyParagraph>{boulder.notes}</BodyParagraph> : null}
             {boulder.characteristics.length ? <CharacteristicTags values={boulder.characteristics as CharacteristicReadValue[]} /> : null}
             <BoulderUndrawnProblems boulderId={boulder.id} refresh={media}/>
             <BoulderPhotoUploads boulderId={boulder.id} canAdd={media.capabilities.canAddPhoto}
               available={media.acceptsNewBoulderMedia} photos={[]} />
             {media.capabilities.canDrawTopo&&boulder.photos.length>1?<PhotoOrderEditor boulderId={boulder.id} disabled={busy} onChanged={reload}/>:null}
-            {boulder.photos.length === 0 ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t("No photos yet.")} /> :
+            {boulder.photos.length === 0 ? <Empty compact description={t("No photos yet.")} /> :
               boulder.photos.map((photo) => {
               const pending=pendingForPhoto(photo);
               const withholdPreview=pending.length>0&&(photo.previewKind==='COMPOSITE'||photo.provisional===true);
               return <TopoCard key={photo.id} preview={<>
-                  {!withholdPreview&&photo.provisional?<Alert type="info" showIcon message={t("Original guide topo")}
-                    description={t("Shown as printed until its cleaned photo is ready. Its lines can be edited then.")}/>:null}
+                  {!withholdPreview&&photo.provisional?<Alert tone="info" withIcon title={t("Original guide topo")} detail={t("Shown as printed until its cleaned photo is ready. Its lines can be edited then.")} />:null}
                   <TopoPreview photoId={photo.id} pendingReasons={pending} withholdPreview={withholdPreview} alt={t("Topo preview for {name}",{name:boulder.name})}
                     {...(photo.currentPreviewRevisionId ? { revisionId: photo.currentPreviewRevisionId } : {})}
                     problems={groupProblemVariants((photo.drawing?.problems.toSorted((a,b)=>(a.number??Infinity)-(b.number??Infinity)||a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}))??[])
@@ -494,15 +490,12 @@ export function RockdevMediaPanel({
                       photo.drawing.problems.every((problem) => problem.drawingStatus.state === "VERIFIED_EMPTY")}
                     actions={<>
                   {photo.canAddProblem && kindsReady && groupKind(boulder.id)!=='ROUTE' ?
-                    <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add problem")} title={t("Add problem")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
-                      onClick={() => void addProblem(photo.id, photo.drawing)}/> : null}
+                    <Button variant="primary" icon={<Plus size={16} />} aria-label={t("Add problem")} title={t("Add problem")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"} onClick={() => void addProblem(photo.id, photo.drawing)} /> : null}
                   {/* Routes belong on cliffs: the owner refuses a route or pitch on a boulder (409, owner 2.6.4 persistGraph). */}
                   {photo.canAddProblem && kindsReady && !['ROUTE','BOULDER'].includes(groupKind(boulder.id)) ?
-                    <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add route")} title={t("Add route")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
-                      onClick={() => void addRopedLine('ROUTE',boulder.id,photo.id)}/> : null}
+                    <Button variant="primary" icon={<Plus size={16} />} aria-label={t("Add route")} title={t("Add route")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"} onClick={() => void addRopedLine('ROUTE',boulder.id,photo.id)} /> : null}
                   {photo.canAddProblem && kindsReady && groupKind(boulder.id)==='ROUTE' ?
-                    <Button type="primary" icon={<Plus size={16} />} aria-label={t("Add pitch line")} title={t("Add pitch line")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"}
-                      onClick={() => void addRopedLine('PITCH',boulder.id,photo.id)}/> : null}
+                    <Button variant="primary" icon={<Plus size={16} />} aria-label={t("Add pitch line")} title={t("Add pitch line")} disabled={busy || photo.drawing?.state === "PENDING_PROVISION"} onClick={() => void addRopedLine('PITCH',boulder.id,photo.id)} /> : null}
                   {photo.canAddProblem?<ExistingProblemPicker boulderId={boulder.id} photoId={photo.id} disabled={busy||photo.drawing?.state==='PENDING_PROVISION'}
                     onAttached={async id=>{await reload();await launchEditor(id,photo.id);}}/>:null}
                   {photo.hasTopo && photo.drawing?.capabilities.canOpenEditor ?
@@ -512,18 +505,16 @@ export function RockdevMediaPanel({
                         .toSorted((a,b)=>a.stableCode.localeCompare(b.stableCode,undefined,{numeric:true}));
                       const first=active.find(problem=>!problem.complete)??active[0];
                       if(first)void launchEditor(first.id,photo.id);
-                    }}/> : null}
-                  {photo.canDelete ? <Button danger icon={<Trash2 size={16} />} aria-label={t("Delete photo")} title={t("Delete photo")} disabled={busy}
-                    onClick={() => setDeleteTarget(photo.id)}/> : null}
+                    }} /> : null}
+                  {photo.canDelete ? <Button destructive icon={<Trash2 size={16} />} aria-label={t("Delete photo")} title={t("Delete photo")} disabled={busy} onClick={() => setDeleteTarget(photo.id)} /> : null}
                   {media.capabilities.canAddPhoto && media.capabilities.canDrawTopo && !includeArchived ?
-                    <Button icon={<ImagePlus size={16} />} aria-label={t("Replace photo")} title={t("Replace photo")} disabled={busy}
-                      onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }}/>: null}
+                    <Button icon={<ImagePlus size={16} />} aria-label={t("Replace photo")} title={t("Replace photo")} disabled={busy} onClick={() => { setError(undefined); setReplacementTarget({ photoId: photo.id }); }} />: null}
                 </>}/>
                 </>} problems={<>
                     {photo.drawing&&!pending.length?<Space wrap><Tag color="green">{t('{count} completed problems',{count:photo.drawing.completedProblemCount})}</Tag>
                       <Tag>{t('{count} drafts',{count:photo.drawing.draftProblemCount})}</Tag></Space>:null}
-                    {photo.drawing && !photo.hasTopo ? <Typography.Text type="secondary">{t("No active problems yet.")}</Typography.Text> : null}
-                    {photo.drawing?.state === "PENDING_PROVISION" ? <Typography.Text type="secondary">{t("Preparing topo…")}</Typography.Text> : null}
+                    {photo.drawing && !photo.hasTopo ? <BodyText type="secondary">{t("No active problems yet.")}</BodyText> : null}
+                    {photo.drawing?.state === "PENDING_PROVISION" ? <BodyText type="secondary">{t("Preparing topo…")}</BodyText> : null}
                   </>}/>;})}
           </Space>,
         }))} />}
@@ -533,13 +524,11 @@ export function RockdevMediaPanel({
       return <Tag key={`${item.actor_user_id}:${item.field_key}`} title={label}>
         <Avatar size="small">{label.slice(0,2).toUpperCase()}</Avatar> {label} · {item.field_key.replaceAll("_"," ").toLowerCase()}</Tag>;
     })}</Space>:null}
-    {recentActivity.length?<Typography.Text type="secondary" aria-label={t("Recent collaboration activity")}>
-      {recentActivity.join(" · ")}</Typography.Text>:null}
+    {recentActivity.length?<BodyText type="secondary" aria-label={t("Recent collaboration activity")}>
+      {recentActivity.join(" · ")}</BodyText>:null}
     {workflowEditor.sidebarHost&&workflowEditor.target?createPortal(<Space direction="vertical" className="topo-workspace-sidebar" style={{width:'100%'}}>
-      <Typography.Text strong>{t('Climbs on this photo')}</Typography.Text>
-      {editorProblems.map((problem,index)=><Button key={problem.id} block type={problem.id===workflowEditor.target?.problemId?'primary':'default'}
-        aria-current={problem.id===workflowEditor.target?.problemId?'true':undefined} disabled={busy||workflowEditor.target?.closing===true}
-        onClick={()=>void launchEditor(problem.id,workflowEditor.target!.photoId)}>
+      <BodyText strong>{t('Climbs on this photo')}</BodyText>
+      {editorProblems.map((problem,index)=><Button key={problem.id} fullWidth variant={problem.id===workflowEditor.target?.problemId?'primary':'default'} aria-current={problem.id===workflowEditor.target?.problemId?'true':undefined} disabled={busy||workflowEditor.target?.closing===true} onClick={()=>void launchEditor(problem.id,workflowEditor.target!.photoId)}>
         <span>{problem.problemName?.trim()||t("Problem {number}",{number:problem.number??index+1})}</span>
         <Tag color={problem.complete?'green':'warning'}>{t(problem.id===workflowEditor.target?.problemId&&workflowEditor.target?.closing?'Verifying drawing':problem.complete?'Complete':'Draft')}</Tag></Button>)}
       {editorPhoto?.canAddProblem&&kindsReady?<>
@@ -550,67 +539,56 @@ export function RockdevMediaPanel({
       {editorProblem?<ImportedClimbDetails key={editorProblem.id} id={editorProblem.id} online={offline.online} sources={<CatalogSourceDetails recordId={editorProblem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={editorProblem} references={referencesForPhoto(editorPhoto?.id)} onActivity={reload}
         roped={editorProblem.climb&&editorProblem.climb.kind!=='PROBLEM'?{grade:(()=>{const item=ropedItems.get(editorProblem.climb?.id??editorProblem.id);return item?ropedTopoGrade(item.details):undefined;})(),
           gradeVerification:ropedGradeVerification(ropedItems.get(editorProblem.climb?.id??editorProblem.id)),
-          onEdit:onEditClimb?()=>onEditClimb(editorProblem.climb?.id??editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton active/>}
-      <Typography.Text type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</Typography.Text>
-      {error?<Alert type="warning" message={tm(error)}/>:null}
+          onEdit:onEditClimb?()=>onEditClimb(editorProblem.climb?.id??editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton />}
+      <BodyText type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</BodyText>
+      {error?<Alert tone="warning" title={tm(error)} />:null}
     </Space>,workflowEditor.sidebarHost):null}
-    <Modal className="workflow-editor" title={t(problemTarget?.problem ? "Edit problem" : "Add problem")} open={problemTarget !== undefined}
-      footer={problemTarget?.problem?<Space wrap><Button onClick={()=>setProblemTarget(undefined)}>{t("Close")}</Button>
+    <DialogPanel className="workflow-editor" title={t(problemTarget?.problem ? "Edit problem" : "Add problem")} open={problemTarget !== undefined} actions={problemTarget?.problem?<Space wrap><Button onClick={()=>setProblemTarget(undefined)}>{t("Close")}</Button>
         <Button icon={<PenLine size={15}/>} onClick={()=>{
           void launchEditor(problemTarget.problem!.id,problemTarget.photoId);setProblemTarget(undefined);
         }}>{t("Open topo editor")}</Button></Space>:<Space wrap><Button onClick={() => setProblemTarget(undefined)} disabled={busy}>{t("Cancel")}</Button>
-        <Button loading={busy} onClick={() => void saveProblem(false)}>{t("Save draft")}</Button>
-        <Button type="primary" icon={<PenLine size={15} />} loading={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>}
-      onCancel={() => { if (!busy) setProblemTarget(undefined); }} destroyOnHidden>
+        <Button busy={busy} onClick={() => void saveProblem(false)}>{t("Save draft")}</Button>
+        <Button variant="primary" icon={<PenLine size={15} />} busy={busy} onClick={() => void saveProblem(true)}>{t("Save and open topo editor")}</Button></Space>} onDismiss={() => { if (!busy) setProblemTarget(undefined); }} unmountOnClose>
       {problemTarget?.problem?<ImportedClimbDetails id={problemTarget.problem.id} online={offline.online} sources={<CatalogSourceDetails recordId={problemTarget.problem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={problemTarget.problem} references={referencesForPhoto(problemTarget.photoId)} onActivity={reload}
         roped={problemTarget.problem.climb&&problemTarget.problem.climb.kind!=='PROBLEM'?{grade:(()=>{const item=ropedItems.get(problemTarget.problem!.climb!.id);return item?ropedTopoGrade(item.details):undefined;})(),
           gradeVerification:ropedGradeVerification(ropedItems.get(problemTarget.problem!.climb!.id)),
           onEdit:onEditClimb?()=>onEditClimb(problemTarget.problem!.climb!.id):undefined}:undefined}/></ImportedClimbDetails>:
-        <Form<LineFields> form={lineForm} layout="vertical"><TopoProblemFields draft references={referencesForPhoto(problemTarget?.photoId)} /></Form>}
-    </Modal>
+        <Form<LineFields> controller={lineForm} layout="vertical"><TopoProblemFields draft references={referencesForPhoto(problemTarget?.photoId)} /></Form>}
+    </DialogPanel>
 
-    <Modal title={t("{action} problem",{action:t(archiveTarget?.restore ? "Restore" : "Archive")})}
-      open={archiveTarget !== undefined} okText={t(archiveTarget?.restore ? "Restore" : "Archive")}
-      okButtonProps={{ danger: !archiveTarget?.restore }} confirmLoading={busy} onOk={() => void mutateLifecycle()}
-      onCancel={() => { if (!busy) { setArchiveTarget(undefined); archiveForm.resetFields(); } }} destroyOnHidden>
-      <Form<ArchiveFields> form={archiveForm} layout="vertical">
-        <Form.Item name="reason" label={t("Reason")} rules={[{ required: true, whitespace: true, max: 2000 }]}>
-          <Input.TextArea autoFocus rows={4} />
-        </Form.Item>
+    <ConfirmationDialog title={t("{action} problem",{action:t(archiveTarget?.restore ? "Restore" : "Archive")})} open={archiveTarget !== undefined} onDismiss={() => { if (!busy) { setArchiveTarget(undefined); archiveForm.reset(); } }} unmountOnClose confirm={{ label: t(archiveTarget?.restore ? "Restore" : "Archive"), ...({ destructive: !archiveTarget?.restore }), busy: busy, onPress: () => void mutateLifecycle() }}>
+      <Form<ArchiveFields> controller={archiveForm} layout="vertical">
+        <Field name="reason" label={t("Reason")} rules={[{ required: true, whitespace: true, max: 2000 }]}>
+          <TextArea autoFocus rows={4} />
+        </Field>
       </Form>
-    </Modal>
+    </ConfirmationDialog>
 
-
-    <Modal title={t("Delete photo")} open={deleteTarget !== undefined} okText={t("Delete photo")} okButtonProps={{ danger: true }}
-      confirmLoading={busy} onOk={() => void submitDelete()}
-      onCancel={() => { if (!busy) { setDeleteTarget(undefined); deleteForm.resetFields(); } }} destroyOnHidden>
-      <Form<DeleteFields> form={deleteForm} layout="vertical">
-        <Form.Item name="reason" label={t("Deletion reason")} rules={[{ required: true, whitespace: true, max: 2000 }]}>
-          <Input.TextArea autoFocus rows={4} />
-        </Form.Item>
+    <ConfirmationDialog title={t("Delete photo")} open={deleteTarget !== undefined} onDismiss={() => { if (!busy) { setDeleteTarget(undefined); deleteForm.reset(); } }} unmountOnClose confirm={{ label: t("Delete photo"), ...({ destructive: true }), busy: busy, onPress: () => void submitDelete() }}>
+      <Form<DeleteFields> controller={deleteForm} layout="vertical">
+        <Field name="reason" label={t("Deletion reason")} rules={[{ required: true, whitespace: true, max: 2000 }]}>
+          <TextArea autoFocus rows={4} />
+        </Field>
       </Form>
-    </Modal>
+    </ConfirmationDialog>
 
-    <Modal className="workflow-editor" title={t("Replace photo")} open={replacementTarget !== undefined} footer={null}
-      onCancel={() => { if (!busy && !replacementUploading) setReplacementTarget(undefined); }} destroyOnHidden>
+    <DialogPanel className="workflow-editor" title={t("Replace photo")} open={replacementTarget !== undefined} actions={null} onDismiss={() => { if (!busy && !replacementUploading) setReplacementTarget(undefined); }} unmountOnClose>
       <Space direction="vertical" className="site-detail-stack">
-        <Alert type="warning" showIcon message={t("Every active problem on this photo must be redrawn")}
-          description={t("The current photo and topo stay visible until all new lines are verified and you confirm. You can close this window and resume later.")} />
-        {!replacementTarget?.draft ? <Button type="primary" loading={busy} onClick={() => void startReplacement()}>
+        <Alert tone="warning" withIcon title={t("Every active problem on this photo must be redrawn")} detail={t("The current photo and topo stay visible until all new lines are verified and you confirm. You can close this window and resume later.")} />
+        {!replacementTarget?.draft ? <Button variant="primary" busy={busy} onClick={() => void startReplacement()}>
           {t("Start replacement")}</Button> : <>
-          <Typography.Text>{t("Active problems to redraw: {count}",{count:replacementTarget.draft.activeProblemCount})}</Typography.Text>
+          <BodyText>{t("Active problems to redraw: {count}",{count:replacementTarget.draft.activeProblemCount})}</BodyText>
           {replacementTarget.draft.state === "AWAITING_UPLOAD" ? <>
             <PhotoSourcePicker label="Replacement photo selection" inputLabel="Choose replacement photo"
               disabled={replacementUploading||busy} onFiles={files=>uploadReplacement(files[0])}/>
-            {replacementUploading ? <Typography.Text>{t("Uploading and verifying photo…")}</Typography.Text> : null}
+            {replacementUploading ? <BodyText>{t("Uploading and verifying photo…")}</BodyText> : null}
           </> : null}
           {replacementTarget.draft.state === "REDRAWING" ? <>
             {!replacementTarget.draft.candidateDrawingId ?
-              <Button loading={busy} onClick={() => void changeReplacement("prepare")}>{t("Prepare blank topo")}</Button> : <>
-                <Typography.Text>{t("Draw each route on the new photo, then close every editor.")}</Typography.Text>
+              <Button busy={busy} onClick={() => void changeReplacement("prepare")}>{t("Prepare blank topo")}</Button> : <>
+                <BodyText>{t("Draw each route on the new photo, then close every editor.")}</BodyText>
                 {replacementTarget.draft.problems.map((problem) =>
-                  <Button key={problem.sourceProblemId} icon={<PenLine size={15} />}
-                    disabled={!problem.candidateProblemId || busy} onClick={() => {
+                  <Button key={problem.sourceProblemId} icon={<PenLine size={15} />} disabled={!problem.candidateProblemId || busy} onClick={() => {
                       void launchEditor(problem.candidateProblemId!,replacementTarget.draft?.candidatePhotoId??undefined).catch((caught) => {
                         setError(caught instanceof Error ? caught.message : "Could not open topo editor");
                       });
@@ -618,16 +596,16 @@ export function RockdevMediaPanel({
               </>}
           </> : null}
           {replacementTarget.draft.state === "PUBLISHING" || replacementTarget.draft.state === "CATALOG_PUBLISHED" ?
-            <Typography.Text>{t("Publication is in progress. Retry confirmation to finish.")}</Typography.Text> : null}
+            <BodyText>{t("Publication is in progress. Retry confirmation to finish.")}</BodyText> : null}
           <Space wrap>
             {replacementTarget.draft.candidateDrawingId ?
-              <Button type="primary" loading={busy} onClick={() => void changeReplacement("confirm")}>{t("Confirm replacement")}</Button> : null}
+              <Button variant="primary" busy={busy} onClick={() => void changeReplacement("confirm")}>{t("Confirm replacement")}</Button> : null}
             <Button disabled={busy} onClick={() => void changeReplacement("refresh")}>{t("Refresh status")}</Button>
             {["AWAITING_UPLOAD", "REDRAWING"].includes(replacementTarget.draft.state) ?
-              <Button danger disabled={busy || replacementUploading} onClick={() => void changeReplacement("cancel")}>{t("Cancel replacement")}</Button> : null}
+              <Button destructive disabled={busy || replacementUploading} onClick={() => void changeReplacement("cancel")}>{t("Cancel replacement")}</Button> : null}
           </Space>
         </>}
       </Space>
-    </Modal>
+    </DialogPanel>
   </Space>;
 }

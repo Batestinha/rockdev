@@ -1,5 +1,6 @@
+import { Alert, BodyText, Button, Empty, ListRow, ListRowContent, RecordList, Segmented, Space, Tag } from "@topomare/ui";
 import {useCallback,useEffect,useState} from 'react';
-import {Alert,Button,Empty,List,Segmented,Space,Tag,Typography} from 'antd';
+
 import {ArrowLeft,ExternalLink} from 'lucide-react';
 import {OsmContributionListSchema,type OsmContributionSummary,type OsmSubject} from '@topomare/rockdev-contracts';
 import {osmRequest} from './osm-api.js';
@@ -37,32 +38,30 @@ export function OsmWorkspace({canEdit,active,intent}:{canEdit:boolean;active:boo
   const open=(next:{kind:OsmContributionSummary['kind'];id:string})=>{setFocus(next);refresh();};
   const views=[{value:'mine',label:t('Mine')},...(cap.canReview?[{value:'review',label:t('Review')}]:[]),{value:'new',label:t('New')},{value:'published',label:t('Published')}];
   return <Space direction="vertical" size="middle" style={{width:'100%'}} className="osm-workspace">
-    <Typography.Text type="secondary">{t('Contribute surveyed paths and points to OpenStreetMap, and correct existing OSM data. Every change is reviewed before it is published.')}</Typography.Text>
+    <BodyText type="secondary">{t('Contribute surveyed paths and points to OpenStreetMap, and correct existing OSM data. Every change is reviewed before it is published.')}</BodyText>
     <OsmStatusAlerts cap={cap} account={account} online={offline.online}/>
-    {capError?<Alert type="warning" message={tm(capError)}/>:null}
+    {capError?<Alert tone="warning" title={tm(capError)} />:null}
     {focus?<>
-      <Button type="text" icon={<ArrowLeft size={16}/>} onClick={()=>{setFocus(undefined);refresh();}}>{t('All contributions')}</Button>
-      {!focus.kind?<Typography.Text>{t('Loading…')}</Typography.Text>:focus.kind==='PATH_BUNDLE'?<OsmPathBundleReview id={focus.id} cap={cap} account={account} canEdit={canEdit} onChanged={refresh}/>:
+      <Button variant="text" icon={<ArrowLeft size={16}/>} onClick={()=>{setFocus(undefined);refresh();}}>{t('All contributions')}</Button>
+      {!focus.kind?<BodyText>{t('Loading…')}</BodyText>:focus.kind==='PATH_BUNDLE'?<OsmPathBundleReview id={focus.id} cap={cap} account={account} canEdit={canEdit} onChanged={refresh}/>:
         focus.kind==='POINT'?<OsmCandidateReview id={focus.id} cap={cap} account={account} onChanged={refresh}/>:
         <OsmEditReview id={focus.id} cap={cap} account={account} onChanged={refresh}/>}
     </>:<>
-      <Segmented block className="osm-workspace-views" aria-label={t('OpenStreetMap view')} value={view} options={views} onChange={value=>setView(value as OsmWorkspaceView)}/>
+      <Segmented block className="osm-workspace-views" aria-label={t('OpenStreetMap view')} value={view} options={views} onChange={value=>setView(value as OsmWorkspaceView)} />
       {view==='new'?<Space direction="vertical" size="middle" style={{width:'100%'}}>
-        {!offline.online?<Alert type="info" message={t('Reconnect to contribute to OpenStreetMap. Your RockDev work is kept on this device.')}/>:<>
+        {!offline.online?<Alert tone="info" title={t('Reconnect to contribute to OpenStreetMap. Your RockDev work is kept on this device.')} />:<>
           <OsmPathBundleCreate cap={cap} canEdit={canEdit} initialSegmentIds={paths?.segmentIds} onCreated={bundle=>{setPaths(undefined);open({kind:'PATH_BUNDLE',id:bundle.id});}}/>
           <OsmPointCreator canEdit={canEdit} seed={point} onSaved={candidate=>{setPoint(undefined);open({kind:'POINT',id:candidate.id});}}/>
           <OsmObjectEditor cap={cap} canEdit={canEdit} initial={edit} subject={edit?.subject} onProposed={value=>{setEdit(undefined);open({kind:'EDIT',id:value.id});}}/>
         </>}
       </Space>:<>
-        {error?<Alert type="warning" message={tm(error)} action={<Button size="small" onClick={refresh}>{t('Retry')}</Button>}/>:null}
-        {!offline.online?<Alert type="info" message={t('Reconnect to see OpenStreetMap contributions.')}/>:null}
-        <List loading={loading} dataSource={items} locale={{emptyText:<Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={t(view==='review'?'Nothing is waiting for review.':view==='published'?'Nothing has been published yet.':'You have no OpenStreetMap contributions yet.')}/>}}
-          renderItem={item=><List.Item key={item.id} actions={[<Button key="open" size="small" onClick={()=>open({kind:item.kind,id:item.id})}>{t('Open')}</Button>,
+        {error?<Alert tone="warning" title={tm(error)} action={<Button size="small" onClick={refresh}>{t('Retry')}</Button>} />:null}
+        {!offline.online?<Alert tone="info" title={t('Reconnect to see OpenStreetMap contributions.')} />:null}
+        <RecordList loading={loading} records={items} emptyMessage={<Empty compact description={t(view==='review'?'Nothing is waiting for review.':view==='published'?'Nothing has been published yet.':'You have no OpenStreetMap contributions yet.')} />} renderRow={item=><ListRow key={item.id} actions={[<Button key="open" size="small" onClick={()=>open({kind:item.kind,id:item.id})}>{t('Open')}</Button>,
             ...(item.osmUrl?[<a key="osm" href={item.osmUrl} target="_blank" rel="noreferrer" aria-label={t('View on OpenStreetMap')}><ExternalLink size={14}/></a>]:[])]}>
-            <List.Item.Meta title={<Space wrap><span>{item.title}</span><Tag>{t(KIND_LABEL[item.kind])}</Tag><Tag color={STATE_COLOR[item.state]??'default'}>{t(item.state)}</Tag>
-              {item.verification?<Tag color={item.verification==='VERIFIED'?'green':item.verification==='PENDING'?'blue':'orange'}>{t(VERIFIED_LABEL[item.verification])}</Tag>:null}</Space>}
-              description={<time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString(dateLocale)}</time>}/></List.Item>}/>
-        {limited?<Typography.Text type="secondary">{t('Showing the most recent items.')}</Typography.Text>:null}
+            <ListRowContent title={<Space wrap><span>{item.title}</span><Tag>{t(KIND_LABEL[item.kind])}</Tag><Tag color={STATE_COLOR[item.state]??'default'}>{t(item.state)}</Tag>
+              {item.verification?<Tag color={item.verification==='VERIFIED'?'green':item.verification==='PENDING'?'blue':'orange'}>{t(VERIFIED_LABEL[item.verification])}</Tag>:null}</Space>} description={<time dateTime={item.updatedAt}>{new Date(item.updatedAt).toLocaleString(dateLocale)}</time>} /></ListRow>} />
+        {limited?<BodyText type="secondary">{t('Showing the most recent items.')}</BodyText>:null}
       </>}
     </>}
   </Space>;

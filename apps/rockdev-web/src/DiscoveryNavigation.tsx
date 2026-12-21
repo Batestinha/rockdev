@@ -1,5 +1,6 @@
+import { Button } from "@topomare/ui";
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {Button} from 'antd';
+
 import {useLanguage} from './language.js';
 /** Candidates lead: reviewing places to check is the common task; coverage and scanner details follow. */
 export const discoveryViews=['candidates','sources','scans','activity','overview'] as const;
@@ -61,11 +62,8 @@ export function useScanEditorNavigation(active:boolean){
 export function DiscoveryNavigation({view,onView}:{view:DiscoveryView;onView:(value:DiscoveryView)=>void}){
   const {t}=useLanguage(),scanning=['scans','activity','overview'].includes(view);
   return <><nav className="discovery-navigation" aria-label={t('Discovery tasks')}>
-    {(['candidates','sources','scans'] as const).map(item=><Button key={item} data-discovery-view={item}
-      aria-current={(item==='scans'?scanning:view===item)?'page':undefined}
-      type={(item==='scans'?scanning:view===item)?'primary':'default'} onClick={()=>onView(item)}>{t(item==='scans'?'LiDAR scanning':labels[item])}</Button>)}
+    {(['candidates','sources','scans'] as const).map(item=><Button key={item} data-discovery-view={item} aria-current={(item==='scans'?scanning:view===item)?'page':undefined} variant={(item==='scans'?scanning:view===item)?'primary':'default'} onClick={()=>onView(item)}>{t(item==='scans'?'LiDAR scanning':labels[item])}</Button>)}
   </nav>{scanning?<nav className="discovery-navigation" aria-label={t('LiDAR scanning tasks')}>
-    {(['scans','activity','overview'] as const).map(item=><Button key={item} data-discovery-view={item} aria-current={view===item?'page':undefined}
-      type={view===item?'primary':'default'} onClick={()=>onView(item)}>{t(labels[item])}</Button>)}
+    {(['scans','activity','overview'] as const).map(item=><Button key={item} data-discovery-view={item} aria-current={view===item?'page':undefined} variant={view===item?'primary':'default'} onClick={()=>onView(item)}>{t(labels[item])}</Button>)}
   </nav>:null}</>;
 }

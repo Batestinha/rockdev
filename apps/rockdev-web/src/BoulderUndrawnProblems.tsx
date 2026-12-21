@@ -1,5 +1,6 @@
+import { Alert, BodyText, ListRow, ListRowContent, RecordList } from "@topomare/ui";
 import {useEffect,useState} from 'react';
-import {Alert,List,Tag,Typography} from 'antd';
+
 import {apiRequest} from '@topomare/rockdev-web-ui';
 import {RockdevUndrawnProblemSchema,type RockdevUndrawnProblem} from '@topomare/rockdev-contracts';
 import {useLanguage} from './language.js';
@@ -16,11 +17,9 @@ export function BoulderUndrawnProblems({boulderId,refresh}:{boulderId:string;ref
     }).catch(e=>{if(active&&!controller.signal.aborted)setError(e instanceof Error?e.message:String(e));});
     return()=>{active=false;controller.abort();};
   },[boulderId,refresh,t]);
-  if(error)return <Alert type="warning" showIcon message={tm(error)}/>;
+  if(error)return <Alert tone="warning" withIcon title={tm(error)} />;
   if(!problems?.length)return null;
-  return <List size="small" header={<Typography.Text strong>{t('Problems without a topo ({count})',{count:problems.length})}</Typography.Text>}
-    dataSource={problems} renderItem={problem=><List.Item key={problem.problemId}>
-      <List.Item.Meta title={<>{problem.name}{problem.grade?<span>{problem.grade}</span>:null}</>}
-        description={problem.description||undefined}/>
-    </List.Item>}/>;
+  return <RecordList size="small" header={<BodyText strong>{t('Problems without a topo ({count})',{count:problems.length})}</BodyText>} records={problems} renderRow={problem=><ListRow key={problem.problemId}>
+      <ListRowContent title={<>{problem.name}{problem.grade?<span>{problem.grade}</span>:null}</>} description={problem.description||undefined} />
+    </ListRow>} />;
 }
