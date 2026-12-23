@@ -3,11 +3,26 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {build} from 'esbuild';
+import {build as buildVite} from 'vite';
+import tailwindcss from '@tailwindcss/vite';
+
+function accessStyles(root) {
+  // The dialog backdrop and focus layers rely on the same generated utilities as the app.
+  return {name:'fixture-ui',setup(builder) {
+    builder.onLoad({filter:/[/\\]rockdev-web[/\\]src[/\\]ui\.css$/}, async ({path:input}) => {
+      const result = await buildVite({root,configFile:false,plugins:[tailwindcss()],logLevel:'error',
+        build:{write:false,assetsInlineLimit:2_000_000,rollupOptions:{input}}});
+      const style = result.output.find(asset => asset.fileName.endsWith('.css'));
+      assert(style?.source, 'Expected the compiled shared stylesheet');
+      return {contents:style.source,loader:'css'};
+    });
+  }};
+}
 
 export async function buildAccessBrowserFixture(root=path.resolve(import.meta.dirname,'../../..'),entryPoint='apps/rockdev-web/test/browser-main-map-access.tsx'){
   const built=await build({absWorkingDir:root,entryPoints:[entryPoint],bundle:true,write:false,
     format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outfile:'fixture.js',external:['/map-assets/*'],
-    plugins:[{name:'unused-fixture-workers',setup(builder){builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-worker'}));
+    plugins:[accessStyles(root),{name:'unused-fixture-workers',setup(builder){builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-worker'}));
       builder.onLoad({filter:/.*/,namespace:'unused-worker'},()=>({contents:'export default class UnusedWorker {}',loader:'js'}));}}],
     define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'}});
   const worker=await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/src/approach-network-worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',define:{'process.env.NODE_ENV':'"production"'}});
