@@ -1,13 +1,15 @@
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {isolatedDatabaseUrl} from '../../../scripts/lib/backend-integration.mjs';
 import {afterAll,beforeAll,beforeEach,describe,expect,it,vi} from 'vitest';
 import {SourceTopoImporter} from '../src/rockdev/source-topo-importer.js';
 
 const url=process.env.ROCKDEV_TOPO_QUEUE_TEST_DATABASE_URL;
 describe.skipIf(!url)('source topo queue admission against PostgreSQL',()=>{
  let pool:pg.Pool;
+ let ownsSchema=false;
  beforeAll(async()=>{
-  if(url!=='postgres://postgres@127.0.0.1/rockdev_topo_queue_test')throw Error('isolated topo queue database required');
+  if(url!=='postgres://postgres@127.0.0.1/rockdev_topo_queue_test'&&url!==isolatedDatabaseUrl().href)throw Error('isolated topo queue database required');
   pool=new pg.Pool({connectionString:url,max:1});
   // Only the queue's durable tables are needed. Photo and native drawing
   // services are replaced at the external-work boundary, never the SQL filter.
@@ -21,12 +23,13 @@ describe.skipIf(!url)('source topo queue admission against PostgreSQL',()=>{
    CREATE TABLE rockdev.drawing_documents(photo_id uuid,state text);
    CREATE TABLE rockdev.source_topo_import_lines(import_id uuid,contribution_id uuid);
    CREATE TABLE rockdev.topo_line_contributions(id uuid,state text);`);
+  ownsSchema=true;
  });
  beforeEach(async()=>{
   await pool.query(`TRUNCATE rockdev.source_topo_imports,rockdev.climbing_cache,rockdev.climbing_cache_state,rockdev.audit_events;
    INSERT INTO rockdev.climbing_cache_state VALUES(true,true,clock_timestamp());`);
  });
- afterAll(async()=>{if(pool){await pool.query('DROP SCHEMA rockdev CASCADE');await pool.end();}});
+ afterAll(async()=>{if(pool){try{if(ownsSchema)await pool.query('DROP SCHEMA rockdev CASCADE');}finally{await pool.end();}}});
  async function queued(available:boolean,ordinal:number,alias=false){
   const id=randomUUID(),rock=randomUUID();
   await pool.query(`INSERT INTO rockdev.source_topo_imports(id,boulder_id,state,created_at)

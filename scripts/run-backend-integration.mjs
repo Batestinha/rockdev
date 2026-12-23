@@ -31,7 +31,10 @@ try {
     console.info(`\nBackend fixture ${index+1}/${selected.length}: ${file}`);
     // Every file gets committed isolation, including immutable worker receipts.
     await admin.query('DROP DATABASE rockdev WITH (FORCE)');
-    const template=file.endsWith('scanning-selections-upgrade.integration.test.ts')?
+    // Queue admission constructs its own minimal durable schema. Never run
+    // that fixture against the migrated database or an inherited test URL.
+    const queue=file==='services/api/test/source-topo-queue.integration.test.ts';
+    const template=queue?'template0':file.endsWith('scanning-selections-upgrade.integration.test.ts')?
       'rockdev_integration_upgrade_267':file.endsWith('legacy-sector-approaches.integration.test.ts')?
       'rockdev_integration_upgrade_247':'rockdev_integration_template';
     await admin.query(`CREATE DATABASE rockdev OWNER rockdev_owner TEMPLATE ${template}`);
@@ -48,7 +51,8 @@ try {
       join(root,'node_modules/vitest/vitest.mjs'),'run','--no-file-parallelism','--allowOnly=false',
       '--reporter=default','--reporter=json',`--outputFile.json=${report}`,relative,
     ];
-    const run=spawnSync(process.execPath,args,{cwd,env:process.env,stdio:'inherit',timeout:15*60_000});
+    const env=queue?{...process.env,ROCKDEV_TOPO_QUEUE_TEST_DATABASE_URL:isolatedDatabaseUrl().href}:process.env;
+    const run=spawnSync(process.execPath,args,{cwd,env,stdio:'inherit',timeout:15*60_000});
     let tests=0,passedTests=0,failedTests=0,skippedTests=0,error,failures=[];
     try {
       if(!isScript) {

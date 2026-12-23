@@ -24,10 +24,11 @@ const descendantExecutable = fileURLToPath(
 
 describe("native Drawpile subprocess boundary", () => {
   it("probes the exact durable-sync greeting without credential fds", async () => {
-    await expect(createRunner().probeServerCapability()).resolves.toBe(
+    // A cold Node fixture can take several seconds to spawn on a shared runner.
+    await expect(createRunner(fakeExecutable, 8_000).probeServerCapability()).resolves.toBe(
       "topomare-durable-sync-v1",
     );
-  });
+  }, 10_000);
 
   it("uses operation-only argv and anonymous fd3-fd7 provision inputs", async () => {
     const fixture = await provisionFixture();
