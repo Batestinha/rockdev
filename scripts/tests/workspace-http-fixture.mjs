@@ -13,7 +13,7 @@ import { once } from "node:events";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, readFile, readdir, writeFile, stat, rm } from "node:fs/promises";
 import { isAbsolute, join, resolve, extname } from "node:path";
-import {reviewCandidate,reviewedPlace,candidatePage,zeroStatus,learningEvidence,bootstrap as baseBootstrap,catalog,places,coverage,coverageStatus} from "./workspace-discovery-fixtures.mjs";
+import {workspaceReadFixture,reviewCandidate,reviewedPlace,candidatePage,zeroStatus,learningEvidence,bootstrap as baseBootstrap,catalog,places,coverage,coverageStatus} from "./workspace-discovery-fixtures.mjs";
 import {rasterMapLayers} from './map-layer-fixture.ts';
 import {phoneRequestFixture,phoneSector} from './workspace-phone-fixtures.mjs';
 import {isolatedBrowserHeaders,workspaceDrawpileBoundary} from './workspace-drawpile-boundary.mjs';
@@ -115,6 +115,7 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId,Buffer.from('%PDF-1.4\n%%EOF\n'),200,'application/pdf');
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (await photoFixture.handle(requestId,request)) return;
+    if(await workspaceReadFixture(requestId,request,url,fulfill,linkedPlace))return;
     if(path==='/platform-api/v1/auth/session')return await fulfill(requestId,session);
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {

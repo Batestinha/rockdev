@@ -1,3 +1,4 @@
+import { DiscoveryMapSummarySchema, DiscoveryMapSummaryQuerySchema } from "@topomare/rockdev-contracts";
 import {osmSources} from '../../apps/rockdev-web/test/osm-fixture.ts';
 import {DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,RockdevPlaceV5Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,RockdevBootstrapV5Schema,
   RockdevMapCatalogV4Schema, RockdevPlaceFeedResponseSchema,
@@ -74,3 +75,39 @@ export const coverageStatus = RockdevCoverageStatusV4Schema.parse({ schemaVersio
   contract: "topomare.rockdev.coverage-status.v4", catalogVersion: catalog.catalogVersion,
   controls: [], health: [], territories: [], acquisition: { total: 0, completed: 0, active: 0, failed: 0,
     lastProgressAt: null, unavailable: 0 }, viewport: null });
+
+// Both transports must complete these reads even with no pack enrolled.
+// Only the summary contract allows a country-wide viewport.
+export async function workspaceReadFixture(id, request, url, fulfill, linkedPlace) {
+  const { pathname, searchParams } = url;
+  if (request.method === 'GET' && pathname === '/platform-api/v1/background-work') {
+    await fulfill(id, {
+      schemaVersion: 'topomare.background-work.v1', observedAt: new Date().toISOString(),
+      interactive: { state: 'idle', since: null, backgroundCpuQuotaPercent: null },
+      tasks: [], counts: { running: 0, waiting: 0, attention: 0 }
+    });
+  } else if (request.method === 'POST' && pathname === '/api/v18/rockdev/offline/workspace') {
+    await fulfill(id, { message: 'No offline pack in this fixture' }, 404);
+  } else if (request.method === 'GET' && pathname === '/api/v6/rockdev/detector/candidates/map'
+      && searchParams.get('summaryContract') === '1') {
+    const params = new URLSearchParams(searchParams);
+    params.delete('summaryContract');
+    const q = DiscoveryMapSummaryQuerySchema.parse(Object.fromEntries(params));
+    const candidates = candidatePage.candidates.filter(c => {
+      const [x, y] = c.location.coordinates;
+      return !(linkedPlace && c.objectId === reviewCandidate.objectId) &&
+        (!q.candidateKinds || q.candidateKinds.includes(c.candidateKind)) &&
+        c.score >= q.minimumScore && x >= q.west && x <= q.east && y >= q.south && y <= q.north;
+    });
+    const wide = q.east - q.west >= 5 || q.north - q.south >= 5;
+    const cells = wide ? candidates.map(({ objectId, location: { coordinates: [x,y] } }) => ({
+      key: objectId, point: [x,y], bounds: [x,y,x,y], count: 1, country: 'PT', region: null
+    })) : null;
+    await fulfill(id, DiscoveryMapSummarySchema.parse({
+      schemaVersion: 1, contract: 'topomare.rockdev.discovery-map-summary.v1',
+      revision: linkedPlace ? '2' : '1', exact: true, areas: [],
+      total: candidates.length, cells, candidates: wide ? null : candidates
+    }));
+  } else return false;
+  return true;
+}
