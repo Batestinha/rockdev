@@ -34,11 +34,17 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
       if(document.elementFromPoint(x,y)!==m.getCanvas())return;return {x,y}})()`));
     await page.mouse.click(point.x,point.y);
   };
-  // A separable group uses the same first-tap zoom rule as place groups.
+  // Overlapping groups must leave the hand-drawn marker reachable.
+  await clickFlatCluster();
+  await eventually(()=>evaluate(`viewFixture.hits?.hits.length===5&&viewFixture.hits.hits.some(h=>h.key==='place:manual-opportunity')`));
+  assert.equal(await evaluate('viewFixture.flat.getZoom()'),16);
+  await evaluate('viewFixture.setHits(undefined);viewFixture.setPlaces([developmentPlace])');
+  await eventually(async()=>!(await searchAreaMarker('manual-opportunity'))&&await opportunityCluster(4));
+  // An isolated, separable group zooms on the first tap.
   await clickFlatCluster();
   await eventually(()=>evaluate(`viewFixture.flat.getZoom()>16&&!viewFixture.flat.isMoving()`));
   assert.equal(await evaluate(`!!viewFixture.hits`),false,'A reachable expansion zoom opens the group before a chooser');
-  await evaluate(`viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:21});undefined`);
+  await evaluate(`viewFixture.setPlaces([opportunityArea,developmentPlace]);viewFixture.flat.jumpTo({center:[-9.09,38.44],zoom:21});undefined`);
   await eventually(()=>evaluate(`new Set(viewFixture.flat.queryRenderedFeatures({layers:['rockdev-detector-candidates']}).map(f=>f.properties.opportunityKey)).size===4`));
   await eventually(()=>searchAreaMarker('manual-opportunity'));
   await evaluate(`viewFixture.flat.jumpTo({zoom:12});undefined`);await eventually(apart);

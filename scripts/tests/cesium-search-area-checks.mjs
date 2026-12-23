@@ -9,7 +9,7 @@ export async function checkCesiumSearchAreas({evaluate,until,click}){
     selectedDetectorCandidateId:undefined,detectorCandidates:['area-one','area-two'].map(candidateId=>({
     candidateId,candidateKind:'SCOUTING_AREA',areaType:'EXPOSED_BEDROCK',status:'UNREVIEWED',score:.9,modalities:[],
     location:{type:'Point',coordinates:[-9.1495,38.751]},footprint:clusteredArea}))});cesiumFixture.resetEvents()`);
-  await until("cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-group:'))");
+  await until("cesiumFixture.entities().values.some(e=>e.id.startsWith('group:CANDIDATE:'))");
   assert.equal(await evaluate("cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-area:'))"),false,'Unselected candidate areas must not paint polygons');
   await evaluate("cesiumFixture.change({selectedDetectorCandidateId:'area-one'})");
   await until("!!cesiumFixture.entities().getById('candidate-area:area-one:0')?.polygon");
@@ -39,21 +39,21 @@ export async function checkCesiumSearchAreas({evaluate,until,click}){
         ...type,candidateId:'mixed-'+i,status:'UNREVIEWED',score:.9,modalities:[],location:{type:'Point',coordinates:[-9.1495,38.751]}}));
     cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place,mixedArea],detectorCandidates:mixedCandidates,showDetectorCandidates:true,
       onMapHits:collection=>cesiumFixture.events.push({kind:'mixed-hits',data:collection})});cesiumFixture.resetEvents()`);
-  await until("cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-group:')&&e.name==='5 opportunities')");
-  assert.equal(await evaluate("!!cesiumFixture.entities().getById('place:mixed-area')"),false,'A search area cannot appear both alone and in a cluster');
+  await until("cesiumFixture.entities().values.some(e=>e.id.startsWith('group:CANDIDATE:')&&e.name==='4 opportunities')");
+  assert.equal(await evaluate("!!cesiumFixture.entities().getById('place:mixed-area')"),true,'The hand-drawn search area remains separate from the four suggestions');
   assert.equal(await evaluate("!!cesiumFixture.entities().getById('place:'+cesiumFixture.place.placeId)"),true,'Development places stay separate');
-  await until("cesiumFixture.drill(-9.1495,38.751).some(id=>typeof id==='string'&&id.startsWith('candidate-group:'))");
+  await until("cesiumFixture.drill(-9.1495,38.751).some(id=>typeof id==='string'&&id.startsWith('group:CANDIDATE:'))");
   await click(-9.1495,38.751);await until("cesiumFixture.events.some(e=>e.kind==='mixed-hits'&&e.data.hits.length===5)");
   assert.deepEqual(await evaluate("cesiumFixture.events.find(e=>e.kind==='mixed-hits').data.hits.map(h=>h.key).sort()"),
     ['candidate:mixed-0','candidate:mixed-1','candidate:mixed-2','candidate:mixed-3','place:mixed-area']);
   await evaluate("cesiumFixture.change({showDetectorCandidates:false});cesiumFixture.resetEvents()");
-  await until("!!cesiumFixture.entities().getById('place:mixed-area')&&!cesiumFixture.entities().values.some(e=>e.id.startsWith('candidate-group:'))");
+  await until("!!cesiumFixture.entities().getById('place:mixed-area')&&!cesiumFixture.entities().values.some(e=>e.id.startsWith('group:CANDIDATE:'))");
   await until("cesiumFixture.drill(-9.1495,38.751).includes('place:mixed-area')");
   await click(-9.1495,38.751);await until("cesiumFixture.events.some(e=>e.kind==='mixed-hits'&&e.data.hits.some(h=>h.key==='place:mixed-area'))");
   await evaluate("cesiumFixture.change({hierarchyPlaces:[cesiumFixture.place],onMapHits:undefined})");
   await until("!cesiumFixture.entities().getById('place:mixed-area')");
   return ['unselected search-area polygons stay hidden','selected polygon holes stay unfilled',
     'native area picking selects the candidate','only selected saved search areas draw with their holes','hiding areas removes their polygons',
-    'native mixed cluster contains all five opportunity types and keeps development places separate',
+    'native search areas, groups of four suggestions and development places are drawn separately',
     'native cluster picking returns both record types and filtering retains the saved area'];
 }
