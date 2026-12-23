@@ -392,3 +392,6 @@ button,input,select,textarea { font:inherit; }
 .place-child-groups { display:grid; gap:12px; }
 .place-child-group h5 { display:flex; align-items:center; gap:6px; margin:0 0 4px; font-size:13px; font-weight:600; color:var(--rd-secondary); }
 .place-child-group h5 [data-ui=tag] { margin:0; }
+
+/* Keep warning details readable against the tinted background in light themes. */
+[data-ui=alert][data-type=warning] .text-dim-fg { color:inherit; }

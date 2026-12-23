@@ -51,8 +51,8 @@ export async function checkSearchAreaOverlays({evaluate,eventually}){
   await eventually(async()=>await polygons()===0);
   await evaluate(`viewFixture.setSelectedCandidate('area-one')`);
   await eventually(async()=>await polygons()===1);
-  assert(await evaluate(`!!document.querySelector('test-google-3d-marker[title="2 opportunities"]')`),
-    'Candidate markers can cluster independently of selected footprints');
+  // Polygon and cluster marker updates are scheduled separately.
+  await eventually(()=>evaluate(`!!document.querySelector('test-google-3d-marker[title="2 opportunities"]')`));
   assert.deepEqual(await evaluate(`[...document.querySelectorAll('test-google-polygon[aria-label]')].map(p=>p.innerPaths.length)`),[1]);
   await evaluate(`window.changedArea={...areaCandidates[0],footprint:{type:'Polygon',coordinates:
     searchArea.footprint.coordinates.map(ring=>ring.map(([x,y])=>[x-.0003,y]))}};

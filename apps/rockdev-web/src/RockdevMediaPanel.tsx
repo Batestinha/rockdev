@@ -405,7 +405,7 @@ export function RockdevMediaPanel({
   };
 
   const archivedCount = useMemo(() => media?.boulders.reduce((sum, boulder) => sum + boulder.archivedTopoCount, 0) ?? 0, [media]);
-  if (loading && !media) return <Skeleton />;
+  if (loading && !media) return <Skeleton role="status" />;
 
   if(!offline.online){
     const workspace=offline.snapshot?.workspace;
@@ -539,7 +539,7 @@ export function RockdevMediaPanel({
       {editorProblem?<ImportedClimbDetails key={editorProblem.id} id={editorProblem.id} online={offline.online} sources={<CatalogSourceDetails recordId={editorProblem.id} online={offline.online}/>}><CollaborativeProblemEditor problem={editorProblem} references={referencesForPhoto(editorPhoto?.id)} onActivity={reload}
         roped={editorProblem.climb&&editorProblem.climb.kind!=='PROBLEM'?{grade:(()=>{const item=ropedItems.get(editorProblem.climb?.id??editorProblem.id);return item?ropedTopoGrade(item.details):undefined;})(),
           gradeVerification:ropedGradeVerification(ropedItems.get(editorProblem.climb?.id??editorProblem.id)),
-          onEdit:onEditClimb?()=>onEditClimb(editorProblem.climb?.id??editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton />}
+          onEdit:onEditClimb?()=>onEditClimb(editorProblem.climb?.id??editorProblem.id):undefined}:undefined}/></ImportedClimbDetails>:<Skeleton role="status" />}
       <BodyText type="secondary">{t("A problem is complete when it has a description and a verified drawing. Switching problems saves and verifies the current drawing first.")}</BodyText>
       {error?<Alert tone="warning" title={tm(error)} />:null}
     </Space>,workflowEditor.sidebarHost):null}

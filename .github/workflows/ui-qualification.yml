@@ -133,6 +133,7 @@ jobs:
           appendFileSync(process.env.GITHUB_ENV, `CHROMIUM_BINARY=${chromium.executablePath()}\n`);
           JS
       - name: Build the production App
+        id: app
         env:
           VITE_DRAWPILE_EXTAUTH_GROUP: rockdev-drawers
           VITE_ROCKDEV_CATALOG_REVIEW_URL_TEMPLATE: 'https://rockdb.topomare.de/review/proposals/{proposalId}'
@@ -162,54 +163,64 @@ jobs:
           printf 'DISPLAY=:99\nROCKDEV_BROWSER_HEADED=1\nLIBGL_ALWAYS_SOFTWARE=1\n' >> "$GITHUB_ENV"
       - name: Production entry, roles, layouts and automated accessibility
         run: node --import tsx scripts/tests/ui-qualification-browser.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/app"
-      - name: Shared design system and retained workflow navigation
-        run: |
-          node scripts/ui-qualification/design-system.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/design-system"
-          node --import tsx scripts/ui-qualification/modernization.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/modernization"
+      # On manual qualification, collect independent failures in the same run.
+      # Every failed assertion still fails the job. Push and PR runs remain fail-fast.
+      - name: Shared design system
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
+        run: node scripts/ui-qualification/design-system.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/design-system"
+      - name: Retained workflow navigation
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
+        run: node --import tsx scripts/ui-qualification/modernization.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/modernization"
       - name: Rendered layout, stacking and theme consistency
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: node scripts/ui-qualification/visual-layout.mjs "$RUNNER_TEMP/rockdev-ui-build" "$GITHUB_WORKSPACE/ui-qualification-evidence/visual-layout"
       - name: Current-schema browser and API integration
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: |
           node scripts/ui-qualification/with-database.mjs "$RUNNER_TEMP/rockdev-ui-database" \
             scripts/ui-qualification/fix-regressions.mjs "$RUNNER_TEMP/rockdev-ui-build" \
             "$GITHUB_WORKSPACE/ui-qualification-evidence/integration"
       - name: Production startup with available and denied browser storage
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         env:
           ROCKDEV_PRODUCTION_BUILD: ${{ runner.temp }}/rockdev-ui-build
         run: npm run test:startup-storage-browser
       - name: Real service-worker update and retained work
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: node apps/rockdev-web/test/application-update-browser.mjs
       - name: Protected offline permit, photo and replacement journeys
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: |
           node apps/rockdev-web/test/offline-permit-browser.mjs
           node apps/rockdev-web/test/offline-photo-browser.mjs
           node apps/rockdev-web/test/offline-replacement-browser.mjs
       - name: Main map and approach editor
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: node apps/rockdev-web/test/main-map-access-browser.mjs
       - name: Routed approaches and unmapped parking connections
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: |
           APPROACH_EVIDENCE="$GITHUB_WORKSPACE/ui-qualification-evidence/approach-flow" \
             node apps/rockdev-web/test/approach-flow-browser.mjs
           APPROACH_EVIDENCE="$GITHUB_WORKSPACE/ui-qualification-evidence/approach-gaps" \
             node apps/rockdev-web/test/approach-gap-browser.mjs
       - name: Portuguese approach panel and long navigation labels
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: |
           APPROACH_BUILD="$RUNNER_TEMP/rockdev-ui-build" \
             APPROACH_EVIDENCE="$GITHUB_WORKSPACE/ui-qualification-evidence/approach-panel" \
             node apps/rockdev-web/test/approach-panel-production.mjs
       - name: Embedded editor lease and recovery
+        if: (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: node apps/rockdev-web/test/drawpile-workflow-browser.mjs
       - name: Search and browse recovery
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: |
           node apps/rockdev-web/test/search-workflow-browser.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/search"
           ROCKDEV_MOBILE_LAYOUT=1 node apps/rockdev-web/test/search-workflow-browser.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/search-mobile"
           node apps/rockdev-web/test/browse-recovery-browser.mjs "$GITHUB_WORKSPACE/ui-qualification-evidence/browse"
       - name: Shared language preferences and approach metrics
-        if: matrix.engine == 'chromium'
+        if: matrix.engine == 'chromium' && (success() || (!cancelled() && github.event_name == 'workflow_dispatch' && steps.app.outcome == 'success'))
         run: |
           node apps/rockdev-web/test/language-shell-browser.mjs
           ROCKDEV_FRONTEND_SCREENSHOT_DIRECTORY="$GITHUB_WORKSPACE/ui-qualification-evidence" \

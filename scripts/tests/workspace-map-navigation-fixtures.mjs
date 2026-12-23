@@ -1,6 +1,6 @@
 import {contractMapNodeV1,buildMapNodesV1,rockdevPlacePageScope,RockdevAccessPlaceResponseV3Schema} from '@topomare/rockdev-contracts';
 import {phoneSector} from './workspace-phone-fixtures.mjs';
-import {reviewedPlace,reviewCandidate,candidatePage,places} from './workspace-discovery-fixtures.mjs';
+import {workspaceReadFixture,reviewedPlace,reviewCandidate,candidatePage,places} from './workspace-discovery-fixtures.mjs';
 export const navigationNames=['Navigation sector','Califórnia','Pedra do Sol'];
 const box=(w,s,e,n)=>({type:'Polygon',coordinates:[[[w,s],[e,s],[e,n],[w,n],[w,s]]]});
 const container=(id,kind,name,parent,footprint,point,reveal)=>({...phoneSector,placeId:`60000000-0000-4000-8000-${String(id).padStart(12,'0')}`,
@@ -22,7 +22,7 @@ export const navigationSearchArea={...container(25,'SEARCH_AREA','Navigation sea
   box(-9.131,38.439,-9.129,38.441),[-9.13,38.44],13),lifecycle:'DEVELOPMENT_STARTED'};
 export const navigationBustedArea={...container(26,'SEARCH_AREA','Busted search area',null,
   box(-9.127,38.439,-9.125,38.441),[-9.126,38.44],13),lifecycle:'BUSTED'};
-const all=[navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,navigationSector,navigationOtherSector,navigationBoulder,other,navigationNeighborBoulder,
+const navigationPlaces=[navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,navigationSector,navigationOtherSector,navigationBoulder,other,navigationNeighborBoulder,
   navigationSearchArea,navigationBustedArea];
 const candidates=candidatePage.candidates.map((c,i)=>({...c,location:{type:'Point',coordinates:[-9.09+i*.000002,38.442]}}));
 const overlap={...candidatePage.candidates[0],candidateId:'10000000-0000-4000-8000-000000000008',location:navigationBoulder.location};
@@ -34,7 +34,8 @@ export async function navigationRequestFixture(requestId,request,fulfill){
   const url=new URL(request.url),path=url.pathname;
   const language=Object.entries(request.headers).find(([key])=>key.toLowerCase()==='x-rockdev-name-language')?.[1];
   const sector={...navigationSector,name:new Intl.ListFormat(language==='pt'?'pt-PT':'en-GB',{type:'conjunction'}).format(navigationNames)};
-  const localized=all.map(place=>place.placeId===sector.placeId?sector:place);
+  const localized=navigationPlaces.map(place=>place.placeId===sector.placeId?sector:place);
+  if(path==='/api/v1/rockdev/climbing/explorer/detail')return workspaceReadFixture(requestId,request,url,fulfill,undefined,localized);
   let value;
   if(path==='/api/v1/rockdev/map-nodes/viewport')value={schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:localized,nodes:buildMapNodesV1(localized,Number(url.searchParams.get('zoom'))).map(contractMapNodeV1),truncated:false};
   else if(path==='/api/v7/rockdev/places/viewport')value={...places,places:localized};
@@ -42,7 +43,7 @@ export async function navigationRequestFixture(requestId,request,fulfill){
   else if(path==='/api/v6/rockdev/places/children')value={schemaVersion:1,contract:'topomare.rockdev.map-children.v1',
     parentPlaceId:url.searchParams.get('parentPlaceId'),places:localized.filter(place=>place.parentPlaceId===url.searchParams.get('parentPlaceId')),nextCursor:null};
   else if(path==='/api/v4/rockdev/places/children')value={schemaVersion:2,contract:'topomare.rockdev.place-page.v2',
-    scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:all.filter(p=>p.parentPlaceId===url.searchParams.get('parentPlaceId')),nextCursor:null};
+    scope:rockdevPlacePageScope('CHILDREN',Object.fromEntries(url.searchParams)),places:navigationPlaces.filter(p=>p.parentPlaceId===url.searchParams.get('parentPlaceId')),nextCursor:null};
   else if(path==='/api/v6/rockdev/detector/candidates/map')value={...candidatePage,candidates:[...candidates,overlap,...opportunities]};
   else if(path.startsWith('/api/v6/rockdev/detector/candidates/')){
     const item=[...candidates,overlap,...opportunities].find(c=>path.endsWith(c.candidateId));if(!item)return false;

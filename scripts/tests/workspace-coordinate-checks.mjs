@@ -21,7 +21,7 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map?.loaded()&&!window.workspaceDiscoveryFixture.map.isMoving()"));
   await evaluate("new Promise(resolve=>setTimeout(resolve,400))");
   await context();
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-context-menu button')].map(b=>[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(''))"),['38.440000, -9.090000','Add boulder here','Mark scouting area here','Route from here','Route to here','Open details','Measure distance']);
+  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-context-menu button')].map(b=>[...b.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join(''))"),['38.440000, -9.090000','Add climbing place here','Mark scouting area here','Route from here','Route to here','Open details','Measure distance']);
   assert.equal(coordinateReads.length,0,'Opening the menu must not acquire context');
   await evaluate("Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>{window.copiedCoordinate=text;}}});document.querySelector('.map-context-coordinate').click()");
   await eventually(()=>evaluate("document.querySelector('.map-context-coordinate').textContent.includes('Copied')"));
@@ -35,13 +35,15 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   assert.equal(await evaluate("document.querySelector('#workspace-context').hidden"),false);
   assert(await evaluate("(async()=>{const data=await window.workspaceDiscoveryFixture.map.getSource('rockdev-thematic').getData();return data.features.some(f=>f.id==='coordinate-details');})()"));
   await record('ordered-lazy-menu-and-four-coordinate-sections',true);
-  await evaluate(`(()=>{document.querySelector('.rockdev-map-legend').open=true;document.querySelector('[data-map-control-section="environment"]').open=true;})()`);
+  await evaluate("document.querySelector('.rockdev-map-legend').open=true");
+  await eventually(()=>evaluate("!!document.querySelector('[data-map-control-section=environment]')"));
+  await evaluate("document.querySelector('[data-map-control-section=environment]').open=true");
   await eventually(()=>evaluate("document.querySelector('.thematic-layer-panel')?.innerText.includes('Land ownership')"));
   await evaluate(`document.querySelectorAll('[data-map-control-section]').forEach(e=>{e.open=e.dataset.mapControlSection==='environment';})`);
-  const controls=await evaluate("[...document.querySelectorAll('.thematic-layer-panel label')].map(e=>e.innerText)");
+  const controls=await evaluate("[...document.querySelectorAll('.thematic-layer-panel .map-tool-toggle')].map(e=>e.innerText.trim())");
   assert.deepEqual(controls,['ICNF','Land classification','Land ownership']);
   assert(!await evaluate("document.querySelector('.thematic-layer-panel').innerText.includes('READY')"));
-  const toggle=label=>evaluate(`(()=>{const element=[...document.querySelectorAll('.thematic-layer-panel label')].find(e=>e.innerText===${JSON.stringify(label)});element.querySelector('input').click();})()`);
+  const toggle=label=>evaluate(`(()=>{const element=[...document.querySelectorAll('.thematic-layer-panel .map-tool-toggle')].find(e=>e.innerText.trim()===${JSON.stringify(label)});element.querySelector('[role=switch]').click();})()`);
   await evaluate("void window.workspaceDiscoveryFixture.map.jumpTo({center:[-9.09,38.44],zoom:9})");
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.getZoom()===9&&!window.workspaceDiscoveryFixture.map.isMoving()"));
   await evaluate("new Promise(resolve=>setTimeout(resolve,350))");
@@ -112,13 +114,22 @@ export async function runCoordinateChecks({cdp,evaluate,eventually,record,click}
   await eventually(()=>evaluate("!!document.querySelector('.map-context-menu input[readonly]')"));
   assert.equal(await evaluate("document.querySelector('.map-context-menu input').value"),'38.440000, -9.090000');
   await record('clipboard-denial-retains-selectable-coordinates',true);
-  await action('Add boulder here');
+  await action('Add climbing place here');
   await eventually(()=>evaluate("!!document.querySelector('.create-location-card input[id$=name]')"));
   await evaluate("(()=>{const input=document.querySelector('.create-location-card input[id$=name]');Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,'Retained coordinate draft');input.dispatchEvent(new Event('input',{bubbles:true}));input.dispatchEvent(new Event('change',{bubbles:true}));})()");
+  // Marker placement owns the map until the draft is put away.
+  await click('#workspace-context [aria-label="Close selection"]');
+  await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await context(-9.12,38.42);await action('Open details');
   await eventually(()=>evaluate("document.querySelector('.coordinate-details-panel')?.innerText.includes('38.420000')"));
   await click('.coordinate-details-panel [aria-label="Close selection"]');
-  assert.equal(await evaluate("document.querySelector('.create-location-card input[id$=name]').value"),'Retained coordinate draft');
+  await click('.workspace-mobile-menu-toggle');
+  await click('#workspace-menu [data-destination=work]');
+  await eventually(()=>evaluate("document.querySelector('#workspace-context').innerText.includes('Retained coordinate draft')"));
+  await evaluate("[...document.querySelectorAll('#workspace-context button')].find(b=>b.textContent==='Resume').click()");
+  await eventually(()=>evaluate("document.querySelector('.create-location-card input[id$=name]')?.value==='Retained coordinate draft'"));
+  await click('#workspace-context [aria-label="Close selection"]');
+  await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
   await record('coordinate-panel-preserves-place-draft',true);
   // The panel is a stack: Discovery opened over coordinate details covers them, Back returns, Close forgets both.
   const visible=selector=>evaluate(`[...document.querySelectorAll(${JSON.stringify(selector)})].some(e=>e.getClientRects().length&&getComputedStyle(e).visibility!=='hidden')`);

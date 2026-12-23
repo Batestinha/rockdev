@@ -102,12 +102,19 @@ export async function checkOpportunityClusters({page,evaluate,eventually,screens
   assert(!rows.some(row=>/Search area · created by hand|Exposed Bedrock/u.test(row)),'Retired legend wording');
   // Search areas and opportunities are separate families: magnifying glasses for one, amber outlines for the other,
   // and each has its own group marker (user, 2026-11-13).
-  assert.match(await section('search-areas').textContent(),/Places someone chose to search/);
-  assert.match(await section('opportunities').textContent(),/suggested by machine and map sources/);
+  for(const [key,help] of [['search-areas',/matching boulder or cliff inside its search area/],['opportunities',/Amber outlines and \? mark opportunities/]]){
+    const button=section(key).locator('summary .legend-help');
+    await button.click();
+    const tooltip=page.getByRole('tooltip');
+    await tooltip.waitFor();
+    assert.match(await tooltip.textContent(),help);
+    await button.click();
+    await tooltip.waitFor({state:'hidden'});
+  }
   const searchSymbols=section('search-areas').locator('svg[data-role="SEARCH"]'),searchGroup=section('search-areas').locator('svg.discovery-group-symbol[data-family="SEARCH_AREA"]');
-  assert.equal(await searchGroup.count(),1);assert.equal(await searchSymbols.count()+1,await section('search-areas').locator('svg').count());
+  assert.equal(await searchGroup.count(),1);assert.equal(await searchSymbols.count()+1,await section('search-areas').locator('.legend-row svg:not(.lucide)').count());
   const opportunitySymbols=section('opportunities').locator('svg[data-role="OPPORTUNITY"]'),opportunityGroup=section('opportunities').locator('svg.discovery-group-symbol[data-family="OPPORTUNITY"]');
-  assert.equal(await opportunityGroup.count(),1);assert.equal(await opportunitySymbols.count()+1,await section('opportunities').locator('svg').count());
+  assert.equal(await opportunityGroup.count(),1);assert.equal(await opportunitySymbols.count()+1,await section('opportunities').locator('.legend-row svg:not(.lucide)').count());
   assert.match(await opportunityGroup.textContent(),/\?/u,'The opportunity group carries the ? badge');
   assert.equal(await page.locator('.rockdev-map-key svg line').count(),await section('search-areas').locator('svg line').count(),'Only search areas draw a magnifying glass');
   if(screenshot)await page.locator('.rockdev-map-key').screenshot({path:screenshot});

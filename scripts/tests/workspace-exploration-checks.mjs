@@ -46,14 +46,17 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
     assert(await evaluate(`document.querySelector('.explorer-detail-panel:not([hidden]) .explorer-panel-back').textContent===${JSON.stringify(back)}`));
     await record(prefix+'-search-paging-selection',true);
     const beforeEdit=reads();
-    await activate('.explorer-detail-panel:not([hidden]) [aria-haspopup=menu]');
-    await eventually(()=>evaluate("!!document.querySelector('[data-ui=dropdown]:not([hidden]) [data-ui=dropdown-item]')"));
+    const trigger='.explorer-detail-panel:not([hidden]) .rockexplorer-record-actions [aria-haspopup='+(phone?'dialog':'menu')+']';
+    const menu=phone?'[data-ui=drawer][data-open] [role=menu]':'[data-ui=dropdown]:not([hidden])';
+    const item=menu+' [data-ui=dropdown-item]';
+    await activate(trigger);
+    await eventually(()=>evaluate(`!!document.querySelector(${JSON.stringify(item)})`));
     if(fixtureRole==='viewer'){
-      assert(await evaluate("document.querySelector('[data-ui=dropdown]:not([hidden]) [data-ui=dropdown-item]').getAttribute('aria-disabled')==='true'"));
-      await activate('.explorer-detail-panel:not([hidden]) [aria-haspopup=menu]');
+      assert(await evaluate(`document.querySelector(${JSON.stringify(item)}).matches(':disabled,[aria-disabled=true]')`));
+      await activate(phone?'[data-ui=drawer][data-open] [data-ui=drawer-close] button':trigger);
       assert(!exploration.requests.some(r=>r.method==='PATCH'),'Viewer must not send name writes');
     }else{
-      await activate('[data-ui=dropdown]:not([hidden]) [data-ui=dropdown-item]:first-child');
+      await activate(item+':first-child');
       const input='[data-ui=modal]:not([style*="display: none"]) input[maxlength="240"]';
       await eventually(()=>evaluate(`!!document.querySelector(${JSON.stringify(input)})&&!document.querySelector(${JSON.stringify(input)}).disabled`));
       // The dialog can still be animating in when first tapped; tap again until the field takes focus.
@@ -65,7 +68,7 @@ export async function runExplorationChecks({cdp,evaluate,click,record,eventually
       await cdp('Input.insertText',{text:name});
       await eventually(()=>exploration.requests.some(r=>r.method==='PATCH'&&r.body?.value===name));
       await eventually(async()=>await count()===36&&reads()>=beforeEdit+2&&await evaluate(`document.querySelector(${JSON.stringify(row)})?.textContent.includes(${JSON.stringify(name)})`));
-      await activate('[data-ui=modal] [data-ui=modal-close]');
+      await activate('[data-ui=modal] [data-ui=modal-footer] button:last-child');
       await eventually(()=>evaluate("!document.querySelector('[data-ui=modal] input[maxlength=\"240\"]')"));
       assert.equal(target.name,name);
     }

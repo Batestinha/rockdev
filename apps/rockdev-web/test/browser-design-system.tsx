@@ -36,7 +36,7 @@ function Gallery(){
       </Card><Card title={t('Saved work and sync')}>
         <WorkflowSection title={t('Device protection')}><Space wrap><Tag>{t('Draft')}</Tag><Tag color="green">{t('Saved on this device')}</Tag></Space></WorkflowSection>
         <Alert tone="warning" withIcon title={t('Offline')} detail={t('Your other work remains available. Retry when connected.')} action={<Button>{t('Retry')}</Button>} />
-      </Card><Card title={t('Loading workspace…')}><Skeleton /></Card>
+      </Card><Card title={t('Loading workspace…')}><Skeleton role="status" /></Card>
       <Card title={t('List')}><Empty description={t('No matching records')} /></Card></div>
     </main>
   </AppearanceProvider>;

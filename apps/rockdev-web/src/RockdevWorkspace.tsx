@@ -2262,7 +2262,8 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         list={<>        {mainView==='browse'||browseVisited?<ListSurface hidden={mainView!=='browse'} views={<ExploreQuickViews value={quickView} onChange={chooseQuickView}/>}>
           {mainView==='browse'?<div className="workspace-inline-notices">{globalNotices}</div>:null}
           {quickFeed?<WorkFeedList kind={quickFeed==='needs-photos'?'NEEDS_PHOTOS':'INCOMPLETE_TOPO'} online={offline.online} active={active&&mainView==='browse'}/>:null}
-          {mainView==='browse'&&query.trim()?<SearchResults recordLabel="Rockdev places" records={<div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
+          {/* Keep the search wrapper mounted with the retained list so paging and focus survive Map → List. */}
+          {query.trim()?<SearchResults recordLabel="Rockdev places" records={<div hidden={!!quickFeed}><PlaceInventory key={offline.actorId??'anonymous'} active={mainView==='browse'&&!quickFeed} selectedPlaceId={selectedPlaceId} selectedCandidateId={selectedDetectorCandidateId} online={offline.online} offlinePlaces={offlinePlaces} draftIds={offlineDrafts.ids} query={query}
           {...(inventoryKind?{kind:inventoryKind}:{})} {...(inventoryLifecycle?{stage:inventoryLifecycle}:{})}
           archive={browseArchive} includeBusted={includeBusted} pendingReview={pendingOnly} mode={browseMode} sort={browseSort} characteristicFilters={characteristicFilters}
           refreshVersion={reloadVersion} onMode={setBrowseMode} onSort={setBrowseSort}
@@ -2852,7 +2853,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
               content={content} actions={actions} onShownSection={setShownSection} canEditClimb={bootstrap?.capabilities.canDrawTopo}
               onReviewChange={accepted=>{if(accepted)setActionStatus('Submitted. This record is no longer pending review.');refreshPlaces();}}/>
             {!selectedPlace&&(selectedPlaceLoading||selectedPlaceError)?<details className="rockdev-record-authoring"><summary>{t('Edit facts and drawings')}</summary>
-              {selectedPlaceError?<Alert tone="warning" title={t('Could not refresh the selected place')} detail={selectedPlaceError} />:<Skeleton />}</details>:null}
+              {selectedPlaceError?<Alert tone="warning" title={t('Could not refresh the selected place')} detail={selectedPlaceError} />:<Skeleton role="status" />}</details>:null}
               {selectedPlace?<>{placeAction==='sync'?<DialogPanel open title={t('Sync')} actions={null} onDismiss={()=>setPlaceAction(undefined)}>
             <RockdevFieldProjectionPanel key={selectedPlace.placeId} placeId={selectedPlace.placeId} online={offline.online} refreshVersion={reloadVersion}/>
             {detailsOpen && selectedPlace.source === "MERGIN" ? <RockdevPlaceCommandsPanel key={selectedPlace.placeId}
@@ -2901,7 +2902,7 @@ function RockdevWorkspaceBody({active=true,drawpileClientOrigin,drawpileConfigur
         {...selectionBack} onClose={closeMapSelection}
       >
         {detectorDetailsError?<Alert tone="warning" title={detectorDetailsError} />:null}
-        {!selectedDetectorCandidate&&!detectorDetailsError?<Skeleton />:null}
+        {!selectedDetectorCandidate&&!detectorDetailsError?<Skeleton role="status" />:null}
         {selectedDetectorCandidate ? (
           <DetectorReviewPanel
             online={offline.online}

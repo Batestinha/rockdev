@@ -133,37 +133,43 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
 
   const openGroup=async key=>{
     if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
+    await eventually(()=>evaluate(`!!document.querySelector('[data-map-control-section=${key}]')`));
     if(!await evaluate(`document.querySelector('[data-map-control-section="${key}"]').open`))await click(`[data-map-control-section="${key}"] > summary`);
   };
-  // Every results filter lives in the Filters drawer; the legend only holds layers.
-  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('[data-ui=drawer] .results-filters')"));
-  const filterLocations=await evaluate(`(()=>{const bar=document.querySelector('.rockexplorer-toolbar'),filters=document.querySelector('[data-ui=drawer] .results-filters');return {
-    toolbar:bar.innerText,archived:!!filters.querySelector('[aria-label="Archived records"]'),busted:!!filters.querySelector('[aria-label="Show Busted"]'),
-    characteristics:!!filters.querySelector('.characteristic-filter-list--inline'),legend:!!document.querySelector('.rockdev-map-legend [aria-label="Show Busted"]')};})()`);
-  assert(!/Archived|Show busted|Characteristics/.test(filterLocations.toolbar));assert(filterLocations.archived&&filterLocations.busted&&filterLocations.characteristics&&!filterLocations.legend);
-  await named('Active and archived','[data-ui=drawer] .results-filters [role=radio]');
-  await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('includeArchived')==='true'));
-  await named('Active','[data-ui=drawer] .results-filters [role=radio]');
-  await click('[aria-label="Show Busted"]');
-  await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('includeBusted')==='true'));
-  await click('[aria-label="Show Busted"]');
-  await click('.characteristic-filter-list--inline input[type="checkbox"]');
+  await named('List','[data-explorer-toolbar] .rockexplorer-views-nav button');
+  await named('Filters','.rockexplorer-toolbar button');await eventually(()=>evaluate("!!document.querySelector('[data-ui=drawer][data-open] .results-filters')"));
+  const filterLocations=await evaluate(`(()=>{const bar=document.querySelector('.rockexplorer-toolbar'),filters=document.querySelector('[data-ui=drawer][data-open] .results-filters');return {
+    toolbar:bar.innerText,archived:!!filters.querySelector('[aria-label="Archived records"]'),busted:!!filters.querySelector('[aria-label="Show busted search areas"]'),
+    characteristics:!!filters.querySelector('.characteristic-filter-list--inline'),legend:!!document.querySelector('.rockdev-map-legend [aria-label="Show busted search areas"]')};})()`);
+  assert(!/Archived|Show busted|Characteristics/.test(filterLocations.toolbar));assert(filterLocations.archived&&!filterLocations.busted&&filterLocations.characteristics&&!filterLocations.legend);
+  await named('Active and archived','[data-ui=drawer][data-open] .results-filters [role=radio]');
+  await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('archive')==='ALL'));
+  await named('Active','[data-ui=drawer][data-open] .results-filters [role=radio]');
+  await click('.characteristic-filter-list--inline [data-ui=checkbox]');
   await eventually(()=>evaluate("document.querySelector('.applied-filter-chips')?.textContent.includes('1 characteristic filters')"));
   await eventually(()=>requests.some(r=>JSON.parse(new URLSearchParams(r.query).get('characteristicFilters')??'[]').length>0));
   await named('Clear characteristics');
-  await click('[data-ui=drawer] [data-ui=drawer-close]');await eventually(()=>evaluate("!document.querySelector('[data-ui=drawer]')"));
+  await click('[data-ui=drawer][data-open] [data-ui=drawer-close] button');await eventually(()=>evaluate("!document.querySelector('[data-ui=drawer][data-open]')"));
   assert(await evaluate("(()=>{const e=document.querySelector('.rockdev-map-legend');return e.scrollWidth<=e.clientWidth+1;})()"));
-  await record('map-filters-live-in-filters-drawer-and-remain-functional',true);
+  await named('Map','[data-explorer-toolbar] .rockexplorer-views-nav button');
+  await eventually(()=>evaluate('!!window.workspaceDiscoveryFixture.map?.loaded()'));
+  // Busted areas are controlled by the search-area legend, separately from development stages.
+  await click('.rockdev-map-key > summary');
+  await click('[aria-label="Show busted search areas"]');
+  await eventually(()=>requests.some(r=>new URLSearchParams(r.query).get('includeBusted')==='true'));
+  await click('[aria-label="Show busted search areas"]');
+  await click('.rockdev-map-key > summary');
+  await record('filters-and-search-area-legend-remain-functional',true);
   await openGroup('environment');
-  await named('Rock types','.thematic-layer-row > label');
-  await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,layers=m.getStyle().layers.filter(l=>l.id.startsWith('rockdev-native-thematic:')&&l.id.endsWith('-fill')).map(l=>l.id);return layers.length?m.queryRenderedFeatures({layers}).length:0;})()>0"));
-  await named('Source details','.thematic-layer-row details > summary');
+  await click('[aria-label="Show LNEG · Cartas geológicas 1:50 000"]');
+  await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,id='rockdev-raster-lneg-geological-sheets';return m.getLayer(id)?m.queryRenderedFeatures({layers:[id]}).length:0;})()>0"));
+  await click('.raster-layer-row:has(.geology-rock-toggles) [data-ui=collapse-header]');
   await click('.rockdev-map-legend > summary');await delay(500);
   const camera=await evaluate("JSON.stringify([window.workspaceDiscoveryFixture.map.getCenter(),window.workspaceDiscoveryFixture.map.getZoom()])");
   const canvasShot=async()=>{const clip=await evaluate("(()=>{const r=window.workspaceDiscoveryFixture.map.getCanvas().getBoundingClientRect();return{x:r.x,y:r.y,width:r.width,height:r.height,scale:1};})()");
     return Buffer.from((await cdp('Page.captureScreenshot',{format:'png',clip,captureBeyondViewport:false})).data,'base64');};
   await click('.rockdev-map-legend > summary');await named('None','.rock-type-filters button');
-  await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,layers=m.getStyle().layers.filter(l=>l.id.startsWith('rockdev-native-thematic:')&&l.id.endsWith('-fill')).map(l=>l.id);return layers.length?m.queryRenderedFeatures({layers}).length:0;})()===0"));
+  await eventually(()=>evaluate("(()=>{const m=window.workspaceDiscoveryFixture.map,id='rockdev-raster-lneg-geological-sheets';return m.getLayer(id)?m.queryRenderedFeatures({layers:[id]}).length:0;})()===0"));
   await click('.rockdev-map-legend > summary');await delay(1200);const blank=await canvasShot();
   const b=await sharp(blank).removeAlpha().raw().toBuffer();let colored,changed=0;
   await click('.rockdev-map-legend > summary');await named('All','.rock-type-filters button');
@@ -175,8 +181,8 @@ export async function runWorkspaceUiRegressionChecks({cdp,evaluate,click:clickCo
     return changed>10000;},30000);
   assert(changed>10000,'Rock-type selection did not change actual map pixels');
   assert.equal(await evaluate("JSON.stringify([window.workspaceDiscoveryFixture.map.getCenter(),window.workspaceDiscoveryFixture.map.getZoom()])"),camera);
-  assert(requests.some(r=>r.path.startsWith('/api/v2/rockdev/overlays/')&&r.path.endsWith('.mvt')));
-  assert.equal(requests.some(r=>r.path.includes('/geology/rock-types/tiles/')),false,'Current map shading must use the published vector overlay');
+  assert(requests.some(r=>r.path.startsWith('/api/v4/rockdev/map-layer-tiles/lneg-geological-sheets/')&&r.path.endsWith('.mvt')));
+  assert.equal(requests.some(r=>r.path.includes('/geology/rock-types/tiles/')),false,'Current map shading must use the published geological map units');
   await writeFile(join(runtime,'rock-types-colored.png'),colored);await writeFile(join(runtime,'rock-types-none.png'),blank);
   await record('rock-types-render-with-offline-feature-'+offlineFieldEnabled,false,{changedPixels:changed});
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(500);

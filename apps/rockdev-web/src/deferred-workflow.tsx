@@ -24,7 +24,7 @@ export function deferredWorkflow<P extends object>(load:()=>Promise<{default:Com
       return {default:module[exportName] as ComponentType<P>};
     }),[attempt]);
     return <WorkflowLoadBoundary key={attempt} fallback={<Alert tone="error" withIcon title={t('This workspace could not load.')} detail={t('Your other work remains available. Retry when connected.')} action={<Button onClick={()=>setAttempt(value=>value+1)}>{t('Retry')}</Button>} />}>
-      <Suspense fallback={<div role="status" aria-label={t('Loading workspace…')}><Skeleton /></div>}><Task {...props}/></Suspense>
+      <Suspense fallback={<div role="status" aria-label={t('Loading workspace…')}><Skeleton role="status" /></div>}><Task {...props}/></Suspense>
     </WorkflowLoadBoundary>;
   };
 }

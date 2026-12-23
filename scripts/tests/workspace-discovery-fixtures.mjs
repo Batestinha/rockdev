@@ -1,5 +1,5 @@
-import {ClimbingExplorerItemSchema} from '@topomare/rockexplorer/climbing/explorer';
-import { DiscoveryMapSummarySchema, DiscoveryMapSummaryQuerySchema } from "@topomare/rockdev-contracts";
+import {ClimbingExplorerPageSchema,ClimbingExplorerItemSchema} from '@topomare/rockexplorer/climbing/explorer';
+import { GlobalGeographicResultSchema, DiscoveryMapSummarySchema, DiscoveryMapSummaryQuerySchema } from "@topomare/rockdev-contracts";
 import {osmSources} from '../../apps/rockdev-web/test/osm-fixture.ts';
 import {DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,RockdevPlaceV5Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,RockdevBootstrapV5Schema,
   RockdevMapCatalogV4Schema, RockdevPlaceFeedResponseSchema,
@@ -84,6 +84,13 @@ export async function workspaceReadFixture(id, request, url, fulfill, linkedPlac
   if (request.method === 'GET' && pathname === '/api/rockdev/ingestion/v1/access') {
     // No persona in this fixture has a separate RockIngest grant.
     await fulfill(id, {error:'permission_denied'}, 403);
+  } else if (request.method === 'GET' && pathname === '/api/v2/rockdev/geographic-search') {
+    await fulfill(id, GlobalGeographicResultSchema.parse({schemaVersion:2,contract:'topomare.geographic-search.v2',state:'READY',
+      entries:[],nextCursor:null,message:null,snapshot:null,coverage:'WORLD',
+      provider:{id:'fixture',kind:'SNAPSHOT',attribution:'Synthetic',observedAt:'2026-01-01T00:00:00Z'}}));
+  } else if (request.method === 'GET' && pathname === '/api/v1/rockdev/climbing/explorer') {
+    await fulfill(id, ClimbingExplorerPageSchema.parse({schemaVersion:1,contract:'rockexplorer.explorer-page.v1',
+      items:[],total:0,unlocated:0,offset:0,limit:100,revision:'fixture'}));
   } else if (request.method === 'GET' && pathname === '/api/v1/rockdev/climbing/explorer/detail') {
     const place = knownPlaces.find(p => p && p.placeId === searchParams.get('id'));
     if (!place) return false;

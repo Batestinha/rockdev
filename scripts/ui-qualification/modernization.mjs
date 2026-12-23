@@ -56,10 +56,14 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
         let refused=false;const pattern='**/RockdevMediaPanel-*.js';
         await page.route(pattern,route=>{refused=true;return route.abort('failed');},{times:1});
         await navigate(fixture.base+'/?place=30000000-0000-4000-8000-000000000099&tab=media');
+        await activate(page.locator('#workspace-context .rockdev-record-authoring > summary:visible').first());
         await page.getByText('This workspace could not load.',{exact:true}).waitFor();assert(refused);
         const timeOrigin=await page.evaluate(()=>performance.timeOrigin);
         await activate(page.locator('[data-ui=alert]').filter({hasText:'This workspace could not load.'}).getByRole('button',{name:'Retry',exact:true}));
         await page.getByText('This workspace could not load.',{exact:true}).waitFor({state:'hidden'});
+        const mediaGroup=page.locator('.rockexplorer-media-groups [data-ui=collapse-header]').first();
+        await mediaGroup.waitFor();
+        if(await mediaGroup.getAttribute('aria-expanded')==='false')await activate(mediaGroup);
         await page.locator('.photo-picker').first().waitFor({state:'visible'});
         assert.equal(await page.evaluate(()=>performance.timeOrigin),timeOrigin);
         await navigate(fixture.base);
@@ -80,7 +84,7 @@ for(const engine of (process.env.UI_QUAL_ENGINES??'chromium,firefox,webkit').spl
         if(await page.getByRole('button',{name:'Resume drawing',exact:true}).isVisible())await activate(page.getByRole('button',{name:'Resume drawing',exact:true}));
         assert.equal(await page.getByRole('textbox',{name:'Trail name (optional)',exact:true}).inputValue(),'Modernization retained trail');
         await activate(page.getByRole('button',{name:'Discard drawing',exact:true}));
-        const confirm=page.getByRole('dialog').getByRole('button',{name:'Discard drawing',exact:true});
+        const confirm=page.getByRole('alertdialog').getByRole('button',{name:'Discard drawing',exact:true});
         await confirm.focus();await confirm.press('Enter');await page.getByRole('dialog').waitFor({state:'hidden'});
         await page.getByRole('button',{name:'Draw trail',exact:true}).waitFor();
       });

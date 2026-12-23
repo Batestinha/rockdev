@@ -28,7 +28,7 @@ export function StagePublicationNotice({to}:{status:ClimbingSharing|undefined;fr
 export function PublicationPanel({placeId,online,revision=0,review}:{placeId:string;online:boolean;revision?:number;review?:'PENDING'|undefined}){
   const {t,tm}=useLanguage(),{status,error,loading}=usePublicationStatus(placeId,online,revision);
   if(!online)return <Alert tone="info" title={t('Connect to check access to this place in RockDB.')} />;
-  if(loading&&!status)return <Skeleton />;
+  if(loading&&!status)return <Skeleton role="status" />;
   if(error)return <Alert tone="warning" title={t('RockDB status is unavailable')} detail={tm(error)} />;
   if(!status)return null;
   const active=status.audiences.length>0,pending=review==='PENDING';

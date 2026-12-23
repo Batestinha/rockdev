@@ -15,14 +15,18 @@ export const currentRockOverlayCatalog=OverlayCatalogV2Schema.parse({schemaVersi
   attribution:'Local regression geology',license:'Synthetic data',acquiredAt:'2026-10-06T00:00:00.000Z',sourceDate:null,featureCount:1,
   tiles:`/v2/rockdev/overlays/${ROCK_TYPES_OVERLAY_ID}/${displayRelease}/tiles/{z}/{x}/{y}.mvt`,
 }]});
+function geologyTile(sourceLayer){
 const vector=new Pbf();vector.writeMessage(3,(_,layer)=>{
-  layer.writeStringField(1,'objects');layer.writeVarintField(5,4096);layer.writeVarintField(15,2);
-  for(const key of ['rockTypeIds','kind','name'])layer.writeStringField(3,key);
-  for(const value of ['granite','fill','Fixture granite'])layer.writeMessage(4,(_,item)=>item.writeStringField(1,value),null);
-  layer.writeMessage(2,(_,feature)=>{feature.writeVarintField(1,1);feature.writePackedVarint(2,[0,0,1,1,2,2]);feature.writeVarintField(3,3);
+  layer.writeStringField(1,sourceLayer);layer.writeVarintField(5,4096);layer.writeVarintField(15,2);
+  for(const key of ['rockTypeIds','kind','name','color'])layer.writeStringField(3,key);
+  for(const value of [',granite,','fill','Fixture granite','#ea2357'])layer.writeMessage(4,(_,item)=>item.writeStringField(1,value),null);
+  layer.writeMessage(2,(_,feature)=>{feature.writeVarintField(1,1);feature.writePackedVarint(2,[0,0,1,1,2,2,3,3]);feature.writeVarintField(3,3);
     feature.writePackedVarint(4,[9,0,0,26,8192,0,0,8192,8191,0,15]);},null);
 },null);
-export const currentRockVectorTile=Buffer.from(vector.finish());
+return Buffer.from(vector.finish());
+}
+export const currentRockVectorTile=geologyTile('objects');
+export const geologyUnitsTile=geologyTile('units');
 export const rockTypeLayer=MapLayerDescriptorSchema.parse({id:'lneg-rock-types',title:'Rock types',kind:'GEOLOGY',modality:null,
   revision:'7',availability:'READY',minimumZoom:8,maximumZoom:15,tiles:'rocktypes://live/{z}/{x}/{y}?revision=7',
   legend:[],sources:[],sourcesTruncated:false,cells:[],footprint:null,offlineAllowed:true,delivery:'IMMUTABLE',

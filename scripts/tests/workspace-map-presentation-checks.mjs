@@ -13,15 +13,16 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   };
   const open=async()=>{
     if(!await evaluate("document.querySelector('.rockdev-map-legend').open"))await click('.rockdev-map-legend > summary');
+    await eventually(()=>evaluate("!!document.querySelector('[data-map-control-section=environment]')"));
     if(!await evaluate("document.querySelector('[data-map-control-section=environment]').open"))await click('[data-map-control-section=environment] > summary');
   };
   const reload=async()=>{
     const before=await evaluate('performance.timeOrigin');await cdp('Page.reload',{ignoreCache:true});
-    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===2`));
-    await open();
+    await eventually(()=>evaluate(`performance.timeOrigin!==${before}&&!!${map}?.getLayer('rockdev-places')`));
+    await open();await eventually(()=>evaluate("document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===2"));
   };
-  await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')&&document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===2`));
-  await open();
+  await eventually(()=>evaluate(`!!${map}?.getLayer('rockdev-places')`));
+  await open();await eventually(()=>evaluate("document.querySelectorAll('.raster-layer-group .map-tool-toggle [role=switch]').length===2"));
   const labels=await evaluate("[...document.querySelectorAll('.legend-control-section [role=radio]')].map(e=>({label:e.textContent,clipped:e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1,ellipsis:getComputedStyle(e).textOverflow==='ellipsis'}))");
   assert(labels.length>=2&&labels.every(label=>!label.clipped&&!label.ellipsis),'Basemap labels must remain readable in the legend');
   assert.deepEqual(await states(),[
@@ -44,17 +45,17 @@ export async function runMapPresentationChecks({cdp,evaluate,click,record,eventu
   await eventually(async()=> (await appearance()).twoD.basemap==='TOPOGRAPHIC');
   await record('basemap-switch-preserves-native-map-and-camera-and-saves-preference',true);
 
-  await click('[aria-label="Move Orthophotos up"]');
-  await eventually(async()=> (await states())[0].id==='ortofotos');
-  await evaluate("document.querySelector('[role=slider][aria-label=\"Orthophotos opacity\"]').focus()");
+  // Layer order is fixed. Only visibility and opacity are interactive.
+  assert(!await evaluate("document.querySelector('.raster-layer-group [aria-label^=Move]')!==null"));
+  await evaluate("document.querySelector('input[type=range][aria-label=\"Orthophotos opacity\"]').focus()");
   for(let i=0;i<10;i++)for(const type of ['keyDown','keyUp'])
     await cdp('Input.dispatchKeyEvent',{type,key:'ArrowLeft',code:'ArrowLeft',windowsVirtualKeyCode:37});
-  await eventually(async()=> (await states())[0].opacity===.9);
-  await reload();assert.deepEqual((await states()).map(state=>state.id),['ortofotos','lneg-geological-sheets']);
-  assert.equal((await states())[0].opacity,.9);
+  await eventually(async()=> (await states()).find(state=>state.id==='ortofotos').opacity===.9);
+  await reload();assert.deepEqual((await states()).map(state=>state.id),['lneg-geological-sheets','ortofotos']);
+  assert.equal((await states()).find(state=>state.id==='ortofotos').opacity,.9);
   await click('[aria-label="Show Orthophotos"]');
   await eventually(()=>evaluate("!document.querySelector('[data-map-control-section=environment] > summary').textContent.includes('Orthophotos')"));
-  await record('underlay-reorder-opacity-and-collapsed-summary-persist',true);
+  await record('fixed-underlay-order-opacity-and-collapsed-summary-persist',true);
 
   const legacy=JSON.stringify([{id:'lneg-geological-sheets',visible:true,opacity:.4},{id:'ortofotos',visible:false,opacity:.2},
     {id:'discovery-imagery',visible:true,opacity:.72},{id:'lneg-rock-types',visible:false,opacity:.6}]);
