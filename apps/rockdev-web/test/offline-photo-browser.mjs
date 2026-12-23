@@ -31,9 +31,12 @@ await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/offlin
   bundle:true,format:"esm",platform:"node",target:"node22",outfile:path.join(directory,"fixture.mjs"),
   alias:{"@topomare/rockdev-contracts":path.join(repository,"packages/contracts/src/index.ts")}});
 const fixture=(await import(pathToFileURL(path.join(directory,"fixture.mjs")).href)).photoBrowserFixture();
-await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/browser-offline-photo.tsx"],
+await build({absWorkingDir:repository,entryPoints:{
+    bundle:"apps/rockdev-web/test/browser-offline-photo.tsx",
+    "offline-vault-worker":"apps/rockdev-web/src/offline-vault-worker.ts"
+  },
   bundle:true,format:"esm",platform:"browser",plugins:[accessStyles(repository)],loader:{".woff2":"dataurl"},jsx:"automatic",target:"es2022",
-  outfile:path.join(directory,"bundle.js"),define:{"process.env.NODE_ENV":"\"production\"",
+  outdir:directory,define:{"process.env.NODE_ENV":"\"production\"",
     "import.meta.env":JSON.stringify({VITE_ROCKDEV_OFFLINE_FIELD_ENABLED:"true"}),
     __OFFLINE_PHOTO_FIXTURE__:JSON.stringify(fixture)},
   alias:{"@topomare/rockdev-contracts":path.join(repository,"packages/contracts/src/index.ts")}});
@@ -44,6 +47,13 @@ const server=createServer(async(request,response)=>{
   if(request.url==="/bundle.js"){
     response.writeHead(200,{"content-type":"text/javascript"});response.end(await readFile(path.join(directory,"bundle.js")));return;
   }
+  // esbuild preserves new URL('./offline-vault-worker.ts', import.meta.url).
+  // WebKit loads this module before disconnecting the enrolled device.
+  if(request.url==="/offline-vault-worker.ts"){
+    response.writeHead(200,{"content-type":"text/javascript"});
+    response.end(await readFile(path.join(directory,"offline-vault-worker.js")));return;
+  }
+  if(request.url!=="/"){response.writeHead(404);response.end();return;}
   response.writeHead(200,{"content-type":"text/html"});
   response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/bundle.css"><div id="root"></div><script type="module" src="/bundle.js"></script>');
 });
