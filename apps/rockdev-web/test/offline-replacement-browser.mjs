@@ -8,6 +8,7 @@ import {tmpdir} from "node:os";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {build} from "esbuild";
+import {accessStyles} from "./build-access-browser-fixture.mjs";
 import {chromium,firefox,webkit} from "playwright-core";
 
 async function waitForJournal(page,predicate){
@@ -31,17 +32,20 @@ await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/offlin
   alias:{"@topomare/rockdev-contracts":path.join(repository,"packages/contracts/src/index.ts")}});
 const fixture=(await import(pathToFileURL(path.join(directory,"fixture.mjs")).href)).photoBrowserFixture();
 await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/browser-offline-photo.tsx"],
-  bundle:true,format:"esm",platform:"browser",jsx:"automatic",target:"es2022",
+  bundle:true,format:"esm",platform:"browser",plugins:[accessStyles(repository)],loader:{".woff2":"dataurl"},jsx:"automatic",target:"es2022",
   outfile:path.join(directory,"bundle.js"),define:{"process.env.NODE_ENV":"\"production\"",
     "import.meta.env":JSON.stringify({VITE_ROCKDEV_OFFLINE_FIELD_ENABLED:"true"}),
     __OFFLINE_PHOTO_FIXTURE__:JSON.stringify(fixture)},
   alias:{"@topomare/rockdev-contracts":path.join(repository,"packages/contracts/src/index.ts")}});
 const server=createServer(async(request,response)=>{
+  if(request.url==="/bundle.css"){
+    response.writeHead(200,{"content-type":"text/css"});response.end(await readFile(path.join(directory,"bundle.css")));return;
+  }
   if(request.url==="/bundle.js"){
     response.writeHead(200,{"content-type":"text/javascript"});response.end(await readFile(path.join(directory,"bundle.js")));return;
   }
   response.writeHead(200,{"content-type":"text/html"});
-  response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="/bundle.js"></script>');
+  response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/bundle.css"><div id="root"></div><script type="module" src="/bundle.js"></script>');
 });
 server.listen(0,"127.0.0.1");await once(server,"listening");
 const base=`http://127.0.0.1:${server.address().port}`,report=[];

@@ -1,3 +1,4 @@
+import {accessStyles} from './build-access-browser-fixture.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -23,7 +24,7 @@ console.log(JSON.stringify({owner:'browse-recovery-browser',transientBuild:run,r
 await build({ absWorkingDir: root, entryPoints: ['apps/rockdev-web/test/browser-browse-recovery.tsx'],
   bundle: true, format: 'esm', platform: 'browser', jsx: 'automatic', target: 'es2022', outdir: run,
   loader: {'.ttf':'dataurl','.woff2':'dataurl'},
-  plugins: [{name:'fixture-public-fonts',setup(builder){
+  plugins:[accessStyles(root),{name:'fixture-public-fonts',setup(builder){
     builder.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:path.join(root,'apps/rockdev-web/public',args.path)}));
   }}],
   define: { 'process.env.NODE_ENV': '"production"', 'import.meta.env': '{}' },
@@ -302,10 +303,13 @@ try {
     await click(climb.name);
     const selector=`[role="dialog"] .rockexplorer-record-details[data-record-id="${climb.id}"]`;
     await eventually(()=>evaluate(`Boolean(document.querySelector(${JSON.stringify(selector)}))`));
-    await click('Topos');
-    await eventually(()=>evaluate(`document.querySelector(${JSON.stringify(selector)})?.dataset.section==='climbing'`));
+    // A linked photo without a delivered topo and the three undrawn
+    // records expose Details. Neither invents a climbing presentation.
+    await eventually(()=>evaluate(`document.querySelector(${JSON.stringify(selector)})?.dataset.section==='details'`));
+    assert(await has('Shared published record'));
+    assert.equal(await evaluate(`document.querySelectorAll('[role="dialog"] button[data-section="climbing"]').length`),0);
     assert.equal(await evaluate(`Boolean(document.querySelector('[role="dialog"] form'))`),false);
-    await evaluate(`document.querySelector('[role="dialog"] [data-ui=modal-close]').click()`);
+    await evaluate(`document.querySelector('[role="dialog"] [data-ui=modal-close] button').click()`);
     await eventually(()=>evaluate(`!document.querySelector(${JSON.stringify(selector)})`));
   }
   console.log(JSON.stringify({canonicalBrowseClimbs:browseClimbs.map(climb=>climb.name),passed:true}));
@@ -331,7 +335,10 @@ try {
     'The Browse side panel remains reachable at mobile width');
   await click('Root 2'); await eventually(() => has('Synthetic integration rejection'));
   assert.equal(await has('No photos'), false, 'Failed media is not a successful empty collection');
-  await click('Retry'); await eventually(() => has('Preview unavailable'));
+  await click('Retry');
+  await eventually(()=>evaluate("!!document.querySelector('.rockexplorer-media-groups [data-ui=collapse-header]')"));
+  await evaluate("document.querySelector('.rockexplorer-media-groups [data-ui=collapse-header][aria-expanded=false]')?.click()");
+  await eventually(() => has('Preview unavailable'));
   await click('Retry preview'); await eventually(() => evaluate(`Boolean(document.querySelector('img.boulder-photo')?.complete)`));
   await menu('Edit problem');
   await eventually(()=>evaluate(`Boolean(document.querySelector('input[id$="-PROBLEM_NAME"]'))`));
@@ -406,7 +413,7 @@ try {
   assert.ok(writes.some(write=>write.method==='PATCH'&&write.path.endsWith('/DESCRIPTION')));
   assert.deepEqual(errors, []);
   await writeFile(path.join(run, 'report.json'), JSON.stringify({ passed: true, mobile, browserEngine, requests, writes, checks: [
-    'canonical record and Topos for drawn and undrawn problems, routes and pitches',
+    'canonical details without fabricated topos for photo-linked and undrawn climbs',
     'flat recovery', 'flat pagination recovery', 'tree recovery', 'tree pagination recovery',
     'tree and flat parity', 'Browse Show on map action', 'sticky long-list side panel', 'standalone boulder media recovery',
     'preview recovery', 'problem edit recovery', 'problem characteristic field save',

@@ -31,11 +31,17 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     return {status:response.status,body:await response.json()};
   },{path,body});
   const radiusPath='/api/v3/rockdev/place-geometry-previews';
-  const radiusField=()=>page.getByLabel('Radius (m)',{exact:true});
+  const radiusField=()=>page.getByRole('spinbutton',{name:'Radius (m)',exact:true});
   const savedRadius=async id=>(await owner.query(`SELECT aggregate_revision,geometry_revision,
     ST_AsGeoJSON(label_point)::jsonb center,
     (SELECT avg(ST_Distance(label_point::geography,p.geom::geography)) FROM ST_DumpPoints(ST_ExteriorRing(footprint)) p) radius
     FROM rockdev.development_place_containers WHERE id=$1`,[id])).rows[0];
+  const openAreaDetails=async()=>{
+    await activate(page.locator('.explorer-detail-panel:not([hidden]) .rockexplorer-sections').getByRole('button',{name:'Details',exact:true}));
+    const editor=page.locator('.explorer-detail-panel:not([hidden]) .rockdev-record-authoring');
+    await editor.waitFor();
+    if(!(await editor.evaluate(e=>e.open)))await activate(editor.locator(':scope > summary'));
+  };
   let areaId;
   await step(deployedFeatureSteps[0],async()=>{
     await navigate(base+'/?view=map');
@@ -46,8 +52,8 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     const form=page.locator('.create-location-card');
     await activate(form.getByText('Coordinates',{exact:true}));
     await form.getByLabel('Location name (optional)',{exact:true}).fill(`Radius journey ${engine} ${width}`);
-    await form.getByLabel('Latitude',{exact:true}).fill('38.44043');
-    await form.getByLabel('Longitude',{exact:true}).fill('-9.10066');
+    await form.getByRole('spinbutton',{name:'Latitude',exact:true}).fill('38.44043');
+    await form.getByRole('spinbutton',{name:'Longitude',exact:true}).fill('-9.10066');
     assert.equal(await radiusField().inputValue(),'25','The default radius is visible before editing');
     await radiusField().fill('75');
     const response=page.waitForResponse(r=>new URL(r.url()).pathname==='/api/v4/rockdev/places/point-proposals'&&r.request().method()==='POST');
@@ -59,12 +65,12 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     const persisted=await savedRadius(areaId);
     assert(Math.abs(persisted.radius-75)<.5);
     assert.deepEqual(persisted.center.coordinates,[-9.10066,38.44043]);
-    await navigate(base+'/?place='+areaId);
+    await navigate(base+'/?place='+areaId);await openAreaDetails();
     await radiusField().waitFor();assert.equal(await radiusField().inputValue(),'75');
   });
   await step(deployedFeatureSteps[1],async()=>{
     assert(areaId,'Search area creation must succeed');
-    await navigate(base+'/?place='+areaId);
+    await navigate(base+'/?place='+areaId);await openAreaDetails();
     const before=await savedRadius(areaId),start=requests.length;
     await radiusField().fill('');
     assert(await page.getByRole('button',{name:'Save radius',exact:true}).isDisabled());
@@ -86,12 +92,12 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     assert.deepEqual(await savedRadius(areaId),after,'An acknowledged retry must not add another revision');
     const history=await owner.query('SELECT count(*)::int count FROM rockdev.place_geometry_revisions WHERE place_id=$1',[areaId]);
     assert.equal(history.rows[0].count,2,'Retain original and resized footprints');
-    await reload();await radiusField().waitFor();assert.equal(await radiusField().inputValue(),'120');
+    await reload();await openAreaDetails();await radiusField().waitFor();assert.equal(await radiusField().inputValue(),'120');
     assert.equal(requests.slice(start).some(r=>r.path.includes('/search-area-radius')),false,
       'Use the registered geometry operation; a dedicated radius URL is not in the Platform catalogue');
   });
   await step(deployedFeatureSteps[2],async()=>{
-    assert(areaId);await navigate(base+'/?place='+areaId);await radiusField().waitFor();
+    assert(areaId);await navigate(base+'/?place='+areaId);await openAreaDetails();await radiusField().waitFor();
     // Hold background detail refreshes, as on a slow client, so the UI submits
     // its genuinely stale revision even if the change feed is fast. Requests
     // resume unchanged after the conflict; no API response is fabricated.
@@ -112,12 +118,12 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
       assert(Math.abs((await savedRadius(areaId)).radius-150)<.5,'The stale form must not overwrite the other edit');
       assert.equal(await radiusField().inputValue(),'180','Keep the unsaved value visible with the conflict');
     }finally{release();}
-    await reload();await radiusField().waitFor();assert.equal(await radiusField().inputValue(),'150');
+    await reload();await openAreaDetails();await radiusField().waitFor();assert.equal(await radiusField().inputValue(),'150');
   });
   await step(deployedFeatureSteps[3],async()=>{
     assert(areaId);setRole('viewer');
     try{
-      await navigate(base+'/?place='+areaId);
+      await navigate(base+'/?place='+areaId);await openAreaDetails();
       await page.getByText('Radius (m): 150',{exact:true}).waitFor();
       assert.equal(await radiusField().count(),0);assert.equal(await page.getByRole('button',{name:'Save radius',exact:true}).count(),0);
       const before=await savedRadius(areaId);
@@ -156,24 +162,11 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
   const mapPath='/api/v6/rockdev/detector/candidates/map?west=-9.12&south=38.42&east=-9.06&north=38.49&limit=500';
   const candidatePath=id=>`/api/v6/rockdev/detector/candidates/${id}`;
   const openCandidate=async id=>{await navigate(base+'/?candidate='+id);await page.locator('.candidate-place-review').waitFor();};
-  const saveReview=async(id,name,lifecycle)=>{
+  const saveReview=async(id,name)=>{
     await openCandidate(id);
     const panel=page.getByRole('region',{name:'Review candidate into place',exact:true});
     await panel.getByRole('textbox',{name:'Reviewed place name',exact:true}).fill(name);
-    if(lifecycle){
-      await activate(panel.getByRole('combobox'));
-      const dropdown=page.locator('[data-ui=select-menu]:visible');await dropdown.waitFor();
-      const input=panel.getByRole('combobox',{name:'Reviewed place stage',exact:true});await input.focus();
-      // Use the select's keyboard contract, avoiding a pointer racing its popup
-      // animation. Assert the committed selection before submitting the form.
-      for(let attempt=0;attempt<4;attempt++){
-        if((await dropdown.locator('[data-ui=select-option][data-highlighted]').innerText()).trim()===lifecycle)break;
-        await input.press('ArrowDown');
-      }
-      assert.equal((await dropdown.locator('[data-ui=select-option][data-highlighted]').innerText()).trim(),lifecycle);
-      await input.press('Enter');
-      await panel.getByRole('combobox').filter({hasText:lifecycle}).waitFor();
-    }
+    assert.equal(await panel.getByRole('combobox',{name:'Reviewed place stage'}).innerText().then(s=>s.trim()),'Early');
     const response=page.waitForResponse(r=>new URL(r.url()).pathname===`/api/v7/rockdev/detector/candidates/${id}/review`&&r.request().method()==='POST');
     await activate(panel.getByRole('button',{name:'Save',exact:true}));
     const saved=await response;assert.equal(saved.status(),200);return (await saved.json()).place;
@@ -223,6 +216,7 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
     });
     await step(deployedFeatureSteps[5],async()=>{
       assert(cave&&winnerId);await openCandidate(winnerId);
+      await activate(page.locator('.explorer-detail-panel:not([hidden])').getByRole('button',{name:'Sources',exact:true}));
       await page.getByText('Imported from the espeleoPT cave database',{exact:true}).waitFor();
       await page.getByText('Imported from OpenStreetMap',{exact:true}).waitFor();
       await page.getByText('Fixture district',{exact:false}).waitFor();
@@ -237,10 +231,10 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
       await page.locator('[data-ui=modal-body] img').waitFor();
       await eventual(async()=>await page.locator('[data-ui=modal-body] img').evaluate(img=>img.complete&&img.naturalWidth>0));
       await page.locator('[data-ui=modal-footer] button[aria-label="Zoom in"]').click();
-      await page.locator('[data-ui=modal-footer] button:last-child').click();
+      await page.getByRole('button',{name:'Next',exact:true}).click();
       await page.locator('[data-ui=modal-footer]').getByText('Fixture photographer',{exact:false}).waitFor();
       await page.keyboard.press('Escape');
-      await page.locator('[role=dialog]').waitFor({state:'hidden'});
+      await page.locator('[data-ui=modal-body] img').waitFor({state:'hidden'});
 
       await page.getByText('These cave photographs come from the source record. They do not count as Rockdev boulder photos.',{exact:true}).waitFor();
       assert(upstreamRequests.includes(caveUrl));
@@ -256,51 +250,58 @@ export async function runDeployedFeatureChecks({page,base,owner,pool,actorId,eng
       await navigate(base+'/?place='+place.placeId);await page.getByText(place.name,{exact:true}).first().waitFor();
       await reload();await page.getByText(place.name,{exact:true}).first().waitFor();
       const stored=(await request(`/api/v5/rockdev/places/${place.placeId}?detailContract=6`));assert.equal(stored.status,200);
-      const boulder=(await owner.query('SELECT name FROM rockdev.boulders WHERE id=$1',[place.placeId])).rows[0];assert.equal(boulder.name,place.name);
+      assert.equal(stored.body.place.name,place.name);
+      const consumed=(await owner.query('SELECT place_id,outcome,evidence FROM rockdev.opportunity_consumptions WHERE object_id=$1',[osm.object_id])).rows[0];
+      assert.equal(consumed.place_id,place.placeId);assert.equal(consumed.outcome,'SUCCEEDED');
+      assert.equal(consumed.evidence.sources.length,2);
       assert.equal((await owner.query('SELECT count(*)::int n FROM rockdev.photo_submissions WHERE boulder_id=$1',[place.placeId])).rows[0].n,0);
       assert.equal((await owner.query('SELECT count(*)::int n FROM rockdev.discovery_point_examples WHERE object_id=$1',[osm.object_id])).rows[0].n,0);
       assert.equal((await owner.query('SELECT rockdev.discovery_object_label_policy($1) policy',[osm.object_id])).rows[0].policy,'NONE');
-      const retained=await request(candidatePath(winnerId)+'?detailContract=11');assert.equal(retained.status,200);
-      assert.equal(retained.body.reviewedPlaceId,place.placeId);assert.equal(retained.body.sources.length,2);
+      assert.equal(consumed.evidence.candidateId,winnerId);
+      assert.equal((await owner.query('SELECT count(*)::int n FROM rockdev.boulders WHERE id=$1',[place.placeId])).rows[0].n,0);
     });
     await step(deployedFeatureSteps[7],async()=>{
       assert(fallback);await openCandidate(fallback.id);
+      await activate(page.locator('.explorer-detail-panel:not([hidden])').getByRole('button',{name:'Sources',exact:true}));
       await page.getByText('Reading the source record…',{exact:true}).waitFor({state:'hidden'});
       await page.getByText('Unavailable cave source',{exact:true}).waitFor();
       await page.getByText('Development (m)',{exact:true}).waitFor();
       assert((await page.locator('[data-ui=alert] > div:first-of-type > div:nth-child(2)').filter({hasText:'Unavailable cave source'}).innerText()).includes('47'));
       assert.equal(await page.locator('.candidate-source-photo').count(),0);
-      assert(upstreamRequests.includes(fallbackUrl));assert(await page.locator('.candidate-place-review').getByRole('button',{name:'Save',exact:true}).isEnabled());
+      assert(upstreamRequests.includes(fallbackUrl));
+      await activate(page.locator('.explorer-detail-panel:not([hidden])').getByRole('button',{name:'Review',exact:true}));
+      assert(await page.locator('.candidate-place-review').getByRole('button',{name:'Save',exact:true}).isEnabled());
     });
     await step(deployedFeatureSteps[8],async()=>{
-      assert(area);const place=await saveReview(area.id,`Busted mapped area ${engine} ${width}`,'Busted');
-      assert.equal(place.kind,'SEARCH_AREA');assert.equal(place.lifecycle,'BUSTED');
-      const before=(await owner.query(`SELECT ST_AsGeoJSON(p.footprint)::jsonb footprint,
-        ST_Equals(p.footprint,c.footprint) same FROM rockdev.development_place_containers p
-        CROSS JOIN rockdev.discovery_candidates c WHERE p.id=$1 AND c.id=$2`,[place.placeId,area.id])).rows[0];
-      assert(before.same,'Review must preserve the imported polygon');
-      await navigate(base+'/?place='+place.placeId);
-      await page.getByText('This search area keeps its mapped outline.',{exact:true}).waitFor();
-      assert.equal(await radiusField().count(),0);
-      const denied=await request(radiusPath,{operation:'SEARCH_AREA_RADIUS',placeId:place.placeId,mutationId:randomUUID(),
-        expectedAggregateRevision:place.aggregateRevision,expectedGeometryRevision:place.geometryRevision,radiusMetres:100});
-      assert.equal(denied.status,400);assert.equal(denied.body.error,'invalid_geometry');
-      if(width<600)await activate(page.getByRole('button',{name:'Open search',exact:true}));
-      await activate(page.getByRole('button',{name:'Filters',exact:true}));
-      const filter=page.getByRole('switch',{name:'Show busted search areas',exact:true});await filter.waitFor();
+      assert(area);await navigate(base+'/?candidate='+area.id);
+      // A negative area decision retains the imported evidence. It does not
+      // manufacture a mutable, busted climbing place.
+      const panel=page.getByRole('region',{name:'Area opportunity',exact:true});
+      const [response]=await Promise.all([
+        page.waitForResponse(r=>new URL(r.url()).pathname===`/api/v7/rockdev/detector/candidates/${area.id}/review`&&r.request().method()==='POST'),
+        activate(panel.getByRole('button',{name:'Mark opportunity busted',exact:true}))
+      ]);
+      assert.equal(response.status(),200);
+      const receipt=await response.json();assert.equal(receipt.outcome,'BUSTED');assert.equal(receipt.placeId,null);
+      const retained=async()=> (await owner.query(`SELECT o.outcome,o.place_id,ST_Equals(
+        ST_SetSRID(ST_GeomFromGeoJSON(o.evidence->>'footprint'),4326),c.footprint) same
+        FROM rockdev.opportunity_consumptions o JOIN rockdev.discovery_candidates c ON c.id=o.candidate_id
+        WHERE o.object_id=$1`,[area.object_id])).rows[0];
+      assert.deepEqual(await retained(),{outcome:'BUSTED',place_id:null,same:true});
+      await navigate(base+'/?view=map&map=-9.086,'+latitude+',17,0');
+      await activate(page.locator('.rockdev-map-key > summary'));
+      const filter=page.getByRole('switch',{name:'Show busted opportunities',exact:true});await filter.waitFor();
       const requestStart=requests.length;
       assert.equal(await filter.getAttribute('aria-checked'),'false');await activate(filter);
-      await eventual(()=>requests.slice(requestStart).some(r=>r.path.includes('includeBusted=true')));
+      await eventual(()=>requests.slice(requestStart).some(r=>r.path.includes('/candidates/map?')&&r.path.includes('includeBusted=true')));
       assert.equal(await filter.getAttribute('aria-checked'),'true');
-      const viewport=`/api/v1/rockdev/map-nodes/viewport?west=-9.09&east=-9.084&south=${latitude-.002}&north=${latitude+.002}&zoom=18&limit=5000`;
+      const viewport=mapPath.split('&limit=')[0]+'&summaryContract=1&zoom=18';
       const visible=await request(viewport+'&includeBusted=true');assert.equal(visible.status,200);
-      assert(visible.body.places.some(p=>p.placeId===place.placeId),'The map response must include the opted-in busted search area');
+      assert(visible.body.candidates.some(c=>c.objectId===area.object_id&&c.status==='BUSTED'));
       const hidden=await request(viewport+'&includeBusted=false');assert.equal(hidden.status,200);
-      assert(!hidden.body.places.some(p=>p.placeId===place.placeId),'The same area must be hidden by default');
+      assert(!hidden.body.candidates.some(c=>c.objectId===area.object_id));
       await activate(filter);assert.equal(await filter.getAttribute('aria-checked'),'false');
-      await reload();await page.getByText('This search area keeps its mapped outline.',{exact:true}).waitFor();
-      const after=(await owner.query('SELECT ST_AsGeoJSON(footprint)::jsonb footprint FROM rockdev.development_place_containers WHERE id=$1',[place.placeId])).rows[0];
-      assert.deepEqual(after.footprint,before.footprint);
+      await reload();assert.deepEqual(await retained(),{outcome:'BUSTED',place_id:null,same:true});
     });
     assert.deepEqual(unexpectedUpstreams,[]);
   }finally{globalThis.fetch=nativeFetch;setRole('admin');}

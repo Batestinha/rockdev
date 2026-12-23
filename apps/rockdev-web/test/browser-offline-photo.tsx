@@ -1,3 +1,4 @@
+import "../src/ui.css";
 import React,{useEffect} from "react";
 import {flushSync} from "react-dom";
 import {createRoot} from "react-dom/client";

@@ -79,11 +79,19 @@ export const coverageStatus = RockdevCoverageStatusV4Schema.parse({ schemaVersio
 
 // Both transports must complete these reads even with no pack enrolled.
 // Only the summary contract allows a country-wide viewport.
-export async function workspaceReadFixture(id, request, url, fulfill, linkedPlace, knownPlaces) {
+export async function workspaceReadFixture(id, request, url, fulfill, linkedPlace, knownPlaces, mapCandidates = candidatePage.candidates) {
   const { pathname, searchParams } = url;
   if (request.method === 'GET' && pathname === '/api/rockdev/ingestion/v1/access') {
     // No persona in this fixture has a separate RockIngest grant.
     await fulfill(id, {error:'permission_denied'}, 403);
+  } else if (request.method === 'GET' && pathname === '/api/v5/rockdev/detector/lidar-health') {
+    await fulfill(id, {
+      observedAt:new Date().toISOString(),
+      pipeline:{queuePaused:false,queueChangedAt:null,pendingCells:0,readyBatches:0,scannerRevision:'fixture',lastScanAt:null,
+        runningScans:0,queuedScans:0,recentScanCandidates:[],alerts:[]},
+      canaries:{matchMetres:20,minimumBoulders:1,recallTolerance:0.1,negativeCeiling:0,cells:[],proposals:[]},
+      learning:{objects:{eligiblePlaces:0,matchedToCandidate:0,unmatched:{},ineligible:{}},areas:{}}
+    });
   } else if (request.method === 'GET' && pathname === '/api/v2/rockdev/geographic-search') {
     await fulfill(id, GlobalGeographicResultSchema.parse({schemaVersion:2,contract:'topomare.geographic-search.v2',state:'READY',
       entries:[],nextCursor:null,message:null,snapshot:null,coverage:'WORLD',
@@ -91,26 +99,13 @@ export async function workspaceReadFixture(id, request, url, fulfill, linkedPlac
   } else if (request.method === 'GET' && pathname === '/api/v1/rockdev/climbing/explorer') {
     await fulfill(id, ClimbingExplorerPageSchema.parse({schemaVersion:1,contract:'rockexplorer.explorer-page.v1',
       items:[],total:0,unlocated:0,offset:0,limit:100,revision:'fixture'}));
-  } else if (request.method === 'GET' && pathname === '/api/v1/rockdev/climbing/explorer/detail') {
-    const place = knownPlaces.find(p => p && p.placeId === searchParams.get('id'));
+  } else if (request.method === 'GET' && (pathname === '/api/v1/rockdev/climbing/explorer/detail'||/^\/api\/v1\/rockdev\/climbing\/records\/[^/]+$/u.test(pathname))) {
+    const recordRequest=pathname.includes('/records/');
+    const placeId=recordRequest?pathname.split('/').at(-1):searchParams.get('id');
+    const place = knownPlaces.find(p => p && p.placeId === placeId);
     if (!place) return false;
-    await fulfill(id, ClimbingExplorerItemSchema.parse({
-      view:{
-        contract:'rocksuite.record-view.v2',
-        record:{id:place.placeId,revision:place.aggregateRevision,kind:place.kind,name:place.name,description:'',
-          parentId:place.parentPlaceId,stage:place.lifecycle,visibility:'PUBLIC',generated:false,
-          spatial:{point:place.location??null,footprint:place.footprint??null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
-          sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null},
-        media:[], ancestors:[], counts:{climbs:0,problems:0,routes:0,pitches:0}, credits:[], children:[], access:[],
-        capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:false,editQuality:false},
-        unresolvedSourceFields:[],possibleDuplicates:[]
-      },
-      id:place.placeId, kind:place.kind, name:place.name, parentId:place.parentPlaceId, description:'',
-      source:'ROCKDEV', sourceId:place.placeId, subjectId:place.placeId, context:false,
-      geometry:place.location??null, extent:null, revision:place.aggregateRevision, updatedAt:place.updatedAt,
-      lifecycle:place.lifecycle, rootIds:[place.placeId], media:[], details:{}, provenance:{},
-      path:[], hasChildren:false, hasProblems:false
-    }));
+    const item = workspaceExplorerItem(place,knownPlaces);
+    await fulfill(id, recordRequest?item.view.record:item);
   } else if (request.method === 'GET' && pathname === '/platform-api/v1/background-work') {
     await fulfill(id, {
       schemaVersion: 'topomare.background-work.v1', observedAt: new Date().toISOString(),
@@ -124,7 +119,7 @@ export async function workspaceReadFixture(id, request, url, fulfill, linkedPlac
     const params = new URLSearchParams(searchParams);
     params.delete('summaryContract');
     const q = DiscoveryMapSummaryQuerySchema.parse(Object.fromEntries(params));
-    const candidates = candidatePage.candidates.filter(c => {
+    const candidates = mapCandidates.filter(c => {
       const [x, y] = c.location.coordinates;
       return !(linkedPlace && c.objectId === reviewCandidate.objectId) &&
         (!q.candidateKinds || q.candidateKinds.includes(c.candidateKind)) &&
@@ -141,4 +136,32 @@ export async function workspaceReadFixture(id, request, url, fulfill, linkedPlac
     }));
   } else return false;
   return true;
+}
+
+export function workspaceExplorerItem(place,knownPlaces) {
+  const relatives = new Map(knownPlaces.filter(Boolean).map(p=>[p.placeId,p]));
+  const reference = p => ({id:p.placeId,kind:p.kind,name:p.name});
+  const ancestors = [];
+  for (let parent=relatives.get(place.parentPlaceId);parent;parent=relatives.get(parent.parentPlaceId)) {
+    if (ancestors.length>=35) throw Error('Invalid place ancestry in workspace fixture');
+    ancestors.unshift(reference(parent));
+  }
+  const children = [...relatives.values()].filter(p=>p.parentPlaceId===place.placeId).map(p=>({...reference(p),grade:null}));
+  return ClimbingExplorerItemSchema.parse({
+    view:{
+      contract:'rocksuite.record-view.v2',
+      record:{id:place.placeId,revision:place.aggregateRevision,kind:place.kind,name:place.name,description:'',
+        parentId:place.parentPlaceId,stage:place.lifecycle,visibility:'PUBLIC',generated:false,
+        spatial:{point:place.location??null,footprint:place.footprint??null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+        sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null},
+      media:[], ancestors, counts:{climbs:0,problems:0,routes:0,pitches:0}, credits:[], children, access:[],
+      capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:false,editQuality:false},
+      unresolvedSourceFields:[],possibleDuplicates:[]
+    },
+    id:place.placeId, kind:place.kind, name:place.name, parentId:place.parentPlaceId, description:'',
+    source:'ROCKDEV', sourceId:place.placeId, subjectId:place.placeId, context:false,
+    geometry:place.location??null, extent:null, revision:place.aggregateRevision, updatedAt:place.updatedAt,
+    lifecycle:place.lifecycle, rootIds:[place.placeId], media:[], details:{}, provenance:{},
+    path:[], hasChildren:children.length>0, hasProblems:false
+  });
 }

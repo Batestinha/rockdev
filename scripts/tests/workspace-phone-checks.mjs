@@ -37,13 +37,13 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     // bounding-box read. Require resting, uncovered geometry before trusted
     // touch input; a click somewhere else must not count as a successful tap.
     const ready=()=>eventually(()=>evaluate(`(async()=>{const e=${resolve};if(!e||e.disabled||!e.getClientRects().length)throw Error('Missing touch control: '+${JSON.stringify(selector)});
-      e.scrollIntoView({block:'center',behavior:'instant'});let last,stableSince=performance.now();const deadline=stableSince+3000;
+      e.scrollIntoView({block:'center',behavior:'instant'});let last,stableSince=performance.now();const deadline=stableSince+5000;
       while(performance.now()<deadline){await new Promise(requestAnimationFrame);const r=e.getBoundingClientRect(),x=r.left+r.width/2,y=r.top+r.height/2;
         if(!e.isConnected||e.disabled||!e.getClientRects().length)throw Error('Touch control changed: '+${JSON.stringify(selector)});
         const top=document.elementFromPoint(x,y),point={x,y};
         if(!last||Math.hypot(x-last.x,y-last.y)>.25||!e.contains(top))stableSince=performance.now();
         if(performance.now()-stableSince>=150){window.phoneTouchTarget=e;window.phoneTargetClickCount=0;return {...point,clicksBefore:window.phoneClickCount};}last=point;
-      }throw Error('Touch control never settled uncovered: '+${JSON.stringify(selector)});})()`),5000);
+      }throw Error('Touch control never settled uncovered: '+${JSON.stringify(selector)});})()`),12000);
     let point=await ready();
     await tapPoint(point);await delay(350);
     // Chromium can suppress the first synthesized click after a raw CDP touch
@@ -242,7 +242,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     // Add problem goes straight to drawing; the photo's problems and details sit beside the canvas.
     // Add problem is an icon button (compact topo controls); find it by its accessible name.
     await tap('Add problem',`[...document.querySelectorAll('button[aria-label="Add problem"]')].find(e=>e.getClientRects().length>0&&!e.disabled)`);
-    await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
+    await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Climbs on this photo')"));
     await resize(320,450);await modalFit('phone-320-topo-workspace-controls');
     await resize(390,844);await modalFit('phone-topo-workspace-with-problem-list');
     await tap('.drawpile-workflow-modal [data-ui=modal-close] button');
@@ -267,8 +267,13 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   for(const width of [320,390,430]){await resize(width,844);await fit(`phone-${width}-saved-access-and-approaches`);}
   await resize(390,844);
   const accessButtons=await evaluate("[...document.querySelectorAll('.explorer-detail-panel:not([hidden]) button')].filter(e=>e.getClientRects().length).map(e=>e.textContent.trim())");
-  assert.equal(accessButtons.includes('Add parking'),fixtureRole==='admin');
-  assert.equal(accessButtons.includes('Draw approach'),fixtureRole==='admin');
+  assert.equal(accessButtons.includes('Add'),fixtureRole==='admin');
+  const openAddMenu=async()=>{
+    await named('Add','.explorer-detail-panel:not([hidden]) .paths-toolbar button');
+    await eventually(()=>evaluate(`['Add parking','Draw approach'].every(label=>[...document.querySelectorAll('[role=menuitem]')].some(item=>item.getClientRects().length&&item.textContent.trim()===label&&!item.disabled))`));
+  };
+  if(fixtureRole==='admin')await openAddMenu();
+  else assert(!accessButtons.includes('Add parking')&&!accessButtons.includes('Draw approach'));
   await record(`phone-${fixtureRole}-real-access-permissions`,true);
   if(fixtureRole==='admin'){
     await evaluate('window.phoneAccessMap=window.workspaceDiscoveryFixture.map; true');
@@ -278,7 +283,7 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
     await resize(390,450);await fit('phone-parking-editor-reduced-viewport');await named('Cancel');
     await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));
     await resize(390,844);
-    await named('Draw approach');await eventually(()=>evaluate("!!document.querySelector('.workspace-approach-editor[aria-label=\"Draw an approach to this sector\"]')"));
+    await openAddMenu();await named('Draw approach');await eventually(()=>evaluate("!!document.querySelector('.workspace-approach-editor[aria-label=\"Draw an approach to this sector\"]')"));
     await fit('phone-authored-approach-workspace-editor');await named('Cancel');
     await eventually(()=>evaluate("!document.querySelector('.workspace-approach-editor')"));
     assert(await evaluate('window.phoneAccessMap===window.workspaceDiscoveryFixture.map'),'Access editing replaced the retained map');

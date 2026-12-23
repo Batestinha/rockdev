@@ -51,17 +51,25 @@ try{
       },mode);
       const page=await context.newPage(),errors=[];
       page.on('pageerror',error=>errors.push(error.message));
-      await page.goto(base+'/?view=map&tab=overview',{waitUntil:'domcontentloaded'});
+      // Polling continues while the catalog is unavailable. Wait for the
+      // bootstrap responses themselves before tearing down the document.
+      async function loadWorkspace(navigate){
+        const [bootstrap,catalog]=await Promise.all([
+          page.waitForResponse('**/workspace-bootstrap'),
+          page.waitForResponse('**/map-catalog'),
+          navigate()
+        ]);
+        assert.equal(bootstrap.status(),200);
+        assert.equal(catalog.status(),502);
+        await Promise.all([bootstrap.finished(),catalog.finished()]);
+      }
+      await loadWorkspace(()=>page.goto(base+'/?view=map&tab=overview',{waitUntil:'domcontentloaded'}));
       await page.getByText('Startup fixture',{exact:true}).waitFor();
       await page.getByText('map data request failed (502)',{exact:true}).waitFor();
       await page.locator('[data-explorer-toolbar]').waitFor();
-      // Finish bootstrap reads before testing a fresh document. Interrupting
-      // them mid-response can produce WebKit teardown access-control errors.
-      await page.waitForLoadState('networkidle');
       assert.deepEqual(errors,[],engine+' '+mode+' initial load');
-      await page.reload({waitUntil:'domcontentloaded'});
+      await loadWorkspace(()=>page.reload({waitUntil:'domcontentloaded'}));
       await page.getByText('map data request failed (502)',{exact:true}).waitFor();
-      await page.waitForLoadState('networkidle');
       if(mode==='available')assert.equal(await page.evaluate(()=>localStorage.getItem('startup-retained-preference')),'preserve');
       assert.deepEqual(errors,[],engine+' '+mode);
       console.log(JSON.stringify({browser:engine,mode,passed:true,checks:['workspace rendered','reload rendered','no page errors']}));

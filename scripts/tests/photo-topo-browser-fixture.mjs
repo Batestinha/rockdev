@@ -12,7 +12,15 @@ export function photoTopoFixture(fulfill, base, raster, {workflowEntry}={}) {
   const capabilities={canAddProblem:true,canEditProblem:true,canOpenEditor:true,canArchiveProblem:true,
     canRestoreProblem:true,canArchiveTopo:true,canRestoreTopo:true,canSubmitToCatalog:false};
   let lostCompletion = false;
-  return { places, writes, async handle(requestId, request) {
+  function problemPlace(id) {
+    if (!id) return;
+    for (const {record,placeId} of photos.values()) {
+      const line=record.drawing?.lines.find(item=>item.id===id);
+      if (line) return {placeId:id,kind:'PROBLEM',name:line.problemName??`Problem ${line.stableCode}`,
+        parentPlaceId:placeId,aggregateRevision:1,lifecycle:'DEVELOPMENT_STARTED',updatedAt:time};
+    }
+  }
+  return { places, writes, problemPlace, async handle(requestId, request) {
     const path = new URL(request.url).pathname;
     if (path === '/api/v1/rockdev/problems/without-drawing') { await fulfill(requestId,{problems:[]}); return true; }
     if (path === '/__photo_fixture__/image') { await fulfill(requestId, raster, 200, 'image/png'); return true; }

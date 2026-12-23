@@ -25,17 +25,18 @@ export const navigationBustedArea={...container(26,'SEARCH_AREA','Busted search 
 const navigationPlaces=[navigationRegion,navigationOtherRegion,navigationArea,navigationOtherArea,navigationSector,navigationOtherSector,navigationBoulder,other,navigationNeighborBoulder,
   navigationSearchArea,navigationBustedArea];
 const candidates=candidatePage.candidates.map((c,i)=>({...c,location:{type:'Point',coordinates:[-9.09+i*.000002,38.442]}}));
-const overlap={...candidatePage.candidates[0],candidateId:'10000000-0000-4000-8000-000000000008',location:navigationBoulder.location};
+const overlap={...candidatePage.candidates[0],candidateId:'10000000-0000-4000-8000-000000000008',objectId:'20000000-0000-4000-8000-000000000008',location:navigationBoulder.location};
 const opportunities=[{candidateKind:'BOULDER'},{candidateKind:'SCOUTING_AREA',areaType:'COMPLEX_CLUSTER'},
   {candidateKind:'SCOUTING_AREA',areaType:'EXPOSED_BEDROCK'},{candidateKind:'CLIFF_TO_APRON',areaType:'ROCKFALL_RECEIVING'}].map((kind,i)=>({
-    ...candidatePage.candidates[0],...kind,candidateId:`10000000-0000-4000-8000-00000000001${i}`,
+    ...candidatePage.candidates[0],...kind,objectId:`20000000-0000-4000-8000-00000000001${i}`,candidateId:`10000000-0000-4000-8000-00000000001${i}`,
     location:{type:'Point',coordinates:[-9.13+(i+1)*.00004,38.44]}}));
 export async function navigationRequestFixture(requestId,request,fulfill){
   const url=new URL(request.url),path=url.pathname;
   const language=Object.entries(request.headers).find(([key])=>key.toLowerCase()==='x-rockdev-name-language')?.[1];
   const sector={...navigationSector,name:new Intl.ListFormat(language==='pt'?'pt-PT':'en-GB',{type:'conjunction'}).format(navigationNames)};
   const localized=navigationPlaces.map(place=>place.placeId===sector.placeId?sector:place);
-  if(path==='/api/v1/rockdev/climbing/explorer/detail')return workspaceReadFixture(requestId,request,url,fulfill,undefined,localized);
+  if(path==='/api/v1/rockdev/climbing/explorer/detail'||(path==='/api/v6/rockdev/detector/candidates/map'&&url.searchParams.get('summaryContract')==='1'))
+    return workspaceReadFixture(requestId,request,url,fulfill,undefined,localized,[...candidates,overlap,...opportunities]);
   let value;
   if(path==='/api/v1/rockdev/map-nodes/viewport')value={schemaVersion:1,contract:'topomare.rockdev.map-nodes.v1',places:localized,nodes:buildMapNodesV1(localized,Number(url.searchParams.get('zoom'))).map(contractMapNodeV1),truncated:false};
   else if(path==='/api/v7/rockdev/places/viewport')value={...places,places:localized};

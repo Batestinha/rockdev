@@ -115,7 +115,7 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId,Buffer.from('%PDF-1.4\n%%EOF\n'),200,'application/pdf');
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (await photoFixture.handle(requestId,request)) return;
-    if(await workspaceReadFixture(requestId,request,url,fulfill,linkedPlace,[fixtureBoulder,phoneSector,linkedPlace,manualPlace]))return;
+    if(await workspaceReadFixture(requestId,request,url,fulfill,linkedPlace,[photoFixture.problemPlace(path.includes("/records/")?path.split("/").at(-1):url.searchParams.get("id")),fixtureBoulder,phoneSector,linkedPlace,manualPlace]))return;
     if(path==='/platform-api/v1/auth/session')return await fulfill(requestId,session);
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });
     if(request.method==='POST') {

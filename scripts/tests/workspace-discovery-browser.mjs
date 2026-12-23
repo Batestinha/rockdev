@@ -205,7 +205,7 @@ function cdp(method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
     const id = ++sequence;
     const timer = setTimeout(() => { pending.delete(id); reject(new Error(`CDP timeout: ${method}`)); }, 30000);
-    pending.set(id, { resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
+    pending.set(id, { method,sessionId,resolve: value => { clearTimeout(timer); resolve(value); }, reject: error => { clearTimeout(timer); reject(error); } });
     socket.send(JSON.stringify({ id, method, params,...(sessionId?{sessionId}:{}) }));
   });
 }
@@ -255,7 +255,7 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId,Buffer.from('%PDF-1.4\n%%EOF\n'),200,'application/pdf');
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (await photoFixture.handle(requestId,request)) return;
-    if(await workspaceReadFixture(requestId,request,url,fulfill,linkedPlace,[fixtureBoulder,phoneSector,linkedPlace,manualPlace,exploration?.target])){
+    if(await workspaceReadFixture(requestId,request,url,fulfill,linkedPlace,[photoFixture.problemPlace(path.includes("/records/")?path.split("/").at(-1):url.searchParams.get("id")),fixtureBoulder,phoneSector,linkedPlace,manualPlace,exploration?.target])){
       if(path.endsWith('/candidates/map'))requests.push({path,query:url.search,online,summary});
       return;
     }
@@ -573,10 +573,17 @@ try {
     }
     else if(message.method==='Runtime.executionContextsCleared'&&!message.sessionId)mainContextId=undefined;
     else if(message.method==='Runtime.executionContextDestroyed'&&!message.sessionId&&message.params.executionContextId===mainContextId)mainContextId=undefined;
+    else if(message.method==='Target.detachedFromTarget'){
+      // A transient frame can disappear before acknowledging its debugger resume.
+      // Keep errors for active frames and for all network interception commands.
+      for(const [id,waiter] of pending)if(waiter.sessionId===message.params.sessionId&&waiter.method==='Runtime.runIfWaitingForDebugger'){
+        pending.delete(id);waiter.resolve();
+      }
+    }
     else if(message.method==='Target.attachedToTarget')void (async()=>{
       const sessionId=message.params.sessionId;
       if(message.params.targetInfo.type==='iframe')await cdp('Fetch.enable',{patterns:[{urlPattern:'*'}]},sessionId);
-      await cdp('Runtime.runIfWaitingForDebugger',{},sessionId);
+      if(message.params.waitingForDebugger)await cdp('Runtime.runIfWaitingForDebugger',{},sessionId);
     })().catch(error=>errors.push(error.message));
     else if(message.method==='Fetch.requestPaused'&&message.sessionId)void (async()=>{
       const {requestId,request}=message.params,editor=drawpileBoundary.respond(request.url);
@@ -1118,7 +1125,7 @@ try {
   await record('coverage-off-survives-page-reload',true);
   await toggleCoverage();
   await eventually(()=>evaluate("window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"));
-  await reloadPage();
+  await reloadPage();await setLegend(true);await openLegendGroup("Analysis");
   await eventually(()=>evaluate("document.querySelector('[aria-label=\"Show scan coverage\"]')?.getAttribute('aria-checked')==='true'&&window.workspaceDiscoveryFixture.map?.getLayer('rockdev-scan-coverage-fill')&&window.workspaceDiscoveryFixture.map.queryRenderedFeatures({layers:['rockdev-scan-coverage-fill']}).length>0"));
   await record('explicit-coverage-on-survives-page-reload',true);
   await setLegend(true);await settle(true,3);
@@ -1189,7 +1196,7 @@ try {
   await eventually(()=>evaluate("document.querySelector('.map-hit-chooser')?.textContent.includes('2 objects at this location')"));
   assert.equal(await evaluate("document.querySelectorAll('.map-hit-choice').length"),1,'Only Rockdev places expand by default');
   assert.equal(await evaluate("document.querySelectorAll('[data-map-hit-category=\"SCAN_CELL\"]').length"),0,'An area beneath tapped markers is not offered');
-  await click(`[data-ui=collapse-item]:has([data-map-hit-category="CANDIDATE"]) > [data-ui=collapse-header]`);
+  await click(`[data-ui=collapse-item]:has([data-map-hit-category="CANDIDATE"]) [data-ui=collapse-header]`);
   await eventually(()=>evaluate("document.querySelectorAll('.map-hit-choice').length===2"));
   assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-hit-choice strong')].map(e=>e.textContent).sort()"),
     ['Boulder','Fixture boulder']);
@@ -1242,7 +1249,7 @@ try {
   assert(await evaluate("!document.querySelector('[aria-label=\"Review candidate into place\"]')"));
   await button('Open place');
   await eventually(()=>evaluate("document.querySelector('[data-explorer-toolbar] .rockexplorer-views-nav [aria-current=page]').textContent==='Map'"));
-  await openAuthoring();await expandPhotos();
+  await button('Topos');await openAuthoring();await expandPhotos();
   // The full-bleed desktop map reaches the bottom edge of the window.
   await eventually(()=>evaluate("Math.abs(document.querySelector('.site-map').getBoundingClientRect().bottom-innerHeight)<2"));
   await record('reviewed-evidence-links-back-to-single-place-lifecycle',true);
@@ -1271,10 +1278,10 @@ try {
   await eventually(()=>evaluate("window.crossOriginIsolated&&!!document.querySelector('.drawpile-workflow-canvas.ready')"));
   assert((await evaluate("document.querySelector('.drawpile-workflow-canvas.ready').src")).startsWith(drawpileBoundary.entry+'?workflow='));
   assert.equal(photoFixture.writes.filter(write=>write.path.endsWith('/editor-launches')).length,1);
-  await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Problems on this photo')"));
+  await eventually(()=>evaluate("!!document.querySelector('.drawpile-workflow-modal .topo-workspace-sidebar')?.innerText.includes('Climbs on this photo')"));
   await record('add-problem-opens-drawing-with-problem-list',true);
   await record('problem-editor-negotiates-isolated-scoped-bridge',true,{nativeDrawpileRendering:false,syntheticBoundary:true});
-  await click('.drawpile-workflow-modal [data-ui=modal-close]');
+  await click('.drawpile-workflow-modal [data-ui=modal-close] button');
   await eventually(()=>photoFixture.writes.some(write=>write.path.endsWith('/editor-done')));
   await eventually(()=>evaluate("!document.querySelector('.drawpile-workflow-canvas.ready')"));
   await eventually(()=>evaluate("document.querySelectorAll('.rockexplorer-problem').length===1"));
@@ -1287,7 +1294,7 @@ try {
   assert.equal(await evaluate("document.querySelectorAll('.create-location-card .photo-upload-item').length"),2);
   await cdp('Emulation.setDeviceMetricsOverride',{width:390,height:844,deviceScaleFactor:1,mobile:true});await delay(200);
   assert(await evaluate("document.documentElement.scrollWidth<=innerWidth"));await record('mobile-manual-multi-photo-selection',true);
-  await button('Create boulder');
+  await button('Create boulder');await expandPhotos();
   await eventually(async()=>{const state=await savedWorkspaceState();return state.saved&&state.photos===2;});
   await assertSavedWorkspaceStable();
   assert.equal(requests.filter(r=>r.path==='/api/v4/rockdev/places/point-proposals').length,1);

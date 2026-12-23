@@ -13,7 +13,7 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   const title=()=>evaluate(`document.querySelector('${detail} .explorer-panel-title')?.textContent`);
   const markerIds=()=>evaluate(`${map}.queryRenderedFeatures({layers:['rockdev-places']}).map(feature=>feature.properties.id)`);
   const footprints=()=>evaluate(`(async()=>{const source=${map}.getSource('rockdev-selected-footprint');return source?(await source.getData()).features.map(feature=>feature.properties):[];})()`);
-  const categoryHeader=kind=>`.map-hit-chooser [data-ui=collapse-item]:has([data-map-hit-category="${kind}"]) > [data-ui=collapse-header]`;
+  const categoryHeader=kind=>`.map-hit-chooser [data-ui=collapse-item]:has([data-map-hit-category="${kind}"]) [data-ui=collapse-header]`;
   const categories=()=>evaluate("[...document.querySelectorAll('[data-map-hit-category]')].map(label=>({kind:label.dataset.mapHitCategory,expanded:label.closest('[data-ui=collapse-header]').getAttribute('aria-expanded')==='true'}))");
   const visibleChoices=()=>evaluate("[...document.querySelectorAll('.map-hit-choice')].filter(button=>button.getClientRects().length).map(button=>button.querySelector('strong').textContent)");
   const settled=async()=>{
@@ -170,14 +170,17 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await tap(navigationNeighborBoulder.location.coordinates);await eventually(async()=>await title()===navigationNeighborBoulder.name);
   await filterClick('[aria-label="Show Sector objects"]');
   await eventually(async()=> (await footprints()).some(item=>item.placeId===navigationSector.placeId&&!item.interactive));
-  assert(!(await markerIds()).includes(navigationSector.placeId));await filterClick('[aria-label="Show Sector objects"]');
+  await eventually(async()=> !(await markerIds()).includes(navigationSector.placeId));await filterClick('[aria-label="Show Sector objects"]');
   // Drill-down navigation: the inspector always shows the ancestry trail; a step selects that container and
   // Escape climbs one level at a time.
   const crumbs=()=>evaluate(`[...document.querySelectorAll('${detail} .rockexplorer-breadcrumb li')].map(item=>item.textContent.trim())`);
   await eventually(async()=>JSON.stringify(await crumbs())===JSON.stringify([navigationRegion.name,navigationArea.name,navigationOtherSector.name,navigationNeighborBoulder.name]));
   await evaluate(`[...document.querySelectorAll('${detail} .rockexplorer-breadcrumb button')].find(button=>button.textContent===${JSON.stringify(navigationOtherSector.name)}).click()`);
   await eventually(async()=>await title()===navigationOtherSector.name);
-  assert(await evaluate(`[...document.querySelectorAll('${detail} .rockexplorer-place-children button')].some(button=>button.textContent===${JSON.stringify(navigationNeighborBoulder.name)})`));
+  await eventually(()=>evaluate(`!!document.querySelector('${detail} .rockexplorer-place-children')||[...document.querySelectorAll('${detail} button')].some(b=>b.textContent==='Boulders')`));
+  await evaluate(`[...document.querySelectorAll('${detail} button')].find(b=>b.textContent==='Boulders')?.click()`);
+  await eventually(()=>evaluate(`[...document.querySelectorAll('${detail} .rockexplorer-place-children button')].some(button=>button.textContent===${JSON.stringify(navigationNeighborBoulder.name)})`));
+  await settled();await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(navigationOtherSector.placeId)}`));
   await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',code:'Escape',windowsVirtualKeyCode:27});
   await eventually(async()=>await title()===navigationArea.name);
@@ -216,6 +219,11 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await click('.rockdev-map-legend > summary');
   await eventually(async()=>!await bustedMarker());
   await record('search-area-markers-respect-kind-and-busted-filters-without-unselected-polygons',true);
+  // The Discovery panel can cover the center of the map on a narrow desktop.
+  if(await evaluate("!!document.querySelector('#workspace-context:not([hidden]) .workspace-mode-close')")){
+    await click('#workspace-context .workspace-mode-close');
+    await eventually(()=>evaluate("document.querySelector('#workspace-context').hidden"));
+  }
   await jump(navigationSearchArea.labelPoint.coordinates,16);
   // The area's magnifier overlaps the suggestions' cluster beside it: one tap offers all five, typed.
   await eventually(()=>opportunityCluster(4));await tap(navigationSearchArea.labelPoint.coordinates);
@@ -231,13 +239,19 @@ export async function runMapNavigationChecks({cdp,evaluate,click,record,eventual
   await record('overlapping-search-area-and-opportunity-cluster-open-together-and-filter-machine-boulders',true);
   const layersWereOpen=await evaluate("document.querySelector('.rockdev-map-legend').open");
   await click('.rockdev-map-key > summary');await eventually(()=>evaluate("document.querySelector('.rockdev-map-key').open"));
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group')].map(g=>g.getAttribute('aria-label'))"),['Places in development','Opportunities']);
-  assert.deepEqual(await evaluate("[...document.querySelectorAll('.map-key-object-group .legend-row > span')].map(g=>g.textContent.split(' · LiDAR')[0])"),
-    ['Boulder','Sector','Area','Region','Boulder','Rock cluster','Exposed Bedrock','Rockfall receiving area','Boulder search area']);
-  assert.equal(await evaluate("document.querySelectorAll('.map-key-object-group:nth-of-type(2) svg circle[r=\"5.5\"]').length"),10);
+  const legend='.rockdev-map-key [data-legend-section]';
+  await eventually(()=>evaluate(`document.querySelectorAll('${legend}').length >= 3`));
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${legend}')].slice(0,3).map(g=>g.getAttribute('aria-label'))`),
+    ['Places','Search areas','Opportunities']);
+  assert.deepEqual(await evaluate(`[...document.querySelectorAll('${legend}[data-legend-section=places] [data-legend-kind]')].map(g=>g.dataset.legendKind)`),
+    ['BOULDER','CLIFF','CLIMBING_FACILITY','SECTOR','AREA','REGION']);
+  const symbols=section=>evaluate(`[...document.querySelectorAll('.rockdev-map-key [data-legend-section="${section}"] .legend-toggle-row svg[data-artwork]')].map(g=>g.dataset.artwork)`);
+  assert.deepEqual(await symbols('search-areas'),['BOULDER_SEARCH_AREA','CLIFF_SEARCH_AREA']);
+  assert.deepEqual(await symbols('opportunities'),['MACHINE_CLIFF','MACHINE_BOULDER','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING','UNCLASSIFIED']);
+  assert.equal(await evaluate("document.querySelectorAll('.rockdev-map-key [data-legend-section=search-areas] .legend-toggle-row svg[data-role=SEARCH] [data-search-state]').length"),2);
   await click('.rockdev-map-key > summary');if(layersWereOpen)await click('.rockdev-map-legend > summary');
   await record('legend-groups-development-places-and-opportunities-with-magnifiers',true);
-  await jump([-9.09,38.442],18);const beforeCluster=await camera();await tap([-9.09,38.442]);
+  await jump([-9.09,38.442],18);await eventually(()=>opportunityCluster(3));await settled();const beforeCluster=await camera();await tap([-9.09,38.442]);
   await eventually(async()=>await title()==='Choose an object');assert.equal(await camera(),beforeCluster);
   assert(await evaluate("document.querySelector('.map-hit-chooser').textContent.includes('objects at this location')"));
   assert.equal(await evaluate("document.querySelectorAll('.rockdev-map-frame .map-hit-chooser').length"),0);

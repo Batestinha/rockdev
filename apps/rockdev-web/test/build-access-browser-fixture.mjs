@@ -22,7 +22,7 @@ export function accessStyles(root) {
 export async function buildAccessBrowserFixture(root=path.resolve(import.meta.dirname,'../../..'),entryPoint='apps/rockdev-web/test/browser-main-map-access.tsx'){
   const built=await build({absWorkingDir:root,entryPoints:[entryPoint],bundle:true,write:false,
     format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outfile:'fixture.js',external:['/map-assets/*'],
-    plugins:[accessStyles(root),{name:'unused-fixture-workers',setup(builder){builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-worker'}));
+    loader:{'.woff2':'dataurl'},plugins:[accessStyles(root),{name:'unused-fixture-workers',setup(builder){builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-worker'}));
       builder.onLoad({filter:/.*/,namespace:'unused-worker'},()=>({contents:'export default class UnusedWorker {}',loader:'js'}));}}],
     define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'}});
   const worker=await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/src/approach-network-worker.ts'],bundle:true,write:false,format:'esm',platform:'browser',target:'es2022',define:{'process.env.NODE_ENV':'"production"'}});

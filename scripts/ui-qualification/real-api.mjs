@@ -13,7 +13,9 @@ import {activateGeographyProfile,loadGeographyProfile} from '../../services/api/
 import {AccessService} from '../../services/api/src/access-service.ts';
 import {PlatformRockdevAuthorizationError} from '../../services/api/src/platform-rockdev-authorization-provider.ts';
 import {RockdevPlaceService} from '../../services/api/src/rockdev/place-service.ts';
-import {catalog} from '../tests/workspace-discovery-fixtures.mjs';
+import {RockdevPlaceDetailV6Schema} from '@topomare/rockdev-contracts';
+import {qualificationClimbing} from './qualification-climbing.mjs';
+import {catalog,workspaceExplorerItem} from '../tests/workspace-discovery-fixtures.mjs';
 import {isolatedBrowserHeaders} from '../tests/workspace-drawpile-boundary.mjs';
 import {RockdevMapCatalogV6Schema} from '@topomare/rockdev-contracts';
 import {expectedReloadNetworkDiagnostic} from './navigation-diagnostics.mjs';
@@ -28,7 +30,8 @@ const access=new AccessService({authorize:async input=>{
   if(role==='viewer'&&input.permissionKey!=='rockdev.view')throw new PlatformRockdevAuthorizationError('denied','Synthetic viewer has no mutation grant','DEFAULT_DENY');
   return {topomareUserId:actorId,displayName:'Isolated UI assessment',credentialKind:'BROWSER_SESSION',providerDecisionId:randomUUID(),providerDecisionSha256:'a'.repeat(64)};
 }});
-let api,http;
+let api,sharedApi,http;
+const climbing=qualificationClimbing();
 const background=new Map();let backgroundChanged=0,backgroundSequence=0;
 const isBackgroundPath=path=>(path.startsWith('/api/')||path.startsWith('/platform-api/'))&&
   !path.endsWith('/events')&&!/\/collaboration\/PLACE\/[^/]+\/NAME(?:\/|$)/u.test(path);
@@ -56,8 +59,11 @@ try{
     navigationEnabled:false,navigationDatasets:[],sources:catalog.sources.filter(s=>s.kind==='XYZ_RASTER')});
   // The workspace map waits for /v1/rockdev/geography; activate the production profile as main.ts does.
   await activateGeographyProfile(pool,await loadGeographyProfile(resolve('ops/geography/portugal.json')));
-  api=createServer({logger:false,pool,access,mapCatalog,catalogProposals:{},catalogEvidenceToken:'isolated-ui-qualification-token-0000001',
-    featureFlags:{spatialEpoch:true,dgtAcquisition:true,discovery:true,offlineSyncV9:true,offlineSyncV10:true}});
+  const apiOptions={logger:false,pool,access,mapCatalog,catalogProposals:{},catalogEvidenceToken:'isolated-ui-qualification-token-0000001',
+    featureFlags:{spatialEpoch:true,dgtAcquisition:true,discovery:true,offlineSyncV9:true,offlineSyncV10:true}};
+  api=createServer(apiOptions);
+  sharedApi=createServer({...apiOptions,sharedClimbing:climbing.client});
+  const sharedBase=await sharedApi.listen({host:'127.0.0.1',port:0});
   const apiBase=await api.listen({host:'127.0.0.1',port:0});let base;
   const faults={dropNameCommitResponses:false,droppedCommit:false,delayNextFieldRead:0,delayNextLease:0,
     holdNextFieldRead:false,releaseHeldRead:undefined};
@@ -77,7 +83,17 @@ try{
         if(heldCandidates){heldCandidates.started=true;await heldCandidates.gate;}
         let data='';for await(const chunk of req)data+=chunk;
         const controller=new AbortController();res.on('close',()=>{if(!res.writableFinished)controller.abort();});
-        const upstream=await fetch(apiBase+req.url.slice(4),{method:req.method,headers:{cookie:req.headers.cookie??'session=synthetic-ui',
+        // The isolated API has no external climbing owner. Adapt its own
+        // permission-checked detail to the shared read contract. All edits,
+        // grants, leases and persistence still go through the running API.
+        // Opportunity conversion is owner-only. Keep converted records on
+        // that API for later reads while legacy fixtures use the local API.
+        const id=path.endsWith('/explorer/detail')?new URL(req.url,base).searchParams.get('id'):path.split('/').at(-1);
+        const shared=/^\/api\/v7\/rockdev\/detector\/candidates\/[^/]+\/review$/u.test(path)||climbing.owns(id);
+        const projectDetail=!shared&&req.method==='GET'&&path==='/api/v1/rockdev/climbing/explorer/detail';
+        const requestedId=projectDetail?new URL(req.url,base).searchParams.get('id'):null;
+        const endpoint=projectDetail?`/v5/rockdev/places/${encodeURIComponent(requestedId)}?detailContract=6`:req.url.slice(4);
+        const upstream=await fetch((shared?sharedBase:apiBase)+endpoint,{method:req.method,headers:{cookie:req.headers.cookie??'session=synthetic-ui',
           origin:base,'x-topomare-csrf':req.headers['x-topomare-csrf']??'synthetic-ui',...(data?{'content-type':req.headers['content-type']??'application/json'}:{})},
           ...(data?{body:data}:{}),signal:controller.signal});
         const record={method:req.method,path: req.url,status:upstream.status,...(data?{body:JSON.parse(data)}:{})};requests.push(record);
@@ -97,6 +113,12 @@ try{
         }
         if(faults.dropNameCommitResponses&&req.method==='PATCH'&&path===`/api/v11/rockdev/collaboration/PLACE/${place}/NAME`){faults.droppedCommit=true;record.lostAcknowledgement=true;
           await upstream.arrayBuffer();res.destroy();return;}
+        if(projectDetail&&upstream.ok){
+          const detail=RockdevPlaceDetailV6Schema.parse(await upstream.json());
+          assert.equal(detail.place.placeId,requestedId);
+          const item=workspaceExplorerItem(detail.place,[...detail.ancestorChain.map((p,i)=>({...p,parentPlaceId:detail.ancestorChain[i-1]?.placeId})),detail.place]);
+          res.writeHead(200,{'content-type':'application/json',...headers});res.end(JSON.stringify(item));return;
+        }
         if(res.destroyed)return;
         res.writeHead(upstream.status,{'content-type':upstream.headers.get('content-type')??'application/json',...headers});
         if(upstream.body)Readable.fromWeb(upstream.body).on('error',()=>{if(!res.writableFinished&&!res.destroyed)res.destroy();}).pipe(res);else res.end();return;
@@ -351,9 +373,9 @@ try{
     }
   }
   await writeFile(join(output,'summary.json'),JSON.stringify({schemaVersion:1,boundary:'real-ui-http-fastify-access-service-api-role-postgis',
-    externalServices:'synthetic Platform grants, raster and cave website',databaseRole:(await pool.query('SELECT current_user')).rows[0],
+    externalServices:'synthetic Platform grants, isolated climbing command owner, legacy owner view from real RockDev detail, raster and cave website',databaseRole:(await pool.query('SELECT current_user')).rows[0],
     migrations:(await owner.query('SELECT count(*)::int count,max(version) latest FROM rockdev.schema_migrations')).rows[0],proxyErrors,reports},null,2)+'\n');
   if(proxyErrors.length||reports.some(r=>r.setupError||r.errors.length||r.domErrors.length||r.steps.some(s=>s.status!=='passed')))process.exitCode=1;
 }finally{
-  if(http){http.closeAllConnections();await new Promise(r=>http.close(r));}await api?.close();await pool.end();await owner.end();
+  if(http){http.closeAllConnections();await new Promise(r=>http.close(r));}await sharedApi?.close();await api?.close();await pool.end();await owner.end();
 }

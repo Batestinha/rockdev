@@ -8,6 +8,7 @@ import {tmpdir} from "node:os";
 import path from "node:path";
 import {pathToFileURL} from "node:url";
 import {build} from "esbuild";
+import {accessStyles} from "./build-access-browser-fixture.mjs";
 import {chromium,firefox,webkit} from "playwright-core";
 
 async function waitForJournal(page,predicate){
@@ -31,17 +32,20 @@ await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/offlin
   alias:{"@topomare/rockdev-contracts":path.join(repository,"packages/contracts/src/index.ts")}});
 const fixture=(await import(pathToFileURL(path.join(directory,"fixture.mjs")).href)).photoBrowserFixture();
 await build({absWorkingDir:repository,entryPoints:["apps/rockdev-web/test/browser-offline-photo.tsx"],
-  bundle:true,format:"esm",platform:"browser",jsx:"automatic",target:"es2022",
+  bundle:true,format:"esm",platform:"browser",plugins:[accessStyles(repository)],loader:{".woff2":"dataurl"},jsx:"automatic",target:"es2022",
   outfile:path.join(directory,"bundle.js"),define:{"process.env.NODE_ENV":"\"production\"",
     "import.meta.env":JSON.stringify({VITE_ROCKDEV_OFFLINE_FIELD_ENABLED:"true"}),
     __OFFLINE_PHOTO_FIXTURE__:JSON.stringify(fixture)},
   alias:{"@topomare/rockdev-contracts":path.join(repository,"packages/contracts/src/index.ts")}});
 const server=createServer(async(request,response)=>{
+  if(request.url==="/bundle.css"){
+    response.writeHead(200,{"content-type":"text/css"});response.end(await readFile(path.join(directory,"bundle.css")));return;
+  }
   if(request.url==="/bundle.js"){
     response.writeHead(200,{"content-type":"text/javascript"});response.end(await readFile(path.join(directory,"bundle.js")));return;
   }
   response.writeHead(200,{"content-type":"text/html"});
-  response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><div id="root"></div><script type="module" src="/bundle.js"></script>');
+  response.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><link rel="stylesheet" href="/bundle.css"><div id="root"></div><script type="module" src="/bundle.js"></script>');
 });
 server.listen(0,"127.0.0.1");await once(server,"listening");
 const base=`http://127.0.0.1:${server.address().port}`,report=[];
@@ -71,13 +75,13 @@ try{
       await page.getByRole("button",{name:"Edit saved problem details"}).click();
       await page.getByLabel("Problem name",{exact:true}).fill("Field Problem");
       await page.getByLabel("Font grade",{exact:true}).fill("6B");
-      await page.getByLabel("Font grade",{exact:true}).press("Enter");
-      await page.getByLabel("Description",{exact:true}).fill("Observed without a connection");
-      await page.getByLabel("Highball",{exact:true}).click();
+      await page.getByRole("option",{name:"6B",exact:true}).click();
+      await page.getByRole("textbox",{name:"Description",exact:true}).fill("Observed without a connection");
+      await page.getByRole("switch",{name:"Highball",exact:true}).click();
       await page.getByRole("button",{name:"Save on device",exact:true}).click();
       await page.getByText("Problem details saved on this device",{exact:true}).waitFor();
       await page.getByRole("button",{name:"Archive saved problem"}).click();
-      await page.getByLabel("Reason",{exact:true}).fill("Field evidence");
+      await page.getByRole("textbox",{name:"Reason",exact:true}).fill("Field evidence");
       await page.getByRole("button",{name:"Save on device",exact:true}).click();
       await page.getByText("Archive change saved on this device",{exact:true}).waitFor();
       await page.getByLabel("Choose boulder photos",{exact:true}).setInputFiles({name:"field-capture.png",mimeType:"image/png",
@@ -105,7 +109,7 @@ try{
       await surface.focus();await surface.press("Enter");await surface.press("ArrowRight");await surface.press("ArrowUp");await surface.press("Enter");
       await surface.press("Escape");
       await deviceCard.getByLabel("Problem name",{exact:true}).fill("Offline numbered line");
-      await deviceCard.getByLabel("Problem description",{exact:true}).fill("Marked start and top without network access.");
+      await deviceCard.getByLabel(/Problem description/).fill("Marked start and top without network access.");
       await deviceCard.getByRole("button",{name:"Save drawing on device",exact:true}).click();
       await deviceCard.getByText("Drawing saved on device",{exact:true}).waitFor();
       const marked=await page.evaluate(()=>window.offlinePhotoRestart());

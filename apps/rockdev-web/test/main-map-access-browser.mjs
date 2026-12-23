@@ -61,7 +61,11 @@ try{
       assert.equal(await page.getByRole('button',{name:'Add named entry',exact:true}).count(),0);
       assert.equal(await page.locator('.rockexplorer-parking-marker').count(),1);
       assert.equal(await page.locator('.rockexplorer-parking-marker').getAttribute('title'),'North lay-by');
-      assert.equal(await page.evaluate(()=>window.accessFixture.map.getPaintProperty('rockdev-access-paths','line-color')[2]),PREFERRED_APPROACH_COLOR);
+      const colors=await page.evaluate(()=>window.accessFixture.map.getPaintProperty('rockdev-access-paths','line-color'));
+      assert.equal(colors[0],'case');
+      const preferred=colors.findIndex(condition=>JSON.stringify(condition)===JSON.stringify(['boolean',['get','preferred'],false]));
+      assert(preferred>0,'Expected a preferred approach color condition');
+      assert.equal(colors[preferred+1],PREFERRED_APPROACH_COLOR);
       await page.locator('.rockexplorer-parking-marker').click();await page.waitForFunction(()=>window.accessFixture.parkingClicks.length===1);
       assert.deepEqual((await state()).parkingClicks,['parking-a']);
       const clickCoordinate=async coordinate=>{const point=await page.evaluate(value=>window.accessFixture.map.project(value),coordinate);
@@ -80,7 +84,7 @@ try{
       const markerDrift=()=>page.evaluate(()=>{const map=window.accessFixture.map,coordinates={'South lay-by':[-9.0802,38.432],'East lay-by':[-9.0751,38.4335],'Quarry lay-by':[-9.0846,38.4291]};
         const canvas=map.getCanvas().getBoundingClientRect();
         return [...document.querySelectorAll('.rockexplorer-parking-marker')].map(marker=>{const box=marker.getBoundingClientRect(),point=map.project(coordinates[marker.title]);
-          return Math.hypot(box.x+box.width/2-canvas.x-point.x,box.y+box.height/2-canvas.y-point.y);});});
+          return Math.hypot(box.x+box.width/2-canvas.x-point.x,box.bottom-canvas.y-point.y);});});
       for(const zoomChange of [0,-2]){
         if(zoomChange){await page.evaluate(change=>window.accessFixture.map.jumpTo({zoom:window.accessFixture.map.getZoom()+change}),zoomChange);
           await page.waitForFunction(()=>!window.accessFixture.map.isMoving());}
@@ -134,7 +138,7 @@ try{
       await page.mouse.move(joinBox.x+joinBox.width/2+12,joinBox.y+joinBox.height/2-8,{steps:8});await page.mouse.up();
       await page.waitForFunction(before=>JSON.stringify(window.accessFixture.history.present.sections)!==JSON.stringify(before),beforeJoin);
       await panel.getByText('Edit numbered points',{exact:true}).click();
-      await panel.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'Selected path point',exact:true})}).locator('[data-ui=select]').click();
+      await panel.getByRole('combobox',{name:'Selected path point',exact:true}).click();
       assert.equal(await page.locator('[data-ui=select-option]').count(),3,'All saved points must be selectable, including the join');await page.keyboard.press('Escape');
       await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();
       await page.waitForFunction(()=>window.accessFixture.saved.length===4);
@@ -144,8 +148,8 @@ try{
       checks.push('Saved section joins can be dragged, selected and saved without disconnecting the route');
       await page.getByRole('button',{name:'Draw approach',exact:true}).click();await join.waitFor();
       await panel.getByText('Edit numbered points',{exact:true}).click();
-      const pointSelect=panel.locator('[data-ui=select]').filter({has:page.getByRole('combobox',{name:'Selected path point',exact:true})});
-      await pointSelect.locator('[data-ui=select]').click();await page.locator('[data-ui=select-option]').getByText('Point 2',{exact:true}).click();
+      const pointSelect=panel.getByRole('combobox',{name:'Selected path point',exact:true});
+      await pointSelect.click();await page.getByRole('option',{name:'Point 2',exact:true}).click();
       await panel.getByRole('button',{name:'Remove point',exact:true}).click();
       await page.waitForFunction(()=>document.querySelectorAll('[data-approach-vertex]').length===2);
       assert.deepEqual(await page.locator('[data-approach-vertex]').allTextContents(),['1','2']);

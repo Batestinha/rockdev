@@ -15,6 +15,14 @@ import {authorityRouteHit,accessMapHits,candidateMapHit,collectMapHits,markerHit
 export type MapLibreHitContext={places:readonly RockdevPlaceV4[];footprints:readonly MapContainerFootprint[]|undefined;
   candidates:readonly DiscoveryMapMarker[];candidatesVisible:boolean;bottomInset?:number|undefined;discovery?:DiscoveryMapModel;hierarchyExpansion?:MapHierarchyExpansion|undefined;access:WorkspaceAccessOverlay|undefined};
 type HitContextReader=MapLibreHitContext|(()=>MapLibreHitContext);
+// A summary group has no selectable members yet. Preserve its expansion, but
+// let the shared chooser resolve a fully loaded group overlapping another marker.
+export function overlapsDiscoveryGroup(key:string,features:readonly {source:string;properties?:Record<string,unknown>}[]){
+  return features.some(({source,properties})=>{
+    if(source==='rockdev-places'||source==='rockdev-overlap-fan')return true;
+    return Boolean(discoveryClusterFamily(source))&&properties?.nodeKey!==key;
+  });
+}
 /** Resolve final painted nodes against the current model and filters. No worker-owned cluster identities or delayed leaves. */
 export function mapLibreHits(map:MapLibreMap,point:{x:number;y:number},reader:HitContextReader,extra:readonly MapHit[]=[]):MapHitCollection{
   const features=map.queryRenderedFeatures([[point.x-3,point.y-3],[point.x+3,point.y+3]] as [PointLike,PointLike]);

@@ -18,7 +18,7 @@ import {useLanguage} from './language.js';
 import {useRockdevOffline} from './RockdevOfflineContext.js';
 import {RecordSourceCredits} from './RecordSourceCredits.js';
 
-export function ImportedClimbDetails({id,record,online=true,children,sources,onDraftChange}:{id:string;record?:ClimbingRecord|undefined;online?:boolean|undefined;children?:ReactNode|((section:PlaceSection)=>ReactNode);
+export function ImportedClimbDetails({id,record,online=true,children,sources,onDraftChange,savedDetails}:{id:string;savedDetails?:boolean;record?:ClimbingRecord|undefined;online?:boolean|undefined;children?:ReactNode|((section:PlaceSection)=>ReactNode);
  /* A function child receives the section shown: details, climbing (the topo structure) or sources. */sources?:ReactNode;onDraftChange?:((patch:RecordPatch)=>void)|undefined}){
  const {t,dateLocale}=useLanguage(),offline=useRockdevOffline(),[selected,setSelected]=useState(id),[loaded,setLoaded]=useState<{forId:string;record:ClimbingRecord;view?:RecordViewV2}>(),[version,setVersion]=useState(0),[section,setSection]=useState<string>();
  const [error,setError]=useState<string>(),[loading,setLoading]=useState(false);
@@ -45,6 +45,9 @@ export function ImportedClimbDetails({id,record,online=true,children,sources,onD
    <RecordDetails view={view} section={section} imageUrl={imageUrl} onSelect={next=>{setSelected(next);setSection(undefined);}} content={content}/>
   </ExplorerProvider>;
  }
+ // Earlier offline packs retain the editable problem even when the owner
+ // view was never cached. Never substitute it for another selected climb.
+ if(savedDetails&&!online&&offline.unlocked&&selected===id&&!onDraftChange&&typeof children!=='function')return <>{children}</>;
  if(!onDraftChange)return error?<Alert tone="warning" title={t('Could not refresh the selected place')} action={<Button onClick={()=>setVersion(v=>v+1)}>{t('Retry')}</Button>} />:<div role="status">{t(online?'Loading…':'Details are not available offline on this device.')}</div>;
  // Authoring drafts are deliberately separate from accepted owner records. A draft has the shared sections a climb or cliff
  // has: Details (the editable facts and statements), its topo structure, and Sources.

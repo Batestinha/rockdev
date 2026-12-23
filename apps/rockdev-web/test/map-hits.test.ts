@@ -1,7 +1,16 @@
+import {overlapsDiscoveryGroup} from '../src/maplibre-map-hits.js';
 import {describe,it,expect} from 'vitest';
 import {collectMapHits,mapHitBounds,osmMapHit,reconcileMapHitCollection,refreshMapHit,type MapHit} from '../src/map-hits.js';
 const point=(id:string,coordinate=[0,0]):MapHit=>({key:'place:'+id,kind:'PLACE',id,name:id,objectType:'BOULDER',geometry:{type:'Point',coordinates:coordinate}});
 describe('shared typed map hits',()=>{
+  it('distinguishes overlapping markers from repeated group artwork and scan coverage',()=>{
+    const group={source:'rockdev-detector-candidates',properties:{nodeKey:'cluster'}};
+    expect(overlapsDiscoveryGroup('cluster',[group,group,{source:'rockdev-scan-coverage'}])).toBe(false);
+    for(const marker of [{source:'rockdev-search-areas',properties:{placeId:'a'}},
+      {source:'rockdev-places'}, {...group,properties:{nodeKey:'other'}}]){
+      expect(overlapsDiscoveryGroup('cluster',[group,marker])).toBe(true);
+    }
+  });
   it('deduplicates marker/outline hits and the casing/fill of the same OSM way',()=>{
     const road=osmMapHit('ROAD','a',{type:'LineString',coordinates:[[0,0],[1,1]]},{osmWayId:'23',name:'Road'});
     const trail=osmMapHit('TRAIL','b',road.geometry,{osmWayId:'23'});

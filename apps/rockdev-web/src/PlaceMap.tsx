@@ -30,7 +30,7 @@ import {viaFerrataExpression} from '@topomare/rockdev-contracts';
 import maplibregl,{type ExpressionSpecification,type GeoJSONSource,type Map as MapLibreMap,type Marker,type StyleSpecification} from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from "react";
-import {createMapLibreHitDispatcher,type MapLibreHitContext} from './maplibre-map-hits.js';
+import {createMapLibreHitDispatcher,overlapsDiscoveryGroup,type MapLibreHitContext} from './maplibre-map-hits.js';
 import {markFirstMapIdle} from './first-map-idle.js';
 import {installPersistentPmtilesProtocol} from "./offline-pmtiles.js";
 import {DETECTOR_CANDIDATE_HIT_LAYER_IDS,SEARCH_AREA_HIT_LAYER_IDS,mapSelectionVisibilityOperations,overlayLayerPrefix,PLACE_HIT_LAYER_IDS,siteMapContainerClassName,siteMapStyleIdentity,terrainConfigurationNeedsApply} from "./site-map-policy.js";
@@ -234,6 +234,10 @@ export function PlaceMap({
     if(typeof key!=='string')return false;
     const p=latest.current,model=discoveryRef.current,node=model.nodes(instance.getZoom(),p.hierarchyExpansion,mapHierarchyViewport(instance,p.hierarchyPlaces,p.mapBottomInset)).find(n=>n.key===key);
     if(!node)return true;
+    if(mapHitsRef.current&&node.itemKeys.length===node.count){
+      const {x,y}=detail.point;
+      if(overlapsDiscoveryGroup(key,instance.queryRenderedFeatures([[x-3,y-3],[x+3,y+3]])))return false;
+    }
     if(node.nextExpansionZoom!==null)exploreMapNode(instance,node,{bottomInset:p.mapBottomInset});
     else p.onCandidateGroupSelect?.(model.choice(node));
     return true;

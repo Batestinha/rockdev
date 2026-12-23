@@ -23,6 +23,9 @@ try{
     await context.addInitScript(()=>localStorage.setItem('topomare-ui-preferences-v1',JSON.stringify({version:1,language:'pt',theme:'dark'})));
     try{
       await page.goto(server.base+'/?view=map&place='+phoneSector.placeId+'&tab=access&map=-9.09,38.44,14,0',{waitUntil:'networkidle'});
+      await page.locator('.rockexplorer-sections button').filter({hasText:/Estacionamento e Aproximação/i}).click();
+      const authoring=page.locator('#workspace-context .rockdev-record-authoring');
+      if(!await authoring.evaluate(element=>element.open))await authoring.locator(':scope > summary').click();
       await page.getByRole('button',{name:'Abrir aproximações em Percursos',exact:true}).waitFor();
       assert.deepEqual(startupAborts,[],'Startup must not cancel and repeat its catalog or permissions requests');
       await page.getByRole('button',{name:'Abrir aproximações em Percursos',exact:true}).click();

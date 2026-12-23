@@ -1,3 +1,4 @@
+import {accessStyles} from './build-access-browser-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
@@ -6,7 +7,7 @@ import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
 import {chromium,firefox} from 'playwright-core';
-import {RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,rockdevPlacePageScopeV3,RockdevPlacePageResponseV3Schema} from '@topomare/rockdev-contracts';
+import {GlobalGeographicResultSchema,RockdevSearchQueryV6Schema,RockdevSearchResponseV6Schema,rockdevPlacePageScopeV3,RockdevPlacePageResponseV3Schema} from '@topomare/rockdev-contracts';
 
 const repository=path.resolve(import.meta.dirname,'../../..');
 const engine=process.env.ROCKDEV_BROWSER_ENGINE??'chromium';
@@ -18,7 +19,7 @@ console.log(JSON.stringify({owner:'search-workflow-browser',transientBuild:run,r
 await build({absWorkingDir:repository,entryPoints:['apps/rockdev-web/test/browser-search-workflow.tsx'],
   bundle:true,format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outdir:run,
   loader:{'.ttf':'dataurl','.woff2':'dataurl'},
-  plugins:[{name:'unused-vite-workers',setup(build){
+  plugins:[accessStyles(repository),{name:'unused-vite-workers',setup(build){
     build.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:path.join(repository,'apps/rockdev-web/public',args.path)}));
     build.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-vite-workers'}));
     build.onLoad({filter:/.*/,namespace:'unused-vite-workers'},()=>({contents:'export default class UnusedWorker { constructor() { throw new Error("Worker is outside the search fixture"); } }',loader:'js'}));}}],
@@ -66,6 +67,17 @@ try{
     const scope=rockdevPlacePageScopeV3('SEARCH',Object.fromEntries(url.searchParams));
     await route.fulfill({json:RockdevPlacePageResponseV3Schema.parse({schemaVersion:3,contract:'topomare.rockdev.place-page.v3',
       scope,places:scope.q.toLowerCase().includes('test')?[place]:[],nextCursor:null})});
+  });
+  await page.route('**/api/v2/rockdev/geographic-search?*',async route=>{
+    const url=new URL(route.request().url());requests.push(url.toString());
+    if(!connected){await route.abort('internetdisconnected');return;}
+    const entries=url.searchParams.get('q')?.toLowerCase().includes('test')?
+      geography.map(({aliases,sourceSnapshotId,importance,...entry})=>entry):[];
+    await route.fulfill({json:GlobalGeographicResultSchema.parse({
+      schemaVersion:2,contract:'topomare.geographic-search.v2',state:'READY',entries,nextCursor:null,message:null,
+      snapshot:{attribution:snapshot.attribution,snapshotAt:snapshot.snapshotAt},coverage:'WORLD',
+      provider:{id:snapshot.snapshotId,attribution:snapshot.attribution,observedAt:snapshot.snapshotAt,kind:'SNAPSHOT'}
+    })});
   });
   await page.route('**/api/v6/rockdev/search?*',async route=>{
     try{

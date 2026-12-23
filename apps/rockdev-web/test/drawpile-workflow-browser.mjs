@@ -1,3 +1,4 @@
+import {accessStyles} from './build-access-browser-fixture.mjs';
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {mkdtemp,rm} from 'node:fs/promises';
@@ -15,7 +16,7 @@ assert(['chromium','firefox','webkit'].includes(engine),'ROCKDEV_BROWSER_ENGINE 
 const built=await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/test/browser-drawpile-workflow.tsx'],
   bundle:true,write:false,format:'esm',platform:'browser',jsx:'automatic',target:'es2022',outfile:'fixture.js',
   loader:{'.ttf':'dataurl','.woff2':'dataurl'},
-  plugins:[{name:'unused-fixture-workers',setup(builder){
+  plugins:[accessStyles(root),{name:'unused-fixture-workers',setup(builder){
     builder.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:path.join(root,'apps/rockdev-web/public',args.path)}));
     builder.onResolve({filter:/\?worker&inline$/},args=>({path:args.path,namespace:'unused-fixture-workers'}));
     builder.onLoad({filter:/.*/,namespace:'unused-fixture-workers'},()=>({contents:'export default class UnusedWorker {}',loader:'js'}));
@@ -135,6 +136,9 @@ try{
         return send({},404);
       });
       await page.goto(origin);
+      const photos=page.locator('.rockexplorer-media-groups [data-ui=collapse-header]').first();
+      await photos.waitFor();
+      if(await photos.getAttribute('aria-expanded')==='false')await photos.click();
       await page.getByRole('button',{name:'Add problem',exact:true}).waitFor();
       await page.waitForFunction(()=>window.drawpileFixtureEvents.includes('INITIALIZED'),{},{timeout:120000});
       assert.equal(await page.evaluate(()=>window.crossOriginIsolated),true);
@@ -170,7 +174,7 @@ try{
           if(mode==='held')await modal.getByText('Another author is drawing this problem',{exact:true}).waitFor();
           if(mode==='preparing')await modal.getByText('Preparing problem layer…',{exact:true}).waitFor();
           if(mode==='delayed')for(let i=0;!pendingReply&&i<100;i++)await page.waitForTimeout(20);
-          await modal.getByRole('button',{name:'Close',exact:true}).first().click();
+          await modal.locator('[data-ui=modal-close] button').click();
           await modal.waitFor({state:'hidden'});
           if(mode==='delayed'){assert(pendingReply);pendingReply();pendingReply=undefined;
             for(let i=0;completed.length===prior&&i<100;i++)await page.waitForTimeout(20);
@@ -196,7 +200,7 @@ try{
         await editor.evaluate(()=>send('FATAL_ERROR',{...target,message:'Synthetic native failure; the draft is retained.'}));
         const failedModal=page.locator('.drawpile-workflow-modal');
         await failedModal.getByText('Synthetic native failure; the draft is retained.',{exact:true}).waitFor();
-        await failedModal.getByRole('button',{name:'Close',exact:true}).first().click();
+        await failedModal.locator('[data-ui=modal-close] button').click();
         await failedModal.waitFor({state:'hidden'});
         for(let i=0;completed.length===priorFailure&&i<100;i++)await page.waitForTimeout(20);
         assert.equal(completed.length,priorFailure+1,'Failed native frame leaked its lease');
