@@ -1,12 +1,14 @@
 import {useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, AdwaitaStatusPage, Button} from '@topomare/ui'
-import {ArrowLeft, Check, Compass, ExternalLink, Lock, MapPin, Pencil, Plus, Radar, RefreshCw} from 'lucide-react'
+import {ArrowLeft, Check, Compass, Lock, MapPin, Pencil, Plus, Radar, RefreshCw} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {Browse, can, kindName, Read, Row, useSave} from './common.js'
 import {Add, Edit, RecordLoader} from './editor.js'
 import {Draw} from './drawing.js'
 import {Paths} from './paths.js'
-import {link, segment} from './records.js'
+import FieldWork from './fieldwork.js'
+import {Osm} from './osm.js'
+import {segment} from './records.js'
 import {Review, type Candidate} from './opportunity.js'
 import {Scanning} from './scanning.js'
 import './development.css'
@@ -23,40 +25,24 @@ function Work({ctx}: {ctx:Context}) {
     if (place && photo && can(ctx,'topo.draw')) return navigate('draw',{selected:place,photo,problem})
     navigate(can(ctx,'curate')?'edit':'explore',{selected:problem ?? place})
   }
-  return <Read<{items:WorkItem[];limited:boolean}> ctx={ctx} path="/v1/rockdev/work-feed">{({items,limited},reload)=><>
-    <div className="rd-actions">
-      {can(ctx,'location.create') && <Button icon={<Plus/>} variant="primary" onClick={()=>navigate('add',{selected:null})}>{t('Add','Adicionar')}</Button>}
-      {can(ctx,'curate') && <Button icon={<Pencil/>} onClick={()=>navigate('edit',{selected:null})}>{t('Edit','Editar')}</Button>}
-      <Button icon={<RefreshCw/>} onClick={reload} aria-label={t('Refresh','Atualizar')}/>
-    </div>
-    {!items.length && <AdwaitaStatusPage icon={<Check/>} title={t('No recent work','Sem trabalho recente')}/>}
-    {['NEEDS_ATTENTION','RUNNING','RECENT'].map(status=>{
-      const rows=items.filter(item=>item.status===status)
-      return rows.length>0 && <Group key={status} title={kindName(status,t)}>
-        {rows.map(item=><Row key={item.id} title={item.title} subtitle={item.detail}
-          end={<small>{new Date(item.updatedAt).toLocaleDateString(lang)}</small>} open={()=>open(item.resume)}/>)}
-      </Group>
-    })}
-    {limited && <small>{t('Showing the latest entries','A mostrar os registos mais recentes')}</small>}
-  </>}</Read>
-}
-
-interface Contribution {id:string;title:string;state:string;verification:string|null;osmUrl:string|null;updatedAt:string}
-function Osm({ctx}: {ctx:Context}) {
-  const {t,lang}=ctx
-  const [view,set] = useState('all')
   return <>
-    <div className="rd-actions">
-      {[['all',t('All','Tudo')],['mine',t('Mine','Minhas')],['review',t('Review','Rever')],['published',t('Published','Publicadas')]].map(([key,title])=>
-        <Button key={key} aria-pressed={key===view} variant={view===key?'tonal':'text'} onClick={()=>set(key!)}>{title}</Button>)}
-    </div>
-    <Read<{items:Contribution[];limited:boolean}> ctx={ctx} path={'/v3/rockdev/osm/contributions?view='+view}>{({items,limited})=>
-      items.length ? <Group title={t('Contributions','Contribuições')} description={limited && t('Recent contributions only','Apenas contribuições recentes')}>
-        {items.map(item=><Row key={item.id} title={item.title}
-          subtitle={[kindName(item.state,t),item.verification && kindName(item.verification,t),new Date(item.updatedAt).toLocaleDateString(lang)].filter(Boolean).join(' · ')}
-          end={link(item.osmUrl) && <Button href={link(item.osmUrl)} icon={<ExternalLink/>} target="_blank" rel="noopener noreferrer" aria-label={'OpenStreetMap · '+item.title}/>}/>)}
-      </Group> : <AdwaitaStatusPage title={t('No contributions','Sem contribuições')}/>}
-    </Read>
+    <FieldWork {...ctx}/>
+    <Read<{items:WorkItem[];limited:boolean}> ctx={ctx} path="/v1/rockdev/work-feed">{({items,limited},reload)=><>
+      <div className="rd-actions">
+        {can(ctx,'location.create') && <Button icon={<Plus/>} variant="primary" onClick={()=>navigate('add',{selected:null})}>{t('Add','Adicionar')}</Button>}
+        {can(ctx,'curate') && <Button icon={<Pencil/>} onClick={()=>navigate('edit',{selected:null})}>{t('Edit','Editar')}</Button>}
+        <Button icon={<RefreshCw/>} onClick={reload} aria-label={t('Refresh','Atualizar')}/>
+      </div>
+      {!items.length && <AdwaitaStatusPage icon={<Check/>} title={t('No recent work','Sem trabalho recente')}/>}
+      {['NEEDS_ATTENTION','RUNNING','RECENT'].map(status=>{
+        const rows=items.filter(item=>item.status===status)
+        return rows.length>0 && <Group key={status} title={kindName(status,t)}>
+          {rows.map(item=><Row key={item.id} title={item.title} subtitle={item.detail}
+            end={<small>{new Date(item.updatedAt).toLocaleDateString(lang)}</small>} open={()=>open(item.resume)}/>)}
+        </Group>
+      })}
+      {limited && <small>{t('Showing the latest entries','A mostrar os registos mais recentes')}</small>}
+    </>}</Read>
   </>
 }
 

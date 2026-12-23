@@ -544,7 +544,7 @@ services:
       ROCKDEV_MEDIA_GATEWAY_HTTP_HOST: 0.0.0.0
       ROCKDEV_MEDIA_GATEWAY_HTTP_PORT: "59090"
       ROCKDEV_MEDIA_GATEWAY_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de
-      ROCKDEV_MEDIA_GATEWAY_ROCKDEV_ORIGIN: https://rockdev.topomare.de
+      ROCKDEV_MEDIA_GATEWAY_ROCKDEV_ORIGIN: https://rockdb.topomare.de
       ROCKDEV_MEDIA_GATEWAY_DATA_ROOT: /var/lib/rockdev-media
       ROCKDEV_MEDIA_GATEWAY_SERVICE_TOKEN_FILE: /run/secrets/service-token
       ROCKDEV_MEDIA_GATEWAY_RETENTION_SERVICE_TOKEN_FILE: /run/secrets/retention-token
