@@ -138,7 +138,7 @@ test('imported sectors keep their borders, take in new nearby boulders and follo
  assert.deepEqual(await sectors(),{a:'First sector',b:'Second sector',overlap:false});
  // A boulder someone adds nearby joins the closest imported sector; one far away gets its own.
  const insert=async(lon:number)=>{const id=randomUUID();await owner.query(`INSERT INTO rockdev.boulders(id,site_id,name,source_kind,created_by,place_epoch,location,position_source,creation_origin,standalone_lifecycle,feature_kind)
-  VALUES($1,NULL,'Added','DIRECT',$2,2,ST_SetSRID(ST_Point($3,38.5),4326),'MANUAL','DIRECT','DEVELOPMENT_STARTED','BOULDER')`,[id,actor,lon]);return id;};
+  VALUES($1,NULL,'Added','DIRECT',$2,2,ST_SetSRID(ST_Point($3,38.5),4326),'MANUAL','DIRECT','POTENTIAL_UNVISITED','BOULDER')`,[id,actor,lon]);return id;};
  const near=await insert(-8.9007),far=await insert(-8.8);
  const regroup=async()=>{const c=await pool.connect();try{await c.query('BEGIN');await c.query("SELECT set_config('rockdev.actor_service','rockdev.catalog-import',true)");await reconcilePlaceGroups(c,null,randomUUID());await c.query('COMMIT');}catch(e){await c.query('ROLLBACK');throw e;}finally{c.release();}};
  await regroup();
@@ -299,7 +299,7 @@ test('a place from a source is at Development advanced with or without boulders,
  const own=randomUUID();
  await owner.query(`INSERT INTO rockdev.development_place_containers(id,kind,parent_id,depth,name,lifecycle,label_point,footprint,footprint_mode,source_kind,created_by,grouping_mode)
    VALUES($1,'SECTOR',NULL,0,'Own empty group','DEVELOPMENT_ADVANCED',ST_SetSRID(ST_Point(-9.2,38.6),4326),ST_Buffer(ST_SetSRID(ST_Point(-9.2,38.6),4326)::geography,25)::geometry,'AUTOMATIC','DIRECT',$2,'AUTOMATIC')`,[own,actor]);
- assert.equal(await stage(own),'DEVELOPMENT_STARTED','a group nobody imported still follows what is inside it');
+ assert.equal(await stage(own),'POTENTIAL_UNVISITED','a group nobody imported still follows what is inside it');
 });
 
 test('one sector per name: an empty one joins the one holding the boulders, with what was under it',async()=>{
@@ -432,15 +432,16 @@ test('independent imported positives use measured point-cloud features and fixed
   await fixture.query(`INSERT INTO rockdev.discovery_jobs(id,job_key,kind,payload,work_sha256,territory,state,completed_at)
    VALUES($1,$2,'SCAN',$3,$2,'MAINLAND','COMPLETED',clock_timestamp())`,[job,scanner,{terrain:{source:{sourceId:'catalog-integration-fixture',nativeCrs:'EPSG:3763',format:'LAS_LAZ'},cell:{bounds:[-100000,-200000,100000,200000]}},configuration:{engine:'POINT_CLOUD_V1',scannerRevision:scanner}}]);
   const points=new Map<string,[number,number]>();
-  for(let i=0;points.size<3&&i<200;i++){const x=-100000+(i%20)*10000+1000,y=-200000+Math.floor(i/20)*10000+1000;points.set(pointFeedbackPartition(x,y).partition,[x,y]);}
-  points.set('BUFFER',[-99900,-199000]);
+  for(let i=0;points.size<3&&i<20;i++){const x=-51000+i*2000,y=-99000;points.set(pointFeedbackPartition(x,y).partition,[x,y]);}
+  points.set('BUFFER',[-51950,-99000]);
+  assert.deepEqual([...points.keys()].sort(),['BUFFER','TEST','TRAIN','VALIDATION']);
   const rows:Array<{object:string;point:any;part:string;candidate:string}>=[];
   for(const [part,[x,y]] of points){
    const object=randomUUID(),candidate=randomUUID(),subject=`lidar-${part}`;
    const location=(await fixture.query('SELECT ST_AsGeoJSON(ST_Transform(ST_SetSRID(ST_Point($1,$2),3763),4326),15)::jsonb g',[x,y])).rows[0].g;
    const payload={score:.5,measurementStatus:{contract:'topomare.rockdev.point-measurement-status.v2',height:'ESTIMATED',base:'UNRESOLVED',extent:'RESOLVED',attachment:'UNKNOWN',material:'ROCK_SUPPORTED'},
     metrics:{prominenceMetres:8,heightMetres:8,faceSlopeDegrees:65,baseMeanSlopeDegrees:3,baseP90SlopeDegrees:4,baseMaxStepMetres:.1},
-    pointEvidence:{surfacePoints:100,facePoints:40,supportedProfiles:10,competingClassFraction:0,multipleReturnFraction:0,medianPlanarity:.5,medianScattering:.05,elongation:1},base:{},geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]};
+    pointEvidence:{surfacePoints:100,facePoints:40,supportedProfiles:10,competingClassFraction:0,multipleReturnFraction:0,medianPlanarity:.5,medianScattering:.05,elongation:1},base:null,geology:{},geologicalGate:{decision:'NO_VETO'},exclusionReasons:[]};
    await fixture.query(`INSERT INTO rockdev.discovery_objects(id,initial_kind,location,footprint) VALUES($1,'BOULDER',ST_GeomFromGeoJSON($2),ST_Buffer(ST_GeomFromGeoJSON($2)::geography,2)::geometry)`,[object,JSON.stringify(location)]);
    await fixture.query(`INSERT INTO rockdev.discovery_candidates(id,object_id,job_id,stable_key,kind,modality,engine,source_id,source_sha256,location,footprint,score,payload,excluded)
     SELECT $1,$2,$3,$1::uuid::text,'BOULDER','LIDAR','POINT_CLOUD_V1','catalog-integration-fixture',$4,location,footprint,.5,$5,false FROM rockdev.discovery_objects WHERE id=$2`,[candidate,object,job,scanner,payload]);

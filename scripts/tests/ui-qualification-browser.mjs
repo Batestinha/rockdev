@@ -144,7 +144,10 @@ for(const engine of engines){
               await page.locator('.workspace-menu-toggle:visible,.workspace-mobile-menu-toggle:visible').first().click();
               await page.locator('.workspace-task-rail').getByRole('button',{name:/^(Paths|Percursos)$/}).click();
             }
-            if(name==='access')await page.getByRole('button',{name:/Open approaches in Paths|Abrir aproximações em Percursos/}).click();
+            if(name==='access'){
+              await page.locator('#workspace-context .rockdev-record-authoring > summary:visible').first().click();
+              await page.getByRole('button',{name:/Open approaches in Paths|Abrir aproximações em Percursos/}).click();
+            }
             if(name==='notifications')await page.getByRole('button',{name:/^(Activity|Atividade):/}).click();
             await page.locator(selector).first().waitFor({state:'visible'});report.steps.push(await inspect(name));
           }catch(error){report.steps.push({name,status:'failed',error:String(error)});await page.screenshot({path:join(directory,name+'-failure.png')}).catch(()=>{});}

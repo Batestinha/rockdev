@@ -186,6 +186,7 @@ export async function runAuthoredTrailsChecks(page,{functional,output,fixture}){
  functional.push('A trail drawn from the middle of another asks whether it is a branch, and touching trails join into one branching trail');
  await page.screenshot({path:join(output,'trail-saved.png')});
  const base=new URL(page.url()).origin;await page.goto(`${base}/?view=map&place=${fixture.sectorId}&tab=access&map=-9.15,38.75,17,0`);
+ await page.locator('#workspace-context .rockdev-record-authoring > summary:visible').first().click();
  await page.getByRole('button',{name:'Open approaches in Paths',exact:true}).click();
  const draw=page.getByRole('button',{name:'Draw approach',exact:true});await draw.waitFor({timeout:30000});await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(button=>button.textContent==='Draw approach'&&!button.disabled));
  await draw.click();await page.getByRole('region',{name:'Draw an approach to this sector',exact:true}).waitFor();

@@ -258,7 +258,8 @@ export async function runPhoneWorkspaceChecks({cdp,evaluate,click,record,eventua
   await eventually(()=>evaluate(`document.querySelector('.rockexplorer-list-surface')?.innerText.includes(${JSON.stringify(phoneSector.name)})`));
   await browsePlace(phoneSector.name);await settledSheet('intermediate');
   await eventually(()=>evaluate(`new URLSearchParams(location.search).get('place')===${JSON.stringify(phoneSector.placeId)}`));
-  await named('Access & approach','.rockexplorer-sections button');
+  await named('Parking and Approach','.rockexplorer-sections button');
+  await named('Edit facts and drawings','#workspace-context .rockdev-record-authoring > summary');
   await named('Open approaches in Paths');await settledSheet('near-full');
   await eventually(()=>evaluate("document.querySelector('.explorer-detail-panel:not([hidden])')?.innerText.includes('Complete authored approach')"));
   for(const width of [320,390,430]){await resize(width,844);await fit(`phone-${width}-saved-access-and-approaches`);}

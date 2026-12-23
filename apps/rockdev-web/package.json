@@ -30,7 +30,7 @@
     "workbox-precaching": "7.4.1",
     "workbox-routing": "7.4.1",
     "@topomare/administrative-areas": "file:../../vendor/rockexplorer/administrative-areas-2024.1.0-55ebf589c15a97d9.tgz",
-    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.15.4-7e31ab2c9331b51f.tgz",
+    "@topomare/rockexplorer": "file:../../vendor/rockexplorer/rockexplorer-2.15.5-0f056b0b8585692d.tgz",
     "@topomare/ui": "file:../../packages/ui"
   },
   "devDependencies": {
