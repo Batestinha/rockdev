@@ -101,7 +101,7 @@ describe.skipIf(!file)('independent approximate locations in point-cloud learnin
     const cliff=ClimbingRecordSchema.parse({...boulder,revision:2,kind:'CLIFF'});
     await applyClimbingReplica(c,'1',{...page,through:'2',entries:[{...page.entries[0]!,revision:2,record:cliff}]});
     const rows=(await c.query("SELECT revision,record->>'kind' kind FROM rockdev.climbing_cache WHERE id=$1",[id])).rows;
-    expect(rows).toEqual([{revision:2,kind:'CLIFF'}]);
+    expect(rows).toEqual([{revision:'2',kind:'CLIFF'}]);
     expect((await corePointInputs(c,'BOULDER',pointFeedbackPartition)).examples).toEqual([]);
     expect((await c.query('SELECT active,kind FROM rockdev.discovery_core_learning_evidence WHERE place_id=$1',[id])).rows.every(r=>r.active===false)).toBe(true);
     expect(Number((await c.query('SELECT count(*) FROM rockdev.discovery_area_learning_evidence WHERE place_id::text=$1 AND active',[id])).rows[0].count)).toBe(0);

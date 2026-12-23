@@ -1,3 +1,4 @@
+import {ClimbingExplorerItemSchema} from '@topomare/rockexplorer/climbing/explorer';
 import { DiscoveryMapSummarySchema, DiscoveryMapSummaryQuerySchema } from "@topomare/rockdev-contracts";
 import {osmSources} from '../../apps/rockdev-web/test/osm-fixture.ts';
 import {DiscoveryCandidateSchema,DiscoveryLearningEvidenceV1Schema,RockdevPlaceV5Schema,DiscoveryMapPageSchema,DiscoveryStatusSchema,RockdevBootstrapV5Schema,
@@ -78,9 +79,22 @@ export const coverageStatus = RockdevCoverageStatusV4Schema.parse({ schemaVersio
 
 // Both transports must complete these reads even with no pack enrolled.
 // Only the summary contract allows a country-wide viewport.
-export async function workspaceReadFixture(id, request, url, fulfill, linkedPlace) {
+export async function workspaceReadFixture(id, request, url, fulfill, linkedPlace, knownPlaces) {
   const { pathname, searchParams } = url;
-  if (request.method === 'GET' && pathname === '/platform-api/v1/background-work') {
+  if (request.method === 'GET' && pathname === '/api/rockdev/ingestion/v1/access') {
+    // No persona in this fixture has a separate RockIngest grant.
+    await fulfill(id, {error:'permission_denied'}, 403);
+  } else if (request.method === 'GET' && pathname === '/api/v1/rockdev/climbing/explorer/detail') {
+    const place = knownPlaces.find(p => p && p.placeId === searchParams.get('id'));
+    if (!place) return false;
+    await fulfill(id, ClimbingExplorerItemSchema.parse({
+      id:place.placeId, kind:place.kind, name:place.name, parentId:place.parentPlaceId, description:'',
+      source:'ROCKDEV', sourceId:place.placeId, subjectId:place.placeId, context:false,
+      geometry:place.location??null, extent:null, revision:place.aggregateRevision, updatedAt:place.updatedAt,
+      lifecycle:place.lifecycle, rootIds:[place.placeId], media:[], details:{}, provenance:{},
+      path:[], hasChildren:false, hasProblems:false
+    }));
+  } else if (request.method === 'GET' && pathname === '/platform-api/v1/background-work') {
     await fulfill(id, {
       schemaVersion: 'topomare.background-work.v1', observedAt: new Date().toISOString(),
       interactive: { state: 'idle', since: null, backgroundCpuQuotaPercent: null },

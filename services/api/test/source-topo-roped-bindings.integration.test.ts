@@ -77,12 +77,12 @@ describe.skipIf(!file)('source topo bindings for every native climb kind',()=>{
     .toEqual([{canonical_problem_id:id,created_by:SOURCE_IMPORT_ACTOR,boulder_id:parent}]);
    if(prepared){
     await owner.query('RESET ROLE');
-    expect((await owner.query('SELECT problem_name FROM rockdev.topo_lines WHERE canonical_problem_id=$1',[id])).rows[0].problem_name).toBeNull();
+    expect((await owner.query('SELECT problem_name FROM rockdev.topo_lines WHERE canonical_problem_id=$1',[id])).rows[0].problem_name).toBe('');
     for(const [name,revision] of [['Later established name',2],['',3]] as const){
       climb.name=name;climb.revision=revision;
       await owner.query('UPDATE rockdev.climbing_cache SET record=$2,revision=$3 WHERE id=$1',[id,JSON.stringify(climb),revision]);
       expect((await owner.query('SELECT problem_name,metadata_revision FROM rockdev.topo_lines WHERE canonical_problem_id=$1',[id])).rows[0])
-        .toEqual({problem_name:name||null,metadata_revision:String(revision)});
+        .toEqual({problem_name:name,metadata_revision:String(revision)});
     }
    }
   });

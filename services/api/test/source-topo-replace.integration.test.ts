@@ -175,7 +175,7 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
     });
   });
 
-  it('replaces a printed cliff photo when individually accepted routes arrive, without replaying unchanged input',async()=>{
+  it('groups individually accepted canonical routes on one clean photo, without replaying unchanged input',async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const f=await boulderWithCrops(owner,'ROUTE');
       const original=await f.crop(Buffer.from('guide photo with three printed lines'),f.problems,{provisional:true});
@@ -198,11 +198,13 @@ describe.skipIf(!file)("source topo replacement across crops",()=>{
         await prepare(0);expect(await feed.receive()).toBe(1);await feed.admit();
         expect((await owner.query('SELECT 1 FROM rockdev.source_topo_restyles')).rowCount).toBe(0);
         await prepare(1);await prepare(2);expect(await feed.receive()).toBe(1);await feed.admit();
-        const replacements=(await owner.query(`SELECT i.photo_id,r.import_id FROM rockdev.source_topo_restyles r
-          JOIN rockdev.source_topo_imports i ON i.id=r.import_id WHERE r.image_sha256=$1`,[digest])).rows;
-        expect(replacements).toHaveLength(1);expect(replacements[0].photo_id).toBe(original.photo);
-        expect((await owner.query('SELECT source_line_id FROM rockdev.source_topo_restyle_lines WHERE import_id=$1 ORDER BY source_line_id',
-          [replacements[0].import_id])).rows.map(r=>r.source_line_id)).toEqual([...f.problems].sort());
+        // Canonical deliveries share the same source view. They never restyle the archived input in place.
+        const imports=(await owner.query(`SELECT i.id,array_agg(l.source_problem_id ORDER BY l.source_problem_id) problems
+          FROM rockdev.source_topo_imports i JOIN rockdev.source_topo_import_lines l ON l.import_id=i.id
+          WHERE i.image_sha256=$1 GROUP BY i.id`,[digest])).rows;
+        expect(imports).toEqual([{id:expect.any(String),problems:[...f.problems].sort()}]);
+        expect(imports[0].id).not.toBe(original.importId);
+        expect((await owner.query('SELECT 1 FROM rockdev.source_topo_restyles')).rowCount).toBe(0);
         expect(await feed.receive()).toBe(0);expect(download).toHaveBeenCalledTimes(2);
         await owner.query(`UPDATE rockdev.climbing_cache SET record=jsonb_set(record,'{description}','"Unrelated description edit"') WHERE id=$1`,[f.problems[0]]);
         expect(await feed.receive()).toBe(0);expect(download).toHaveBeenCalledTimes(2);

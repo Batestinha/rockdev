@@ -1,4 +1,5 @@
 // Explicit, bounded development UI proof. No live services or browser accounts.
+import {accessStyles} from '../../apps/rockdev-web/test/build-access-browser-fixture.mjs';
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {once} from 'node:events';
@@ -13,7 +14,7 @@ await mkdir(output,{recursive:true,mode:0o700});
 const root=resolve(import.meta.dirname,'../..'),staticRoot=await mkdtemp(join(output,'static-'));
 await writeFile(join(output,'resources.json'),JSON.stringify({owner:'scanning-plan-browser',transient:[staticRoot]},null,2)+'\n');
 try{await build({absWorkingDir:root,entryPoints:['apps/rockdev-web/test/browser-scanning-plan.tsx'],bundle:true,format:'esm',platform:'browser',
-  loader:{'.ttf':'dataurl','.woff2':'dataurl'},plugins:[{name:'public-fonts',setup(builder){
+  loader:{'.ttf':'dataurl','.woff2':'dataurl'},plugins:[accessStyles(root),{name:'public-fonts',setup(builder){
     builder.onResolve({filter:/^\/map-assets\/fonts\/[^/]+\.(?:ttf|woff2)$/},args=>({path:join(root,'apps/rockdev-web/public',args.path)}));
   }}],
   jsx:'automatic',target:'es2022',outfile:join(staticRoot,'fixture.js'),define:{'process.env.NODE_ENV':'"production"','import.meta.env':'{}'},

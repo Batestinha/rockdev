@@ -17,7 +17,9 @@ function fixture(kind:ClimbingRecord['kind']='BOULDER'){
   const transport=vi.fn<typeof fetch>(async(url,init)=>{
     if(!allowed)return Response.json({},{status:403});
     if(init?.method==='POST'){
-      const batch=ClimbingCommandBatchSchema.parse(JSON.parse(String(init.body))),previous=receipts.get(batch.mutationId);
+      const envelope=JSON.parse(String(init.body));
+      expect(envelope.contract).toBe('rocksuite.editor-command.v2');
+      const batch=ClimbingCommandBatchSchema.parse(envelope.command),previous=receipts.get(batch.mutationId);
       if(previous)return Response.json({records:[previous],sequence:'12',replayed:true});
       const command=batch.commands[0]!;
       if(command.operation==='POSITION')current={...current,revision:9,spatial:{...current.spatial,point:command.position}};
@@ -67,7 +69,7 @@ describe('existing place writes transport owner commands',()=>{
     expect(replay).toMatchObject({replayed:true,place:{placeId:'canonical:physical',aggregateRevision:9}});
     const writes=owner.transport.mock.calls.filter(([,init])=>init?.method==='POST');
     expect(writes[0]![1]?.body).toBe(writes[1]![1]?.body);
-    expect(JSON.parse(String(writes[0]![1]?.body)).commands[0]).toMatchObject({operation:'POSITION',expectedRevision:8,horizontalUncertaintyMetres:80,method:'GPS'});
+    expect(JSON.parse(String(writes[0]![1]?.body)).command.commands[0]).toMatchObject({operation:'POSITION',expectedRevision:8,horizontalUncertaintyMetres:80,method:'GPS'});
   });
   it('routes the existing position and stage URLs with opaque IDs and original authorization, without native SQL',async()=>{
     const owner=fixture(),query=vi.fn(()=>{throw Error('Native write attempted');}),actor={topomareUserId:randomUUID(),displayName:'Test',credentialKind:'BEARER' as const,

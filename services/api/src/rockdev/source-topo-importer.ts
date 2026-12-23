@@ -511,7 +511,10 @@ async function sourceProblem(client:PoolClient,sourceId:string,subjectId:string,
   // so the problem is read first and locked, and read again under the lock, only when it can be used.
   const lookup=async(lock:boolean)=>(await client.query<SourceProblem>(`
     SELECT problem.id,parent.id boulder_id,
-      NULL::uuid drawing_document_id,
+      CASE WHEN $2::text IS NULL THEN (
+        SELECT line.drawing_document_id FROM rockdev.topo_lines line WHERE line.canonical_problem_id=problem.id
+          OR line.canonical_problem_id=ANY(problem.aliases) OR line.id::text=ANY(problem.aliases) LIMIT 1
+      ) END drawing_document_id,
       CASE WHEN NOT problem.available OR problem.record->>'stage'='ARCHIVED' THEN problem.updated_at END archived_at
     FROM rockdev.climbing_cache problem LEFT JOIN rockdev.climbing_media_bindings parent
       ON parent.canonical_id=coalesce($3::text,problem.record->>'parentId') AND parent.id::text=parent.canonical_id
@@ -562,7 +565,8 @@ export class SourceTopoFeed{
       // A photo waits while an earlier replacement on its boulder is still under way,
       // so it can replace that boulder's photo too rather than land beside it.
       // A provisional original never replaces a photo: it only shows problems that have none yet.
-      if(!await climbingCacheConfigured(this.pool)&&!row.provisional&&await this.replace(row)==="wait")continue;
+      // Retained source-subject deliveries still use crop replacement after the owner cutover.
+      if(!row.lines.some(line=>line.canonicalClimbId)&&!row.provisional&&await this.replace(row)==="wait")continue;
       for(const line of row.lines){
       const client=await this.pool.connect();
       try{

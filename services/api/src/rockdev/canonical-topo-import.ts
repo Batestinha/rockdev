@@ -35,7 +35,7 @@ export async function receiveCanonicalTopo(pool:DatabasePool,origin:string,token
     if(!source||!media?.preparation||media.preparation.outputSha256!==media.sha256)throw Error('canonical_topo_source_binding');
     if(!canOverlaySourcePhoto(media))throw Error('canonical_topo_clean_display_required');
     const drawings=record.climb?.drawings.filter(d=>d.photoId===media.id&&d.photoSha256===media.sha256)??[];
-    if(!record.climb?.sectorId||!drawings.length)throw Error('canonical_topo_source_binding');
+    if(!(record.climb?.sectorId||record.climb?.rockId)||!drawings.length)throw Error('canonical_topo_source_binding');
     return {record,media,source,drawings};
   });
   const {record,media,source}=entries[0]!;

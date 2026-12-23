@@ -56,6 +56,7 @@ await mkdir(output, { recursive: true, mode: 0o700 });
 if (mode === "build") {
   const { build } = await import("vite");
   const {default:react}=await import('@vitejs/plugin-react');
+  const {default:tailwindcss}=await import('@tailwindcss/vite');
   const nestedUpdateDiagnostics=process.env.ROCKDEV_TEST_REACT_LOOP_DIAGNOSTICS==='1';
   const {instrumentReactNestedUpdates}=await import('./workspace-react-diagnostics.mjs');
   const nestedDiagnosticPlugin={name:'fixture-only-nested-update-diagnostic',enforce:'pre',transform(code,id){
@@ -88,7 +89,7 @@ if (mode === "build") {
       sources.push({path,sha256:hash(await readFile(join(repository,path)))});recorded.add(path);
     }
   // Use the application bundler so inline workers have the real browser entry.
-  await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,worker:{format:'es'},plugins:[...(nestedUpdateDiagnostics?[nestedDiagnosticPlugin]:[]),react()],
+  await build({root:join(repository,'apps/rockdev-web'),configFile:false,publicDir:false,worker:{format:'es'},plugins:[...(nestedUpdateDiagnostics?[nestedDiagnosticPlugin]:[]),tailwindcss(),react()],
     resolve:{alias:{'@topomare/rockdev-contracts':join(repository,'packages/contracts/src/index.ts')}},
     build:{outDir:staticRoot,emptyOutDir:false,target:'es2022',sourcemap:process.env.ROCKDEV_TEST_SOURCE_MAP==='1',rollupOptions:{input:join(repository,'apps/rockdev-web',entry)}}});
   await writeFile(join(staticRoot, 'drawpile.html'), '<!doctype html><title>Synthetic editor boundary</title><p>Editor launch reached the loopback fixture.</p>');
@@ -254,7 +255,7 @@ async function intercept({ requestId, request }) {
       return await fulfill(requestId,Buffer.from('%PDF-1.4\n%%EOF\n'),200,'application/pdf');
     assert.equal(url.origin, base, "The browser attempted a non-fixture destination");
     if (await photoFixture.handle(requestId,request)) return;
-    if(await workspaceReadFixture(requestId,request,url,fulfill,linkedPlace))return;
+    if(await workspaceReadFixture(requestId,request,url,fulfill,linkedPlace,[fixtureBoulder,phoneSector,linkedPlace,manualPlace]))return;
     if(path==='/platform-api/v1/auth/session')return await fulfill(requestId,{authenticated:true,
       user:{id:'10000000-0000-4000-8000-000000000099',displayName:'Synthetic test actor'}});
     if (!path.startsWith("/api/")) return await cdp("Fetch.continueRequest", { requestId });

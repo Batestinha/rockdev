@@ -6,7 +6,7 @@ import type {DatabasePool} from '../database.js';
 import {discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 import {capturePointFeedback} from './discovery-point-learning.js';
 import type {DiscoveryLearningService} from './discovery-learning-service.js';
-import {stageLearningEvidence} from '@topomare/rockexplorer/climbing/learning';
+import {stageLearningSql} from '@topomare/rockexplorer/climbing/learning';
 
 export async function discoveryFeedbackPolicy(db:DiscoveryDatabase) {
   return DiscoveryFeedbackPolicySchema.parse((await db.query<{policy:unknown}>('SELECT policy FROM rockdev.discovery_feedback_policy WHERE singleton')).rows[0]!.policy);
@@ -85,12 +85,12 @@ export async function applyUseFeedback(c:PoolClient,learning:DiscoveryLearningSe
     if((await c.query('SELECT 1 WHERE rockdev.discovery_object_is_product_quarantined($1)',[row.object_id])).rowCount){
       await finish('UNUSABLE','Product-quarantined fixture evidence is retained but excluded from learning');continue;
     }
-    const truth=(await c.query<{id:string;revision:number;actor_user_id:string;presence:string;method:string;observation:{kind:'BOULDER';location:unknown;footprint?:unknown;lifecycle?:string;horizontalUncertaintyMetres?:number|null}}>(
-      `SELECT id,revision,actor_user_id,presence,method,
+    const truth=(await c.query<{id:string;revision:number;actor_user_id:string;presence:string;method:string;eligible:boolean;observation:{kind:'BOULDER';location:unknown;footprint?:unknown;lifecycle?:string;horizontalUncertaintyMetres?:number|null}}>(
+      `SELECT id,revision,actor_user_id,presence,method,${stageLearningSql('decision')} AS eligible,
         observation||jsonb_build_object('kind',rockdev.current_physical_kind(observation->>'kind')) observation
-        FROM rockdev.discovery_effective_observations WHERE object_id=$1 AND id=$2`,[row.object_id,row.observation_id])).rows[0];
+        FROM rockdev.discovery_effective_observations decision WHERE object_id=$1 AND id=$2`,[row.object_id,row.observation_id])).rows[0];
     if(!truth||!['PRESENT','ABSENT'].includes(truth.presence)||!truth.observation.location){await finish('UNUSABLE','No current located presence decision');continue;}
-    if(truth.method==='PLACE_STAGE'&&!stageLearningEvidence(truth.observation.lifecycle??'',truth.presence,truth.observation.horizontalUncertaintyMetres??null)){
+    if(!truth.eligible){
       await finish('UNUSABLE','Object labels need established development and documented position accuracy; bounded coarse positions remain area evidence');continue;
     }
     const objectEvidence=await c.query('SELECT 1 FROM rockdev.discovery_candidates WHERE object_id=$1 LIMIT 1',[row.object_id]);

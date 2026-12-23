@@ -22,7 +22,7 @@ function fixture(rows:ReturnType<typeof row>[]){
     if(sql.includes('discovery_effective_candidate_read')||sql.includes('FROM rockdev.discovery_candidates'))return {rows};
     return {rows:[]};
   });
-  const client={query,release:vi.fn()},pool={connect:async()=>client} as unknown as DatabasePool;
+  const client={query,release:vi.fn()},pool={query,connect:async()=>client} as unknown as DatabasePool;
   return {pool,query};
 }
 describe('configured import countries, including features spilling over a regional extract boundary',()=>{

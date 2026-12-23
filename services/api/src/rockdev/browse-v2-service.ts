@@ -13,7 +13,7 @@ function descriptors(filters:CharacteristicFilterQueryV2){
   return filters.map(filter=>{
     const definition=CHARACTERISTIC_FILTER_CATALOG.entries.find(entry=>entry.key===filter.key)!;
     const applies=definition.appliesTo as readonly string[];
-    const scope=applies.includes("APPROACH_ROUTE")?"APPROACH":applies.includes("PROBLEM")&&applies.some(kind=>["AREA","SECTOR","BOULDER"].includes(kind))?"BOTH"
+    const scope=applies.includes("APPROACH")?"APPROACH":applies.includes("PROBLEM")&&applies.some(kind=>["AREA","SECTOR","BOULDER"].includes(kind))?"BOTH"
       :applies.includes("PROBLEM")?"PROBLEM":"PLACE";
     const facet=definition.facets.find(item=>item.id===filter.facetId);
     return {key:filter.key,scope,...(facet?{field:facet.field,comparison:facet.comparison,value:filter.value}:{})};
@@ -172,7 +172,7 @@ export class RockdevBrowseV2Service{
       const scopes=CHARACTERISTIC_FILTER_CATALOG.entries.find(entry=>entry.key===filter.key)!.appliesTo as readonly string[];
       return scopes.includes("PROBLEM")&&!scopes.some(scope=>["AREA","SECTOR","BOULDER"].includes(scope));
     });
-    const hasApproach=filters.some(filter=>(CHARACTERISTIC_FILTER_CATALOG.entries.find(entry=>entry.key===filter.key)!.appliesTo as readonly string[]).includes("APPROACH_ROUTE"));
+    const hasApproach=filters.some(filter=>(CHARACTERISTIC_FILTER_CATALOG.entries.find(entry=>entry.key===filter.key)!.appliesTo as readonly string[]).includes("APPROACH"));
     const placeFilters=filters.filter(filter=>{
       const applies=CHARACTERISTIC_FILTER_CATALOG.entries.find(entry=>entry.key===filter.key)!.appliesTo as readonly string[];
       return applies.some(scope=>["AREA","SECTOR","BOULDER"].includes(scope));
@@ -347,7 +347,7 @@ export class RockdevBrowseV2Service{
             jsonb_build_array(jsonb_build_object('nodeId','problem:'||problem.id,'name',problem.name,'kind','PROBLEM')),
           coalesce(boulder.sort_path,container.sort_path,ARRAY['~ Ungrouped']::text[])||problem.name,
           coalesce(boulder.id,container.id),NULL::uuid,NULL::uuid,problem.id,coalesce(boulder.id,container.id),
-          coalesce(boulder.stage,container.stage,'DEVELOPMENT_STARTED'),
+          coalesce(boulder.stage,container.stage,'POTENTIAL_UNVISITED'),
           CASE WHEN problem.archived_at IS NOT NULL OR coalesce(boulder.archived_path,container.archived_path,false) THEN 'ARCHIVED' ELSE 'ACTIVE' END,
           problem.updated_at,problem.grade,problem.description,problem.id::text,NULL::text,
           coalesce(boulder.container_ids,container.container_ids,ARRAY[]::uuid[]),boulder.id,coalesce(boulder.sector_id,container.sector_id),'[]'::jsonb,false
@@ -362,7 +362,7 @@ export class RockdevBrowseV2Service{
             jsonb_build_array(jsonb_build_object('nodeId','landmark:'||landmark.id,'name',landmark.name,'kind','LANDMARK')),
           coalesce(boulder.sort_path,container.sort_path,ARRAY['~ Ungrouped']::text[])||landmark.name,
           coalesce(boulder.id,container.id),NULL::uuid,NULL::uuid,NULL::uuid,coalesce(boulder.id,container.id),
-          coalesce(boulder.stage,container.stage,'DEVELOPMENT_STARTED'),
+          coalesce(boulder.stage,container.stage,'POTENTIAL_UNVISITED'),
           CASE WHEN coalesce(boulder.archived_path,container.archived_path,false) THEN 'ARCHIVED' ELSE 'ACTIVE' END,
           landmark.updated_at,NULL::text,nullif(landmark.description,''),NULL::text,NULL::text,
           coalesce(boulder.container_ids,container.container_ids,ARRAY[]::uuid[]),boulder.id,coalesce(boulder.sector_id,container.sector_id),'[]'::jsonb,false

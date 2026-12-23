@@ -1,3 +1,4 @@
+import type {PoolClient} from 'pg';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 import {FieldEditSchema,fieldPatch} from '@topomare/rockexplorer/climbing/fields';
@@ -26,6 +27,11 @@ export function ownerFixture(id:string,name:string,overrides:Partial<ClimbingRec
     return Response.json({record,sequence:String(record.revision),replayed:false});
   };
   return {client:new ClimbingClient('https://owner.invalid','x'.repeat(43),transport as typeof fetch),credentials,
+    async replicate(db:PoolClient){
+      await db.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=true,refreshed_at=clock_timestamp()');
+      await db.query(`INSERT INTO rockdev.climbing_cache(id,revision,available,aliases,record) VALUES($1,$2,true,'{}',$3)
+        ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,record=excluded.record`,[record.id,record.revision,JSON.stringify(record)]);
+    },
     get writes(){return writes;},get record(){return record;},loseNextReply(){loseReply=true;},revoke(){allowed=false;},
     sourceEdit(patch:Partial<ClimbingRecord>){record={...record,...patch,revision:record.revision+1};versions.set(record.revision,structuredClone(record));}};
 }

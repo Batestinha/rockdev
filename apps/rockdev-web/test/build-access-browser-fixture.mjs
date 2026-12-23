@@ -6,7 +6,7 @@ import {build} from 'esbuild';
 import {build as buildVite} from 'vite';
 import tailwindcss from '@tailwindcss/vite';
 
-function accessStyles(root) {
+export function accessStyles(root) {
   // The dialog backdrop and focus layers rely on the same generated utilities as the app.
   return {name:'fixture-ui',setup(builder) {
     builder.onLoad({filter:/[/\\]rockdev-web[/\\]src[/\\]ui\.css$/}, async ({path:input}) => {

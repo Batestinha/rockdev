@@ -1,3 +1,4 @@
+import {numberedPresentation} from "./numbered-presentation-fixture.js";
 import { describe, expect, it, vi } from "vitest";
 import type { DrawingRevisionRequest } from "@topomare/rockdev-contracts";
 import {
@@ -45,7 +46,7 @@ describe("drawing revision producer boundary", () => {
         renderedObjectKey: `sha256/${"b".repeat(2)}/${"b".repeat(64)}`,
         renderedPngSha256: "b".repeat(64),
         renderedPngByteSize: 1234,
-        verificationResult: { exactPrefixVerified: true, editingFrozen: false },
+        verificationResult: { ...numberedPresentation(request), exactPrefixVerified: true, editingFrozen: false },
         verifiedAt: "2026-09-21T18:00:01.000Z",
       }), { status: 200, headers: { "content-type": "application/json" } });
     });

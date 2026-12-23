@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "d39af7e3f8ede55c6ceb078670a3832bc10fe2b541ac2be24427cbb9c2bdd6ac",
+  "catalogueSha256": "3a4317d6b21f35548883a49c3caeb8b16fa3c7c48c96206bab7ce1838baf56b9",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3390,6 +3390,12 @@
       "id": "rockdev.get.v1.catalog-import.status",
       "method": "GET",
       "routeTemplate": "/v1/rockdev/catalog-import/status",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.source-topo-imports.status",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/source-topo-imports/status",
       "parameterPatterns": {}
     },
     {

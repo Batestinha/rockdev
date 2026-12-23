@@ -38,7 +38,8 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
         expectedParentAggregateRevision:null,featureKind:'BOULDER',
         location:{type:'Point',coordinates:[-8.5,40]},positionSource:'MANUAL',
       }))).place;
-      const owner=owned?ownerFixture(place.placeId,'HTTP collaboration'):undefined;
+      const owner=owned?ownerFixture(place.placeId,'HTTP collaboration',{parentId:null}):undefined;
+      if(owner)await owner.replicate(client);
       const servers=[0,1].map(()=>createServer({pool,access,catalogProposals:{} as never,logger:false,...(owner?{sharedClimbing:owner.client}:{}),
         catalogEvidenceToken:'catalog-evidence-service-token-000001'}));
       const bases=await Promise.all(servers.map(server=>server.listen({host:'127.0.0.1',port:0})));
@@ -103,13 +104,15 @@ describe.skipIf(!file)("two API collaboration streams against PostGIS",()=>{
         const saved=await request(bases[0]!,target('NAME'),first,'PATCH',{
           mutationId:randomUUID(),leaseId:nameLease.leaseId,
           expectedFieldRevision:nameLease.fieldRevision,value:'Edited by first operator'});
-        expect(saved.status).toBe(200);
+        expect(saved.status,await saved.clone().text()).toBe(200);
+        if(owner)await owner.replicate(client);
         const firstCursor=await readCommit(bases[1]!,0,second);
         const secondSave=await request(bases[1]!,target('CHARACTERISTIC_TIDE_DEPENDENT'),second,'PATCH',{
           mutationId:randomUUID(),leaseId:tideLease.leaseId,
           expectedFieldRevision:tideLease.fieldRevision,
           value:{key:'TIDE_DEPENDENT',valueSchemaVersion:1,value:{}}});
         expect(secondSave.status).toBe(200);
+        if(owner)await owner.replicate(client);
         expect(await readCommit(bases[0]!,firstCursor,first)).toBeGreaterThan(firstCursor);
         const malformed=await fetch(bases[0]!+target('NAME')+'/lease/'+nameLease.leaseId,{
           method:'DELETE',headers:headers(first,true)});
