@@ -139,6 +139,7 @@ try{
       await page.waitForFunction(before=>JSON.stringify(window.accessFixture.history.present.sections)!==JSON.stringify(before),beforeJoin);
       await panel.getByText('Edit numbered points',{exact:true}).click();
       await panel.getByRole('combobox',{name:'Selected path point',exact:true}).click();
+      await page.getByRole('option',{name:'Point 2',exact:true}).waitFor();
       assert.equal(await page.locator('[data-ui=select-option]').count(),3,'All saved points must be selectable, including the join');await page.keyboard.press('Escape');
       await panel.getByRole('button',{name:'Review path',exact:true}).click();await panel.getByRole('button',{name:'Save approach',exact:true}).click();
       await page.waitForFunction(()=>window.accessFixture.saved.length===4);

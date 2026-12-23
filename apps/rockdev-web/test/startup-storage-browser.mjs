@@ -61,7 +61,6 @@ try{
         ]);
         assert.equal(bootstrap.status(),200);
         assert.equal(catalog.status(),502);
-        await Promise.all([bootstrap.finished(),catalog.finished()]);
       }
       await loadWorkspace(()=>page.goto(base+'/?view=map&tab=overview',{waitUntil:'domcontentloaded'}));
       await page.getByText('Startup fixture',{exact:true}).waitFor();

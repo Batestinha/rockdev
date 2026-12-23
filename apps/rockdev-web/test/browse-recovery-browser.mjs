@@ -255,7 +255,11 @@ async function setOffline(offline) {
 }
 const has = text => evaluate(`Boolean(document.body?.innerText.includes(${JSON.stringify(text)}))`);
 const click = text => evaluate(`(() => { const element = [...document.querySelectorAll('button,label')].find(e => e.getClientRects().length && (e.textContent.trim() === ${JSON.stringify(text)} || e.getAttribute('aria-label') === ${JSON.stringify(text)})); if (!element) throw Error('Control missing'); element.click(); })()`);
-// Problem actions (edit, archive, restore) live in each problem's ⋮ menu.
+async function expandPhotos(){
+  await eventually(()=>evaluate("!!document.querySelector('.rockexplorer-media-groups [data-ui=collapse-header]')"));
+  await evaluate("document.querySelector('.rockexplorer-media-groups [data-ui=collapse-header][aria-expanded=false]')?.click()");
+}
+// Problem actions (edit, archive, restore) live in each problem’s menu.
 const menu = async text => {
   await evaluate(`(() => { const trigger=[...document.querySelectorAll('.rockexplorer-problem-menu')].find(e => e.getClientRects().length); if (!trigger) throw Error('Problem menu missing'); trigger.click(); })()`);
   const item = `[...document.querySelectorAll('[data-ui=dropdown-item]')].find(e => e.getClientRects().length && e.textContent.trim() === ${JSON.stringify(text)})`;
@@ -336,8 +340,7 @@ try {
   await click('Root 2'); await eventually(() => has('Synthetic integration rejection'));
   assert.equal(await has('No photos'), false, 'Failed media is not a successful empty collection');
   await click('Retry');
-  await eventually(()=>evaluate("!!document.querySelector('.rockexplorer-media-groups [data-ui=collapse-header]')"));
-  await evaluate("document.querySelector('.rockexplorer-media-groups [data-ui=collapse-header][aria-expanded=false]')?.click()");
+  await expandPhotos();
   await eventually(() => has('Preview unavailable'));
   await click('Retry preview'); await eventually(() => evaluate(`Boolean(document.querySelector('img.boulder-photo')?.complete)`));
   await menu('Edit problem');
@@ -361,8 +364,8 @@ try {
   await eventually(()=>has('Edited fixture problem again'));
   await eventually(()=>has('Highball'));
   for(const [control,confirm,archived] of [['Archive problem','Archive',true],['Restore problem','Restore',false]]) {
-    await menu(control);await eventually(()=>evaluate(`Boolean(document.querySelector('textarea#reason'))`));
-    await evaluate(`(() => {const input=document.querySelector('textarea#reason');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+    await menu(control);await eventually(()=>evaluate(`Boolean(document.querySelector('[data-ui=modal] textarea'))`));
+    await evaluate(`(() => {const input=document.querySelector('[data-ui=modal] textarea');Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(input,'Isolated fixture lifecycle');input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await click(confirm);await eventually(()=>problemArchived===archived);
     await eventually(()=>evaluate(`[...document.querySelectorAll('[data-ui=modal]')].every(element=>element.getClientRects().length===0)`));
   }
@@ -404,7 +407,7 @@ try {
   await eventually(async()=>!(await has('Synthetic connection loss')));
   await eventually(()=>has('Root 001'));
   await click('Load more results');await eventually(()=>has('Root 2'));
-  await click('Root 2');await eventually(()=>has('Edited fixture problem again'));
+  await click('Root 2');await expandPhotos();await eventually(()=>has('Edited fixture problem again'));
   await menu('Edit problem');
   await eventually(()=>evaluate(`document.querySelector('textarea[id$="-DESCRIPTION"]')?.value==='Unsaved after connection loss'`));
   assert.equal(metadataRevision,3);assert.equal(problemArchived,false);assert.equal(topoArchived,false);

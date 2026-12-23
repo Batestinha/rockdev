@@ -232,7 +232,7 @@ export function ApproachDrawingEditor({catalog,online,network,start,end,sectorBo
         }}return next;
       });}}/>
     {!review&&selectedChoice?<details className="approach-point-tools"><summary>{t('Edit numbered points')}</summary><Space wrap>
-      <ComboBox aria-label={t('Selected path point')} disabled={busy} value={selectedChoice.value} onChange={value=>{const p=pointChoices.find(p=>p.value===value)!;selectPoint(p.vertex,p.section);}} options={pointChoices} />
+      <ComboBox aria-label={t('Selected path point')} disabled={busy} value={selectedChoice.value} onChange={value=>{const point=pointChoices.find(p=>p.value===value);if(point)selectPoint(point.vertex,point.section);}} options={pointChoices} />
       <Button disabled={busy||selectedChoice.section>=0&&selectedChoice.vertex===selectedChoice.last} variant={insert?'primary':'default'} onClick={()=>setInsert(!insert)}>{t(insert?'Cancel insert':'Insert after point')}</Button>
       <Button disabled={busy||(selectedChoice.section>=0?!savedPointRemovable(history.present,selectedChoice.section,selectedChoice.vertex,!start,!end):numbering.count<=2||(!!start||!!history.present.sections.length)&&selectedChoice.vertex===0)} onClick={()=>{
         if(selectedChoice.section>=0){void editSaved({...selectedChoice,kind:'remove'});return;}
