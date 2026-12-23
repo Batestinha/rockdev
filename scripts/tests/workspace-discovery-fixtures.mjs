@@ -88,6 +88,16 @@ export async function workspaceReadFixture(id, request, url, fulfill, linkedPlac
     const place = knownPlaces.find(p => p && p.placeId === searchParams.get('id'));
     if (!place) return false;
     await fulfill(id, ClimbingExplorerItemSchema.parse({
+      view:{
+        contract:'rocksuite.record-view.v2',
+        record:{id:place.placeId,revision:place.aggregateRevision,kind:place.kind,name:place.name,description:'',
+          parentId:place.parentPlaceId,stage:place.lifecycle,visibility:'PUBLIC',generated:false,
+          spatial:{point:place.location??null,footprint:place.footprint??null,precision:'UNKNOWN',horizontalUncertaintyMetres:null,evidenceIds:[]},
+          sources:[],characteristics:[],establishment:[],media:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null},
+        media:[], ancestors:[], counts:{climbs:0,problems:0,routes:0,pitches:0}, credits:[], children:[], access:[],
+        capabilities:{editFactsIn:'ROCKDEV',voteIn:'ROCKDB',editStartingGrade:false,editQuality:false},
+        unresolvedSourceFields:[],possibleDuplicates:[]
+      },
       id:place.placeId, kind:place.kind, name:place.name, parentId:place.parentPlaceId, description:'',
       source:'ROCKDEV', sourceId:place.placeId, subjectId:place.placeId, context:false,
       geometry:place.location??null, extent:null, revision:place.aggregateRevision, updatedAt:place.updatedAt,

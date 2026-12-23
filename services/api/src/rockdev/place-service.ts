@@ -2304,7 +2304,7 @@ export class RockdevPlaceService {
       LEFT JOIN rockdev.development_place_containers parent ON parent.id = boulder.parent_place_id`;
   }
 
-  private boulderReturningWithoutFacts(parentDepth: number, lifecycle: RockdevPlaceV5["lifecycle"]): string {
+  private boulderReturningWithoutFacts(parentDepth: number, lifecycle: RockdevPlaceLifecycle): string {
     return `id, parent_place_id, ${parentDepth}::smallint AS parent_depth, name, notes, feature_kind,
       '${lifecycle}'::rockdev.place_lifecycle AS parent_lifecycle,
       CASE WHEN location IS NULL THEN NULL ELSE ST_AsGeoJSON(location)::text END AS location,

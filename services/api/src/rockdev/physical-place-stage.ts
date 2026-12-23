@@ -36,7 +36,7 @@ export async function recordPhysicalStage(client:PoolClient,pool:DatabasePool,ac
   const area=(await client.query<{id:string;revision:number;footprint:EstablishmentEvidence['containingArea']}>(`SELECT parent.id,parent.geometry_revision revision,ST_AsGeoJSON(parent.footprint)::jsonb footprint
     FROM rockdev.boulders place JOIN rockdev.development_place_containers parent ON parent.id=place.parent_place_id
     WHERE place.id=$1 AND parent.kind='SECTOR' AND parent.footprint_mode='CURATED' AND parent.tombstoned_at IS NULL`,[placeId])).rows[0];
-  await writeAreaLearningEvidence(client,placeId,'development-stage',areaLearningSupport({kind:place.feature_kind,stage:place.lifecycle,
+  await writeAreaLearningEvidence(client,placeId,'development-stage',areaLearningSupport({kind:place.feature_kind,stage:place.lifecycle==='POTENTIAL_UNVISITED'?'DEVELOPMENT_STARTED':place.lifecycle,
     spatial:{point:place.location,footprint:null,precision:'UNKNOWN',horizontalUncertaintyMetres:place.uncertainty,evidenceIds:[id]},
     establishment:[{id,origin:'DEVELOPMENT',independent:true,scannerDerived:false,uncertain:false,withdrawn:false,presence,
       position:place.location,horizontalUncertaintyMetres:place.uncertainty,containingArea:area?.footprint??null,

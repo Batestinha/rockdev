@@ -28,6 +28,10 @@ button,input,select,textarea { font:inherit; }
   outline:3px solid var(--rd-focus); outline-offset:3px;
 }
 .app-shell-header { min-height:56px!important; background:#17382d!important; }
+/* Text actions sit on the dark shell header in both color schemes. */
+.app-shell-header :is(.workspace-mobile-account-actions, .rockexplorer-views-nav) [data-ui=button][data-variant=text] {
+  color: #fff;
+}
 .app-shell-brand h3 { font-size:20px!important; letter-spacing:-.02em; }
 .app-shell-content { background:var(--rd-canvas); }
 .workspace-task-rail { display:flex; flex-direction:column; flex-wrap:nowrap; align-items:stretch; gap:6px; overflow-y:auto; }

@@ -14,7 +14,6 @@ import {
 } from "./catalog.js";
 
 export const RockdevSiteStateSchema = z.enum([
-  "POTENTIAL_UNVISITED",
   "SCOUTED",
   "BUSTED",
   "DEVELOPMENT_STARTED",

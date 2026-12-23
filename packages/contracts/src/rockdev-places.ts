@@ -43,6 +43,11 @@ export const RockdevPlaceLifecycleSchema = z.enum([
   "DEVELOPMENT_STARTED",
   "DEVELOPMENT_ADVANCED",
 ]);
+// Older PostGIS rows keep the pre-photo sentinel for transitions and audit evidence.
+// The current editor and its maps group those leads under Early development.
+export const RockdevDisplayLifecycleSchema = RockdevPlaceLifecycleSchema.transform(
+  stage => stage === "POTENTIAL_UNVISITED" ? "DEVELOPMENT_STARTED" as const : stage,
+);
 export type RockdevPlaceLifecycle = z.infer<typeof RockdevPlaceLifecycleSchema>;
 
 export const RockdevPlaceSourceSchema = z.enum(["DIRECT", "MERGIN", "DETECTOR", "CATALOG"]);
@@ -123,7 +128,7 @@ const PlaceCommon = {
   name: RockdevPlaceDisplayNameSchema,
   parentPlaceId: UuidSchema.nullable(),
   depth: z.number().int().min(0).max(32),
-  lifecycle: RockdevPlaceLifecycleSchema,
+  lifecycle: RockdevDisplayLifecycleSchema,
   source: RockdevPlaceSourceSchema,
   aggregateRevision: RevisionSchema,
   management: RockdevPlaceManagementSchema,
@@ -223,8 +228,8 @@ export const RockdevPlaceV4Schema = z.union([
     if ((place.parentPlaceId === null) !== (place.depth === 0)) context.addIssue({code:"custom", message:"root places have depth zero"});
     if ((place.kind === "REGION" || place.kind === "SEARCH_AREA") && place.parentPlaceId !== null) context.addIssue({code:"custom", message:"Regions and search areas have no parent"});
     if ((place.footprintMode === "PROVISIONAL") !== (place.provisionalReason !== undefined)) context.addIssue({code:"custom", message:"provisional footprints require their reason"});
-    if (place.kind === "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "DEVELOPMENT_STARTED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be Potential or Busted"});
-    if (place.kind !== "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
+    if (place.kind === "SEARCH_AREA" && !["DEVELOPMENT_STARTED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be active or busted"});
+    if (place.kind !== "SEARCH_AREA" && !["DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
   }),
   RockdevBoulderPlaceV2Schema.innerType().extend({
     parentPlaceId: UuidSchema.nullable(), depth: z.number().int().min(0).max(32),
@@ -252,8 +257,8 @@ export const RockdevPlaceV5Schema = z.union([
     if ((place.kind === "REGION" || place.kind === "SEARCH_AREA") && place.parentPlaceId !== null) context.addIssue({code:"custom", message:"Regions and search areas have no parent"});
     if ((place.footprintMode === "PROVISIONAL") !== (place.provisionalReason !== undefined)) context.addIssue({code:"custom", message:"provisional footprints require their reason"});
     if(place.source!=="CATALOG"&&place.kind!=="SEARCH_AREA"&&place.footprint&&place.footprint.coordinates.length!==1)context.addIssue({code:"custom",message:"Only prospect areas may preserve source exclusion holes"});
-    if (place.kind === "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "DEVELOPMENT_STARTED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be Potential or Busted"});
-    if (place.kind !== "SEARCH_AREA" && !["POTENTIAL_UNVISITED", "DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
+    if (place.kind === "SEARCH_AREA" && !["DEVELOPMENT_STARTED", "BUSTED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"search areas can only be active or busted"});
+    if (place.kind !== "SEARCH_AREA" && !["DEVELOPMENT_STARTED", "DEVELOPMENT_ADVANCED"].includes(place.lifecycle)) context.addIssue({code:"custom", message:"group stage is derived from its physical descendants"});
   }),
   RockdevPlaceV4Schema.options[1].innerType().extend({
     characteristics: z.array(CharacteristicReadValueSchema).max(32),

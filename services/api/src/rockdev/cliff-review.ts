@@ -35,7 +35,7 @@ export async function reviewPotentialCliff(pool:DatabasePool,owner:ClimbingClien
         throw new ClimbingTransportError(409,'candidate_changed');
       const parent=await owner.editorRecord(credential,request.parentId);
       if(parent.kind!=='SECTOR'||parent.stage==='ARCHIVED')throw new ClimbingTransportError(400,'cliff_sector_required');
-      record=ropedCreationRecord(id,'CLIFF',parent.id,request.name);record.stage=request.lifecycle;
+      record=ropedCreationRecord(id,'CLIFF',parent.id,request.name);record.stage=request.lifecycle==='POTENTIAL_UNVISITED'?'DEVELOPMENT_STARTED':request.lifecycle;
       record.spatial={point:candidate.location,footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:null,evidenceIds:[]};
       // Imported cliffs (OpenStreetMap natural=cliff) say where they came from; scanner finds say they were detected.
       const origin=candidate.origin?.pipeline;

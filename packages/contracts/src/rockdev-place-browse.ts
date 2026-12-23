@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { GeoJsonPointSchema, UuidSchema } from "./common.js";
-import { RockdevPlaceDisplayNameSchema,RockdevPhysicalKindSchema, RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
+import { RockdevPlaceDisplayNameSchema,RockdevPhysicalKindSchema, RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema, RockdevDisplayLifecycleSchema, RockdevPlaceSourceSchema } from "./rockdev-places.js";
 import { normalizeSearchQuery } from "./search-text.js";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 import {
@@ -55,7 +55,7 @@ export function rockdevPlacePageScopeV3(mode:RockdevPlacePageScopeV3["mode"],raw
 const RockdevPlaceBrowseEntryBaseSchema = z.object({
   placeId: UuidSchema, name: RockdevPlaceDisplayNameSchema, kind: RockdevPlaceKindSchema, source: RockdevPlaceSourceSchema,
   featureKind: RockdevPhysicalKindSchema.nullable().optional(),
-  lifecycle: RockdevPlaceLifecycleSchema, parentPlaceId: UuidSchema.nullable(), depth: z.number().int().min(0).max(32),
+  lifecycle: RockdevDisplayLifecycleSchema, parentPlaceId: UuidSchema.nullable(), depth: z.number().int().min(0).max(32),
   location: GeoJsonPointSchema.nullable(), hasChildren: z.boolean(),
   breadcrumbs: z.array(z.object({placeId:UuidSchema,name:RockdevPlaceDisplayNameSchema,kind:z.enum(["REGION","AREA","SECTOR"])}).strict()).max(32),
 }).strict();

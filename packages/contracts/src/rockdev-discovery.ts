@@ -201,7 +201,7 @@ export const DiscoveryMapMarkerSchema = z.object({
   scannerRevision:DiscoveryScannerRevisionSchema.optional(),superseded:z.boolean().optional(),
   detectionEvidence:ScannerDetectionEvidenceV1Schema.optional(),
   measurementStatus:DiscoveryPointMeasurementStatusSchema.optional(),
-  status: DiscoveryReviewStatusSchema, score: z.number().min(0).max(1),
+  status: DiscoveryReviewStatusSchema.transform(stage => stage === 'POTENTIAL_UNVISITED' ? 'DEVELOPMENT_STARTED' as const : stage), score: z.number().min(0).max(1),
   modalities: z.array(CandidateModalitySchema).min(1).max(3), geologicalDecision: z.enum(["REJECT", "NO_VETO"]),
   sourceSummaries:z.array(OpportunitySourceSchema).max(200).optional(),
   pipeline: CandidatePipelineSchema.optional(), areaType: DiscoveryAreaTypeSchema.optional(),

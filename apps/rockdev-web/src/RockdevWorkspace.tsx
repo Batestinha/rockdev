@@ -21,7 +21,7 @@ import {IngestionDetails,AccessCard,UnmappedAccessCards,SearchResults,SourceMaps
 import {unmappedAccessForPlaces} from '@topomare/rockexplorer/climbing/access-notes';
 import type {GeographicEntry} from '@topomare/rockexplorer';
 import type {RockdevParentCandidatesResponse} from './current-places.js';
-import type {RockdevPlaceKind as CreatablePlaceKind,RockdevPlaceLifecycle as NativeLifecycle} from '@topomare/rockdev-contracts';
+import type {RockdevPlaceKind as CreatablePlaceKind} from '@topomare/rockdev-contracts';
 import {placeSelection,mapSheetInset} from '@topomare/rockexplorer/map/selection-camera';
 const LazyTrailPanel=deferredWorkflow(async()=>({default:(await import('./TrailPanel.js')).TrailPanel}),workflowChunkUrl('TrailPanel'),'TrailPanel');
 const RockdevAccessPanel=deferredWorkflow(async()=>({default:(await import('./RockdevAccessPanel.js')).RockdevAccessPanel}),workflowChunkUrl('RockdevAccessPanel'),'RockdevAccessPanel');
@@ -243,11 +243,11 @@ function TrailPanel(props:import('react').ComponentProps<typeof LazyTrailPanel>)
   return visited.current?<LazyTrailPanel {...props}/>:null;
 }
 
-const states: NativeLifecycle[] = [
+const states = [
   "BUSTED",
   "DEVELOPMENT_STARTED",
   "DEVELOPMENT_ADVANCED",
-];
+] as const;
 
 const statePresentation = lifecyclePresentation;
 
@@ -307,7 +307,7 @@ interface CreateFields {
 }
 
 interface TransitionFields {
-  state: NativeLifecycle;
+  state: typeof states[number];
 }
 
 function terrainMeasurementText(measurement: TerrainMeasurement): string {

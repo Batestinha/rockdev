@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GeoJsonPointSchema, IsoDateTimeSchema, Sha256Schema, UuidSchema } from "./common.js";
 import { RockdevPlaceBrowseEntrySchema,RockdevPlaceBrowseEntryV3Schema } from "./rockdev-place-browse.js";
-import { RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevPlaceLifecycleSchema } from "./rockdev-places.js";
+import { RockdevPlaceArchiveQuerySchema, RockdevPlaceKindSchema, RockdevDisplayLifecycleSchema } from "./rockdev-places.js";
 import {PlaceCharacteristicFilterQuerySchema} from "./characteristics.js";
 import {RockdevIncludeBustedQuerySchema} from "./rockdev-visibility.js";
 export { normalizeSearchText, normalizeSearchQuery, geographicTextScore } from "./search-text.js";
@@ -30,7 +30,7 @@ export type GeographicSearchEntry = z.infer<typeof GeographicSearchEntrySchema>;
 export const RockdevSearchScopeSchema = z.enum(["ALL", "ROCKDEV", "GEOGRAPHIC"]);
 export const RockdevSearchQuerySchema = z.object({
   q: z.string().trim().max(240).default(""), scope: RockdevSearchScopeSchema.default("ALL"),
-  kind: RockdevPlaceKindSchema.optional(), lifecycle: RockdevPlaceLifecycleSchema.optional(),
+  kind: RockdevPlaceKindSchema.optional(), lifecycle: RockdevDisplayLifecycleSchema.optional(),
   includeArchived: RockdevPlaceArchiveQuerySchema, ancestorPlaceId: UuidSchema.optional(),
   includeBusted: RockdevIncludeBustedQuerySchema,
   rockdevCursor: UuidSchema.optional(), geographicCursor: z.string().min(1).max(2048).optional(),

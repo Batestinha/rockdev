@@ -1,7 +1,7 @@
 import {z} from 'zod';
 import {GeoJsonPointSchema,IsoDateTimeSchema,UuidSchema} from './common.js';
 import {DiscoveryKindSchema} from './rockdev-discovery.js';
-import {RockdevPlaceDisplayNameSchema,RockdevPhysicalKindSchema,RockdevPlaceKindSchema,RockdevPlaceLifecycleSchema,RockdevPlaceSourceSchema} from './rockdev-places.js';
+import {RockdevPlaceDisplayNameSchema,RockdevPhysicalKindSchema,RockdevPlaceKindSchema,RockdevPlaceLifecycleSchema, RockdevDisplayLifecycleSchema,RockdevPlaceSourceSchema} from './rockdev-places.js';
 import {normalizeSearchQuery} from './search-text.js';
 import {CharacteristicReadValueSchema,PlaceCharacteristicFilterQuerySchema} from './characteristics.js';
 
@@ -25,7 +25,7 @@ export const RockdevPlaceInventoryCandidateSchema=z.object({recordType:z.literal
   detectorSourceId:z.string().min(1).max(200).optional()}).strict();
 export const RockdevPlaceInventorySavedSchema=z.object({recordType:z.literal('PLACE'),placeId:UuidSchema,name:RockdevPlaceDisplayNameSchema,
   kind:RockdevPlaceKindSchema,source:RockdevPlaceSourceSchema,featureKind:RockdevPhysicalKindSchema.nullable().optional(),
-  lifecycle:z.union([RockdevPlaceLifecycleSchema,z.literal('ARCHIVED')]),parentPlaceId:UuidSchema.nullable(),location:GeoJsonPointSchema.nullable(),
+  lifecycle:z.union([RockdevDisplayLifecycleSchema,z.literal('ARCHIVED')]),parentPlaceId:UuidSchema.nullable(),location:GeoJsonPointSchema.nullable(),
   breadcrumbs:z.array(BreadcrumbSchema).max(32),createdAt:IsoDateTimeSchema.optional(),createdById:UuidSchema.nullable().optional(),
   lastHumanEditAt:IsoDateTimeSchema.nullable().optional(),lastHumanEditorId:UuidSchema.nullable().optional()}).strict();
 export const RockdevPlaceInventoryItemSchema=z.discriminatedUnion('recordType',[RockdevPlaceInventorySavedSchema,RockdevPlaceInventoryCandidateSchema]);

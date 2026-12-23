@@ -5,7 +5,7 @@ import {
   RockdevPlaceGeometryUpdateRequestSchema,
   RockdevPlaceKindSchema,
   RockdevPlaceDisplayNameSchema,
-  RockdevPlaceLifecycleSchema,
+  RockdevPlaceLifecycleSchema, RockdevDisplayLifecycleSchema,
   RockdevPlaceV2Schema, RockdevPlaceV3Schema, RockdevPlaceV4Schema, RockdevPlaceV5Schema,
 } from "./rockdev-places.js";
 
@@ -125,7 +125,7 @@ export const RockdevPlaceDetailV5Schema = RockdevPlaceDetailV2Schema.extend({
 });
 export const RockdevPlaceAncestorSchema = z.object({
   placeId:UuidSchema,name:RockdevPlaceDisplayNameSchema,kind:RockdevPlaceKindSchema,
-  lifecycle:RockdevPlaceLifecycleSchema,
+  lifecycle:RockdevDisplayLifecycleSchema,
 }).strict();
 export const RockdevPlaceDetailV6Schema = RockdevPlaceDetailV2Schema.extend({
   schemaVersion:z.literal(6),contract:z.literal("topomare.rockdev.place-detail.v6"),place:RockdevPlaceV5Schema,
