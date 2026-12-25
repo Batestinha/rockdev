@@ -178,6 +178,11 @@ services:
       # Progressive exploration: a find inside an area lead is recorded and the area stays open. Needs the lead projection.
       # Switch on together with RockExplorer's CLIMBING_PROGRESSIVE_SEARCH_AREAS (OPERATIONS.md, "Progressive exploration").
       ROCKDEV_PROGRESSIVE_AREAS: ${ROCKDEV_PROGRESSIVE_AREAS:-disabled}
+      # Background analysis of catalogue datasets: plans are made and cells are run only when this says enabled.
+      # Administration can read plans and coverage either way (OPERATIONS.md, "Detection").
+      ROCKDEV_DETECTION_SCHEDULER: ${ROCKDEV_DETECTION_SCHEDULER:-disabled}
+      # Regional learning rounds: models are trained, evaluated and promoted only when this says enabled.
+      ROCKDEV_REGIONAL_LEARNING: ${ROCKDEV_REGIONAL_LEARNING:-disabled}
       ROCKDEV_CESIUM_3D_ENABLED: ${ROCKDEV_CESIUM_3D_ENABLED:-false}
     secrets:
       - source: climbing_token

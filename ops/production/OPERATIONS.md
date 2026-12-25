@@ -782,3 +782,33 @@ opportunity map without a consumption receipt.
 To go back, set the switch to `disabled`: new finds close areas again. Leads already reopened stay open and keep
 their discoveries and searched ground; nothing is removed.
 
+
+### Detection on catalogue datasets
+
+Migrations `427_detection_schedule.sql` and `428_detection_context.sql` are additive. `ROCKDEV_DETECTION_SCHEDULER`
+defaults to `disabled`: no plan is made and no cell is run; Administration → Analysis still reads plans, coverage and
+priorities. With `enabled` the API plans eligible coverage of every active catalogue dataset whose detector is
+switched on for its region, and works through the cells in the background within the limits of the region's
+configuration. Enable it for one region first: detectors are switched on per region in Administration, so a region
+without any enabled detector gets no work.
+
+- Portugal's provider datasets (DGT, LNEG, OSM, EspeleoPT) stay with the national scanner. The scheduler never plans
+  them, so the two never write the same evidence.
+- A plan is bound to the dataset edition, the region's grid, the detector version and its settings. A new edition or
+  new settings supersede the plan; completed receipts stay.
+- "Prioritise analysis" only reorders waiting cells. It never creates work, and it stays within the same limits.
+- To go back, set the switch to `disabled`: running cells finish, waiting cells stay waiting, nothing is removed.
+
+### Regional learning
+
+Migration `429_regional_learning.sql` is additive. `ROCKDEV_REGIONAL_LEARNING` defaults to `disabled`: no round runs
+by itself and "Run a round now" answers `learning_disabled`; Administration → Learning still shows what was found.
+With `enabled`, a round per region and detector trains only when enough judged detections exist, evaluates on ground
+it never trained on, and promotes only through the gates; the database itself refuses an activation without a passed
+evaluation of that model. Until a model is in use the detector's rules decide, exactly as before.
+
+- Hold a scope from Administration (or `PUT /v1/rockdev/learning/regional/controls`) to stop it learning without
+  touching the others.
+- Roll back from Administration (or `POST /v1/rockdev/learning/regional/rollbacks`): the previous model, or the
+  rules, come back into use and the scope is held. Receipts are kept.
+- To go back entirely, set the switch to `disabled`. A model already in use stays in use until rolled back.
