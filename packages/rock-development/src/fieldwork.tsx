@@ -290,8 +290,24 @@ function Photos({ctx,id}:Props) {
 export function PhotoTool({ctx,id}:Props) {
   if (!ctx.development || !ctx.access.development) return null
   if (uuid.safeParse(id).success && !navigator.onLine && can(ctx,'photo.add')) return <PhotographLater ctx={ctx} place={{id}}/>
-  return uuid.safeParse(id).success ? <Photos ctx={ctx} id={id}/> :
+  return uuid.safeParse(id).success ? <PlaceMedia ctx={ctx} id={id}/> :
     <p>{ctx.t('Photos are managed on the boulder that owns them.','As fotografias são geridas no bloco a que pertencem.')}</p>
+}
+/** A place's photographs, and beside them what its field projects reported: both belong to the place, not to a separate workspace. */
+function PlaceMedia({ctx,id}:Props) {
+  const {t}=ctx
+  const [projects,showProjects]=useState(false)
+  const [commands,showCommands]=useState(false)
+  return <>
+    <div className="rd-actions">
+      <Button aria-pressed={projects} onClick={()=>{if(mayLeave(ctx)) showProjects(!projects)}}>{projects?t('Photos','Fotografias'):t('Field projects','Projetos de campo')}</Button>
+    </div>
+    {projects ? <>
+      <Button aria-expanded={commands} onClick={()=>showCommands(!commands)}>
+        {commands?t('Project history','Histórico dos projetos'):t('Mergin requests','Pedidos Mergin')}</Button>
+      {commands ? <Commands ctx={ctx} id={id}/> : <Projects ctx={ctx} id={id}/>}
+    </> : <Photos ctx={ctx} id={id}/>}
+  </>
 }
 
 function mayLeave(ctx:Context) {
