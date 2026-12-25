@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "6977d8e7a427487494f18fd894aa4535db12369f84bf8cbd92cb1839fc018310",
+  "catalogueSha256": "ba6533137a16cd372d860b6624e773ff01c17ecaf371412f853e522220d1c4e1",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3733,6 +3733,30 @@
       "id": "rockdev.post.v1.detection.sync",
       "method": "POST",
       "routeTemplate": "/v1/rockdev/detection/sync",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.learning.regional",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/learning/regional",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.learning.regional.rounds",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/learning/regional/rounds",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.learning.regional.rollbacks",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/learning/regional/rollbacks",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.put.v1.learning.regional.controls",
+      "method": "PUT",
+      "routeTemplate": "/v1/rockdev/learning/regional/controls",
       "parameterPatterns": {}
     },
     {

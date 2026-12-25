@@ -182,6 +182,7 @@ import {registerGeographyCatalogueRoutes} from './rockdev/geography-catalogue-ro
 import {registerLeadRoutes} from './rockdev/lead-routes.js';
 import {registerDetectionRoutes} from './rockdev/detection-routes.js';
 import {DetectionSchedule} from './rockdev/detection-schedule.js';
+import {RegionalLearning} from './rockdev/regional-learning.js';
 import {BUILT_IN_RUNNERS} from './rockdev/detectors/runners.js';
 import {registerSearchAreaRoutes,SearchAreas} from './rockdev/search-areas.js';
 import {LeadService} from './rockdev/lead-service.js';
@@ -374,6 +375,7 @@ export function createServer(input: {
   regionalGridChanged?:()=>Promise<unknown>;
   leadProjection?:LeadProjection;
   detectionSchedule?:DetectionSchedule;
+  regionalLearning?:RegionalLearning;
   sharedClimbing?:ClimbingClient;
   climbingCache?:ClimbingCache|undefined;
   /** A place's original guide map image from RockDB (SOURCE_MAP media, provider CATALOG). */
@@ -963,7 +965,7 @@ export function createServer(input: {
   registerGeographyCatalogueRoutes(server,authorized,input.sharedGeography,input.regionalGridChanged);
   registerLeadRoutes(server,authorized,new LeadService(input.pool,input.sharedClimbing?{owner:input.sharedClimbing,candidate:id=>discovery.candidate(id,true)}:undefined),
     input.leadProjection??new LeadProjection(input.pool),climbingCredential);
-  registerDetectionRoutes(server,authorized,input.detectionSchedule??new DetectionSchedule(input.pool,input.sharedGeography,BUILT_IN_RUNNERS));
+  registerDetectionRoutes(server,authorized,input.detectionSchedule??new DetectionSchedule(input.pool,input.sharedGeography,BUILT_IN_RUNNERS),input.regionalLearning??new RegionalLearning(input.pool));
   registerSearchAreaRoutes(server,authorized,new SearchAreas(input.pool,input.sharedClimbing),climbingCredential,domainError);
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});

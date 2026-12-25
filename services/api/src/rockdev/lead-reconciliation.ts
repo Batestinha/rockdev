@@ -6,8 +6,9 @@
 // A dismissed lead absorbs evidence for the same thing: a rescan or a re-import never brings it back as new.
 // A climbing place nearby never decides identity; it is offered as a question.
 import type {PoolClient} from 'pg';
-import {LeadEvidenceInputSchema,assessLead,type LeadAssessmentEvidence,type LeadEvidenceInput} from '@topomare/rockdev-contracts';
+import {LeadEvidenceInputSchema,assessLead,learningProbability,type LeadAssessmentEvidence,type LeadEvidenceInput,type LearningModel} from '@topomare/rockdev-contracts';
 import {discoveryDigest,discoveryUuid} from './discovery-support.js';
+import {activeLearningModels} from './learning-models.js';
 
 export class LeadError extends Error{
   constructor(readonly status:number,readonly code:string,message:string,readonly detail:Record<string,unknown>={}){super(message);this.name='LeadError';}
@@ -28,10 +29,10 @@ export async function assessLeads(c:Db,leadIds:readonly string[]):Promise<number
   if(!leadIds.length)return 0;
   const rows=(await c.query<{id:string;target:'BOULDER'|'CLIFF';scope:'OBJECT'|'AREA';area_type:string|null;detector_score:number|null;excluded:boolean;
     exclusion_reasons:string[];uncertainty_metres:number|null;nearest_place_metres:number|null;primary_evidence_id:string|null;basis_sha256:string|null;
-    evidence:(LeadAssessmentEvidence&{id:string})[];findings:{determination:string;method:string;observedAt:string}[];geology:{name:string|null;suitability:string|null}[]}>(`
+    evidence:(LeadAssessmentEvidence&{id:string;region:string|null})[];findings:{determination:string;method:string;observedAt:string}[];geology:{name:string|null;suitability:string|null}[]}>(`
     SELECT l.id,l.target,l.scope,l.area_type,l.detector_score,l.excluded,l.exclusion_reasons,l.uncertainty_metres,l.nearest_place_metres,l.primary_evidence_id,l.basis_sha256,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'kind',e.kind,'source',e.source,'detector',e.detector,'currency',k.currency,'score',e.score,
-          'target',e.target,'role',k.role,'summary',e.summary,'qualified',e.legacy_candidate_id IS NOT NULL) ORDER BY e.id),'[]'::jsonb)
+          'target',e.target,'role',k.role,'summary',e.summary,'qualified',e.legacy_candidate_id IS NOT NULL,'region',e.binding->>'regionId') ORDER BY e.id),'[]'::jsonb)
         FROM rockdev.lead_evidence_links k JOIN rockdev.lead_evidence e ON e.id=k.evidence_id WHERE k.lead_id=l.id) evidence,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('determination',f.determination,'method',f.method,'observedAt',f.observed_at)
           ORDER BY f.observed_at DESC,f.recorded_at DESC,f.id DESC),'[]'::jsonb)
@@ -43,12 +44,23 @@ export async function assessLeads(c:Db,leadIds:readonly string[]):Promise<number
     FROM rockdev.leads l WHERE l.id=ANY($1::uuid[]) AND l.assessment_stale ORDER BY l.id FOR UPDATE OF l`,[leadIds])).rows;
   if(!rows.length)return 0;
   const knownPlaces=Boolean((await c.query('SELECT 1 FROM rockdev.lead_known_places LIMIT 1')).rowCount);
+  // A regional model in use reads its own detector's scores, on the datasets and classes it is qualified for and nowhere else.
+  const models=rows.some(row=>row.evidence.some(item=>item.region&&item.kind==='DETECTION'&&!item.qualified))?await activeLearningModels(c):new Map<string,{sha256:string;model:LearningModel}>();
   const written=rows.map(row=>{
+    const applied=new Set<string>();
+    const evidence=row.evidence.map(({region,...item})=>{
+      const entry=region&&item.kind==='DETECTION'&&!item.qualified&&item.detector?models.get(`${region}|${item.detector}`):undefined;
+      if(!entry||!entry.model.datasetSources.includes(item.source)||!entry.model.classes[item.target])return {...item,primary:item.id===row.primary_evidence_id};
+      const metrics=(item.summary.metrics&&typeof item.summary.metrics==='object'?item.summary.metrics:{}) as Record<string,unknown>,value=(name:string)=>typeof metrics[name]==='number'?metrics[name] as number:null;
+      const probability=learningProbability(entry.model,{class:item.target,detected:true,score:item.score,heightMetres:value('heightMetres'),slopeDegrees:value('faceSlopeDegrees'),areaSquareMetres:value('areaSquareMetres')})!;
+      applied.add(entry.sha256);
+      return {...item,primary:item.id===row.primary_evidence_id,score:probability,calibration:{modelSha256:entry.sha256,proposed:probability>=entry.model.classes[item.target]!.threshold}};
+    });
     const assessment=assessLead({target:row.target,scope:row.scope,areaType:row.area_type,detectorScore:row.detector_score,excluded:row.excluded,
       exclusionReasons:row.exclusion_reasons,uncertaintyMetres:row.uncertainty_metres,nearestPlaceMetres:row.nearest_place_metres,knownPlaces,
-      evidence:row.evidence.map(item=>({...item,primary:item.id===row.primary_evidence_id})),findings:row.findings,...(row.geology.length?{geologyContext:row.geology}:{})});
+      evidence,findings:row.findings,...(row.geology.length?{geologyContext:row.geology}:{})});
     // Context a lead lies in is part of what an assessment was made from, beside its evidence.
-    const basis=row.basis_sha256&&row.geology.length?row.basis_sha256+':'+discoveryDigest(row.geology):row.basis_sha256;
+    const beside=[...(row.geology.length?[discoveryDigest(row.geology)]:[]),...[...applied].sort()],basis=row.basis_sha256&&beside.length?row.basis_sha256+':'+beside.join(':'):row.basis_sha256;
     return {id:discoveryUuid(`lead-assessment:${row.id}:${assessment.algorithm}:${basis??discoveryDigest(assessment)}`),lead_id:row.id,
       algorithm:assessment.algorithm,assessment,basis_sha256:row.basis_sha256,confidence:assessment.existence.confidence,
       height_metres:assessment.dimensions.heightMetres.value,area_square_metres:assessment.dimensions.areaSquareMetres.value,

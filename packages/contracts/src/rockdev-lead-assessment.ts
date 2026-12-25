@@ -9,6 +9,8 @@ export type LeadAssessmentEvidence={
   target:LeadTarget;role?:'SUPPORTING'|'CONFLICTING';summary:Record<string,unknown>;primary?:boolean;
   /** Already weighed in `detectorScore` by the pipeline that produced it. */
   qualified?:boolean;
+  /** Its score was read through the regional model in use for its detector: `proposed` is whether it clears the model's bar. */
+  calibration?:{modelSha256:string;proposed:boolean};
 };
 export type LeadAssessmentFinding={determination:string;method:string;observedAt:string};
 export type LeadAssessmentInput={
@@ -43,17 +45,20 @@ function existence(input:LeadAssessmentInput,current:readonly LeadAssessmentEvid
   // already weighed its own evidence; a report counts for what its reporter said and no more.
   const best=new Map<string,number>(),detected=current.some(item=>item.kind==='DETECTION');
   if(input.detectorScore!==null)best.set('\u0000qualified',clamp(input.detectorScore));
-  let seen=false;
+  let seen=false,calibrated=false,cleared=false;
   for(const item of current){
     if(item.kind==='REPORT'){seen||=item.summary.certainty==='SEEN';best.set('\u0000report',Math.max(best.get('\u0000report')??0,item.summary.certainty==='SEEN'?0.8:0.4));continue;}
     if(item.score===null||(input.detectorScore!==null&&item.qualified))continue;
+    if(item.calibration){calibrated=true;cleared||=item.calibration.proposed;}else if(item.kind==='DETECTION')cleared=true;
     best.set(item.source,Math.max(best.get(item.source)??0,item.score));
   }
   if(!best.size)return {confidence:null,basis:'NONE',explanation:['NO_EVIDENCE_IN_USE']};
+  // A regional model that passed its evaluation reads its detector's scores; a detection under its bar is said to be.
+  const learned=calibrated?['MODEL_CALIBRATED_SCORE',...(cleared?[]:['BELOW_MODEL_BAR'])]:[];
   const confidence=round(clamp(1-[...best.values()].reduce((miss,score)=>miss*(1-score),1))),reported=best.has('\u0000report');
-  if(best.size>1)return {confidence,basis:detected?'DETECTOR':reported&&best.size===1?'REPORT':'SOURCE',explanation:['INDEPENDENT_SOURCES_COMBINED']};
+  if(best.size>1)return {confidence,basis:detected?'DETECTOR':reported&&best.size===1?'REPORT':'SOURCE',explanation:['INDEPENDENT_SOURCES_COMBINED',...learned]};
   if(reported)return {confidence,basis:'REPORT',explanation:[seen?'REPORTED_AS_SEEN':'REPORTED_AS_SUSPECTED']};
-  return {confidence,basis:detected?'DETECTOR':'SOURCE',explanation:[input.detectorScore!==null&&detected?'QUALIFIED_DETECTOR_SCORE':'SOURCE_SCORE']};
+  return {confidence,basis:detected?'DETECTOR':'SOURCE',explanation:calibrated?learned:[input.detectorScore!==null&&detected?'QUALIFIED_DETECTOR_SCORE':'SOURCE_SCORE']};
 }
 
 function dimensions(current:readonly LeadAssessmentEvidence[]):LeadAssessment['dimensions']{
