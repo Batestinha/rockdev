@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, AdwaitaStatusPage, Button} from '@topomare/ui'
-import {ArrowLeft, Check, Compass, Database, Lock, MapPin, Pencil, Plus, Radar, RefreshCw} from 'lucide-react'
+import {ArrowLeft, Check, Compass, Database, Lock, MapPin, Pencil, Plus, Radar, RefreshCw, ScanSearch} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {Browse, can, kindName, Read, Row, useSave} from './common.js'
 import {Add, Edit, RecordLoader} from './editor.js'
@@ -16,6 +16,8 @@ import {AreaTool} from './area.js'
 import {LeadTool} from './lead.js'
 import {LeadReport} from './lead-report.js'
 import {Datasets} from './datasets.js'
+import {Detection} from './detection.js'
+import {Ground} from './ground.js'
 import './development.css'
 
 interface WorkItem {
@@ -126,14 +128,19 @@ function Page({ctx}: {ctx:Context}) {
     <AdwaitaStatusPage icon={<Lock/>} title={t('Reporting a lead needs permission to add places','Comunicar uma pista requer permissão para adicionar locais')}/>
   if (page==='photos') return selected ? <PhotoTool ctx={ctx} id={selected}/> :
     <Browse ctx={ctx} title={t('Choose a boulder','Escolher bloco')} kinds={['BOULDER']} pick={node=>navigate('photos',{selected:node.placeId})}/>
+  if (page==='ground') return <Ground ctx={ctx}/>
   if (page==='paths') return <Paths ctx={ctx}/>
   if (page==='osm') return <Osm ctx={ctx}/>
   if (page==='discovery') return <Discovery ctx={ctx}/>
+  if (page==='admin'&&params.get('admin')==='detection') return <Detection ctx={ctx}/>
   if (page==='admin') return params.get('admin')==='datasets' ? <Datasets ctx={ctx}/> : <>
     <Group title={t('Geography','Geografia')}>
       <Row icon={<Database/>} title={t('Geographical datasets','Conjuntos de dados geográficos')}
         subtitle={t('Regions, point clouds, elevation, imagery, geology and mapped features','Regiões, nuvens de pontos, elevação, imagens, geologia e elementos cartografados')}
         open={()=>navigate('admin',{admin:'datasets'})}/>
+      <Row icon={<ScanSearch/>} title={t('Analysis','Análise')}
+        subtitle={t('What detectors are working on, the queue, pausing and reprocessing','Em que trabalham os detetores, a fila, suspensão e reprocessamento')}
+        open={()=>navigate('admin',{admin:'detection'})}/>
     </Group>
     <Sources ctx={ctx} admin/>
   </>

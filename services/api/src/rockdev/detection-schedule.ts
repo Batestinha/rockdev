@@ -339,14 +339,14 @@ export class DetectionSchedule{
     return discoveryTransaction(this.pool,async c=>{
       const controls=await this.controls(c);
       const plans=(await this.planCounts(c,'AND (c.footprint IS NULL OR ST_Intersects(c.footprint,ST_SetSRID(ST_GeomFromGeoJSON($1),4326)))',[shape])).map(row=>this.planView(row));
-      const detectors:{key:string;title:string;regionId:string;regionTitle:string;state:string;
-        datasets:{datasetId:string;title:string;kind:string;eligible:boolean;reason:string|null;selected:boolean;plan:ReturnType<DetectionSchedule['planView']>|null}[]}[]=[];
+      const detectors:{key:string;title:string;maximumResolutionMetres:number|null;regionId:string;regionTitle:string;state:string;
+        datasets:{datasetId:string;title:string;kind:string;resolutionMetres:number|null;eligible:boolean;reason:string|null;selected:boolean;plan:ReturnType<DetectionSchedule['planView']>|null}[]}[]=[];
       for(const region of regions)for(const configured of region.detectors){
         const definition=definitionOf(configured.key);
         if(!definition||definition.extent==='NONE'||!configured.enabled)continue;
         const datasets=region.datasets.filter(dataset=>dataset.state==='ACTIVE'&&dataset.edition).map(dataset=>{
           const eligibility=this.eligibility(configured.key,dataset),plan=plans.find(item=>item.datasetId===dataset.id&&item.detector.key===configured.key)??null;
-          return {datasetId:dataset.id,title:dataset.title,kind:dataset.kind,eligible:eligibility.eligible,reason:eligibility.reason??null,selected:dataset.detectors.includes(configured.key),plan};
+          return {datasetId:dataset.id,title:dataset.title,kind:dataset.kind,resolutionMetres:dataset.edition!.resolutionMetres,eligible:eligibility.eligible,reason:eligibility.reason??null,selected:dataset.detectors.includes(configured.key),plan};
         }).filter(dataset=>dataset.eligible||dataset.reason==='TOO_COARSE'||dataset.reason==='UNKNOWN_RESOLUTION'||dataset.reason==='NOT_PROCESSABLE');
         const active=datasets.flatMap(dataset=>dataset.plan&&dataset.plan.state!=='CANCELLED'?[dataset.plan]:[]),cells=active.reduce((sum,plan)=>({waiting:sum.waiting+plan.cells.waiting,running:sum.running+plan.cells.running,
           completed:sum.completed+plan.cells.completed,failed:sum.failed+plan.cells.failed}),{waiting:0,running:0,completed:0,failed:0});
@@ -356,7 +356,7 @@ export class DetectionSchedule{
           // Data that qualifies but that nothing here works on: say which of the two it is instead of showing a queue that never moves.
           :!own.length&&usable.some(dataset=>dataset.plan?.runner==='LEGACY_SCANNER')?'EXTERNAL':!own.length&&usable.some(dataset=>dataset.plan?.runner==='UNAVAILABLE')?'NOT_RUNNABLE'
           :cells.running?'RUNNING':cells.waiting?'WAITING':cells.failed&&!cells.completed?'FAILED':cells.completed?'COMPLETED':'WAITING';
-        detectors.push({key:configured.key,title:definition.title,regionId:region.id,regionTitle:region.title,state,datasets});
+        detectors.push({key:configured.key,title:definition.title,maximumResolutionMetres:definition.maximumResolutionMetres,regionId:region.id,regionTitle:region.title,state,datasets});
       }
       const inArea=detectors.flatMap(item=>item.datasets.flatMap(dataset=>dataset.plan&&dataset.plan.state!=='CANCELLED'?[dataset.plan]:[]));
       const remaining=inArea.reduce((sum,plan)=>sum+plan.cells.waiting+plan.cells.running,0),seconds=inArea.reduce((sum,plan)=>sum+(plan.remainingSeconds??0),0);
