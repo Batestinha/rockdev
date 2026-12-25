@@ -131,7 +131,7 @@ function Models({ctx, original, reload}: {ctx:Context; original:Status; reload:(
             : {last.gatePassed ? t('passed every gate', 'passou todos os critérios') : t('not promoted', 'não promovido')}</small>
           {!last.gatePassed && <ul data-reasons>{last.reasonCodes.map(code => <li key={code}>{reason(code)}</li>)}</ul>}
           {last.metrics.classes.map(kind => { const now = last.metrics.current.byClass[kind], before = last.metrics.baseline.byClass[kind]; if (!now || !before) return null
-            const line = (label:string, current:string, earlier:string, name:string) => <Row key={name} title={label} subtitle={t('What is in use', 'O que está em uso') + ': ' + earlier} end={<output data-measure={name}>{current}</output>}/>
+            const line = (label:string, current:string, earlier:string, name:string) => <Row key={name} title={label} subtitle={t('Compared with', 'Comparado com') + ': ' + earlier} end={<output data-measure={name}>{current}</output>}/>
             return <div key={kind} data-measures={kind}>
               {line(className(kind) + ' · ' + t('confirmed things it proposes', 'confirmações que propõe'), percent(now.recall), percent(before.recall), 'recall')}
               {line(t('Of what it proposes, real', 'Do que propõe, real'), percent(now.precision), percent(before.precision), 'precision')}
