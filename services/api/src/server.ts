@@ -179,6 +179,9 @@ import {ApproachNetworkBindingSchema,ApproachCoordinateSchema,ApproachSnapRadius
   RockdevParkingRetireRequestV3Schema} from '@topomare/rockdev-contracts';
 import type { DatabasePool } from "./database.js";
 import {registerGeographyCatalogueRoutes} from './rockdev/geography-catalogue-routes.js';
+import {registerLeadRoutes} from './rockdev/lead-routes.js';
+import {LeadService} from './rockdev/lead-service.js';
+import {LeadProjection} from './rockdev/lead-projection.js';
 import {
   DrawpileExternalAuthError,
   type DrawpileExternalAuthService,
@@ -365,6 +368,7 @@ export function createServer(input: {
   sharedGeography?:GeographyClient;
   /** Called after a regional configuration is installed, so the scanner grid can follow it. */
   regionalGridChanged?:()=>Promise<unknown>;
+  leadProjection?:LeadProjection;
   sharedClimbing?:ClimbingClient;
   climbingCache?:ClimbingCache|undefined;
   /** A place's original guide map image from RockDB (SOURCE_MAP media, provider CATALOG). */
@@ -952,6 +956,7 @@ export function createServer(input: {
   server.get('/v1/rockdev/geography',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{const p=geographyProfile();if(!p)return reply.code(503).send({error:'geography_not_configured'});return publicGeography(p);}));
   registerGeographicSearchRoute(server,input.sharedGeography,(request,reply,work)=>authorized(request,reply,'rockdev.view',work));
   registerGeographyCatalogueRoutes(server,authorized,input.sharedGeography,input.regionalGridChanged);
+  registerLeadRoutes(server,authorized,new LeadService(input.pool),input.leadProjection??new LeadProjection(input.pool));
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
     return reply.header('cache-control','private, no-store').send(publicMapCatalog);

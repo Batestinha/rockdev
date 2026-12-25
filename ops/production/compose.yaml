@@ -173,6 +173,8 @@ services:
       ROCKDEV_OFFLINE_SYNC_V10_ENABLED: ${ROCKDEV_OFFLINE_SYNC_V10_ENABLED:-false}
       ROCKDEV_OSM_ORIGIN: ${ROCKDEV_OSM_ORIGIN:-https://www.openstreetmap.org}
       ROCKDEV_OSM_PUBLISH_ENABLED: ${ROCKDEV_OSM_PUBLISH_ENABLED:-false}
+      # Leads follow the discovery tables in the background only when this says enabled (OPERATIONS.md, Leads).
+      ROCKDEV_LEAD_PROJECTION: ${ROCKDEV_LEAD_PROJECTION:-disabled}
       ROCKDEV_CESIUM_3D_ENABLED: ${ROCKDEV_CESIUM_3D_ENABLED:-false}
     secrets:
       - source: climbing_token

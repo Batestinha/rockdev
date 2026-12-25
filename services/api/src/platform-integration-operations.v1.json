@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "b51cdbb8a9aff20ff76e825d53101aa47b3baa4d664a11b1cbda9d2387828efd",
+  "catalogueSha256": "8031d4b71b2c481964683393ae9e7890aa0c6e8a0884889a96442b3333db986f",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3574,6 +3574,84 @@
         "group": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
         "name": "[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
       }
+    },
+    {
+      "id": "rockdev.get.v1.leads",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.leads.matches",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/matches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.leads.migration",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/migration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.leads.by-id",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/:id",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.findings",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/findings",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.findings.by-id.withdrawal",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/findings/:id/withdrawal",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.merge",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/merge",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.split",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/split",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.matches.by-id.decision",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/matches/:id/decision",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.migration",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/migration",
+      "parameterPatterns": {}
     }
   ]
 }

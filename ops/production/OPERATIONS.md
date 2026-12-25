@@ -733,3 +733,23 @@ when its heavy profile is dormant. Validate it against the exact signed
 terrain image; do not substitute a different digest to make a reader cutover
 pass until the actual discovery execution and its prior provenance are
 reconciled.
+
+## Leads
+
+Migration `424_leads.sql` adds the lead tables beside the discovery tables and changes nothing that exists. The
+discovery and opportunity tables stay the writers of scanner output, imports and the outcomes recorded through the
+current screens; triggers only note which discovery objects changed (`rockdev.lead_projection_queue`).
+
+Leads are filled and kept up to date by the API in the background, and only when `ROCKDEV_LEAD_PROJECTION=enabled`.
+Deploy with it disabled first. Then:
+
+1. Enable it and start one run: `POST /v1/rockdev/leads/migration` with `{"operation":"start","runId":"<new uuid>"}`
+   (administrator). The run queues every discovery object in batches of 2000 and the API works through the queue
+   200 objects at a time with a pause between steps. Stopping the API or disabling the switch only pauses it.
+2. Follow it with `GET /v1/rockdev/leads/migration`. When the run is `COMPLETED` its reconciliation report is there:
+   every check names an expected and an actual count. `consistent: false` means do not continue; the report says
+   which comparison disagrees. `{"operation":"report"}` makes a fresh report at any time.
+3. Running a second run later is harmless: every row it writes is keyed by the row it copies.
+
+To go back, disable the switch. The lead tables can stay; nothing reads them but the `/v1/rockdev/leads` routes.
+

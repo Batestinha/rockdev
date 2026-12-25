@@ -3,6 +3,7 @@ import {GeographyClient,GeographyProviderError} from '@topomare/geography-client
 import {bindScannerGrid} from './rockdev/regional-grid.js';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingCache,startClimbingCache} from './rockdev/climbing-cache.js';
+import {LeadProjection,startLeadProjection} from './rockdev/lead-projection.js';
 import {proxyArchiveCatalog} from './rockdev/shared-geography.js';
 import {activateGeographyProfile,loadGeographyProfile} from './rockdev/geography-profile.js';
 import {CatalogSourceImporter,startCatalogSourceImports} from './rockdev/catalog-source-importer.js';
@@ -135,7 +136,9 @@ const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.jso
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const catalogSourceImports=!config.sharedClimbing&&config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
+const leadProjection=new LeadProjection(pool);
 const server = createServer({
+  leadProjection,
   regionalGridChanged:bindRegionalGrid,
   ...(sharedClimbing?{sharedClimbing,climbingCache}:{}),
   ...(config.projectionToken?{sourceMapBytes:sourceMapBytes(config.rockdb.origin,config.projectionToken)}:{}),
@@ -178,6 +181,8 @@ const server = createServer({
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>placeExtents(pool),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(pool)}):async()=>{};
+// Leads follow the discovery tables in the background once the installation switches it on (see ops notes).
+const stopLeadProjection=process.env.ROCKDEV_LEAD_PROJECTION==='enabled'?startLeadProjection(leadProjection,error=>server.log.error({err:error},'Lead projection step retained for retry')):async()=>{};
 const stopClimbingCache=climbingCache?startClimbingCache(climbingCache,error=>server.log.error({err:error},'Climbing specialist cache retained for retry')):async()=>{};
 const stopClimbingRenders=sharedClimbing?startClimbingRenderSync(new ClimbingRenderSync(pool),error=>server.log.error({err:error,event:'climbing-render-retained-for-retry'})):async()=>{};
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
@@ -210,6 +215,7 @@ const shutdown = async (): Promise<void> => {
   await stopPublicScoutingContext();
   await stopImageryWarm();
   await stopClimbingCache();
+  await stopLeadProjection();
   await stopCatalogProjection();
   await stopCatalogSourceImports();
   await stopReviewedFactsWorker();
