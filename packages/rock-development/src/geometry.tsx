@@ -2,7 +2,7 @@ import {useState} from 'react'
 import {AdwaitaBanner, AdwaitaPreferencesGroup as Group, Button, Input} from '@topomare/ui'
 import {Check, LocateFixed, Map as MapIcon, Undo2} from 'lucide-react'
 import type {CanvasDrawing, CanvasGeometry, Context} from '@rock/contract'
-import {kindName, Read, Row, useSave} from './common.js'
+import {can, kindName, Read, Row, useSave} from './common.js'
 import {useDrawing} from './drawing-canvas.js'
 import {segment} from './records.js'
 import {centre, circle, formatArea, metresBetween, outerRing, type Outline, type Pair} from './shapes.js'
@@ -112,12 +112,17 @@ function RepositionForm({ctx, original}: {ctx:Context; original:Place}) {
   const [saved, mark] = useState(false)
   const {send, busy, alert, failure} = useSave(ctx)
   const current = (place.kind === 'BOULDER' ? place.location : place.labelPoint)?.coordinates ?? null
-  const picker = usePoint(ctx, 'position:' + place.placeId + ':' + place.aggregateRevision,
+  // The owner's rule: the first position of a boulder needs the right to add boulders; moving a placed boulder, or any
+  // cliff, is a curator's step. Nothing is offered that the owner would refuse.
+  const locked = !can(ctx, 'curate') && !saved && (place.kind !== 'BOULDER' || !!current)
+  const picker = usePoint(ctx, locked ? null : 'position:' + place.placeId + ':' + place.aggregateRevision,
     t('Position of', 'Posição de') + ' ' + (place.name || kindName(place.kind, t)), current)
   const moved = !!picker.point && (!current || metresBetween(current, picker.point) >= 0.05)
   const distance = picker.point && current ? metresBetween(current, picker.point) : null
   if (!['BOULDER', 'CLIFF'].includes(place.kind))
     return <AdwaitaBanner>{t('Only a boulder or cliff has a position of its own.', 'Só um bloco ou falésia tem posição própria.')}</AdwaitaBanner>
+  if (locked)
+    return <AdwaitaBanner>{t('This place already has a position. Moving it is a curator’s step.', 'Este local já tem posição. Movê-lo cabe a um curador.')}</AdwaitaBanner>
   function save() {
     if (!picker.point || !moved) return
     const body = {expectedAggregateRevision:place.aggregateRevision, expectedGeometryRevision:place.geometryRevision,
