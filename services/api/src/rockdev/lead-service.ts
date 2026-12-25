@@ -1,9 +1,15 @@
 // Reading and contributing to leads. Reads never return busted, resolved, excluded or superseded leads unless each
 // is asked for. Every write answers the same mutation the same way however often it arrives.
 import type {PoolClient} from 'pg';
-import {LEADS_CONTRACT,LeadDossierSchema,LeadFindingRequestSchema,LeadFindingWithdrawalRequestSchema,LeadMatchDecisionRequestSchema,LeadMergeRequestSchema,LeadResolutionRequestSchema,LeadSearchedRequestSchema,LeadSearchedWithdrawalRequestSchema,
+import {LEADS_CONTRACT,LeadConfirmationRequestSchema,LeadSearchedPageSchema,LeadSearchedQuerySchema,LeadDossierSchema,LeadFindingRequestSchema,LeadFindingWithdrawalRequestSchema,LeadMatchDecisionRequestSchema,LeadMergeRequestSchema,LeadResolutionRequestSchema,LeadSearchedRequestSchema,LeadSearchedWithdrawalRequestSchema,
   LeadMutationReceiptSchema,LeadPageSchema,LeadQuerySchema,LeadReportRequestSchema,LeadSplitRequestSchema,LeadAssessmentSchema,
-  type LeadDossier,type LeadMutationReceipt,type LeadQuery,type LeadSummary} from '@topomare/rockdev-contracts';
+  type DiscoveryCandidate,type LeadDossier,type LeadMutationReceipt,type LeadQuery,type LeadSummary} from '@topomare/rockdev-contracts';
+import {ClimbingTransportError,type ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {DiscoveryOriginSchema} from '@topomare/rockexplorer/climbing/discovery-provenance';
+import {placeCreationRecord} from '@topomare/rockexplorer/climbing/place-command';
+import {ropedCreationRecord} from '@topomare/rockexplorer/climbing/roped-command';
+import type {ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
+import {reviewOpportunity} from './opportunity-review.js';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryTransaction,discoveryUuid} from './discovery-support.js';
 import {decideLeadMatch,leadFail,mergeLeads,reconcileEvidence,refreshLeads,splitLead} from './lead-reconciliation.js';
@@ -56,8 +62,10 @@ async function once(c:Db,mutationId:string,operation:string,actor:string,request
 }
 const revisionOf=async(c:Db,id:string)=>(await c.query<{revision:number}>('SELECT revision FROM rockdev.leads WHERE id=$1',[id])).rows[0]!.revision;
 
+/** What confirming a lead needs from outside: the owner of climbing places, and the opportunity a lead came from. */
+export interface LeadConversion{owner:ClimbingClient;candidate:(candidateId:string)=>Promise<DiscoveryCandidate|null|undefined>}
 export class LeadService{
-  constructor(private readonly pool:DatabasePool){}
+  constructor(private readonly pool:DatabasePool,private readonly conversion?:LeadConversion){}
   private read<T>(work:(c:PoolClient)=>Promise<T>){return discoveryTransaction(this.pool,async c=>{await c.query("SET LOCAL statement_timeout='10s'");return work(c);});}
 
   async query(raw:unknown){
@@ -295,6 +303,138 @@ export class LeadService{
     }));
   }
 
+  /** Ground recorded as searched on leads in view. Withdrawn patches are history and are not drawn. */
+  async searchedGround(raw:unknown){
+    const query=LeadSearchedQuerySchema.parse(raw);
+    return this.read(async c=>{
+      const rows=(await c.query<Row>(`SELECT p.id,p.lead_id,p.whole,p.searched_at,
+          ST_AsGeoJSON(CASE WHEN p.whole THEN ST_SimplifyPreserveTopology(l.geometry,0.00001) ELSE p.geometry END,7)::jsonb geometry
+        FROM rockdev.lead_searched_patches p JOIN rockdev.leads l ON l.id=p.lead_id
+        WHERE l.state='ACTIVE' AND GeometryType(l.geometry)<>'POINT' AND l.geometry && ${query.west<=query.east?'ST_MakeEnvelope($1,$2,$3,$4,4326)':
+          'ST_Collect(ST_MakeEnvelope($1,$2,180,$4,4326),ST_MakeEnvelope(-180,$2,$3,$4,4326))'}
+          AND NOT EXISTS(SELECT 1 FROM rockdev.lead_searched_withdrawals w WHERE w.patch_id=p.id)
+        ORDER BY p.recorded_at DESC,p.id LIMIT $5`,[query.west,query.south,query.east,query.north,query.limit+1])).rows;
+      return LeadSearchedPageSchema.parse({contract:LEADS_CONTRACT,limited:rows.length>query.limit,
+        patches:rows.slice(0,query.limit).map(row=>({id:row.id,leadId:row.lead_id,whole:row.whole,geometry:row.geometry,searchedAt:iso(row.searched_at)}))});
+    });
+  }
+
+  /**
+   * A person confirms a single object: a new climbing place at the lead's position, or the place the catalogue
+   * already has. The owner of climbing places creates the place; nothing here writes a climbing record.
+   * A lead that came from an opportunity is converted by the opportunity's own writer, so there is one writer for
+   * that outcome while both screens exist. A lead people reported has no opportunity, and its receipt is written here.
+   */
+  async confirm(actor:string,credential:string,requested:string,raw:unknown):Promise<LeadMutationReceipt>{
+    const request=LeadConfirmationRequestSchema.parse(raw),actorId='user:'+actor,conversion=this.conversion;
+    if(!conversion)return leadFail(503,'climbing_unavailable','Climbing places cannot be reached right now.');
+    const {owner}=conversion;
+    const before=await discoveryTransaction(this.pool,async c=>{
+      const id=await this.resolve(c,requested);
+      if(!id)return leadFail(404,'lead_not_found','This lead does not exist.');
+      const prior=(await c.query<{response:LeadMutationReceipt}>("SELECT response FROM rockdev.lead_mutations WHERE mutation_id=$1 AND operation='confirm'",[request.mutationId])).rows[0];
+      const lead=(await c.query<{id:string;revision:number;state:string;resolution:string;target:'BOULDER'|'CLIFF';scope:string;legacy_object_id:string|null;
+        location:{type:'Point';coordinates:[number,number]};uncertainty_metres:number|null;place_id:string|null}>(
+        `SELECT id,revision,state,resolution,target,scope,legacy_object_id,ST_AsGeoJSON(location,7)::jsonb location,uncertainty_metres,place_id FROM rockdev.leads WHERE id=$1`,[id])).rows[0]!;
+      const evidence=(await c.query<{id:string;legacy_candidate_id:string|null}>(`SELECT e.id,e.legacy_candidate_id FROM rockdev.lead_evidence e
+        JOIN rockdev.lead_evidence_links k ON k.evidence_id=e.id WHERE k.lead_id=$1 AND k.currency='CURRENT'`,[id])).rows;
+      const effective=lead.legacy_object_id?(await c.query<{id:string}>('SELECT id FROM rockdev.discovery_effective_candidate_read(ARRAY[$1::uuid])',[lead.legacy_object_id])).rows[0]?.id??null:null;
+      // What the opportunity's writer already holds for this object: an attempt whose answer was lost is taken up
+      // where it stopped, with the evidence it was started with.
+      const consumed=lead.legacy_object_id?(await c.query<{request_id:string;outcome:string;place_id:string|null}>(
+        'SELECT request_id,outcome,place_id FROM rockdev.opportunity_consumptions WHERE object_id=$1',[lead.legacy_object_id])).rows[0]:undefined;
+      const intent=lead.legacy_object_id?(await c.query<{request_id:string;evidence:DiscoveryCandidate}>(
+        'SELECT request_id,evidence FROM rockdev.opportunity_conversion_intents WHERE object_id=$1',[lead.legacy_object_id])).rows[0]:undefined;
+      return {lead,evidence,effective,consumed,intent,replay:Boolean(prior)};
+    });
+    const {lead}=before,id=lead.id;
+    if(!before.replay){
+      if(lead.state!=='ACTIVE')leadFail(409,'lead_removed','This lead is no longer in use.');
+      if(lead.revision!==request.expectedRevision)leadFail(409,'lead_changed','This lead changed since it was read.',{leadId:id,revision:lead.revision});
+      if(lead.resolution!=='OPEN')leadFail(409,'lead_not_open','This lead is already closed.',{resolution:lead.resolution});
+      if(lead.scope!=='OBJECT')leadFail(409,'lead_not_an_object','An area stays open: add the places found inside it.');
+      const known=new Set(before.evidence.map(row=>row.id));
+      if(request.evidenceIds.some(evidenceId=>!known.has(evidenceId)))leadFail(409,'lead_evidence_not_in_use','Some of the chosen evidence is not in use for this lead.');
+    }
+    const evidenceIds=request.evidenceIds.length?request.evidenceIds:before.evidence.map(row=>row.id);
+    const carried={evidenceIds,location:lead.location,uncertaintyMetres:lead.uncertainty_metres,...(request.note?{note:request.note}:{})};
+    const place=request.place;
+    try{
+      if(place.mode==='LINK'){
+        const known=await owner.editorRecord(credential,place.placeId);
+        if(known.kind!==lead.target||known.stage==='ARCHIVED')leadFail(409,'lead_place_mismatch',`Choose a ${lead.target==='CLIFF'?'cliff':'boulder'} that is still in the catalogue.`);
+        return await discoveryTransaction(this.pool,c=>once(c,request.mutationId,'confirm',actorId,{id,request},async()=>{
+          await this.close(c,id,request.expectedRevision,'ALREADY_KNOWN','LINK',known.id,lead.target,actorId,request.mutationId,{...carried,linkedBy:'PERSON'});
+          return {leadId:id,revision:await revisionOf(c,id),placeId:known.id,placeCreated:false};
+        }));
+      }
+      if(lead.legacy_object_id){
+        let placeId=before.consumed?.request_id===request.mutationId&&before.consumed.outcome==='SUCCEEDED'?before.consumed.place_id:null;
+        if(!placeId){
+          const candidate=before.intent?.request_id===request.mutationId?before.intent.evidence:before.effective?await conversion.candidate(before.effective):null;
+          if(!candidate)return leadFail(409,'lead_evidence_unavailable','The evidence behind this lead is not available. It cannot be confirmed from here.');
+          const created=await reviewOpportunity(this.pool,owner,credential,actor,candidate,{requestId:request.mutationId,
+            expectedObservationRevision:candidate.observationRevision,name:place.name,lifecycle:'DEVELOPMENT_STARTED',...(place.parentId?{parentId:place.parentId}:{})});
+          if(!('place' in created))return leadFail(409,'lead_not_open','This lead is already closed.');
+          placeId=created.place.placeId;
+        }
+        const made=placeId;
+        return await discoveryTransaction(this.pool,c=>once(c,request.mutationId,'confirm',actorId,{id,request},async()=>{
+          // The opportunity's receipt is brought across now, so the lead reads as confirmed in the same answer.
+          await c.query("SELECT pg_advisory_xact_lock(hashtextextended('rockdev:lead-projection',0))");
+          const leads=(await c.query<{leads:string[]}>('SELECT rockdev.lead_project($1::uuid[]) leads',[[lead.legacy_object_id]])).rows[0]!.leads;
+          await refreshLeads(c,leads);
+          return {leadId:id,revision:await revisionOf(c,id),placeId:made,placeCreated:true};
+        }));
+      }
+      const placeId=discoveryUuid('lead-place:'+id);
+      let record:ClimbingRecord;
+      if(lead.target==='CLIFF'){
+        if(!place.parentId)return leadFail(400,'cliff_sector_required','A cliff is created inside a sector. Choose the sector.');
+        const parent=await owner.editorRecord(credential,place.parentId);
+        if(parent.kind!=='SECTOR'||parent.stage==='ARCHIVED')return leadFail(400,'cliff_sector_required','A cliff is created inside a sector. Choose the sector.');
+        record=ropedCreationRecord(placeId,'CLIFF',parent.id,place.name);
+        record.spatial={point:lead.location,footprint:null,precision:'APPROXIMATE',horizontalUncertaintyMetres:null,evidenceIds:[]};
+      }else record=placeCreationRecord({operation:'CREATE_PLACE',id:placeId,kind:'BOULDER',name:place.name,description:'',parentId:null,expectedParentRevision:null,
+        position:lead.location,horizontalUncertaintyMetres:null,method:'MANUAL',observedAt:null,radiusMetres:null});
+      // The place's identity comes from the lead, so a second attempt after a lost answer finds what the first one made.
+      const existing=await owner.editorRecord(credential,placeId).catch(error=>{if(error instanceof ClimbingTransportError&&error.status===404)return null;throw error;});
+      if(!existing)await owner.batch(credential,{mutationId:request.mutationId,reason:`Confirm reported ${lead.target.toLowerCase()} lead ${id}`,commands:[{operation:'CREATE',record}]});
+      const receipt=await discoveryTransaction(this.pool,c=>once(c,request.mutationId,'confirm',actorId,{id,request},async()=>{
+        const resolutionId=await this.close(c,id,request.expectedRevision,'CONFIRMED','CONVERSION',placeId,lead.target,actorId,request.mutationId,{...carried,name:place.name});
+        const origin=DiscoveryOriginSchema.parse({leadId:id,leadKind:'OPPORTUNITY',scope:'DIRECT',target:lead.target,outcome:'SUCCEEDED',sourceOwner:'ROCKDEV',
+          consumedAt:new Date().toISOString(),pipeline:'HUMAN_REPORT',title:'Lead reported by a person'});
+        await c.query(`INSERT INTO rockdev.lead_discoveries(lead_id,place_id,place_kind,origin,source) VALUES($1,$2,$3,$4,'lead_confirmation') ON CONFLICT DO NOTHING`,
+          [id,placeId,lead.target,JSON.stringify({...origin,resolutionId,...carried})]);
+        await c.query('INSERT INTO rockdev.lead_origin_outbox(lead_id,place_id,origin) VALUES($1,$2,$3) ON CONFLICT DO NOTHING',[id,placeId,JSON.stringify(origin)]);
+        await refreshLeads(c,[id]);
+        return {leadId:id,revision:await revisionOf(c,id),placeId,placeCreated:true,resolutionId};
+      }));
+      // Best effort now; what is not delivered here goes with the next round of the outbox.
+      await discoveryTransaction(this.pool,c=>deliverLeadOrigins(c,owner)).catch(()=>undefined);
+      return receipt;
+    }catch(error){
+      if(error instanceof ClimbingTransportError)return leadFail(error.status>=400&&error.status<600?error.status:502,error.code,error.detail??'The climbing catalogue did not accept this.',
+        error.reason?{reason:error.reason}:{});
+      throw error;
+    }
+  }
+  /** One closing receipt on a lead, written under its lock after checking that it is still open. */
+  private async close(c:Db,id:string,expectedRevision:number,resolution:'CONFIRMED'|'ALREADY_KNOWN',basis:'CONVERSION'|'LINK',placeId:string,placeKind:string,
+    actorId:string,mutationId:string,detail:Record<string,unknown>){
+    const lead=(await c.query<{revision:number;state:string;resolution:string}>('SELECT revision,state,resolution FROM rockdev.leads WHERE id=$1 FOR UPDATE',[id])).rows[0]!;
+    if(lead.state!=='ACTIVE')leadFail(409,'lead_removed','This lead is no longer in use.');
+    if(lead.resolution!=='OPEN')leadFail(409,'lead_not_open','This lead is already closed.',{resolution:lead.resolution});
+    if(lead.revision!==expectedRevision)leadFail(409,'lead_changed','This lead changed since it was read.',{leadId:id,revision:lead.revision});
+    const inForce=(await c.query<{id:string}>(`SELECT r.id FROM rockdev.lead_resolutions r WHERE r.lead_id IN (SELECT member_id FROM rockdev.lead_family(ARRAY[$1::uuid]))
+      AND r.basis<>'MATCH_RETIRED' ORDER BY r.recorded_at DESC,r.id DESC LIMIT 1`,[id])).rows[0]?.id??null;
+    const resolutionId=discoveryUuid('lead-resolution:'+mutationId);
+    await c.query(`INSERT INTO rockdev.lead_resolutions(id,lead_id,resolution,basis,place_id,place_kind,actor_id,mutation_id,supersedes,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+      [resolutionId,id,resolution,basis,placeId,placeKind,actorId,mutationId,inForce,JSON.stringify(detail)]);
+    await refreshLeads(c,[id]);
+    return resolutionId;
+  }
+
   async merge(actor:string,id:string,raw:unknown){
     const request=LeadMergeRequestSchema.parse(raw),actorId='user:'+actor;
     return discoveryTransaction(this.pool,c=>once(c,request.mutationId,'merge',actorId,{id,request},()=>
@@ -309,6 +449,14 @@ export class LeadService{
     const request=LeadMatchDecisionRequestSchema.parse(raw),actorId='user:'+actor;
     return discoveryTransaction(this.pool,c=>once(c,request.mutationId,'match.decide',actorId,{matchId,request},async()=>
       ({...await decideLeadMatch(c,matchId,request.decision,actorId,request.mutationId,request.reason),matchIds:[matchId]})));
+  }
+}
+/** Hand each confirmed lead's origin to its place. Delivery is repeated until the owner has it. */
+export async function deliverLeadOrigins(c:Db,owner:ClimbingClient){
+  const pending=(await c.query<{lead_id:string;place_id:string;origin:unknown}>('SELECT lead_id,place_id,origin FROM rockdev.lead_origin_outbox WHERE delivered_at IS NULL ORDER BY recorded_at LIMIT 25')).rows;
+  for(const row of pending){
+    await owner.attachDiscoveryOrigins({placeId:row.place_id,origins:[row.origin]});
+    await c.query('UPDATE rockdev.lead_origin_outbox SET delivered_at=clock_timestamp() WHERE lead_id=$1 AND place_id=$2 AND delivered_at IS NULL',[row.lead_id,row.place_id]);
   }
 }
 /** Data coverage and detector processing coverage belong to the datasets and the detectors. Until they are measured

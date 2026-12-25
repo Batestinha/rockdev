@@ -210,6 +210,27 @@ export const LeadSearchedWithdrawalRequestSchema=z.object({mutationId:UuidSchema
 export const LeadResolutionRequestSchema=z.object({
   mutationId:UuidSchema,expectedRevision:z.number().int().positive(),resolution:z.enum(['COMPLETED','BUSTED','OPEN']),reason:Note.default(''),
 }).strict();
+/** Confirming a single object: a new climbing place at the lead's position, or the place the catalogue already has.
+ * An area is never confirmed: places found inside it are added and it stays open. */
+export const LeadConfirmationRequestSchema=z.object({
+  mutationId:UuidSchema,expectedRevision:z.number().int().positive(),
+  place:z.discriminatedUnion('mode',[
+    z.object({mode:z.literal('CREATE'),name:z.string().trim().min(1).max(240),parentId:z.string().min(1).max(512).optional()}).strict(),
+    z.object({mode:z.literal('LINK'),placeId:z.string().min(1).max(512)}).strict(),
+  ]),
+  /** The evidence the person stands behind. None named means all evidence in use. */
+  evidenceIds:z.array(UuidSchema).max(64).default([]),note:Note.default(''),
+}).strict();
+export const LeadSearchedQuerySchema=z.object({
+  west:z.coerce.number().min(-180).max(180),south:z.coerce.number().min(-90).max(90),
+  east:z.coerce.number().min(-180).max(180),north:z.coerce.number().min(-90).max(90),
+  limit:z.coerce.number().int().min(1).max(2000).default(1000),
+}).strict().refine(q=>q.south<=q.north,'south must not exceed north');
+/** Ground people recorded as searched on leads, as shapes for the map. A patch that covers all of its lead carries
+ * the lead's own shape. */
+export const LeadSearchedPageSchema=z.object({contract:z.literal(LEADS_CONTRACT),
+  patches:z.array(z.object({id:UuidSchema,leadId:UuidSchema,whole:z.boolean(),geometry:LeadShapeSchema,searchedAt:IsoDateTimeSchema}).strict()),
+  limited:z.boolean()}).strict();
 export const LeadMergeRequestSchema=z.object({
   mutationId:UuidSchema,expectedRevision:z.number().int().positive(),
   others:z.array(z.object({id:UuidSchema,expectedRevision:z.number().int().positive()}).strict()).min(1).max(16),reason:Note.min(1),
@@ -222,6 +243,8 @@ export const LeadMutationReceiptSchema=z.object({
   contract:z.literal(LEADS_CONTRACT),operation:z.string(),leadId:UuidSchema,revision:z.number().int().positive(),
   replayed:z.boolean(),createdLeadId:UuidSchema.optional(),findingId:UuidSchema.optional(),matchIds:z.array(UuidSchema).optional(),
   patchId:UuidSchema.optional(),resolutionId:UuidSchema.optional(),
+  /** The climbing place a confirmation created or linked. */
+  placeId:z.string().optional(),placeCreated:z.boolean().optional(),
 }).strict();
 export type LeadMutationReceipt=z.infer<typeof LeadMutationReceiptSchema>;
 

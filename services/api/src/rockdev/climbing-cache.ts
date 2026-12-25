@@ -6,6 +6,7 @@ import {areaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest} from './discovery-support.js';
 import {consumeAreaOpportunities,deliverOpportunityProvenance} from './opportunity-consumption.js';
+import {deliverLeadOrigins} from './lead-service.js';
 import {writeCorePointEvidence} from './discovery-core-learning.js';
 
 /** The cursor and every derived learning input commit together. A retry cannot
@@ -75,7 +76,7 @@ export class ClimbingCache{
     const page=await this.client.replica('rockdev-cache',{after:state.through,limit:100});
     await applyClimbingReplica(c,state.through,page,!this.guideTrailsReconciled,this.progressiveAreas);await c.query('COMMIT');this.guideTrailsReconciled=true;
     await this.deliver(()=>deliverGuideTrailUpdates(c,this.client));
-    await this.deliver(()=>deliverOpportunityProvenance(c,this.client));return page.hasMore;
+    await this.deliver(()=>deliverOpportunityProvenance(c,this.client));await this.deliver(()=>deliverLeadOrigins(c,this.client));return page.hasMore;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
 }
 export function startClimbingCache(service:ClimbingCache,onError:(error:unknown)=>void){

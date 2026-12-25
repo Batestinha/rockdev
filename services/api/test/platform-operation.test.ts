@@ -28,6 +28,8 @@ describe("Platform operation projection", () => {
     ['POST', '/v1/rockdev/leads/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/searched', 'rockdev.post.v1.leads.by-id.searched'],
     ['POST', '/v1/rockdev/leads/searched/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/withdrawal', 'rockdev.post.v1.leads.searched.by-id.withdrawal'],
     ['POST', '/v1/rockdev/leads/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/resolution', 'rockdev.post.v1.leads.by-id.resolution'],
+    ['POST', '/v1/rockdev/leads/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/confirmation', 'rockdev.post.v1.leads.by-id.confirmation'],
+    ['GET', '/v1/rockdev/leads/searched?west=-9&south=38&east=-8&north=39', 'rockdev.get.v1.leads.searched'],
     ['GET', '/v1/rockdev/search-areas?busted=true', 'rockdev.get.v1.search-areas'],
     ['POST', '/v1/rockdev/search-areas/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/exploration', 'rockdev.post.v1.search-areas.by-id.exploration'],
     ['GET', '/v1/rockdev/geography/archives/protomaps-world.pmtiles', 'rockdev.get.v1.geography.archive'],

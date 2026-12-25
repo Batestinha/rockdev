@@ -957,7 +957,8 @@ export function createServer(input: {
   server.get('/v1/rockdev/geography',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{const p=geographyProfile();if(!p)return reply.code(503).send({error:'geography_not_configured'});return publicGeography(p);}));
   registerGeographicSearchRoute(server,input.sharedGeography,(request,reply,work)=>authorized(request,reply,'rockdev.view',work));
   registerGeographyCatalogueRoutes(server,authorized,input.sharedGeography,input.regionalGridChanged);
-  registerLeadRoutes(server,authorized,new LeadService(input.pool),input.leadProjection??new LeadProjection(input.pool));
+  registerLeadRoutes(server,authorized,new LeadService(input.pool,input.sharedClimbing?{owner:input.sharedClimbing,candidate:id=>discovery.candidate(id,true)}:undefined),
+    input.leadProjection??new LeadProjection(input.pool),climbingCredential);
   registerSearchAreaRoutes(server,authorized,new SearchAreas(input.pool,input.sharedClimbing),climbingCredential,domainError);
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});

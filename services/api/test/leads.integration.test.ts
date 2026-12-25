@@ -8,12 +8,14 @@ import {consumeAreaOpportunities,deliverOpportunityProvenance} from '../src/rock
 import {reviewOpportunity} from '../src/rockdev/opportunity-review.js';
 import {applyClimbingReplica} from '../src/rockdev/climbing-cache.js';
 import {LeadProjection} from '../src/rockdev/lead-projection.js';
-import {LeadService} from '../src/rockdev/lead-service.js';
+import {LeadService,deliverLeadOrigins} from '../src/rockdev/lead-service.js';
 import {reconcileEvidence,refreshLeads} from '../src/rockdev/lead-reconciliation.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import type {DatabasePool} from '../src/database.js';
-import type {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingTransportError,type ClimbingClient} from '@topomare/rockexplorer/climbing/client';
+import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';
+import {ClimbingEditorPlacesIndex} from '@topomare/rockexplorer/climbing/editor-places';
 import {ClimbingRecordSchema,type ClimbingRecord} from '@topomare/rockexplorer/climbing/model';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
@@ -425,6 +427,91 @@ describe.skipIf(!file)('leads',()=>{
     expect(report).toMatchObject({consistent:true,source:{areaFirstFinds:1,areaDiscoveries:3},
       outcomes:{reopenedFirstFinds:1,firstFindsStillClosed:0,areaDiscoveries:3,areaDiscoveriesNotKept:0,explicitResolutions:4,searchedPatches:2,leadsWithSearchedGround:2}});
     expect((await c.query('SELECT count(*)::int n FROM rockdev.lead_resolutions WHERE basis=\'PROGRESSIVE_REOPEN\'')).rows[0].n).toBe(1);
+  }));
+
+  it('confirms a single object as a new place or as a known one, through the owner of climbing places, once',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    await publish(c,pool,'a',[direct('detected',at(2000)),{...area('bedrock',square(4000,100)),location:at(4050,50)}]);
+    const projection=new LeadProjection(pool),discovery=new DiscoveryService(pool);
+    await settle(projection);
+    const records=new Map<string,ClimbingRecord>(),known=place('BOULDER',at(900)),cliff=place('CLIFF',at(950)),origins:unknown[]=[];
+    records.set(known.id,known);records.set(cliff.id,cliff);
+    const batch=vi.fn(async(_credential:string,request:{commands:{record:ClimbingRecord}[]})=>{const record=request.commands[0]!.record;records.set(record.id,record);return {records:[record],sequence:'1',replayed:false};});
+    const editorRecord=vi.fn(async(_credential:string,id:string)=>{const record=records.get(id);if(!record)throw new ClimbingTransportError(404,'not_found');return record;});
+    const editorPlace=vi.fn(async(_credential:string,id:string)=>({place:new ClimbingEditorPlacesIndex(new ClimbingExplorerIndex([...records.values()].map(record=>({record,updatedAt:new Date().toISOString()})),new Map(),'1')).place(id)}));
+    const attachDiscoveryOrigins=vi.fn(async(input:unknown)=>{origins.push(input);});
+    const owner={batch,editorRecord,editorPlace,attachDiscoveryOrigins} as unknown as ClimbingClient;
+    const service=new LeadService(pool,{owner,candidate:id=>discovery.candidate(id,true)}),ann=randomUUID();
+    await c.query('SET LOCAL ROLE rockdev_api');
+    const report=(east:number,extra:Record<string,unknown>={})=>({mutationId:randomUUID(),target:'BOULDER',scope:'OBJECT',geometry:at(east),uncertaintyMetres:5,certainty:'SEEN',note:'Block by the path',...extra});
+    const refused=async(work:Promise<unknown>,code:string)=>expect(await work.then(()=>null,error=>error.code)).toBe(code);
+
+    // A lead a person reported: the place is made by the owner, at the lead's position, and is told where it came from.
+    const seen=await service.report(ann,report(0)),evidenceId=(await c.query('SELECT evidence_id FROM rockdev.lead_evidence_links WHERE lead_id=$1',[seen.leadId])).rows[0].evidence_id;
+    const confirmation={mutationId:randomUUID(),expectedRevision:seen.revision,place:{mode:'CREATE',name:'Bloco do Caminho'},evidenceIds:[evidenceId],note:'Solid granite'};
+    await refused(service.confirm(ann,'credential',seen.leadId,{...confirmation,expectedRevision:seen.revision+1}),'lead_changed');
+    await refused(service.confirm(ann,'credential',seen.leadId,{...confirmation,evidenceIds:[randomUUID()]}),'lead_evidence_not_in_use');
+    expect(batch).not.toHaveBeenCalled();
+    const confirmed=await service.confirm(ann,'credential',seen.leadId,confirmation);
+    expect(confirmed).toMatchObject({operation:'confirm',replayed:false,leadId:seen.leadId,placeCreated:true});
+    const made=records.get(confirmed.placeId!)!;
+    expect(made).toMatchObject({kind:'BOULDER',name:'Bloco do Caminho',spatial:{point:at(0)}});
+    expect(await leadRow(c,seen.leadId)).toMatchObject({resolution:'CONFIRMED',place_id:made.id,discovery_count:1});
+    expect((await c.query('SELECT resolution,basis,place_id,place_kind,detail FROM rockdev.lead_resolutions WHERE lead_id=$1',[seen.leadId])).rows).toEqual([
+      {resolution:'CONFIRMED',basis:'CONVERSION',place_id:made.id,place_kind:'BOULDER',detail:expect.objectContaining({evidenceIds:[evidenceId],note:'Solid granite',name:'Bloco do Caminho'})}]);
+    expect(origins).toEqual([{placeId:made.id,origins:[expect.objectContaining({leadId:seen.leadId,leadKind:'OPPORTUNITY',scope:'DIRECT',target:'BOULDER',outcome:'SUCCEEDED',sourceOwner:'ROCKDEV',pipeline:'HUMAN_REPORT'})]}]);
+    expect((await c.query('SELECT delivered_at IS NOT NULL delivered FROM rockdev.lead_origin_outbox')).rows).toEqual([{delivered:true}]);
+    // The same request again answers the same and makes nothing; a different one finds the lead closed.
+    expect(await service.confirm(ann,'credential',seen.leadId,confirmation)).toMatchObject({replayed:true,placeId:made.id});
+    expect(batch).toHaveBeenCalledTimes(1);expect(origins).toHaveLength(1);
+    await refused(service.confirm(ann,'credential',seen.leadId,{...confirmation,mutationId:randomUUID(),expectedRevision:confirmed.revision}),'lead_not_open');
+    // An answer lost after the owner made the place: the second attempt finds the place and finishes the receipt.
+    const lost=await service.report(ann,report(300)),lostRequest={mutationId:randomUUID(),expectedRevision:lost.revision,place:{mode:'CREATE',name:'Bloco Perdido'}};
+    attachDiscoveryOrigins.mockRejectedValueOnce(new Error('owner away'));
+    const lostReceipt=await service.confirm(ann,'credential',lost.leadId,lostRequest);
+    expect((await c.query('SELECT count(*)::int n FROM rockdev.lead_origin_outbox WHERE delivered_at IS NULL')).rows[0].n).toBe(1);
+    await deliverLeadOrigins(c,owner);
+    expect((await c.query('SELECT count(*)::int n FROM rockdev.lead_origin_outbox WHERE delivered_at IS NULL')).rows[0].n).toBe(0);
+    expect(origins.at(-1)).toMatchObject({placeId:lostReceipt.placeId});
+
+    // The catalogue already has it: only a person says so, and only for a place of the same kind.
+    const same=await service.report(ann,report(600)),link={mutationId:randomUUID(),expectedRevision:same.revision,place:{mode:'LINK',placeId:known.id}};
+    await refused(service.confirm(ann,'credential',same.leadId,{...link,place:{mode:'LINK',placeId:cliff.id}}),'lead_place_mismatch');
+    await refused(service.confirm(ann,'credential',same.leadId,{...link,place:{mode:'LINK',placeId:randomUUID()}}),'not_found');
+    expect(await service.confirm(ann,'credential',same.leadId,link)).toMatchObject({placeId:known.id,placeCreated:false,replayed:false});
+    expect(await leadRow(c,same.leadId)).toMatchObject({resolution:'ALREADY_KNOWN',place_id:known.id});
+    expect((await c.query("SELECT basis,detail->>'linkedBy' by FROM rockdev.lead_resolutions WHERE lead_id=$1",[same.leadId])).rows).toEqual([{basis:'LINK',by:'PERSON'}]);
+    expect(batch).toHaveBeenCalledTimes(2);
+
+    // A lead that came from an opportunity is converted by the opportunity's writer: one consumption, one place.
+    const detected=(await c.query("SELECT l.id,l.revision,l.legacy_object_id FROM rockdev.leads l WHERE l.legacy_object_id IS NOT NULL AND l.scope='OBJECT'")).rows[0];
+    const convert={mutationId:randomUUID(),expectedRevision:detected.revision,place:{mode:'CREATE',name:'Detected block'}};
+    const converted=await service.confirm(ann,'credential',detected.id,convert);
+    expect(converted).toMatchObject({placeCreated:true,replayed:false});
+    expect((await c.query('SELECT outcome,place_id,request_id FROM rockdev.opportunity_consumptions WHERE object_id=$1',[detected.legacy_object_id])).rows).toEqual([{outcome:'SUCCEEDED',place_id:converted.placeId,request_id:convert.mutationId}]);
+    expect(await leadRow(c,detected.id)).toMatchObject({resolution:'CONFIRMED',place_id:converted.placeId});
+    expect((await c.query('SELECT basis,source_table FROM rockdev.lead_resolutions WHERE lead_id=$1',[detected.id])).rows).toEqual([{basis:'CONVERSION',source_table:'opportunity_consumptions'}]);
+    expect(await service.confirm(ann,'credential',detected.id,convert)).toMatchObject({replayed:true,placeId:converted.placeId});
+    expect(batch).toHaveBeenCalledTimes(3);
+    // The opportunity map no longer offers it.
+    expect((await discovery.candidate((await c.query('SELECT id FROM rockdev.discovery_candidates WHERE object_id=$1',[detected.legacy_object_id])).rows[0].id,true))?.candidateId).toBeDefined();
+    expect((await service.query(view)).leads.map(l=>l.id)).not.toContain(detected.id);
+
+    // An area is never confirmed, and without the owner nothing is.
+    const bedrock=(await c.query("SELECT id,revision FROM rockdev.leads WHERE scope='AREA'")).rows[0];
+    await refused(service.confirm(ann,'credential',bedrock.id,{mutationId:randomUUID(),expectedRevision:bedrock.revision,place:{mode:'CREATE',name:'No'}}),'lead_not_an_object');
+    await refused(new LeadService(pool).confirm(ann,'credential',bedrock.id,{mutationId:randomUUID(),expectedRevision:bedrock.revision,place:{mode:'CREATE',name:'No'}}),'climbing_unavailable');
+
+    // Searched ground comes back as shapes for the map; a withdrawn patch does not.
+    const whole=randomUUID(),part=randomUUID();
+    const first=await service.recordSearched(ann,bedrock.id,{mutationId:randomUUID(),patchId:part,whole:false,geometry:square(4000,50),note:''});
+    await service.recordSearched(ann,bedrock.id,{mutationId:randomUUID(),patchId:whole,whole:true,note:''});
+    const box={west:'-10',south:'39',east:'-7',north:'41'};
+    expect((await service.searchedGround(box)).patches.map(p=>[p.id,p.whole,p.geometry.type]).sort()).toEqual([[part,false,'MultiPolygon'],[whole,true,'Polygon']].sort());
+    await service.withdrawSearched(ann,part,{mutationId:randomUUID(),reason:''});
+    expect((await service.searchedGround(box)).patches.map(p=>p.id)).toEqual([whole]);
+    expect((await service.searchedGround({west:'10',south:'39',east:'11',north:'41'})).patches).toEqual([]);
+    expect(first.patchId).toBe(part);
+    expect((await projection.report()).checks.filter(check=>!check.agrees)).toEqual([]);
   }));
 
   it('sorts by each offered order with unknown values last, and pages without repeating or skipping',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "55bf2951f32679c69d8961b8dec2802ff8de8541c8f233211773703a5ca5b509",
+  "catalogueSha256": "4e5c2f6c05c730c8b2a0562bfbc6a628698a410f5b460a4b6fca3fe54c053875",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3676,6 +3676,20 @@
       "parameterPatterns": {
         "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.confirmation",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/confirmation",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.leads.searched",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/searched",
+      "parameterPatterns": {}
     },
     {
       "id": "rockdev.get.v1.search-areas",

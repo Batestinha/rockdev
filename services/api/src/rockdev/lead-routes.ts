@@ -11,7 +11,7 @@ import type {LeadProjection} from './lead-projection.js';
 type Authorized=<T>(request:FastifyRequest,reply:FastifyReply,permission:RockdevPermissionKey,operation:(actor:RockdevActor)=>Promise<T>)=>Promise<T|FastifyReply>;
 const Id=z.object({id:z.string().uuid()}).strict();
 
-export function registerLeadRoutes(server:FastifyInstance,authorized:Authorized,leads:LeadService,projection:LeadProjection){
+export function registerLeadRoutes(server:FastifyInstance,authorized:Authorized,leads:LeadService,projection:LeadProjection,credential?:(request:FastifyRequest)=>string){
   const route=(method:'get'|'post',path:string,permission:RockdevPermissionKey,handler:(request:FastifyRequest,actor:RockdevActor,reply:FastifyReply)=>Promise<unknown>)=>
     server[method](path,{bodyLimit:512*1024},async(request,reply)=>authorized(request,reply,permission,async actor=>{
       reply.header('cache-control','private, no-store');
@@ -29,6 +29,7 @@ export function registerLeadRoutes(server:FastifyInstance,authorized:Authorized,
     return leads.matches(query.state,query.limit);
   });
   route('get','/v1/rockdev/leads/migration','rockdev.view',()=>projection.status());
+  route('get','/v1/rockdev/leads/searched','rockdev.view',request=>leads.searchedGround(request.query));
   route('get','/v1/rockdev/leads/:id','rockdev.view',async(request,_actor,reply)=>
     await leads.dossier(Id.parse(request.params).id)??reply.code(404).send({error:'lead_not_found',message:'This lead does not exist.'}));
   // Contributions: whoever may add places may report leads and record what they found.
@@ -40,6 +41,11 @@ export function registerLeadRoutes(server:FastifyInstance,authorized:Authorized,
   route('post','/v1/rockdev/leads/:id/searched','rockdev.location.create',(request,actor)=>leads.recordSearched(actor.topomareUserId,Id.parse(request.params).id,request.body));
   route('post','/v1/rockdev/leads/searched/:id/withdrawal','rockdev.location.create',(request,actor)=>leads.withdrawSearched(actor.topomareUserId,Id.parse(request.params).id,request.body));
   route('post','/v1/rockdev/leads/:id/resolution','rockdev.location.transition',(request,actor)=>leads.resolveLead(actor.topomareUserId,Id.parse(request.params).id,request.body));
+  // Confirming creates or names a climbing place, so it asks for what adding a place asks for. The owner of climbing
+  // places checks the person's own credential again.
+  route('post','/v1/rockdev/leads/:id/confirmation','rockdev.location.create',(request,actor,reply)=>credential
+    ?leads.confirm(actor.topomareUserId,credential(request),Id.parse(request.params).id,request.body)
+    :Promise.resolve(reply.code(503).send({error:'climbing_unavailable',message:'Climbing places cannot be reached right now.'})));
   // Identity is a curator's decision.
   route('post','/v1/rockdev/leads/:id/merge','rockdev.curate',(request,actor)=>leads.merge(actor.topomareUserId,Id.parse(request.params).id,request.body));
   route('post','/v1/rockdev/leads/:id/split','rockdev.curate',(request,actor)=>leads.split(actor.topomareUserId,Id.parse(request.params).id,request.body));
