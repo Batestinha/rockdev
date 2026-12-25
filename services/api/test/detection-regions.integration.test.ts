@@ -30,8 +30,8 @@ describe.skipIf(!file)('detection across regions',()=>{
     expect(plans.map(plan=>[plan.region_id,plan.dataset_key,plan.detector_key,plan.runner].join(' '))).toEqual([
       'fixture-austral austral-elevation elevation-escarpments BUILT_IN','fixture-austral austral-features feature-import BUILT_IN','fixture-austral austral-tracks feature-import BUILT_IN',
       'fixture-spain spain-elevation elevation-escarpments BUILT_IN','fixture-spain spain-features feature-import BUILT_IN',
+      'fixture-spain spain-geology geology-interpretation BUILT_IN','fixture-spain spain-leads feature-import BUILT_IN',
       // Qualifying data with nothing here to run the detector on it: planned, so it shows, and never queued.
-      'fixture-spain spain-geology geology-interpretation UNAVAILABLE','fixture-spain spain-leads feature-import BUILT_IN',
       'fixture-spain spain-points lidar-objects UNAVAILABLE','fixture-spain spain-points terrain-morphology UNAVAILABLE',
       // Portugal's datasets are its existing integrations: their scanner stays the one writer.
       'portugal dgt-lidar-points elevation-escarpments LEGACY_SCANNER','portugal dgt-lidar-points lidar-objects LEGACY_SCANNER','portugal dgt-lidar-points terrain-morphology LEGACY_SCANNER',
@@ -49,9 +49,9 @@ describe.skipIf(!file)('detection across regions',()=>{
     for(let rounds=0;;rounds++){const outcome=await schedule.runOne();if(outcome==='IDLE')break;expect(outcome).not.toBe('FAILED');if(rounds>300)throw new Error('The schedule did not settle');}
     const cells=(await c.query<{region_id:string;state:string;n:number}>(`SELECT p.region_id,c.state,count(*)::int n FROM rockdev.detection_cells c JOIN rockdev.detection_plans p ON p.id=c.plan_id GROUP BY 1,2 ORDER BY 1,2`)).rows;
     // Six cells of the southern grid and two of Spain's hold elevation; each import is one piece of work. Nothing is queued for Portugal.
-    expect(cells).toEqual([{region_id:'fixture-austral',state:'COMPLETED',n:8},{region_id:'fixture-spain',state:'COMPLETED',n:4}]);
-    const leads=(await c.query<{region_id:string;target:string;scope:string;height:number|null;confidence:number|null;x:number;y:number;sources:string[];current:number}>(`
-      SELECT l.region_id,l.target,l.scope,l.height_metres height,l.confidence,ST_X(l.location) x,ST_Y(l.location) y,l.sources,
+    expect(cells).toEqual([{region_id:'fixture-austral',state:'COMPLETED',n:8},{region_id:'fixture-spain',state:'COMPLETED',n:5}]);
+    const leads=(await c.query<{region_id:string;target:string;scope:string;height:number|null;confidence:number|null;x:number;y:number;sources:string[];current:number;geology:{lithologies:string[];suitability:string;explanation:string[]}}>(`
+      SELECT l.region_id,l.target,l.scope,l.height_metres height,l.confidence,ST_X(l.location) x,ST_Y(l.location) y,l.sources,(SELECT a.assessment->'geology' FROM rockdev.lead_assessments a WHERE a.id=l.assessment_id) geology,
         (SELECT count(*)::int FROM rockdev.lead_evidence_links k WHERE k.lead_id=l.id AND k.currency='CURRENT') current FROM rockdev.leads l ORDER BY l.region_id,l.target,x`)).rows;
     const of=(region:string,target:string)=>leads.filter(lead=>lead.region_id===region&&lead.target===target);
     // Spain, UTM metres at two metres: the fixture's 18 m wall, measured across its face on a slope, once; the mapped
@@ -60,6 +60,14 @@ describe.skipIf(!file)('detection across regions',()=>{
     expect(wall).toHaveLength(1);
     expect(wall[0]!.height).toBeGreaterThanOrEqual(18);expect(wall[0]!.height).toBeLessThan(21);
     expect(wall[0]!).toMatchObject({current:2,sources:expect.arrayContaining(['DATASET:fixture-spain:spain-elevation','DATASET:fixture-spain:spain-features'])});
+    // Spain's geology file is context, not leads: three units kept, and the wall carries the rock of the unit it stands in,
+    // with the suitability the dataset's own mapping states. No lead came from geology.
+    expect((await c.query<{name:string;suitability:string}>('SELECT name,suitability FROM rockdev.detection_context ORDER BY source_key')).rows).toEqual([
+      {name:'Granito de la sierra',suitability:'FAVOURABLE'},{name:'Arcillas del valle',suitability:'UNFAVOURABLE'},{name:'Cuarcitas',suitability:'FAVOURABLE'}]);
+    expect(wall[0]!.geology).toMatchObject({lithologies:['Granito de la sierra'],suitability:'FAVOURABLE'});
+    expect(leads.some(lead=>lead.sources.some(source=>source.includes('geology')))).toBe(false);
+    // The south has no geology dataset: its leads say so instead of guessing.
+    for(const lead of leads.filter(item=>item.region_id==='fixture-austral'))expect(lead.geology).toMatchObject({lithologies:[],suitability:'UNKNOWN',explanation:['NO_GEOLOGY_DATA']});
     // The cave of the KML file and the two rows of the CSV lead list are leads without a detector's confidence.
     expect(of('fixture-spain','CLIFF').filter(lead=>lead.height===null)).toMatchObject([{confidence:null,sources:['DATASET:fixture-spain:spain-features']}]);
     expect(of('fixture-spain','BOULDER')).toMatchObject([{confidence:null,sources:['DATASET:fixture-spain:spain-leads']},{confidence:null,sources:['DATASET:fixture-spain:spain-leads']}]);

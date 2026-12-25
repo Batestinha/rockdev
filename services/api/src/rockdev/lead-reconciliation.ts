@@ -28,7 +28,7 @@ export async function assessLeads(c:Db,leadIds:readonly string[]):Promise<number
   if(!leadIds.length)return 0;
   const rows=(await c.query<{id:string;target:'BOULDER'|'CLIFF';scope:'OBJECT'|'AREA';area_type:string|null;detector_score:number|null;excluded:boolean;
     exclusion_reasons:string[];uncertainty_metres:number|null;nearest_place_metres:number|null;primary_evidence_id:string|null;basis_sha256:string|null;
-    evidence:(LeadAssessmentEvidence&{id:string})[];findings:{determination:string;method:string;observedAt:string}[]}>(`
+    evidence:(LeadAssessmentEvidence&{id:string})[];findings:{determination:string;method:string;observedAt:string}[];geology:{name:string|null;suitability:string|null}[]}>(`
     SELECT l.id,l.target,l.scope,l.area_type,l.detector_score,l.excluded,l.exclusion_reasons,l.uncertainty_metres,l.nearest_place_metres,l.primary_evidence_id,l.basis_sha256,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('id',e.id,'kind',e.kind,'source',e.source,'detector',e.detector,'currency',k.currency,'score',e.score,
           'target',e.target,'role',k.role,'summary',e.summary,'qualified',e.legacy_candidate_id IS NOT NULL) ORDER BY e.id),'[]'::jsonb)
@@ -36,15 +36,20 @@ export async function assessLeads(c:Db,leadIds:readonly string[]):Promise<number
       (SELECT coalesce(jsonb_agg(jsonb_build_object('determination',f.determination,'method',f.method,'observedAt',f.observed_at)
           ORDER BY f.observed_at DESC,f.recorded_at DESC,f.id DESC),'[]'::jsonb)
         FROM rockdev.lead_family(ARRAY[l.id]) m JOIN rockdev.lead_findings f ON f.lead_id=m.member_id
-        WHERE NOT EXISTS(SELECT 1 FROM rockdev.lead_finding_withdrawals w WHERE w.finding_id=f.id)) findings
+        WHERE NOT EXISTS(SELECT 1 FROM rockdev.lead_finding_withdrawals w WHERE w.finding_id=f.id)) findings,
+      (SELECT coalesce(jsonb_agg(jsonb_build_object('name',x.name,'suitability',x.suitability) ORDER BY x.id),'[]'::jsonb)
+        FROM rockdev.detection_context x JOIN rockdev.detection_plans p ON p.id=x.plan_id
+        WHERE x.kind='GEOLOGY_UNIT' AND p.state IN ('ACTIVE','PAUSED') AND ST_Intersects(x.geometry,l.location)) geology
     FROM rockdev.leads l WHERE l.id=ANY($1::uuid[]) AND l.assessment_stale ORDER BY l.id FOR UPDATE OF l`,[leadIds])).rows;
   if(!rows.length)return 0;
   const knownPlaces=Boolean((await c.query('SELECT 1 FROM rockdev.lead_known_places LIMIT 1')).rowCount);
   const written=rows.map(row=>{
     const assessment=assessLead({target:row.target,scope:row.scope,areaType:row.area_type,detectorScore:row.detector_score,excluded:row.excluded,
       exclusionReasons:row.exclusion_reasons,uncertaintyMetres:row.uncertainty_metres,nearestPlaceMetres:row.nearest_place_metres,knownPlaces,
-      evidence:row.evidence.map(item=>({...item,primary:item.id===row.primary_evidence_id})),findings:row.findings});
-    return {id:discoveryUuid(`lead-assessment:${row.id}:${assessment.algorithm}:${row.basis_sha256??discoveryDigest(assessment)}`),lead_id:row.id,
+      evidence:row.evidence.map(item=>({...item,primary:item.id===row.primary_evidence_id})),findings:row.findings,...(row.geology.length?{geologyContext:row.geology}:{})});
+    // Context a lead lies in is part of what an assessment was made from, beside its evidence.
+    const basis=row.basis_sha256&&row.geology.length?row.basis_sha256+':'+discoveryDigest(row.geology):row.basis_sha256;
+    return {id:discoveryUuid(`lead-assessment:${row.id}:${assessment.algorithm}:${basis??discoveryDigest(assessment)}`),lead_id:row.id,
       algorithm:assessment.algorithm,assessment,basis_sha256:row.basis_sha256,confidence:assessment.existence.confidence,
       height_metres:assessment.dimensions.heightMetres.value,area_square_metres:assessment.dimensions.areaSquareMetres.value,
       potential:assessment.ranking.potential,accessibility:assessment.accessibility.value,uncertainty:assessment.evidence.uncertainty,rank_default:assessment.ranking.default};

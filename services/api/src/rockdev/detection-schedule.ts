@@ -10,7 +10,7 @@ import {cellRing,detector as definitionOf,detectorEligibility,parseCellKey,proje
 import {DETECTION_CONTRACT,DetectionControlsRequestSchema,DetectionCoverageQuerySchema,DetectionOverviewRequestSchema,DetectionPlanActionSchema,DetectionPriorityRequestSchema} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryTransaction,discoveryUuid} from './discovery-support.js';
-import {LeadError,leadFail,reconcileEvidence,refreshLeads} from './lead-reconciliation.js';
+import {LeadError,assessLeads,leadFail,reconcileEvidence,refreshLeads} from './lead-reconciliation.js';
 
 type Db=Pick<PoolClient,'query'>;
 export interface GeographyCalls{call(operation:string,args?:unknown[]):Promise<unknown>}
@@ -20,7 +20,9 @@ export interface PlanRow{id:string;region_id:string;region_title:string;dataset_
 /** Something a detector or importer found, in longitude and latitude. */
 export interface DetectedThing{sourceKey:string;kind:'DETECTION'|'IMPORT';target:'BOULDER'|'CLIFF';scope:'OBJECT'|'AREA';
   geometry:{type:'Point'|'Polygon'|'MultiPolygon';coordinates:unknown};uncertaintyMetres:number|null;score:number|null;summary:Record<string,unknown>}
-export interface DetectorResult{outcome:'COMPLETED'|'EMPTY'|'NO_DATA';things:DetectedThing[];statistics:Record<string,number|string|null>;
+/** Something a detector read that proposes nothing itself and informs the assessment of leads inside it. */
+export interface ContextUnit{kind:'GEOLOGY_UNIT';sourceKey:string;name:string|null;suitability:string|null;properties:Record<string,unknown>;geometry:{type:'Polygon'|'MultiPolygon';coordinates:unknown}}
+export interface DetectorResult{outcome:'COMPLETED'|'EMPTY'|'NO_DATA';things:DetectedThing[];context?:ContextUnit[];statistics:Record<string,number|string|null>;
   /** Present when more of the same piece of work remains; the cell goes back to the queue and continues from here. */
   continueFrom?:Record<string,unknown>}
 export interface DetectorJob{plan:PlanRow;cellKey:string;progress:Record<string,unknown>|null;grid:ProcessingGrid;project:Projector;geography:GeographyCalls}
@@ -103,6 +105,8 @@ export class DetectionSchedule{
       const retire=async(planId:string,state:'SUPERSEDED'|'CANCELLED',cells:'SUPERSEDED'|'CANCELLED')=>{
         await c.query("UPDATE rockdev.detection_plans SET state=$2,stopped_by=CASE WHEN $2='CANCELLED' THEN 'SCHEDULE' END,updated_at=clock_timestamp() WHERE id=$1",[planId,state]);
         await c.query("UPDATE rockdev.detection_cells SET state=$2,leased_by=NULL,leased_until=NULL WHERE plan_id=$1 AND state IN ('WAITING','FAILED')",[planId,cells]);
+        // Leads its context units informed are assessed again without them, in the background.
+        await c.query(`UPDATE rockdev.leads l SET assessment_stale=true WHERE l.state<>'MERGED' AND EXISTS(SELECT 1 FROM rockdev.detection_context x WHERE x.plan_id=$1 AND ST_Intersects(x.geometry,l.location))`,[planId]);
       };
       for(const plan of live)if(!wanted.has(plan.dataset_id+'|'+plan.detector_key)){
         await retire(plan.id,'CANCELLED','CANCELLED');await event(c,'PLAN_STOPPED',plan.id,SCHEDULE,{reason:'NOT_IN_CATALOGUE'});result.stopped++;
@@ -251,9 +255,23 @@ export class DetectionSchedule{
           throw error;
         }
       }
+      // Context units are kept with the plan that read them; the leads inside them are assessed again with what they say.
+      let units=0,informed=0;
+      for(const unit of result.context??[]){
+        const kept=(await c.query<{id:string}>(`INSERT INTO rockdev.detection_context(id,plan_id,region_id,kind,source_key,name,suitability,properties,geometry)
+          SELECT $1,$2,$3,$4,$5,$6,$7,$8,ST_Multi(g) FROM (SELECT ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($9),4326)),3) g) x WHERE NOT ST_IsEmpty(g)
+          ON CONFLICT(plan_id,source_key) DO NOTHING RETURNING id`,[discoveryUuid(`detection-context:${plan.id}:${unit.sourceKey}`),plan.id,plan.region_id,unit.kind,unit.sourceKey.slice(0,600),
+          unit.name?.slice(0,240)??null,unit.suitability,JSON.stringify(unit.properties),JSON.stringify(unit.geometry)])).rows[0];
+        if(!kept)continue;
+        units++;
+        const inside=(await c.query<{id:string}>(`UPDATE rockdev.leads l SET assessment_stale=true FROM rockdev.detection_context x
+          WHERE x.id=$1 AND l.state<>'MERGED' AND ST_Intersects(x.geometry,l.location) RETURNING l.id`,[kept.id])).rows.map(row=>row.id);
+        // A unit the size of a country holds more leads than one step should assess: the rest stay marked and follow in the background.
+        informed+=await assessLeads(c,inside.slice(0,2000));
+      }
       const sum=(key:string,value:number)=>(before.statistics?.[key]??0)+value;
       const statistics={...result.statistics,found:sum('found',result.things.length),created:sum('created',created),attached:sum('attached',attached),suppressed:sum('suppressed',suppressed),
-        undecided:sum('undecided',undecided),invalid:sum('invalid',invalid)};
+        undecided:sum('undecided',undecided),invalid:sum('invalid',invalid),...(result.context?{units:sum('units',units),leadsInformed:sum('leadsInformed',informed)}:{})};
       if(result.continueFrom){
         await c.query(`UPDATE rockdev.detection_cells SET state='WAITING',attempts=greatest(0,attempts-1),leased_by=NULL,leased_until=NULL,progress=$2 WHERE id=$1`,
           [job.cellId,JSON.stringify({continueFrom:result.continueFrom,evidenceIds:[...evidenceIds].slice(0,5000),leadIds:[...leadIds].slice(0,5000),statistics})]);
@@ -264,7 +282,7 @@ export class DetectionSchedule{
         WHERE k.evidence_id=e.id AND k.currency='CURRENT' AND e.binding->>'regionId'=$1 AND e.binding->>'cellKey'=$2 AND e.source=$3 AND e.detector LIKE $4 AND e.binding->>'planId'<>$5
         RETURNING k.lead_id`,[plan.region_id,job.cellKey,source,plan.detector_key+'@%',plan.id])).rows.map(row=>row.lead_id);
       if(stale.length)await refreshLeads(c,[...new Set(stale)]);
-      const receiptId=discoveryUuid(`detection-receipt:${job.cellId}:${job.generation}`),outcome=result.outcome==='NO_DATA'?'NO_DATA':evidenceIds.size?'COMPLETED':'EMPTY';
+      const receiptId=discoveryUuid(`detection-receipt:${job.cellId}:${job.generation}`),outcome=result.outcome==='NO_DATA'?'NO_DATA':evidenceIds.size||Number(statistics.units??0)>0?'COMPLETED':'EMPTY';
       await c.query(`INSERT INTO rockdev.detection_receipts(id,cell_id,plan_id,binding_sha256,cell_key,input_sha256,generation,outcome,statistics,evidence_ids,lead_ids,worker,started_at)
         SELECT $1,c.id,c.plan_id,$2,c.cell_key,c.input_sha256,c.generation,$3,$4,$5,$6,$7,$8 FROM rockdev.detection_cells c WHERE c.id=$9`,
         [receiptId,plan.binding_sha256,outcome,JSON.stringify({...statistics,superseded:stale.length}),[...evidenceIds].slice(0,5000),[...leadIds].slice(0,5000),this.worker,job.startedAt,job.cellId]);

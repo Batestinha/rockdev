@@ -20,6 +20,8 @@ export type LeadAssessmentInput={
   evidence:readonly LeadAssessmentEvidence[];
   /** Newest first, withdrawn findings left out. */
   findings:readonly LeadAssessmentFinding[];
+  /** Mapped geology units the lead lies in, from datasets read for context: a name and, where the dataset says so, a suitability. */
+  geologyContext?:readonly {name:string|null;suitability:string|null}[];
 };
 
 const clamp=(value:number)=>Math.max(0,Math.min(1,value));
@@ -68,8 +70,11 @@ function dimensions(current:readonly LeadAssessmentEvidence[]):LeadAssessment['d
     slopeDegrees:measure(number(metrics.faceSlopeDegrees),true)};
 }
 
-function geology(current:readonly LeadAssessmentEvidence[],all:readonly LeadAssessmentEvidence[]):LeadAssessment['geology']{
-  const stated=(current.length?current:all).map(item=>record(item.summary.geology)).filter(item=>Object.keys(item).length>0);
+function geology(current:readonly LeadAssessmentEvidence[],all:readonly LeadAssessmentEvidence[],context:LeadAssessmentInput['geologyContext']=[]):LeadAssessment['geology']{
+  // A mapped unit says what the rock is called; whether it is good for climbing only where the dataset's own mapping states it.
+  const mapped=context.map(unit=>({lithologies:unit.name?[unit.name]:[],coverage:'FULL',
+    contexts:unit.suitability==='FAVOURABLE'?['POTENTIALLY_BOULDER_BEARING']:unit.suitability==='UNFAVOURABLE'?['UNSUITABLE']:[]}) as Record<string,unknown>);
+  const stated=[...(current.length?current:all).map(item=>record(item.summary.geology)).filter(item=>Object.keys(item).length>0),...mapped];
   const lithologies=[...new Set(stated.flatMap(item=>strings(item.lithologies)))].sort().slice(0,16);
   const contexts=new Set(stated.flatMap(item=>strings(item.contexts)));
   const coverage=stated.map(item=>item.coverage).find((value):value is string=>typeof value==='string')??null;
@@ -116,7 +121,7 @@ function novelty(input:LeadAssessmentInput):LeadAssessment['novelty']{
 export function assessLead(input:LeadAssessmentInput):LeadAssessment{
   const supporting=input.evidence.filter(item=>(item.role??'SUPPORTING')==='SUPPORTING');
   const current=supporting.filter(item=>item.currency==='CURRENT');
-  const exists=existence(input,current),size=dimensions(current),rock=geology(current,supporting);
+  const exists=existence(input,current),size=dimensions(current),rock=geology(current,supporting,input.geologyContext);
   const climb=climbability(input,size,rock),fresh=novelty(input);
   // Nothing in RockDev's evidence says how a place is reached. It is unknown until an approach is recorded.
   const access:LeadAssessment['accessibility']={value:null,explanation:['NO_APPROACH_INFORMATION']};

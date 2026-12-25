@@ -2,7 +2,7 @@
 // piece of work and returns what it found in longitude and latitude; the schedule turns that into evidence.
 import {cellWindow,detector as definitionOf,ownsPoint,parseCellKey} from '@topomare/geography-contracts';
 import {z} from 'zod';
-import {DetectionRefusal,type DetectedThing,type DetectorJob,type DetectorResult,type DetectorRunner} from '../detection-schedule.js';
+import {DetectionRefusal,type ContextUnit,type DetectedThing,type DetectorJob,type DetectorResult,type DetectorRunner} from '../detection-schedule.js';
 import {ESCARPMENT_DEFAULTS,PROMINENCE_DEFAULTS,STEEP_GROUND_DEFAULTS,escarpments,prominences,steepGround,type ElevationGrid,type TerrainFeature} from './terrain.js';
 
 const Window=z.object({width:z.number().int().nonnegative(),height:z.number().int().nonnegative(),bounds:z.tuple([z.number(),z.number(),z.number(),z.number()]),
@@ -111,4 +111,28 @@ export const featureImportRunner:DetectorRunner={key:'feature-import',version:'1
     }
     return {outcome:things.length?'COMPLETED':'EMPTY',things,statistics:{read,context},...(cursor===null?{}:{continueFrom:{after:cursor}})};
   }};
-export const BUILT_IN_RUNNERS:readonly DetectorRunner[]=[escarpmentRunner,morphologyRunner,exposedRockRunner,featureImportRunner];
+/**
+ * Mapped geology becomes context: each unit with its name and, where the dataset's mapping gives one, its suitability.
+ * It proposes no lead. A lead inside a unit shows the unit's rock in its assessment.
+ */
+export const geologyRunner:DetectorRunner={key:'geology-interpretation',version:'1.0',
+  accepts:edition=>edition.format!=='PROVIDER'&&edition.capabilities.includes('GEOLOGY_UNITS'),
+  async run(job):Promise<DetectorResult>{
+    const after=typeof job.progress?.after==='number'?job.progress.after:-1,context:ContextUnit[]=[];
+    let cursor:number|null=after,read=0,other=0,pages=0;
+    while(cursor!==null&&pages<2){
+      const page=Features.parse(await job.geography.call('catalogue.edition.features',[job.plan.edition_id,cursor,500]));pages++;
+      for(const feature of page.features){
+        read++;
+        const type=feature.geometry.type;
+        if(feature.class!=='GEOLOGY_UNIT'||(type!=='Polygon'&&type!=='MultiPolygon')){other++;continue;}
+        const lithology=['lithology','litologia','rock','rock_type','descricao','description'].map(name=>feature.properties[name]).find((value):value is string=>typeof value==='string'&&value.trim().length>0);
+        context.push({kind:'GEOLOGY_UNIT',sourceKey:feature.sourceKey,name:(feature.name??lithology??null)?.trim().slice(0,240)||null,suitability:feature.suitability,
+          properties:Object.fromEntries(Object.entries(feature.properties).filter(([,value])=>['string','number','boolean'].includes(typeof value)).slice(0,12).map(([name,value])=>[name.slice(0,60),typeof value==='string'?value.slice(0,200):value])),
+          geometry:{type,coordinates:feature.geometry.coordinates}});
+      }
+      cursor=page.next;
+    }
+    return {outcome:context.length?'COMPLETED':'EMPTY',things:[],context,statistics:{read,other},...(cursor===null?{}:{continueFrom:{after:cursor}})};
+  }};
+export const BUILT_IN_RUNNERS:readonly DetectorRunner[]=[escarpmentRunner,morphologyRunner,exposedRockRunner,featureImportRunner,geologyRunner];
