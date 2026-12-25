@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "4e5c2f6c05c730c8b2a0562bfbc6a628698a410f5b460a4b6fca3fe54c053875",
+  "catalogueSha256": "6977d8e7a427487494f18fd894aa4535db12369f84bf8cbd92cb1839fc018310",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3689,6 +3689,50 @@
       "id": "rockdev.get.v1.leads.searched",
       "method": "GET",
       "routeTemplate": "/v1/rockdev/leads/searched",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.detection.coverage",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/detection/coverage",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.overview",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/overview",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.priorities",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/priorities",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.detection.plans",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/detection/plans",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.plans.by-id.actions",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/plans/:id/actions",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.put.v1.detection.controls",
+      "method": "PUT",
+      "routeTemplate": "/v1/rockdev/detection/controls",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.sync",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/sync",
       "parameterPatterns": {}
     },
     {

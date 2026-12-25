@@ -169,4 +169,5 @@ export * from "./discovery-geojson.js";
 export * from './boulder-numbering.js';
 export * from './discovery-history.js';
 export * from './rockdev-leads.js';
+export * from './rockdev-detection.js';
 export * from './rockdev-lead-assessment.js';
