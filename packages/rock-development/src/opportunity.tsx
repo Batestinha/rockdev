@@ -35,10 +35,10 @@ export function Review({ctx, data}: {ctx:Context;data:Candidate}) {
   const label = cliff ? t('Create cliff','Criar falésia') : t('Create boulder','Criar bloco')
   if (receipt) return 'place' in receipt ?
     <Group><Row title={t('Open new place','Abrir novo local')} open={()=>navigate(can(ctx,'curate')?'edit':'explore',{selected:receipt.place.placeId})}/></Group> :
-    <p role="status">{t('Opportunity dismissed','Oportunidade descartada')}</p>
+    <p role="status">{t('Lead dismissed','Pista descartada')}</p>
   if (!choice) return <div className="rd-actions">
     {direct && <Button onClick={()=>choose('create')}>{label}</Button>}
-    <Button onClick={()=>choose('dismiss')}>{t('Dismiss opportunity…','Descartar oportunidade…')}</Button>
+    <Button onClick={()=>choose('dismiss')}>{t('Dismiss lead…','Descartar pista…')}</Button>
   </div>
   const create = choice === 'create'
   const valid = !create || (!!name.trim() && (!cliff || !!sector?.placeId))
@@ -55,7 +55,7 @@ export function Review({ctx, data}: {ctx:Context;data:Candidate}) {
       <label>{t('Name','Nome')}<Input disabled={busy} value={name} onChange={e=>set(e.target.value)} maxLength={240}/></label>
       {cliff && (sector ? <Group><Row title={sector.name} end={<Button disabled={busy} onClick={()=>pick(undefined)}>{t('Change','Alterar')}</Button>}/></Group> :
         <Browse ctx={ctx} title={t('Choose a sector','Escolher setor')} kinds={['SECTOR']} pick={pick}/>)}
-    </> : <p>{t('This closes the opportunity without creating a place.', 'A oportunidade será encerrada sem criar um local.')}</p>}
+    </> : <p>{t('This closes the lead without creating a place.', 'A pista será encerrada sem criar um local.')}</p>}
     {alert}
     <div className="rd-actions">
       <Button disabled={busy} onClick={()=>{choose(undefined);set('');pick(undefined)}}>{t('Cancel','Cancelar')}</Button>

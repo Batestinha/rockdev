@@ -186,7 +186,7 @@ const labels:Record<string,[string,string]> = {
   BOULDER:['Boulder','Bloco'], PROBLEM:['Problem','Problema'], CLIFF:['Cliff','Falésia'],
   SECTOR:['Sector','Setor'], AREA:['Area','Zona'], REGION:['Region','Região'], ROUTE:['Route','Via'],
   PITCH:['Pitch','Largo'], SEARCH_AREA:['Search area','Área de pesquisa'], CLIMBING_FACILITY:['Gym','Ginásio'],
-  CANDIDATE:['Opportunity','Oportunidade'], NEEDS_ATTENTION:['Needs attention','Requer atenção'],
+  CANDIDATE:['Lead','Pista'], NEEDS_ATTENTION:['Needs attention','Requer atenção'],
   RUNNING:['In progress','Em curso'], RECENT:['Recent','Recente'], READY:['Ready','Pronto'],
   PUBLISHED:['Published','Publicado'], APPROVED:['Approved','Aprovado'], PUBLISHING:['Publishing','A publicar'],
   UNCERTAIN:['Uncertain','Incerto'], CHANGES_REQUESTED:['Changes requested','Alterações pedidas'],

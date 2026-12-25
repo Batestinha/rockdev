@@ -14,6 +14,7 @@ import {Review, type Candidate} from './opportunity.js'
 import {Scanning} from './scanning.js'
 import {AreaTool} from './area.js'
 import {LeadTool} from './lead.js'
+import {LeadReport} from './lead-report.js'
 import {Datasets} from './datasets.js'
 import './development.css'
 
@@ -90,10 +91,10 @@ function Sources({ctx,admin=false}: {ctx:Context;admin?:boolean}) {
 
 function Discovery({ctx}: {ctx:Context}) {
   const {t,params,navigate,lang}=ctx
-  const id=ctx.page==='lead' ? params.get('lead') : params.get('candidate')
+  const id=params.get('candidate')
   const [view,setView] = useState('opportunities')
   return id ? <>
-    <div><Button icon={<ArrowLeft/>} onClick={()=>navigate('discovery',{candidate:null})}>{t('Opportunities','Oportunidades')}</Button></div>
+    <div><Button icon={<ArrowLeft/>} onClick={()=>navigate('discovery',{candidate:null})}>{t('Leads','Pistas')}</Button></div>
     <Read<Candidate> ctx={ctx} path={segment(id) && '/v6/rockdev/detector/candidates/'+segment(id)+'?detailContract=13'}>{data=><>
       <Group title={kindName(data.candidateKind,t)}>
         <Row title={kindName(data.status,t)} subtitle={data.sourceSummaries?.map(s=>s.label).join(' · ')} icon={<Compass/>}/>
@@ -104,12 +105,12 @@ function Discovery({ctx}: {ctx:Context}) {
       </Group><Review ctx={ctx} data={data}/></>}</Read>
   </> : <>
     <div className="rd-actions" role="group" aria-label={t('Discovery','Descoberta')}>
-      {([['opportunities',t('Opportunities','Oportunidades')],['scanning',t('Scanning','Análise')],['sources',t('Sources','Fontes')]] as const).map(([key,title])=>
+      {([['opportunities',t('Leads','Pistas')],['scanning',t('Scanning','Análise')],['sources',t('Sources','Fontes')]] as const).map(([key,title])=>
         <Button key={key} aria-pressed={key===view} variant={view===key?'tonal':'text'} onClick={()=>{
           if(view===key || !document.querySelector('.rd [data-unsaved=true]') || window.confirm(t('Discard changes?', 'Descartar alterações?'))) setView(key)
         }}>{title}</Button>)}
     </div>
-    {view==='opportunities' && <Browse ctx={ctx} title={t('Opportunities','Oportunidades')} candidates pick={node=>navigate('discovery',{candidate:node.candidateId})}/>}
+    {view==='opportunities' && <Browse ctx={ctx} title={t('Leads','Pistas')} candidates pick={node=>navigate('discovery',{candidate:node.candidateId})}/>}
     {view==='sources' && <Sources ctx={ctx}/>}
     {view==='scanning' && <Scanning ctx={ctx}/>}
   </>
@@ -119,9 +120,10 @@ function Page({ctx}: {ctx:Context}) {
   const {page,params,t,navigate}=ctx
   const selected=params.get('selected')
   if (page==='work' || page==='mywork') return <Work ctx={ctx}/>
-  // A lead chosen on the map or from work in progress opens its own panel. Reporting one still uses the earlier screen.
+  // A lead chosen on the map, in the list or from work in progress opens its dossier. Without one, the tool reports a new lead.
   if (page==='lead'&&params.get('lead')) return <LeadTool ctx={ctx} id={params.get('lead')!}/>
-  if (page==='lead') return <Discovery ctx={ctx}/>
+  if (page==='lead') return can(ctx,'location.create') ? <LeadReport ctx={ctx}/> :
+    <AdwaitaStatusPage icon={<Lock/>} title={t('Reporting a lead needs permission to add places','Comunicar uma pista requer permissão para adicionar locais')}/>
   if (page==='photos') return selected ? <PhotoTool ctx={ctx} id={selected}/> :
     <Browse ctx={ctx} title={t('Choose a boulder','Escolher bloco')} kinds={['BOULDER']} pick={node=>navigate('photos',{selected:node.placeId})}/>
   if (page==='paths') return <Paths ctx={ctx}/>

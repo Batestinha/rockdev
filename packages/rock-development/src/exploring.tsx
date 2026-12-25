@@ -51,8 +51,10 @@ export function recordsChanged() {
   window.setTimeout(() => window.dispatchEvent(new Event('rockdb:records-changed')), 4000)
 }
 
-export function ExplorationPanel({ctx, subject, steps, noun, children}: {
+export function ExplorationPanel({ctx, subject, steps, noun, hold, children}: {
   ctx:Context; subject:Explored; steps:Steps
+  /** Another form of the same tool is open: offer no step until it is done, so one thing is edited at a time. */
+  hold?:boolean
   /** What the ground is called in the confirmations: a search area or a lead. */
   noun:{english:string; portuguese:string}; children?:ReactNode
 }) {
@@ -139,7 +141,7 @@ export function ExplorationPanel({ctx, subject, steps, noun, children}: {
       </div>
     </Group>}
 
-    {!step && (mayMark || editable || mayDecide && (open || subject.state === 'COMPLETED')) && <div className="rd-actions rd-pad" data-exploration-steps aria-label={the}>
+    {!step && !hold && (mayMark || editable || mayDecide && (open || subject.state === 'COMPLETED')) && <div className="rd-actions rd-pad" data-exploration-steps aria-label={the}>
       {mayMark && <Button variant="primary" icon={<Search/>} onClick={() => { say(undefined); setStep('searched') }}>{t('Mark searched ground', 'Marcar terreno percorrido')}</Button>}
       {editable && <Button icon={<Pencil/>} onClick={steps.boundary}>{t('Edit boundary', 'Editar limite')}</Button>}
       {open && subject.area && mayDecide && <Button icon={<Check/>} onClick={() => setStep('complete')}>{t('Complete', 'Concluir')}</Button>}

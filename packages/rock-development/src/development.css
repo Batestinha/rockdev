@@ -112,3 +112,16 @@ button.rd-row:hover { background: var(--adw-hover); }
 .rd-sketch-file { fill: color-mix(in srgb, var(--ui-accent, Highlight) 25%, transparent); stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: .75; }
 .rd-sketch-feature { fill: color-mix(in srgb, var(--ui-accent, Highlight) 35%, transparent); stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: 1.25; }
 .rd-sketch-feature path { fill-rule: evenodd; }
+
+/* A lead's dossier: its explanations, and still frames of imagery and terrain around it. */
+.rd-reasons { margin: 0; padding: 0 14px 10px 44px; display: grid; gap: 4px; color: var(--adw-dim); font-size: .87rem; }
+.rd-rows { display: grid; }
+.rd-previews { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),15rem)); gap: 12px; padding: 12px 14px; }
+.rd-preview { margin: 0; display: grid; gap: 6px; min-inline-size: 0; }
+.rd-preview > div { position: relative; display: grid; grid-template-columns: repeat(3,1fr); aspect-ratio: 1; overflow: hidden; border-radius: 10px; background: var(--adw-hover); }
+.rd-preview img, .rd-preview > div > span { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.rd-preview svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+.rd-preview polygon { fill: color-mix(in srgb, #e8930c 14%, transparent); stroke: #e8930c; stroke-width: 2; stroke-dasharray: 6 4; }
+.rd-preview circle { fill: none; stroke: #fff; stroke-width: 3; paint-order: stroke; filter: drop-shadow(0 0 1px #000); }
+.rd-preview figcaption { font-size: .87rem; }
+.rd fieldset legend { font-weight: 500; padding: 0; margin-block-end: 6px; }
