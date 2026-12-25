@@ -89,7 +89,8 @@ const say = (table: Record<string, Pair>, code: string, t: T) => table[code] ? t
 
 export const determinationName = (code: string, t: T) => say(determinations, code, t)
 export const methodName = (code: string, t: T) => say(methods, code, t)
-export const sourceName = (code: string, t: T) => say(sources, code, t)
+/** A catalogue dataset is named by its key, as its administrator named it; the built-in sources have their own names. */
+export const sourceName = (code: string, t: T) => code.startsWith('DATASET:') ? t('Dataset', 'Conjunto de dados') + ' ' + code.split(':').at(-1) : say(sources, code, t)
 export const evidenceKindName = (code: string, t: T) => say(kinds, code, t)
 export const currencyName = (code: string, t: T) => code === 'CURRENT' ? null : say(currencies, code, t)
 export const basisName = (code: string, t: T) => say(bases, code, t)

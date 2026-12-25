@@ -50,6 +50,11 @@ const PLAN_COLUMNS=`p.id,p.region_id,p.region_title,p.dataset_id,p.dataset_key,p
 const event=(c:Db,kind:string,planId:string|null,actor:string,detail:object,mutationId:string|null=null)=>
   c.query('INSERT INTO rockdev.detection_events(kind,plan_id,actor_id,mutation_id,detail) VALUES($1,$2,$3,$4,$5)',[kind,planId,actor,mutationId,JSON.stringify(detail)]);
 const SCHEDULE='service:detection-schedule';
+/** How a catalogue dataset is named as a source of evidence: by region and key, which stay the same from edition to edition. */
+export function datasetSource(plan:Pick<PlanRow,'region_id'|'dataset_key'|'dataset_id'>){
+  const readable=`DATASET:${plan.region_id}:${plan.dataset_key}`;
+  return /^[A-Za-z][A-Za-z0-9_.:-]{1,80}$/u.test(readable)?readable:'DATASET:'+plan.dataset_id;
+}
 
 export class DetectionSchedule{
   private snapshot:Snapshot|undefined;
@@ -215,7 +220,7 @@ export class DetectionSchedule{
     }
   }
   private async finish(job:Claimed,result:DetectorResult){
-    const {plan}=job,source='DATASET:'+plan.dataset_id,detector=`${plan.detector_key}@${plan.detector_version}`;
+    const {plan}=job,source=datasetSource(plan),detector=`${plan.detector_key}@${plan.detector_version}`;
     await discoveryTransaction(this.pool,async c=>{
       const held=(await c.query('SELECT 1 FROM rockdev.detection_cells WHERE id=$1 AND state=$2 AND leased_by=$3 AND generation=$4 FOR UPDATE',[job.cellId,'RUNNING',this.worker,job.generation])).rowCount;
       // The lease was lost (the cell was cancelled, superseded or handed to someone else): this result is dropped.
