@@ -6,7 +6,7 @@ import {Browse, can, kindName, Read, Row, useSave} from './common.js'
 import {Add, Edit, RecordLoader} from './editor.js'
 import {Draw} from './drawing.js'
 import {Paths} from './paths.js'
-import FieldWork from './fieldwork.js'
+import FieldWork, {PhotoTool} from './fieldwork.js'
 import {Osm} from './osm.js'
 import {segment} from './records.js'
 import {Review, type Candidate} from './opportunity.js'
@@ -19,14 +19,16 @@ interface WorkItem {
 }
 function Work({ctx}: {ctx:Context}) {
   const {t,navigate,lang}=ctx
+  // My work is a tool inside Explore: every entry resumes in the context of its record.
+  const contextual=ctx.page==='mywork'
   function open({place,photo,problem,candidate,panel}:WorkItem['resume']) {
     if (panel==='paths'||panel==='osm'||panel==='offline') return navigate(panel)
-    if (candidate || panel==='discovery') return navigate('discovery',{candidate})
+    if (candidate || panel==='discovery') return contextual&&candidate ? navigate('lead',{lead:candidate,selected:null}) : navigate('discovery',{candidate})
     if (place && photo && can(ctx,'topo.draw')) return navigate('draw',{selected:place,photo,problem})
     navigate(can(ctx,'curate')?'edit':'explore',{selected:problem ?? place})
   }
   return <>
-    <FieldWork {...ctx}/>
+    {!contextual && <FieldWork {...ctx}/>}
     <Read<{items:WorkItem[];limited:boolean}> ctx={ctx} path="/v1/rockdev/work-feed">{({items,limited},reload)=><>
       <div className="rd-actions">
         {can(ctx,'location.create') && <Button icon={<Plus/>} variant="primary" onClick={()=>navigate('add',{selected:null})}>{t('Add','Adicionar')}</Button>}
@@ -84,7 +86,7 @@ function Sources({ctx,admin=false}: {ctx:Context;admin?:boolean}) {
 
 function Discovery({ctx}: {ctx:Context}) {
   const {t,params,navigate,lang}=ctx
-  const id=params.get('candidate')
+  const id=ctx.page==='lead' ? params.get('lead') : params.get('candidate')
   const [view,setView] = useState('opportunities')
   return id ? <>
     <div><Button icon={<ArrowLeft/>} onClick={()=>navigate('discovery',{candidate:null})}>{t('Opportunities','Oportunidades')}</Button></div>
@@ -112,7 +114,10 @@ function Discovery({ctx}: {ctx:Context}) {
 function Page({ctx}: {ctx:Context}) {
   const {page,params,t,navigate}=ctx
   const selected=params.get('selected')
-  if (page==='work') return <Work ctx={ctx}/>
+  if (page==='work' || page==='mywork') return <Work ctx={ctx}/>
+  if (page==='lead') return <Discovery ctx={ctx}/>
+  if (page==='photos') return selected ? <PhotoTool ctx={ctx} id={selected}/> :
+    <Browse ctx={ctx} title={t('Choose a boulder','Escolher bloco')} kinds={['BOULDER']} pick={node=>navigate('photos',{selected:node.placeId})}/>
   if (page==='paths') return <Paths ctx={ctx}/>
   if (page==='osm') return <Osm ctx={ctx}/>
   if (page==='discovery') return <Discovery ctx={ctx}/>
@@ -126,7 +131,8 @@ function Page({ctx}: {ctx:Context}) {
 
 export default function Development(ctx:Context) {
   if (!ctx.access.development || (ctx.page==='add'&&!can(ctx,'location.create')) || (ctx.page==='edit'&&!can(ctx,'curate')) ||
-      (ctx.page==='admin'&&!can(ctx,'admin')) || (ctx.page==='draw'&&!can(ctx,'topo.draw')))
+      (ctx.page==='admin'&&!can(ctx,'admin')) || (ctx.page==='draw'&&!can(ctx,'topo.draw')) ||
+      (ctx.page==='area'&&!can(ctx,'location.create')))
     return <AdwaitaStatusPage icon={<Lock/>} title={ctx.t('Access restricted','Acesso restrito')}/>
   return <div className="rd"><Page key={ctx.page+'?'+ctx.params.toString()} ctx={ctx}/></div>
 }

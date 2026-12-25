@@ -285,6 +285,13 @@ function Photos({ctx,id}:Props) {
   }}</Read>
 }
 
+/** Photo management for one boulder, opened over its record in Explore. */
+export function PhotoTool({ctx,id}:Props) {
+  if (!ctx.development || !ctx.access.development) return null
+  return uuid.safeParse(id).success ? <Photos ctx={ctx} id={id}/> :
+    <p>{ctx.t('Photos are managed on the boulder that owns them.','As fotografias são geridas no bloco a que pertencem.')}</p>
+}
+
 function mayLeave(ctx:Context) {
   return !document.querySelector('.rd [data-unsaved=true]') || window.confirm(ctx.t('Discard changes?','Descartar alterações?'))
 }

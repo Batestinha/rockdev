@@ -1,9 +1,9 @@
 import {useState, useSyncExternalStore} from 'react'
 import {AdwaitaPreferencesGroup as Group, Button, Input, TextArea, AdwaitaBanner} from '@topomare/ui'
-import {Check, MapPin, Pencil, Plus} from 'lucide-react'
+import {Camera, Check, MapPin, Pencil, Plus} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {Browse, can, kindName, Read, Row, useSave} from './common.js'
-import {recordPath, initial, fields, createRecord, physical, climbs, segment, hasParent, type Rock, type Values, type Point} from './records.js'
+import {mapPoint, recordPath, initial, fields, createRecord, physical, climbs, segment, hasParent, type Rock, type Values, type Point} from './records.js'
 
 const empty = {name:'', grade:'', description:''}
 function Inputs({ctx, value, set, kind, existing}: {
@@ -102,8 +102,10 @@ export function Add({ctx,selected}: {ctx:Context;selected:Rock|null}) {
   const [kind,choose] = useState(selected?.kind==='ROUTE'?'PITCH':selected?.kind==='CLIFF'?'ROUTE':selected?.kind==='BOULDER'?'PROBLEM':'BOULDER')
   const [parent,select] = useState(selected && hasParent(kind,selected.kind) ? selected.id : '')
   const [value,set] = useState(empty)
-  const [lat,setLat] = useState(params.get('lat') ?? '')
-  const [lon,setLon] = useState(params.get('lon') ?? '')
+  // Explore hands over the chosen map location as at=<longitude>,<latitude>.
+  const at = mapPoint(params.get('at'))
+  const [lat,setLat] = useState(at ? String(at[1]) : params.get('lat') ?? '')
+  const [lon,setLon] = useState(at ? String(at[0]) : params.get('lon') ?? '')
   const [radius,setRadius] = useState('25')
   const [target,setTarget] = useState('BOULDERS')
   const [created,finish] = useState('')
@@ -128,7 +130,9 @@ export function Add({ctx,selected}: {ctx:Context;selected:Rock|null}) {
     }
   }
   if (created) return <Group title={t('Added to the catalog','Adicionado ao catálogo')}>
-    <Row icon={<Check/>} title={value.name} subtitle={t('Open record','Abrir registo')} open={()=>navigate(can(ctx,'curate')?'edit':'explore',{selected:created})}/>
+    <Row icon={<Check/>} title={value.name} subtitle={t('Open record','Abrir registo')} open={()=>navigate('explore',{selected:created,at:null})}/>
+    {kind==='BOULDER' && can(ctx,'photo.add') && <Row icon={<Camera/>} title={t('Photograph it','Fotografar')} open={()=>navigate('photos',{selected:created,at:null})}/>}
+    {physical.includes(kind) && <Row icon={<Plus/>} title={kind==='BOULDER'?t('Add a problem','Adicionar problema'):t('Add a route','Adicionar via')} open={()=>navigate('add',{selected:created,at:null})}/>}
     <Row icon={<Plus/>} title={t('Add another','Adicionar outro')} open={()=>{finish(''); touch(false);set(empty);setLat('');setLon('');setOwner(crypto.randomUUID())}}/>
   </Group>
   const form=(owner:Rock|null)=><Group description={t('New records can be seen in the public catalog.', 'Os novos registos podem ficar visíveis no catálogo público.')}>

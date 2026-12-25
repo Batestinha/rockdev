@@ -75,3 +75,14 @@ export function hasParent(kind: string, parent: string) {
   if (kind === 'PITCH') return parent === 'ROUTE'
   return climbs.includes(kind) && (physical.includes(parent) || parent === 'SECTOR')
 }
+
+/** A map location handed over in the URL as "<longitude>,<latitude>", rounded to about a centimetre. */
+export function mapPoint(value: string | null): [number, number] | null {
+  const match = /^(-?\d{1,3}(?:\.\d{1,7})?),(-?\d{1,2}(?:\.\d{1,7})?)$/.exec(value ?? '')
+  if (!match) return null
+  const lon = Number(match[1]), lat = Number(match[2])
+  return Math.abs(lon) <= 180 && Math.abs(lat) <= 90 ? [lon, lat] : null
+}
+export function formatMapPoint([lon, lat]: readonly [number, number]) {
+  return lon.toFixed(7).replace(/\.?0+$/, '') + ',' + lat.toFixed(7).replace(/\.?0+$/, '')
+}
