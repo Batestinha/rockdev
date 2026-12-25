@@ -1,5 +1,6 @@
 import {randomUUID} from 'node:crypto';
-import {mainlandSelectionCellCtes} from './scanning-selection-geometry.js';
+import {selectionCellCtes} from './scanning-selection-geometry.js';
+import {gridSql,scannerGrid} from './regional-grid.js';
 import {z} from 'zod';
 import {
   ScanPolicyMaskSchema,ScanningSelectionCellPageSchema,ScanningSelectionCommandSchema,ScanningSelectionListSchema,
@@ -288,7 +289,7 @@ async function retireBatch(db:DiscoveryDatabase,selectionId:string){
 }
 async function materializeBatch(db:DiscoveryDatabase,row:SelectionRow,actor:string){
   const total=Number((await db.query<{count:string}>('SELECT count(*) FROM rockdev.scanning_selection_cells WHERE selection_id=$1',[row.id])).rows[0]!.count);
-  if(!total)discoveryFail('scanning_selection_empty','Add at least one mainland cell before queueing');
+  if(!total)discoveryFail('scanning_selection_empty','Add at least one cell inside the survey before queueing');
   await retireBatch(db,row.id);
   const batchId=randomUUID(),inputs=await captureScanningInputs(db,['LIDAR']);
   const batchSha=discoveryDigest({selectionId:row.id,revision:Number(row.revision),inputs});
@@ -330,13 +331,13 @@ export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=6
     JOIN rockdev.scanning_manual_batches b ON b.id=link.batch_id WHERE link.active AND NOT link.prepared
     ORDER BY CASE s.kind WHEN 'FRESH' THEN 0 ELSE 1 END,s.queue_position,s.id LIMIT 1 FOR UPDATE OF link`)).rows[0];
   if(!next)return 0;
-  const inputs=readScanningInputs(next.inputs);
+  const inputs=readScanningInputs(next.inputs),sql=gridSql(await scannerGrid(db));
   const page=await db.query<{cell_x:number;cell_y:number;raw:unknown}>(`WITH page AS MATERIALIZED (
     SELECT cell.cell_x,cell.cell_y FROM rockdev.scanning_selection_cells cell WHERE cell.selection_id=$1
       AND NOT EXISTS(SELECT 1 FROM rockdev.scanning_manual_cells m WHERE m.request_id=$5 AND m.cell_x=cell.cell_x AND m.cell_y=cell.cell_y)
     ORDER BY cell.cell_x,cell.cell_y LIMIT $6)
     SELECT cell.cell_x,cell.cell_y,rockdev.discovery_policy_mask(
-      jsonb_build_array(cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512),3763,256,
+      ${sql.bounds('cell.cell_x','cell.cell_y')},${sql.srid},${sql.half},
       $2::text[],$3::text,$4::uuid${inputs.engine==='POINT_CLOUD_V1'?',$7::text':''}) raw
     FROM page cell`,
     [next.selection_id,inputs.geologySnapshotIds,inputs.settlementSnapshotId,inputs.mainlandBoundaryId,next.batch_id,Math.min(256,Math.max(1,limit)),...(inputs.engine==='POINT_CLOUD_V1'?[inputs.waterSnapshotId]:[])]);
@@ -356,21 +357,23 @@ export async function prepareScanningSelectionBatch(db:DiscoveryDatabase,limit=6
 
 async function insertCells(db:DiscoveryDatabase,row:SelectionRow,cells:{x:number;y:number}[],origin:'FREE'|'GEOMETRY'|'SOURCE'){
   if(new Set(cells.map(cell=>`${cell.x}:${cell.y}`)).size!==cells.length)discoveryFail('scan_cells_duplicate','Select each cell once per command');
+  const sql=gridSql(await scannerGrid(db));
   const result=await db.query(`WITH requested AS (SELECT * FROM jsonb_to_recordset($2::jsonb) AS cell(x integer,y integer)),
     land AS MATERIALIZED (SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)
     INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
     SELECT $1,cell.x,cell.y,$3 FROM requested cell,land
     WHERE EXISTS(SELECT 1 FROM rockdev.scanning_mainland_fragments f WHERE f.boundary_id=land.id
-      AND f.geometry && ST_MakeEnvelope(cell.x*512,cell.y*512,(cell.x+1)*512,(cell.y+1)*512,3763)
-      AND ST_Relate(ST_MakeEnvelope(cell.x*512,cell.y*512,(cell.x+1)*512,(cell.y+1)*512,3763),f.geometry,'T********'))
+      AND f.geometry && ${sql.envelope('cell.x','cell.y')}
+      AND ST_Relate(${sql.envelope('cell.x','cell.y')},f.geometry,'T********'))
       AND ($4='FRESH' OR EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage lineage WHERE lineage.cell_x=cell.x AND lineage.cell_y=cell.y))
     ON CONFLICT DO NOTHING`,[row.id,JSON.stringify(cells),origin,row.kind]);
   return result.rowCount;
 }
 async function insertGeometry(db:DiscoveryDatabase,row:SelectionRow,geometry:unknown){
+  const grid=await scannerGrid(db);
   const result=await db.query(`WITH requested AS MATERIALIZED (
-      SELECT ST_Transform(ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($2),4326)),3),3763) geometry
-    ),${mainlandSelectionCellCtes}
+      SELECT ${gridSql(grid).native('ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($2),4326)),3)')} geometry
+    ),${selectionCellCtes(grid)}
     INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
     SELECT $1,cell.cell_x,cell.cell_y,'GEOMETRY' FROM cells cell
       WHERE ($3='FRESH' OR EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage lineage
@@ -400,10 +403,11 @@ async function insertSource(db:DiscoveryDatabase,row:SelectionRow,snapshotId:str
       ON CONFLICT DO NOTHING`,[row.id,snapshotId,featureIds]);
     void inserted;
   }
+  const grid=await scannerGrid(db);
   const result=await db.query(`WITH requested AS MATERIALIZED (
-      SELECT ST_Transform(geometry,3763) geometry FROM rockdev.scanning_source_features
+      SELECT ${gridSql(grid).native('geometry')} geometry FROM rockdev.scanning_source_features
       WHERE snapshot_id=$2 AND ($3::text[] IS NULL OR feature_key=ANY($3))
-    ),${mainlandSelectionCellCtes}
+    ),${selectionCellCtes(grid)}
     INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
     SELECT $1,cell.cell_x,cell.cell_y,'SOURCE' FROM cells cell
       WHERE ($4='FRESH' OR EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage lineage
@@ -475,7 +479,7 @@ export async function commandScanningSelection(pool:DatabasePool,actor:string,ra
               VALUES($1,$2,$3) ON CONFLICT DO NOTHING`,[row.id,ref.snapshotId,ref.featureId]);
           }
         }
-        const added=await db.query(`WITH ${overlayRequestedCells}
+        const added=await db.query(`WITH ${overlayRequestedCells(await scannerGrid(db))}
           INSERT INTO rockdev.scanning_selection_cells(selection_id,cell_x,cell_y,origin)
           SELECT $2,cell_x,cell_y,'SOURCE' FROM cells WHERE $3='FRESH' OR EXISTS(
             SELECT 1 FROM rockdev.scanning_selected_cell_lineage l WHERE l.cell_x=cells.cell_x AND l.cell_y=cells.cell_y)
@@ -550,9 +554,9 @@ export async function controlScanningSelectionQueue(pool:DatabasePool,actor:stri
 export async function scanningSelectionCells(db:DiscoveryDatabase,raw:unknown){
   const query=z.object({selectionId:z.string().uuid(),cursor:z.string().regex(/^-?\d+:-?\d+$/u).optional(),
     limit:z.coerce.number().int().min(1).max(1000).default(250)}).strict().parse(raw);
-  const row=await selection(db,query.selectionId),cursor=query.cursor?.split(':').map(Number) as [number,number]|undefined;
+  const row=await selection(db,query.selectionId),cursor=query.cursor?.split(':').map(Number) as [number,number]|undefined,sql=gridSql(await scannerGrid(db));
   const rows=(await db.query(`SELECT cell.cell_x x,cell.cell_y y,coalesce(manual.state,'DRAFT') state,
-    ST_AsGeoJSON(ST_Transform(ST_MakeEnvelope(cell.cell_x*512,cell.cell_y*512,(cell.cell_x+1)*512,(cell.cell_y+1)*512,3763),4326))::jsonb geometry
+    ${sql.geoJson('cell.cell_x','cell.cell_y')} geometry
     FROM rockdev.scanning_selection_cells cell LEFT JOIN rockdev.scanning_selection_batches link ON link.selection_id=cell.selection_id AND link.active
     LEFT JOIN rockdev.scanning_manual_cells manual ON manual.request_id=link.batch_id AND manual.cell_x=cell.cell_x AND manual.cell_y=cell.cell_y
     WHERE cell.selection_id=$1 AND ($2::int IS NULL OR (cell.cell_x,cell.cell_y)>($2,$3)) ORDER BY cell.cell_x,cell.cell_y LIMIT $4`,

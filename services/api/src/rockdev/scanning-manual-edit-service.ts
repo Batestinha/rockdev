@@ -3,6 +3,7 @@ import type {DatabasePool} from '../database.js';
 import {discoveryDigest,discoveryFail,discoveryTransaction,type DiscoveryDatabase} from './discovery-support.js';
 import {readScanningInputs,policyMaskForCell,scanningLock} from './scanning-plan-service.js';
 import {reconcileScanningProgress} from './scanning-progress-service.js';
+import {gridSql,scannerGrid} from './regional-grid.js';
 
 type Cell={cell_x:number;cell_y:number;mask:unknown;state:string;reason:string|null;detail:Record<string,unknown>};
 export async function manualBatchForEdit(db:DiscoveryDatabase,id:string){
@@ -16,10 +17,10 @@ export async function manualBatchForEdit(db:DiscoveryDatabase,id:string){
 }
 export async function prepareManualEditCells(db:DiscoveryDatabase,batch:Awaited<ReturnType<typeof manualBatchForEdit>>,cells:PriorityCell[]){
   if(new Set(cells.map(c=>`${c.x}:${c.y}`)).size!==cells.length)discoveryFail('scan_cells_duplicate','Select each cell once');
-  const result:Cell[]=[];
+  const result:Cell[]=[],grid=await scannerGrid(db),sql=gridSql(grid);
   for(const cell of cells){
     const old=batch.cells.find(c=>c.cell_x===cell.x&&c.cell_y===cell.y);
-    const mask=old?ScanPolicyMaskSchema.parse(old.mask):await policyMaskForCell(db,[cell.x*512,cell.y*512,(cell.x+1)*512,(cell.y+1)*512],'EPSG:3763',256,batch.inputs);
+    const mask=old?ScanPolicyMaskSchema.parse(old.mask):await policyMaskForCell(db,sql.box(cell),grid.crs,sql.half,batch.inputs);
     if(old&&!['PENDING','BLOCKED'].includes(old.state)){result.push(old);continue;}
     const detail=(await db.query<{detail:Record<string,unknown>}>('SELECT rockdev.scanning_cell_resolution($1,$2,$3,$4) detail',
       [cell.x,cell.y,JSON.stringify(batch.inputs),JSON.stringify(mask)])).rows[0]!.detail;

@@ -15,7 +15,7 @@
     "zod": "^3.25.76",
     "@topomare/rockdev-map-delivery": "0.1.0",
     "sharp": "0.35.4",
-    "@topomare/geography-client": "file:../../vendor/geography-client-0.1.0-a79702ced8510ebb.tgz"
+    "@topomare/geography-client": "file:../../vendor/geography-client-0.2.0-5e78c0722f37a99d.tgz"
   },
   "devDependencies": {
     "@types/node": "^22.18.0",

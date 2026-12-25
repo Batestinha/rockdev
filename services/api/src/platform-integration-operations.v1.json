@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "3a4317d6b21f35548883a49c3caeb8b16fa3c7c48c96206bab7ce1838baf56b9",
+  "catalogueSha256": "b51cdbb8a9aff20ff76e825d53101aa47b3baa4d664a11b1cbda9d2387828efd",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3528,6 +3528,51 @@
         "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
         "assetId": "(?:[-_.:A-Za-z0-9]|%3[Aa]){1,200}",
         "sha256": "[0-9a-f]{64}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue.regions.by-regionId.datasets",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/regions/:regionId/datasets",
+      "parameterPatterns": {
+        "regionId": "[a-z][a-z0-9-]{1,62}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue.regions.by-regionId.coverage",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/regions/:regionId/coverage",
+      "parameterPatterns": {
+        "regionId": "[a-z][a-z0-9-]{1,62}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue.datasets.by-id",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/datasets/:id",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.geography.catalogue.operations",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/operations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.put.v1.geography.catalogue.uploads.by-group.by-name",
+      "method": "PUT",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/uploads/:group/:name",
+      "parameterPatterns": {
+        "group": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "name": "[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
       }
     }
   ]

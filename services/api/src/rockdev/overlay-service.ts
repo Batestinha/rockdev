@@ -5,7 +5,8 @@ import {OverlayCatalogSchema,OverlayFeatureListSchema,OverlayIdentifyRequestSche
   type IcnfOverlayDefinition,type OverlayObjectRef,type OverlayFeature,type OverlayObjectDetail} from '@topomare/rockdev-contracts';
 import {discoveryDigest,discoveryFail,type DiscoveryDatabase} from './discovery-support.js';
 import {PublishedGeologyService} from './published-geology-service.js';
-import {mainlandSelectionCellCtes} from './scanning-selection-geometry.js';
+import {selectionCellCtes} from './scanning-selection-geometry.js';
+import {gridSql,scannerGrid,type ScannerGrid} from './regional-grid.js';
 
 const sha=(bytes:Buffer)=>createHash('sha256').update(bytes).digest('hex');
 // Only admin scanner routes may include unregistered private source packages.
@@ -144,23 +145,22 @@ export async function resolveOverlayObjects(db:DiscoveryDatabase,refs:OverlayObj
     bytes+=value.geometry.length;if(bytes>64*1024**2)discoveryFail('overlay_geometry_bound','Select fewer objects per operation');objects.push(value);}
   return objects;
 }
-export const overlayRequestedCells=`requested AS MATERIALIZED (
-  SELECT ST_Transform(ST_GeomFromEWKB(decode(value,'hex')),3763) geometry FROM jsonb_array_elements_text($1::jsonb)
-),${mainlandSelectionCellCtes}`;
+export const overlayRequestedCells=(grid:ScannerGrid)=>`requested AS MATERIALIZED (
+  SELECT ${gridSql(grid).native("ST_GeomFromEWKB(decode(value,'hex'))")} geometry FROM jsonb_array_elements_text($1::jsonb)
+),${selectionCellCtes(grid)}`;
 type PreviewBinding={kind:'FRESH'|'MAINTENANCE';selectionId?:string|undefined;expectedRevision?:number|undefined;cellLimit?:number};
-async function previewGeometry(db:DiscoveryDatabase,q:PreviewBinding,requested:string,parameter:unknown,objects:OverlayObjectDetail[]){
-  let kind=q.kind;
+async function previewGeometry(db:DiscoveryDatabase,q:PreviewBinding,source:(native:(geometry:string)=>string)=>string,parameter:unknown,objects:OverlayObjectDetail[]){
+  const grid=await scannerGrid(db),sql=gridSql(grid),requested=source(sql.native);let kind=q.kind;
   if(q.selectionId){const target=(await db.query<{revision:string;kind:typeof kind;state:string}>(
     'SELECT revision,kind,state FROM rockdev.scanning_selections WHERE id=$1',[q.selectionId])).rows[0];
     if(!target||Number(target.revision)!==q.expectedRevision)discoveryFail('scanning_selection_revision_conflict','The selection changed; refresh before previewing');
     if(target.state!=='DRAFT')discoveryFail('overlay_selection_not_draft','Add objects to a draft before queueing');kind=target.kind;}
-  const result=(await db.query<{count:number;added:number;cells:unknown[]}>(`WITH requested AS MATERIALIZED (${requested}),${mainlandSelectionCellCtes},eligible AS MATERIALIZED (
+  const result=(await db.query<{count:number;added:number;cells:unknown[]}>(`WITH requested AS MATERIALIZED (${requested}),${selectionCellCtes(grid)},eligible AS MATERIALIZED (
     SELECT cell_x,cell_y FROM cells WHERE $2='FRESH' OR EXISTS(SELECT 1 FROM rockdev.scanning_selected_cell_lineage l
       WHERE l.cell_x=cells.cell_x AND l.cell_y=cells.cell_y))
     SELECT (SELECT count(*)::int FROM eligible) count,(SELECT count(*)::int FROM eligible e WHERE NOT EXISTS(
       SELECT 1 FROM rockdev.scanning_selection_cells c WHERE c.selection_id=$3 AND c.cell_x=e.cell_x AND c.cell_y=e.cell_y)) added,
-      coalesce((SELECT jsonb_agg(jsonb_build_object('x',cell_x,'y',cell_y,'geometry',ST_AsGeoJSON(ST_Transform(
-        ST_MakeEnvelope(cell_x*512,cell_y*512,(cell_x+1)*512,(cell_y+1)*512,3763),4326))::jsonb))
+      coalesce((SELECT jsonb_agg(jsonb_build_object('x',cell_x,'y',cell_y,'geometry',${sql.geoJson('cell_x','cell_y')}))
       FROM(SELECT * FROM eligible ORDER BY cell_x,cell_y LIMIT $4) shown),'[]') cells`,[parameter,kind,q.selectionId??null,q.cellLimit??200])).rows[0]!;
   const outsideMainland=!(await db.query(`WITH requested AS MATERIALIZED (${requested}) SELECT 1 FROM rockdev.dgt_reviewed_mainland_boundaries b
     JOIN rockdev.scanning_mainland_fragments f ON f.boundary_id=b.id WHERE b.id=(SELECT id FROM rockdev.dgt_reviewed_mainland_boundaries ORDER BY reviewed_at DESC,id LIMIT 1)
@@ -170,7 +170,7 @@ async function previewGeometry(db:DiscoveryDatabase,q:PreviewBinding,requested:s
 }
 export async function previewOverlayObjects(db:DiscoveryDatabase,raw:unknown,scanning=false){
   const q=OverlayObjectPreviewRequestSchema.parse(raw),objects=await resolveOverlayObjects(db,q.objects,scanning);
-  return previewGeometry(db,q,`SELECT ST_Transform(ST_GeomFromEWKB(decode(value,'hex')),3763) geometry FROM jsonb_array_elements_text($1::jsonb)`,
+  return previewGeometry(db,q,native=>`SELECT ${native("ST_GeomFromEWKB(decode(value,'hex'))")} geometry FROM jsonb_array_elements_text($1::jsonb)`,
     JSON.stringify(objects.map(o=>o.geometry.toString('hex'))),objects.map(o=>o.detail));
 }
 export async function previewScanningDataset(db:DiscoveryDatabase,raw:unknown){
@@ -183,7 +183,7 @@ export async function previewScanningDataset(db:DiscoveryDatabase,raw:unknown){
   if(!available.rowCount)discoveryFail('overlay_object_unavailable','The retained dataset is unavailable');
   if((await db.query(`SELECT 1 FROM rockdev.scanning_source_features WHERE snapshot_id=$1 AND ST_Dimension(geometry)<>2 LIMIT 1`,[source.snapshotId])).rowCount)
     discoveryFail('scanning_source_not_polygon','Only polygon datasets can select scan cells');
-  return previewGeometry(db,q,'SELECT ST_Transform(geometry,3763) geometry FROM rockdev.scanning_source_features WHERE snapshot_id=$1',source.snapshotId,[]);
+  return previewGeometry(db,q,native=>`SELECT ${native('geometry')} geometry FROM rockdev.scanning_source_features WHERE snapshot_id=$1`,source.snapshotId,[]);
 }
 export async function overlayTile(db:DiscoveryDatabase,raw:unknown,scanning=false){
   const p=z.object({sourceId:z.string().uuid(),snapshotId:z.string().uuid(),z:z.coerce.number().int().min(0).max(18),

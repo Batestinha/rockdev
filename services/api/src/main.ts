@@ -1,5 +1,6 @@
 import {sourceMapBytes} from "./rockdev/source-map-bytes.js";
-import {GeographyClient} from '@topomare/geography-client';
+import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
+import {bindScannerGrid} from './rockdev/regional-grid.js';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingCache,startClimbingCache} from './rockdev/climbing-cache.js';
 import {proxyArchiveCatalog} from './rockdev/shared-geography.js';
@@ -121,12 +122,21 @@ const drawpileExternalAuth = config.drawpileExternalAuth
   : undefined;
 const sharedGeography=config.sharedGeography?new GeographyClient(config.sharedGeography.origin,config.sharedGeography.token):undefined;
 if(process.env.ROCKDEV_DEPLOYMENT_MODE!=='development'&&!sharedGeography)throw Error('Production geography requires the Rockexplorer service');
+// The scanner's grid comes from the installed regional configuration. An older Geography service, or one without the
+// catalogue, leaves whatever grid is already bound; the API starts either way.
+const bindRegionalGrid=async()=>{
+  if(!sharedGeography)return;
+  try{const outcome=await bindScannerGrid(pool,sharedGeography);if(outcome.state!=='UNCHANGED')console.info(JSON.stringify({event:'rockdev.scanner_grid',...outcome}));}
+  catch(error){console.warn(JSON.stringify({event:'rockdev.scanner_grid',state:'UNAVAILABLE',code:error instanceof GeographyProviderError?error.code:'failed'}));}
+};
+void bindRegionalGrid();
 const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.json('/v1/catalog'),process.env.ROCKDEV_PUBLIC_ORIGIN??(()=>{throw Error('ROCKDEV_PUBLIC_ORIGIN is required for same-origin geographic archives');})()):config.mapCatalogFile
   ? await loadRockdevMapCatalog(config.mapCatalogFile)
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const catalogSourceImports=!config.sharedClimbing&&config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
 const server = createServer({
+  regionalGridChanged:bindRegionalGrid,
   ...(sharedClimbing?{sharedClimbing,climbingCache}:{}),
   ...(config.projectionToken?{sourceMapBytes:sourceMapBytes(config.rockdb.origin,config.projectionToken)}:{}),
   ...(sharedGeography?{sharedGeography}:{}),

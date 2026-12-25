@@ -8,6 +8,12 @@ describe("Platform operation projection", () => {
   it.each([
     ['GET', '/v1/rockdev/places/abc1837b-4a12-58b8-b2cc-3bf1eaf761aa/source-maps/a85bdd82-a9e7-5267-a4d5-58b99b81e47c/19c061e970d44fa7f38db60743c8bf5615a5ce866c7315a834f35a0dbf699315', 'rockdev.get.v1.places.by-placeId.source-maps.by-assetId.by-sha256'],
     ['GET', '/v1/rockdev/geography', 'rockdev.get.v1.geography'],
+    ['GET', '/v1/rockdev/geography/catalogue', 'rockdev.get.v1.geography.catalogue'],
+    ['GET', '/v1/rockdev/geography/catalogue/regions/fixture-spain/datasets', 'rockdev.get.v1.geography.catalogue.regions.by-regionId.datasets'],
+    ['GET', '/v1/rockdev/geography/catalogue/regions/portugal/coverage', 'rockdev.get.v1.geography.catalogue.regions.by-regionId.coverage'],
+    ['GET', '/v1/rockdev/geography/catalogue/datasets/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02', 'rockdev.get.v1.geography.catalogue.datasets.by-id'],
+    ['POST', '/v1/rockdev/geography/catalogue/operations', 'rockdev.post.v1.geography.catalogue.operations'],
+    ['PUT', '/v1/rockdev/geography/catalogue/uploads/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/geologia.shp?offset=0&final=1', 'rockdev.put.v1.geography.catalogue.uploads.by-group.by-name'],
     ['GET', '/v1/rockdev/geography/archives/protomaps-world.pmtiles', 'rockdev.get.v1.geography.archive'],
     ['HEAD', '/v1/rockdev/geography/archives/protomaps-world.pmtiles', 'rockdev.head.v1.geography.archive'],
     ["GET", "/v1/rockdev/places/018fd3dd-7f55-7c33-b2c7-66c6f7f14d02/publication", "rockdev.get.v1.places.by-placeId.publication"],

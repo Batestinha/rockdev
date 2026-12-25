@@ -23,8 +23,8 @@
     "pmtiles": "4.4.0",
     "sharp": "0.35.4",
     "zod": "^3.25.76",
-    "@topomare/geography-client": "file:../../vendor/geography-client-0.1.0-a79702ced8510ebb.tgz",
-    "@topomare/geography-contracts": "file:../../vendor/geography-contracts-0.1.1-f82fc017edbeaf05.tgz",
+    "@topomare/geography-client": "file:../../vendor/geography-client-0.2.0-5e78c0722f37a99d.tgz",
+    "@topomare/geography-contracts": "file:../../vendor/geography-contracts-0.2.0-e46eeafe04e6a3d5.tgz",
     "@topomare/administrative-areas": "file:../../vendor/rockexplorer/administrative-areas-2024.1.0-55ebf589c15a97d9.tgz"
   },
   "devDependencies": {
