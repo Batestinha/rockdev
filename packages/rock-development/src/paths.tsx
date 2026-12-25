@@ -177,6 +177,8 @@ export function Paths({ctx}: {ctx:Context}) {
       <div className="rd-actions">
         {cursor && <Button onClick={()=>page('')}>{t('First page','Primeira página')}</Button>}
         {nextCursor && <Button onClick={()=>page(nextCursor)}>{t('Next','Seguinte')}</Button>}
+        {/* A trail's way into OpenStreetMap starts from the trail. */}
+        <Button icon={<MapIcon/>} onClick={()=>ctx.navigate('osm')}>{t('Map contributions','Contribuições para o mapa')}</Button>
       </div>
     </>}</Read>
   </>
