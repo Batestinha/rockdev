@@ -180,6 +180,7 @@ import {ApproachNetworkBindingSchema,ApproachCoordinateSchema,ApproachSnapRadius
 import type { DatabasePool } from "./database.js";
 import {registerGeographyCatalogueRoutes} from './rockdev/geography-catalogue-routes.js';
 import {registerLeadRoutes} from './rockdev/lead-routes.js';
+import {registerSearchAreaRoutes,SearchAreas} from './rockdev/search-areas.js';
 import {LeadService} from './rockdev/lead-service.js';
 import {LeadProjection} from './rockdev/lead-projection.js';
 import {
@@ -957,6 +958,7 @@ export function createServer(input: {
   registerGeographicSearchRoute(server,input.sharedGeography,(request,reply,work)=>authorized(request,reply,'rockdev.view',work));
   registerGeographyCatalogueRoutes(server,authorized,input.sharedGeography,input.regionalGridChanged);
   registerLeadRoutes(server,authorized,new LeadService(input.pool),input.leadProjection??new LeadProjection(input.pool));
+  registerSearchAreaRoutes(server,authorized,new SearchAreas(input.pool,input.sharedClimbing),climbingCredential,domainError);
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
     return reply.header('cache-control','private, no-store').send(publicMapCatalog);

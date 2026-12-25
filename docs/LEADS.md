@@ -128,6 +128,54 @@ Every write carries a `mutationId`. The same mutation gets the same answer howev
 identifier with a different request, or from a different person, is refused. Merge and split require the revision
 the person read; a finding may carry one.
 
+## Progressive exploration
+
+An area lead holds many discoveries. Nothing about exploring an area is inferred from anything else:
+
+| Measure | Where it comes from | When nothing states it |
+|---|---|---|
+| Data coverage | the installed datasets | `UNKNOWN` |
+| Detector processing coverage | the detectors' processing receipts | `UNKNOWN` |
+| Human searched coverage | patches people record | `UNKNOWN`, never zero |
+| Confirmed discoveries | climbing places created inside the area | 0 |
+
+The dossier returns the four under `exploration`. Data and processing coverage are stated as unknown until the
+detection work measures them per lead; they are not guessed from the lead having been detected.
+
+**Discoveries.** With `ROCKDEV_PROGRESSIVE_AREAS=enabled`, a boulder created or imported inside an open area lead
+(through the editor or a Rockingest delivery: the replica consumer sees both) is recorded in `rockdev.area_discoveries`
+with the evidence as it stood, the place is handed its discovery origin, and the lead stays open. No consumption is
+written. With the switch off the first find closes the area as before.
+
+**Searched ground.** `POST /v1/rockdev/leads/:id/searched` records a drawn patch or the whole area, with who recorded
+it, when it was searched and the lead and exploration revision it was recorded against. The caller names the patch, so
+a patch drawn offline keeps its identity. The share is the union of the patches in force clipped to the lead's shape as
+it stands now (`rockdev.lead_refresh_exploration`): overlapping patches count once, an overhang and a hole of the shape
+never count. Only the person who recorded a patch withdraws it
+(`POST /v1/rockdev/leads/searched/:id/withdrawal`); it stays in the history. A find, a finding, a GPS track or a visit
+never records searched ground.
+
+**Completing, busting, reopening.** `POST /v1/rockdev/leads/:id/resolution` with the revision the person saw.
+`COMPLETED` is for areas and keeps findings, discoveries and searched ground. `BUSTED` records the negative outcome on
+the lead and makes no climbing place; it is final. `OPEN` takes a completion back and starts the next exploration
+(`explorationRevision`). Each writes one receipt in `rockdev.lead_resolutions` naming the receipt it follows.
+
+**The outcome in force.** `rockdev.opportunity_outcomes` holds, per discovery object, whether it is closed, busted or
+open again. It is filled from the consumption receipts and kept by triggers on new receipts and on the resolutions
+above. The opportunity map and lists read it where they read the receipts before, so both show the same thing.
+
+**Reopening first-find closures.** `rockdev.lead_reopen_first_finds` gives every area lead that only a first find had
+closed one `PROGRESSIVE_REOPEN` receipt that names the first-find receipt; the receipt's identity comes from the
+object, so a second run adds nothing. The consumption receipts are not changed, the places stay related to the lead,
+and searched ground stays unknown. Busted leads, directly confirmed leads and removed objects are not touched. The
+background projection does it when the switch is on.
+
+**Search areas people create** belong to RockExplorer and follow the same rules there (rockexplorer
+`docs/discovery-leads.md`). `GET /v1/rockdev/search-areas` lists them from RockDev's copy with discoveries and
+searched ground; busted and completed areas are each asked for by name (`busted=true`, `completed=true`).
+`POST /v1/rockdev/search-areas/:id/exploration` sends a step (searched patch, whole area, withdrawal, complete,
+reopen) to the owner; busting uses the existing stage route.
+
 ## Not yet moved
 
 Confirming, busting and completing still go through the opportunity routes, whose writes the projection follows.

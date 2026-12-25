@@ -35,6 +35,11 @@ export const LeadGeometrySchema=z.discriminatedUnion('type',[
   z.object({type:z.literal('Polygon'),coordinates:z.array(Ring).min(1).max(32)}).strict(),
   z.object({type:z.literal('MultiPolygon'),coordinates:z.array(z.array(Ring).min(1).max(32)).min(1).max(64)}).strict(),
 ]);
+/** Ground a person draws as searched. */
+export const LeadAreaGeometrySchema=z.discriminatedUnion('type',[
+  z.object({type:z.literal('Polygon'),coordinates:z.array(Ring).min(1).max(32)}).strict(),
+  z.object({type:z.literal('MultiPolygon'),coordinates:z.array(z.array(Ring).min(1).max(32)).min(1).max(64)}).strict(),
+]);
 /** What the service returns: detector footprints are larger than anything a person draws. */
 export const LeadShapeSchema=z.object({type:z.enum(['Point','Polygon','MultiPolygon']),coordinates:z.array(z.unknown())}).strict();
 export type LeadGeometry=z.infer<typeof LeadGeometrySchema>;
@@ -73,6 +78,11 @@ export const LeadSummarySchema=z.object({
   evidenceCount:z.number().int().nonnegative(),currentEvidenceCount:z.number().int().nonnegative(),
   findingCount:z.number().int().nonnegative(),lastFinding:LeadFindingDeterminationSchema.nullable(),lastFindingAt:IsoDateTimeSchema.nullable(),
   discoveryCount:z.number().int().nonnegative(),
+  /** Ground people recorded as searched. Share and area are null until someone records any: unknown, never zero.
+   * Discoveries say nothing about it. */
+  searched:z.object({share:Unit.nullable(),squareMetres:z.number().nonnegative().nullable(),patches:z.number().int().nonnegative()}).strict(),
+  /** Counts up each time the lead is opened again. */
+  explorationRevision:z.number().int().positive(),
   excluded:z.boolean(),exclusionReasons:z.array(z.string()),
   confidence:z.number().nullable(),heightMetres:z.number().nullable(),areaSquareMetres:z.number().nullable(),
   potential:z.number().nullable(),accessibility:z.number().nullable(),uncertainty:z.number().nullable(),rank:z.number().nullable(),
@@ -127,6 +137,25 @@ export const LeadResolutionReceiptSchema=z.object({
   id:UuidSchema,resolution:LeadResolutionSchema,basis:z.string(),placeId:z.string().nullable(),placeKind:LeadTargetSchema.nullable(),
   actor:z.string().nullable(),recordedAt:IsoDateTimeSchema,inForce:z.boolean(),detail:z.record(z.unknown()),
 }).strict();
+export const LeadSearchedPatchSchema=z.object({
+  id:UuidSchema,whole:z.boolean(),geometry:LeadShapeSchema.nullable(),actor:z.string(),searchedAt:IsoDateTimeSchema,recordedAt:IsoDateTimeSchema,
+  leadRevision:z.number().int().positive(),explorationRevision:z.number().int().positive(),note:z.string(),withdrawn:z.boolean(),
+}).strict();
+/** How much of something is covered. UNKNOWN is a statement: nothing measures it yet. */
+export const LeadCoverageMeasureSchema=z.object({share:Unit.nullable(),status:z.enum(['MEASURED','UNKNOWN','NOT_APPLICABLE']),basis:z.string().max(120).nullable()}).strict();
+/** Four measures that are never derived from one another. */
+export const LeadExplorationSchema=z.object({
+  revision:z.number().int().positive(),
+  /** Share of the lead's shape that the installed datasets cover. */
+  dataCoverage:LeadCoverageMeasureSchema,
+  /** Share of the lead's shape that detectors have processed. */
+  processingCoverage:LeadCoverageMeasureSchema,
+  /** Share of the lead's shape that people recorded as searched. */
+  searched:LeadCoverageMeasureSchema.extend({squareMetres:z.number().nonnegative().nullable(),patches:z.number().int().nonnegative()}).strict(),
+  /** Climbing places found here. */
+  discoveries:z.number().int().nonnegative(),
+}).strict();
+export type LeadExploration=z.infer<typeof LeadExplorationSchema>;
 export const LeadMatchSchema=z.object({
   id:UuidSchema,leadId:UuidSchema,otherLeadId:UuidSchema.nullable(),placeId:z.string().nullable(),basis:z.string(),
   distanceMetres:z.number().nullable(),overlap:z.number().nullable(),state:z.enum(['PENDING','SAME','DIFFERENT','OBSOLETE']),
@@ -143,6 +172,8 @@ export const LeadDossierSchema=z.object({
   findings:z.array(LeadFindingSchema),
   resolutions:z.array(LeadResolutionReceiptSchema),
   discoveries:z.array(z.object({placeId:z.string(),placeKind:LeadTargetSchema,recordedAt:IsoDateTimeSchema,source:z.string()}).strict()),
+  exploration:LeadExplorationSchema,
+  searchedGround:z.array(LeadSearchedPatchSchema),
   identity:z.array(z.object({kind:z.string(),relatedLeadIds:z.array(UuidSchema),evidenceIds:z.array(UuidSchema),actor:z.string().nullable(),
     recordedAt:IsoDateTimeSchema,detail:z.record(z.unknown())}).strict()),
   matches:z.array(LeadMatchSchema),
@@ -168,6 +199,17 @@ export const LeadFindingRequestSchema=z.object({
 }).strict().refine(r=>(r.determination==='WRONG_TARGET')===(r.correctTarget!==undefined),'A wrong target names the right one')
   .refine(r=>r.determination!=='NOTE'||r.note.length>0,'A note needs text');
 export const LeadFindingWithdrawalRequestSchema=z.object({mutationId:UuidSchema,reason:Note.min(1)}).strict();
+/** Ground someone looked at: a drawn patch, or the whole of the lead's shape. The patch identifier is the caller's, so
+ * a patch drawn offline keeps its identity when it is delivered. */
+export const LeadSearchedRequestSchema=z.object({
+  mutationId:UuidSchema,expectedRevision:z.number().int().positive().optional(),patchId:UuidSchema,
+  whole:z.boolean(),geometry:LeadAreaGeometrySchema.optional(),searchedAt:IsoDateTimeSchema.optional(),note:Note.default(''),
+}).strict().refine(r=>r.whole!==(r.geometry!==undefined),'Either the whole area or a drawn patch');
+export const LeadSearchedWithdrawalRequestSchema=z.object({mutationId:UuidSchema,reason:Note.default('')}).strict();
+/** Completing and busting are decisions a person makes; OPEN takes a completion back. A bust is not taken back. */
+export const LeadResolutionRequestSchema=z.object({
+  mutationId:UuidSchema,expectedRevision:z.number().int().positive(),resolution:z.enum(['COMPLETED','BUSTED','OPEN']),reason:Note.default(''),
+}).strict();
 export const LeadMergeRequestSchema=z.object({
   mutationId:UuidSchema,expectedRevision:z.number().int().positive(),
   others:z.array(z.object({id:UuidSchema,expectedRevision:z.number().int().positive()}).strict()).min(1).max(16),reason:Note.min(1),
@@ -179,6 +221,7 @@ export const LeadMatchDecisionRequestSchema=z.object({mutationId:UuidSchema,deci
 export const LeadMutationReceiptSchema=z.object({
   contract:z.literal(LEADS_CONTRACT),operation:z.string(),leadId:UuidSchema,revision:z.number().int().positive(),
   replayed:z.boolean(),createdLeadId:UuidSchema.optional(),findingId:UuidSchema.optional(),matchIds:z.array(UuidSchema).optional(),
+  patchId:UuidSchema.optional(),resolutionId:UuidSchema.optional(),
 }).strict();
 export type LeadMutationReceipt=z.infer<typeof LeadMutationReceiptSchema>;
 

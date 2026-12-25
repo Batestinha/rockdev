@@ -3,8 +3,8 @@ import {randomUUID} from 'node:crypto';
 import {describe,it,expect,vi} from 'vitest';
 import pg,{type PoolClient} from 'pg';
 import {publishCandidateImport,candidatePipelineSettings,updateCandidatePipeline} from '../src/rockdev/candidate-import-service.js';
-import {DiscoveryService} from '../src/rockdev/discovery-service.js';
-import {consumeAreaOpportunities} from '../src/rockdev/opportunity-consumption.js';
+import {DiscoveryService,VISIBLE_MAP_CANDIDATES} from '../src/rockdev/discovery-service.js';
+import {consumeAreaOpportunities,deliverOpportunityProvenance} from '../src/rockdev/opportunity-consumption.js';
 import {reviewOpportunity} from '../src/rockdev/opportunity-review.js';
 import {applyClimbingReplica} from '../src/rockdev/climbing-cache.js';
 import {LeadProjection} from '../src/rockdev/lead-projection.js';
@@ -24,6 +24,8 @@ const square=(east:number,size:number)=>{const a=at(east).coordinates,b=at(east+
 const place=(kind:'BOULDER'|'CLIFF',point=at(0)):ClimbingRecord=>ClimbingRecordSchema.parse({id:randomUUID(),revision:1,kind,name:'Known '+kind.toLowerCase(),description:'',parentId:null,
   stage:'DEVELOPMENT_STARTED',visibility:'PUBLIC',generated:false,spatial:{point,footprint:null,horizontalUncertaintyMetres:null,precision:'UNKNOWN',evidenceIds:[]},
   sources:[],characteristics:[],media:[],establishment:[],grade:null,sectorIds:[],sectorId:null,parkingId:null,segmentIds:[],line:null});
+const rect=(west:number,south:number,east:number,north:number)=>{const a=at(west,south).coordinates,b=at(east,north).coordinates;
+  return {type:'Polygon' as const,coordinates:[[[a[0],a[1]],[b[0],a[1]],[b[0],b[1]],[a[0],b[1]],[a[0],a[1]]]]};};
 const direct=(recordKey:string,location=at(0))=>({scope:'DIRECT',recordKey,location,footprint:null,uncertaintyMetres:10,label:'Rock '+recordKey,recordUrl:null,scoreAdjustment:0,details:{}});
 const area=(recordKey:string,footprint=square(-50,100))=>({scope:'AREA',recordKey,areaType:'EXPOSED_BEDROCK',location:at(0),footprint,label:'Bedrock '+recordKey,recordUrl:null,scoreAdjustment:0,details:{}});
 async function publish(c:PoolClient,pool:DatabasePool,sha:string,records:unknown[],pipeline='OSM_FEATURES'){
@@ -298,6 +300,131 @@ describe.skipIf(!file)('leads',()=>{
     // The place is archived by its owner: it stops counting as known climbing.
     await applyClimbingReplica(c,'1',{consumer:'rockdev-cache',through:'2',hasMore:false,entries:[{id:known.id,revision:2,available:true,aliases:[known.id],record:{...known,revision:2,stage:'ARCHIVED'}}]});
     expect((await c.query('SELECT kind FROM rockdev.lead_known_places')).rows).toEqual([{kind:'SECTOR'}]);
+  }));
+
+  it('opens first-find closures again once, keeps an area open through every find, measures searched ground, and completes, busts and reopens only when told',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{
+    await publish(c,pool,'a',[area('first'),{...area('second',rect(1000,0,1100,100)),location:at(1050,50)},direct('rock',at(3000))]);
+    const before=new LeadProjection(pool),service=new LeadService(pool),discovery=new DiscoveryService(pool);
+    await settle(before);
+    const candidateOf=async(key:string)=>(await c.query('SELECT id,object_id FROM rockdev.discovery_candidates WHERE source_record_key=$1 ORDER BY created_at DESC LIMIT 1',[key])).rows[0];
+    const first=(await candidateOf('first')).object_id as string,second=(await candidateOf('second')).object_id as string,rock=(await candidateOf('rock')).object_id as string;
+    const shown=async()=>(await c.query(`SELECT DISTINCT object_id FROM rockdev.discovery_candidates WHERE ${VISIBLE_MAP_CANDIDATES}`)).rows.map(row=>row.object_id as string);
+    const count=async(table:string)=>(await c.query(`SELECT count(*)::int n FROM rockdev.${table}`)).rows[0].n as number;
+    const now=()=>new Date().toISOString();
+    // The rule so far: the first find closes the area and takes it off the map.
+    await consumeAreaOpportunities(c,place('BOULDER',at(0,50)),true,true,now());
+    await settle(before);
+    expect(await leadRow(c,first)).toMatchObject({resolution:'COMPLETED',discovery_count:1,searched_share:null,searched_patches:0,exploration_revision:1});
+    expect(await shown()).not.toContain(first);
+
+    // Progressive exploration opens it again, once, and keeps the receipt that closed it.
+    const projection=new LeadProjection(pool,{progressiveAreas:true});
+    expect((await projection.step()).reopened).toBe(1);
+    expect((await projection.step()).reopened).toBe(0);
+    expect(await leadRow(c,first)).toMatchObject({resolution:'OPEN',discovery_count:1,searched_share:null,exploration_revision:2,assessment_stale:false});
+    expect((await c.query('SELECT resolution,basis,supersedes IS NOT NULL follows,detail ? \'consumptionRequestId\' linked FROM rockdev.lead_resolutions WHERE lead_id=$1 ORDER BY recorded_at',[first])).rows).toEqual([
+      {resolution:'COMPLETED',basis:'FIRST_FIND',follows:false,linked:false},{resolution:'OPEN',basis:'PROGRESSIVE_REOPEN',follows:true,linked:true}]);
+    expect(await count('opportunity_consumptions')).toBe(1);
+    expect((await c.query('SELECT outcome,basis FROM rockdev.opportunity_outcomes WHERE object_id=$1',[first])).rows).toEqual([{outcome:null,basis:'LEAD_RESOLUTION'}]);
+    expect(await shown()).toContain(first);
+
+    // Further finds are discoveries of the area they lie in. None closes anything, and a repeat adds nothing.
+    const two=place('BOULDER',at(10,60)),three=place('BOULDER',at(-20,20)),elsewhere=place('BOULDER',at(1050,50)),outside=place('BOULDER',at(500,50));
+    for(const found of [two,three,elsewhere,outside,two])await consumeAreaOpportunities(c,found,true,true,now(),true);
+    await settle(projection);
+    expect(await count('opportunity_consumptions')).toBe(1);expect(await count('area_discoveries')).toBe(3);
+    expect(await leadRow(c,first)).toMatchObject({resolution:'OPEN',discovery_count:3,searched_share:null});
+    expect(await leadRow(c,second)).toMatchObject({resolution:'OPEN',discovery_count:1,searched_share:null});
+    expect((await shown()).filter(id=>id===first||id===second)).toHaveLength(2);
+    await c.query('SAVEPOINT kept');
+    await expect(c.query('UPDATE rockdev.area_discoveries SET place_id=\'other\'')).rejects.toThrow('kept as it was recorded');
+    await c.query('ROLLBACK TO SAVEPOINT kept');
+    // Every found place is told where it came from, once.
+    const attach=vi.fn(async()=>({}));
+    await deliverOpportunityProvenance(c,{attachDiscoveryOrigins:attach} as unknown as ClimbingClient);
+    await deliverOpportunityProvenance(c,{attachDiscoveryOrigins:attach} as unknown as ClimbingClient);
+    expect(attach).toHaveBeenCalledTimes(4);
+    expect(attach.mock.calls.map(call=>(call as unknown as [{placeId:string;origins:{leadId:string;scope:string}[]}])[0]).filter(sent=>sent.placeId===elsewhere.id)).toMatchObject([{origins:[{leadId:second,scope:'AREA'}]}]);
+
+    // Three finds, and still nobody has said how much ground was looked at.
+    expect((await service.dossier(first))!.exploration).toEqual({revision:2,dataCoverage:{share:null,status:'UNKNOWN',basis:null},processingCoverage:{share:null,status:'UNKNOWN',basis:null},
+      searched:{share:null,status:'UNKNOWN',basis:null,squareMetres:null,patches:0},discoveries:3});
+    const person=randomUUID(),other=randomUUID(),west=randomUUID(),middle=randomUUID(),whole=randomUUID();
+    const searched=(id:string,body:Record<string,unknown>,who=person)=>service.recordSearched(who,id,{mutationId:randomUUID(),...body});
+    const share=async(id:string)=>(await leadRow(c,id)).searched_share as number|null;
+    // The western half.
+    const sent={mutationId:randomUUID(),patchId:west,whole:false,geometry:rect(-50,0,0,100),searchedAt:'2026-12-20T10:00:00.000Z'};
+    expect(await service.recordSearched(person,first,sent)).toMatchObject({replayed:false,patchId:west,leadId:first});
+    expect(await share(first)).toBeCloseTo(0.5,3);
+    // A second patch that overlaps the first and hangs out over the boundary: the overlap counts once, the overhang not at all.
+    await searched(first,{patchId:middle,whole:false,geometry:rect(-25,-80,25,100)});
+    expect(await share(first)).toBeCloseTo(0.75,3);
+    expect(await service.recordSearched(person,first,sent)).toMatchObject({replayed:true,patchId:west});
+    expect(await count('lead_searched_patches')).toBe(2);
+    expect(await leadRow(c,first)).toMatchObject({searched_patches:2,resolution:'OPEN',discovery_count:3});
+    await expect(searched(first,{patchId:randomUUID(),whole:false,geometry:rect(400,0,450,50)})).rejects.toMatchObject({status:409,code:'lead_patch_outside'});
+    await expect(searched(first,{patchId:west,whole:true})).rejects.toMatchObject({status:409,code:'lead_patch_exists'});
+    await expect(searched(rock,{patchId:randomUUID(),whole:true})).rejects.toMatchObject({status:409,code:'lead_has_no_area'});
+    await expect(service.recordSearched(person,first,{mutationId:randomUUID(),patchId:randomUUID(),whole:true,geometry:rect(0,0,1,1)})).rejects.toThrow();
+    const dossier=(await service.dossier(first))!;
+    expect(dossier.exploration.searched).toMatchObject({status:'MEASURED',patches:2});expect(dossier.exploration.searched.share).toBeCloseTo(0.75,3);
+    expect(dossier.searchedGround.map(patch=>[patch.id,patch.whole,patch.withdrawn,patch.explorationRevision,patch.actor])).toEqual(
+      expect.arrayContaining([[west,false,false,2,'user:'+person],[middle,false,false,2,'user:'+person]]));
+    expect(dossier.lead.searched.squareMetres!/dossier.lead.areaSquareMetres!).toBeGreaterThan(0);
+    // Reads tell searched from unsearched ground.
+    expect((await service.query({...view,exploration:'searched'})).leads.map(l=>l.id)).toEqual([first]);
+    expect((await service.query({...view,exploration:'unsearched'})).leads.map(l=>l.id).sort()).toEqual([second,rock].sort());
+    // Only the person who recorded a patch takes it back; it stays in the history.
+    await expect(service.withdrawSearched(other,middle,{mutationId:randomUUID()})).rejects.toMatchObject({status:403,code:'lead_patch_not_yours'});
+    await service.withdrawSearched(person,middle,{mutationId:randomUUID(),reason:'Drawn on the wrong slope'});
+    expect(await share(first)).toBeCloseTo(0.5,3);
+    expect((await service.dossier(first))!.searchedGround.find(patch=>patch.id===middle)).toMatchObject({withdrawn:true});
+    await searched(second,{patchId:whole,whole:true},other);
+    expect(await leadRow(c,second)).toMatchObject({searched_share:1,searched_patches:1,resolution:'OPEN'});
+
+    // Completing is a decision, with the revision the person saw.
+    const resolve=(id:string,resolution:string,revision:number,reason='')=>service.resolveLead(person,id,{mutationId:randomUUID(),expectedRevision:revision,resolution,reason});
+    const revision=async(id:string)=>(await leadRow(c,id)).revision as number;
+    await expect(resolve(first,'COMPLETED',1)).rejects.toMatchObject({status:409,code:'lead_changed'});
+    await expect(resolve(rock,'COMPLETED',await revision(rock))).rejects.toMatchObject({status:409,code:'lead_not_an_area'});
+    await expect(resolve(first,'OPEN',await revision(first))).rejects.toMatchObject({status:409,code:'lead_not_completed'});
+    const completed=await resolve(first,'COMPLETED',await revision(first),'Walked all of it');
+    expect(completed).toMatchObject({replayed:false,leadId:first});expect(completed.resolutionId).toBeTruthy();
+    expect(await leadRow(c,first)).toMatchObject({resolution:'COMPLETED',discovery_count:3,searched_patches:1});
+    expect(await shown()).not.toContain(first);
+    // A completed area records no further finds and no further searched ground until someone opens it again.
+    await consumeAreaOpportunities(c,place('BOULDER',at(30,30)),true,true,now(),true);
+    expect(await count('area_discoveries')).toBe(3);
+    await expect(searched(first,{patchId:randomUUID(),whole:true})).rejects.toMatchObject({status:409,code:'lead_not_open'});
+    await resolve(first,'OPEN',await revision(first));
+    expect(await leadRow(c,first)).toMatchObject({resolution:'OPEN',exploration_revision:3,discovery_count:3,searched_patches:1});
+    expect(await shown()).toContain(first);
+
+    // Busting records the negative outcome on the lead: no climbing place, no consumption, and no way back.
+    const places=await count('climbing_cache');
+    await resolve(second,'BUSTED',await revision(second),'Loose blocks, nothing to climb');
+    expect(await leadRow(c,second)).toMatchObject({resolution:'BUSTED',discovery_count:1,searched_share:1,place_id:null});
+    expect(await count('climbing_cache')).toBe(places);expect(await count('opportunity_consumptions')).toBe(1);
+    expect((await c.query('SELECT outcome FROM rockdev.opportunity_outcomes WHERE object_id=$1',[second])).rows).toEqual([{outcome:'BUSTED'}]);
+    await expect(resolve(second,'OPEN',await revision(second))).rejects.toMatchObject({status:409,code:'lead_busted'});
+    await expect(resolve(second,'BUSTED',await revision(second))).rejects.toMatchObject({status:409,code:'lead_not_open'});
+    await consumeAreaOpportunities(c,place('BOULDER',at(1060,40)),true,true,now(),true);
+    expect(await count('area_discoveries')).toBe(3);
+    // The old screens read the same outcome, and the two busted switches are independent of each other.
+    expect((await discovery.candidate((await candidateOf('second')).id,true))).toMatchObject({status:'BUSTED'});
+    expect((await service.query(view)).leads.map(l=>l.id).sort()).toEqual([first,rock].sort());
+    expect((await service.query({...view,busted:'true'})).leads.filter(l=>l.resolution==='BUSTED').map(l=>l.id)).toEqual([second]);
+    await resolve(rock,'BUSTED',await revision(rock));
+    expect((await service.query({...view,busted:'true',scope:'OBJECT'})).leads.map(l=>[l.id,l.resolution])).toEqual([[rock,'BUSTED']]);
+
+    // Nothing is left to reopen, a later run changes nothing, and the leads agree with the opportunity map.
+    expect((await projection.step()).reopened).toBe(0);
+    await settle(projection);
+    const report=await projection.report();
+    expect(report.checks.filter(check=>!check.agrees)).toEqual([]);
+    expect(report).toMatchObject({consistent:true,source:{areaFirstFinds:1,areaDiscoveries:3},
+      outcomes:{reopenedFirstFinds:1,firstFindsStillClosed:0,areaDiscoveries:3,areaDiscoveriesNotKept:0,explicitResolutions:4,searchedPatches:2,leadsWithSearchedGround:2}});
+    expect((await c.query('SELECT count(*)::int n FROM rockdev.lead_resolutions WHERE basis=\'PROGRESSIVE_REOPEN\'')).rows[0].n).toBe(1);
   }));
 
   it('sorts by each offered order with unknown values last, and pages without repeating or skipping',async()=>discoveryDatabaseFixture(file!,async(c,pool)=>{

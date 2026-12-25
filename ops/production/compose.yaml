@@ -175,6 +175,9 @@ services:
       ROCKDEV_OSM_PUBLISH_ENABLED: ${ROCKDEV_OSM_PUBLISH_ENABLED:-false}
       # Leads follow the discovery tables in the background only when this says enabled (OPERATIONS.md, Leads).
       ROCKDEV_LEAD_PROJECTION: ${ROCKDEV_LEAD_PROJECTION:-disabled}
+      # Progressive exploration: a find inside an area lead is recorded and the area stays open. Needs the lead projection.
+      # Switch on together with RockExplorer's CLIMBING_PROGRESSIVE_SEARCH_AREAS (OPERATIONS.md, "Progressive exploration").
+      ROCKDEV_PROGRESSIVE_AREAS: ${ROCKDEV_PROGRESSIVE_AREAS:-disabled}
       ROCKDEV_CESIUM_3D_ENABLED: ${ROCKDEV_CESIUM_3D_ENABLED:-false}
     secrets:
       - source: climbing_token

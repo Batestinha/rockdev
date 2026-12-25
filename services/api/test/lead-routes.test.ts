@@ -10,7 +10,8 @@ function harness(permissions:string[]){
   const calls:[string,...unknown[]][]=[];
   const record=(name:string,answer:unknown={ok:name})=>vi.fn(async(...args:unknown[])=>{calls.push([name,...args]);return answer;});
   const leads={query:record('query'),matches:record('matches'),dossier:record('dossier'),report:record('report'),recordFinding:record('finding'),
-    withdrawFinding:record('withdraw'),merge:record('merge'),split:record('split'),decideMatch:record('decide')};
+    withdrawFinding:record('withdraw'),merge:record('merge'),split:record('split'),decideMatch:record('decide'),
+    recordSearched:record('searched'),withdrawSearched:record('unsearch'),resolveLead:record('resolve')};
   const projection={status:record('status'),startMigration:record('start'),report:record('fresh')};
   const server=Fastify();
   registerLeadRoutes(server,async(_request,reply,permission,operation)=>
@@ -49,6 +50,19 @@ describe('lead routes',()=>{
     expect((await admin.server.inject({method:'POST',url:'/v1/rockdev/leads/migration',payload:{operation:'start',runId:id}})).statusCode).toBe(200);
     expect((await admin.server.inject({method:'POST',url:'/v1/rockdev/leads/migration',payload:{operation:'report'}})).statusCode).toBe(200);
     expect(admin.calls).toEqual([['start','user:'+person,id],['fresh']]);
+  });
+  it('lets contributors record searched ground and keeps completing, busting and reopening for those who change stages',async()=>{
+    const contributor=harness(['rockdev.view','rockdev.location.create']);
+    expect((await contributor.server.inject({method:'POST',url:`/v1/rockdev/leads/${id}/searched`,payload:{whole:true}})).statusCode).toBe(200);
+    expect((await contributor.server.inject({method:'POST',url:`/v1/rockdev/leads/searched/${id}/withdrawal`,payload:{}})).statusCode).toBe(200);
+    expect((await contributor.server.inject({method:'POST',url:`/v1/rockdev/leads/${id}/resolution`,payload:{resolution:'BUSTED'}})).statusCode).toBe(403);
+    expect(contributor.calls).toEqual([['searched',person,id,{whole:true}],['unsearch',person,id,{}]]);
+    const reader=harness(['rockdev.view']);
+    for(const part of [`${id}/searched`,`searched/${id}/withdrawal`,`${id}/resolution`])expect((await reader.server.inject({method:'POST',url:'/v1/rockdev/leads/'+part,payload:{}})).statusCode).toBe(403);
+    const steward=harness(['rockdev.view','rockdev.location.transition']);
+    expect((await steward.server.inject({method:'POST',url:`/v1/rockdev/leads/${id}/resolution`,payload:{resolution:'COMPLETED'}})).statusCode).toBe(200);
+    expect((await steward.server.inject({method:'POST',url:`/v1/rockdev/leads/${id}/searched`,payload:{}})).statusCode).toBe(403);
+    expect(steward.calls).toEqual([['resolve',person,id,{resolution:'COMPLETED'}]]);
   });
   it('answers refusals a person can act on and a missing lead as not found',async()=>{
     const {server,leads}=harness(['rockdev.view','rockdev.location.create']);

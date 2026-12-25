@@ -54,7 +54,11 @@ import { createServer } from "./server.js";
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
 if(config.sharedClimbing)await pool.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=false WHERE singleton');
-const climbingCache=config.sharedClimbing?new ClimbingCache(pool,new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.cacheToken)):undefined;
+// Progressive exploration: a find inside an area lead is recorded and the area stays open (ops notes, "Progressive
+// exploration"). Leads carry the reopening and the outcome in force, so it needs the lead projection.
+const progressiveAreas=process.env.ROCKDEV_PROGRESSIVE_AREAS==='enabled';
+if(progressiveAreas&&process.env.ROCKDEV_LEAD_PROJECTION!=='enabled')throw new Error('ROCKDEV_PROGRESSIVE_AREAS=enabled needs ROCKDEV_LEAD_PROJECTION=enabled');
+const climbingCache=config.sharedClimbing?new ClimbingCache(pool,new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.cacheToken),undefined,progressiveAreas):undefined;
 const sharedClimbing=config.sharedClimbing?new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.token):undefined;
 if(climbingCache)while(await climbingCache.poll()){ /* Finish owner bootstrap before specialist jobs start. */ }
 if(config.geographyProfileFile)await activateGeographyProfile(pool,await loadGeographyProfile(config.geographyProfileFile));
@@ -136,7 +140,7 @@ const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.jso
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const catalogSourceImports=!config.sharedClimbing&&config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
-const leadProjection=new LeadProjection(pool);
+const leadProjection=new LeadProjection(pool,{progressiveAreas});
 const server = createServer({
   leadProjection,
   regionalGridChanged:bindRegionalGrid,

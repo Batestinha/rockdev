@@ -65,6 +65,7 @@ export async function assessLeads(c:Db,leadIds:readonly string[]):Promise<number
 export async function refreshLeads(c:Db,leadIds:readonly string[]){
   if(!leadIds.length)return;
   await c.query('SELECT rockdev.lead_refresh($1::uuid[])',[leadIds]);
+  await c.query('SELECT rockdev.lead_refresh_exploration($1::uuid[])',[leadIds]);
   await assessLeads(c,leadIds);
 }
 

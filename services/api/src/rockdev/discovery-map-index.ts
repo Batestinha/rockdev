@@ -41,7 +41,7 @@ export const IDENTITY_TTL_MS=120_000,FULL_REFINE_MS=6*3600_000,REFINE_CHUNK=300,
  * write may show one period later; any difference, a drop after a stats reset included, means read (e7, 11-21). */
 export const IDENTITY_MAX_AGE_MS=30*60_000;
 export const IDENTITY_TABLES=['discovery_candidates','candidate_import_activations','candidate_pipelines','discovery_boulder_links',
-  'discovery_canary_cells','discovery_candidate_removals','discovery_objects','discovery_scan_revision_bindings','opportunity_consumptions',
+  'discovery_canary_cells','discovery_candidate_removals','discovery_objects','discovery_scan_revision_bindings','opportunity_consumptions','opportunity_outcomes',
   // rockdev.discovery_reviewed_objects reads these:
   'cliff_candidate_reviews','discovery_place_match_retirements','discovery_place_matches','discovery_place_reviews'] as const;
 export const IDENTITY_TOKEN_SQL=`SELECT coalesce((SELECT sum(n_tup_ins+n_tup_upd+n_tup_del) FROM pg_stat_user_tables
@@ -92,7 +92,7 @@ export class DiscoveryMapIndex {
     const token=await this.changeToken();
     const query=()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
       (await client.query<IdentityRow>(`SELECT id,object_id,kind,pipeline,ST_X(location) x,ST_Y(location) y,score,excluded,
-          jsonb_build_object('pipeline',payload->'pipeline','importPipelines',payload->'importPipelines','areaType',payload->'areaType','consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=discovery_candidates.object_id)) payload
+          jsonb_build_object('pipeline',payload->'pipeline','importPipelines',payload->'importPipelines','areaType',payload->'areaType','consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_outcomes WHERE object_id=discovery_candidates.object_id)) payload
         FROM rockdev.discovery_candidates WHERE ${VISIBLE_MAP_CANDIDATES} ORDER BY object_id,id`)).rows));
     const read=this.hasSnapshot?await tryBudgetBackgroundMapRead(this.pool,query):{admitted:true as const,value:await budgetMapRead(this.pool,query)};
     if(!read.admitted)return false;
@@ -142,7 +142,7 @@ export class DiscoveryMapIndex {
         const candidateIds=chunk.flatMap(id=>this.entries.get(id)!.signature.split(','));
         const read=await tryBudgetBackgroundMapRead(this.pool,()=>discoveryTransaction(this.pool,client=>withActiveRevision(client,async()=>
           (await client.query<FusedRow>(`SELECT c.id,c.object_id,c.kind,ST_X(c.location) x,ST_Y(c.location) y,c.score,c.excluded,
-              jsonb_build_object('pipeline',c.payload->'pipeline','importPipelines',c.payload->'importPipelines','areaType',c.payload->'areaType','consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=c.object_id)) payload
+              jsonb_build_object('pipeline',c.payload->'pipeline','importPipelines',c.payload->'importPipelines','areaType',c.payload->'areaType','consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_outcomes WHERE object_id=c.object_id)) payload
             FROM rockdev.discovery_effective_candidate_read($1::uuid[]) c WHERE c.id=ANY($2::uuid[]) AND EXISTS(SELECT 1 FROM rockdev.discovery_candidates WHERE id=c.id AND ${VISIBLE_MAP_CANDIDATES})`,[chunk,candidateIds])).rows)));
         if(!read.admitted)return;
         const fused=new Map(read.value.map(row=>[row.object_id,row]));let changed=false;
@@ -173,7 +173,7 @@ export class DiscoveryMapIndex {
   /** Only a cold read blocks. Failures back off independently; cached counts stay visibly provisional. */
   private async ready(){
     const now=this.now();
-    const consumption=(await this.pool.query('SELECT consumed_at::text version FROM rockdev.opportunity_consumptions ORDER BY consumed_at DESC LIMIT 1')).rows[0]?.version??'';
+    const consumption=(await this.pool.query('SELECT decided_at::text version FROM rockdev.opportunity_outcomes ORDER BY decided_at DESC LIMIT 1')).rows[0]?.version??'';
     const consumptionChanged=consumption!==this.consumptionVersion;
     if(consumptionChanged){this.consumptionVersion=consumption;this.invalidateIdentities();this.identitiesAt=now-IDENTITY_TTL_MS-1;}
     if(this.refinedAt&&now-this.refinedAt>FULL_REFINE_MS){this.refinedAt=0;this.invalidateAll();}

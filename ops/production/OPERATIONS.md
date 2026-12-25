@@ -753,3 +753,32 @@ Deploy with it disabled first. Then:
 
 To go back, disable the switch. The lead tables can stay; nothing reads them but the `/v1/rockdev/leads` routes.
 
+### Progressive exploration
+
+Migration `425_progressive_exploration.sql` is additive. It adds `rockdev.opportunity_outcomes`, the outcome in force
+for each discovery object, filled from `opportunity_consumptions` and kept by triggers; the opportunity map and lists
+read it where they read the receipts before, so they show the same as before until something reopens. It also adds
+the tables for finds inside open areas and for ground recorded as searched. The receipts in
+`opportunity_consumptions` are never changed.
+
+`ROCKDEV_PROGRESSIVE_AREAS` defaults to `disabled`: the first boulder created inside an area lead closes it, as
+before. With `enabled` (it needs `ROCKDEV_LEAD_PROJECTION=enabled` and a completed lead migration run; the API refuses
+to start otherwise):
+
+- a boulder created or imported inside an open area lead is recorded in `rockdev.area_discoveries`, the place gets its
+  discovery origin as before, and the lead stays open;
+- every area lead that only a first find had closed is opened again, once, by the background projection: one
+  `PROGRESSIVE_REOPEN` receipt per lead, naming the first-find receipt it follows. Busted leads, directly confirmed
+  leads and removed objects are not touched. `GET /v1/rockdev/leads/migration` reports `reopenedFirstFinds` and
+  `firstFindsStillClosed` (0 when done) under `outcomes`, and three checks compare the leads with the opportunity map.
+
+Switch it on together with RockExplorer's `CLIMBING_PROGRESSIVE_SEARCH_AREAS`, which does the same for the search
+areas people create (RockExplorer `ops/climbing/README.md`); RockDev must already run with rockexplorer 2.17.0.
+
+Recording searched ground (`POST /v1/rockdev/leads/:id/searched`), completing, busting and reopening
+(`POST /v1/rockdev/leads/:id/resolution`) do not depend on the switch. A bust made there shows as busted on the
+opportunity map without a consumption receipt.
+
+To go back, set the switch to `disabled`: new finds close areas again. Leads already reopened stay open and keep
+their discoveries and searched ground; nothing is removed.
+

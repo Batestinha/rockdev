@@ -35,6 +35,11 @@ export function registerLeadRoutes(server:FastifyInstance,authorized:Authorized,
   route('post','/v1/rockdev/leads','rockdev.location.create',(request,actor)=>leads.report(actor.topomareUserId,request.body));
   route('post','/v1/rockdev/leads/:id/findings','rockdev.location.create',(request,actor)=>leads.recordFinding(actor.topomareUserId,Id.parse(request.params).id,request.body));
   route('post','/v1/rockdev/leads/findings/:id/withdrawal','rockdev.location.create',(request,actor)=>leads.withdrawFinding(actor.topomareUserId,Id.parse(request.params).id,request.body));
+  // Searched ground is a contribution like a finding. Completing, busting and reopening change what a lead is for
+  // everyone, so they ask for the permission that changes a place's stage.
+  route('post','/v1/rockdev/leads/:id/searched','rockdev.location.create',(request,actor)=>leads.recordSearched(actor.topomareUserId,Id.parse(request.params).id,request.body));
+  route('post','/v1/rockdev/leads/searched/:id/withdrawal','rockdev.location.create',(request,actor)=>leads.withdrawSearched(actor.topomareUserId,Id.parse(request.params).id,request.body));
+  route('post','/v1/rockdev/leads/:id/resolution','rockdev.location.transition',(request,actor)=>leads.resolveLead(actor.topomareUserId,Id.parse(request.params).id,request.body));
   // Identity is a curator's decision.
   route('post','/v1/rockdev/leads/:id/merge','rockdev.curate',(request,actor)=>leads.merge(actor.topomareUserId,Id.parse(request.params).id,request.body));
   route('post','/v1/rockdev/leads/:id/split','rockdev.curate',(request,actor)=>leads.split(actor.topomareUserId,Id.parse(request.params).id,request.body));

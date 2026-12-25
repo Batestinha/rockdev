@@ -5,11 +5,11 @@ import type {PoolClient} from 'pg';
 import {LeadReconciliationReportSchema,type LeadReconciliationReport} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
 import {discoveryTransaction,discoveryUuid} from './discovery-support.js';
-import {assessLeads} from './lead-reconciliation.js';
+import {refreshLeads} from './lead-reconciliation.js';
 import {VISIBLE_MAP_CANDIDATES} from './discovery-service.js';
 
 type Db=Pick<PoolClient,'query'>;
-export type LeadProjectionStep={ran:boolean;queued:number;projected:number;leads:number;remaining:number;migration:null|{id:string;state:string;objects:number}};
+export type LeadProjectionStep={ran:boolean;queued:number;projected:number;leads:number;remaining:number;reopened:number;migration:null|{id:string;state:string;objects:number}};
 type Currency={scanner:string|null;imports:Record<string,{snapshot:string|null;enabled:boolean}>;canaries:string};
 
 async function currentCurrency(c:Db):Promise<Currency>{
@@ -53,12 +53,12 @@ async function queueCurrencyChanges(c:Db):Promise<number>{
 }
 
 export class LeadProjection{
-  constructor(private readonly pool:DatabasePool,private readonly options:{batch?:number;migrationBatch?:number;highWater?:number}={}){}
+  constructor(private readonly pool:DatabasePool,private readonly options:{batch?:number;migrationBatch?:number;highWater?:number;progressiveAreas?:boolean}={}){}
   /** One bounded piece of work. Safe to call from several processes: only one does anything at a time. */
   async step():Promise<LeadProjectionStep>{
     const batch=this.options.batch??200,migrationBatch=this.options.migrationBatch??2000,highWater=this.options.highWater??4000;
     return discoveryTransaction(this.pool,async c=>{
-      const idle:LeadProjectionStep={ran:false,queued:0,projected:0,leads:0,remaining:0,migration:null};
+      const idle:LeadProjectionStep={ran:false,queued:0,projected:0,leads:0,remaining:0,reopened:0,migration:null};
       if(!(await c.query<{locked:boolean}>("SELECT pg_try_advisory_xact_lock(hashtextextended('rockdev:lead-projection',0)) locked")).rows[0]!.locked)return idle;
       await c.query("SET LOCAL statement_timeout='120s'");
       let queued=await queueCurrencyChanges(c);
@@ -80,8 +80,14 @@ export class LeadProjection{
       let leads:string[]=[];
       if(objects.length){
         leads=(await c.query<{leads:string[]}>('SELECT rockdev.lead_project($1::uuid[]) leads',[objects])).rows[0]!.leads;
-        await c.query('SELECT rockdev.lead_refresh($1::uuid[])',[leads]);
-        await assessLeads(c,leads);
+        await c.query('SELECT rockdev.lead_project_exploration($1::uuid[])',[objects]);
+        await refreshLeads(c,leads);
+      }
+      // Areas that only a first find closed open again, once each, as soon as their receipt has come across.
+      let reopened=0;
+      if(this.options.progressiveAreas){
+        const again=(await c.query<{leads:string[]}>('SELECT rockdev.lead_reopen_first_finds($1) leads',[batch])).rows[0]!.leads;
+        await refreshLeads(c,again);reopened=again.length;
       }
       const remaining=await size();
       let state='RUNNING';
@@ -92,7 +98,7 @@ export class LeadProjection{
         await c.query("UPDATE rockdev.lead_migration_runs SET state='COMPLETED',finished_at=clock_timestamp(),updated_at=clock_timestamp() WHERE id=$1",[run.id]);
         state='COMPLETED';
       }
-      return {ran:true,queued,projected:objects.length,leads:leads.length,remaining,migration:run?{id:run.id,state,objects:Number(run.objects)}:null};
+      return {ran:true,queued,projected:objects.length,leads:leads.length,remaining,reopened,migration:run?{id:run.id,state,objects:Number(run.objects)}:null};
     });
   }
   /** Start the run that brings every discovery object across. Running it again later is harmless: everything it
@@ -141,6 +147,7 @@ export async function leadReconciliationReport(c:Db):Promise<LeadReconciliationR
     (SELECT count(*) FROM rockdev.opportunity_consumptions WHERE outcome='BUSTED') "bustedConsumptions",
     (SELECT count(*) FROM rockdev.opportunity_consumptions WHERE outcome='SUCCEEDED' AND scope='DIRECT') "directConversions",
     (SELECT count(*) FROM rockdev.opportunity_consumptions WHERE outcome='SUCCEEDED' AND scope='AREA') "areaFirstFinds",
+    (SELECT count(*) FROM rockdev.area_discoveries) "areaDiscoveries",
     (SELECT count(*) FROM rockdev.opportunity_provenance_outbox) "discoveryOrigins",
     (SELECT count(*) FROM rockdev.discovery_place_reviews) "placeReviews",(SELECT count(*) FROM rockdev.cliff_candidate_reviews) "cliffReviews",
     (SELECT count(*) FROM rockdev.discovery_boulder_links) "placeLinks",(SELECT count(*) FROM rockdev.discovery_objects WHERE boulder_id IS NOT NULL) "humanFinds",
@@ -184,6 +191,18 @@ export async function leadReconciliationReport(c:Db):Promise<LeadReconciliationR
     (SELECT count(*) FROM rockdev.lead_resolutions WHERE source_table='discovery_place_matches') "automaticMatchReceipts",
     (SELECT count(*) FROM rockdev.lead_resolutions WHERE source_table='discovery_place_match_retirements') "retiredMatchReceipts",
     (SELECT count(*) FROM rockdev.lead_discoveries WHERE source='opportunity_provenance_outbox') "discoveryOrigins",
+    (SELECT count(*) FROM rockdev.lead_discoveries WHERE source='area_discoveries') "areaDiscoveries",
+    (SELECT count(*) FROM rockdev.area_discoveries d WHERE NOT EXISTS(SELECT 1 FROM rockdev.lead_discoveries k
+      WHERE k.lead_id=rockdev.lead_current(d.object_id) AND k.place_id=d.place_id)) "areaDiscoveriesNotKept",
+    (SELECT count(*) FROM rockdev.lead_resolutions WHERE basis='PROGRESSIVE_REOPEN') "reopenedFirstFinds",
+    (SELECT count(*) FROM rockdev.lead_first_finds_to_reopen()) "firstFindsStillClosed",
+    (SELECT count(*) FROM rockdev.lead_resolutions WHERE source_table IS NULL AND basis IN ('EXPLICIT','REOPENED')) "explicitResolutions",
+    (SELECT count(*) FROM rockdev.leads l JOIN rockdev.opportunity_outcomes o ON o.object_id=l.legacy_object_id
+      WHERE l.state<>'MERGED' AND l.resolution='OPEN' AND o.outcome IS NOT NULL) "openLeadsClosedOnTheMap",
+    (SELECT count(*) FROM rockdev.leads l LEFT JOIN rockdev.opportunity_outcomes o ON o.object_id=l.legacy_object_id
+      WHERE l.state<>'MERGED' AND l.legacy_object_id IS NOT NULL AND l.resolution='COMPLETED' AND o.outcome IS DISTINCT FROM 'SUCCEEDED') "completedLeadsOpenOnTheMap",
+    (SELECT count(*) FROM rockdev.lead_searched_patches p WHERE NOT EXISTS(SELECT 1 FROM rockdev.lead_searched_withdrawals w WHERE w.patch_id=p.id)) "searchedPatches",
+    (SELECT count(*) FROM rockdev.leads WHERE searched_share IS NOT NULL AND state<>'MERGED') "leadsWithSearchedGround",
     (SELECT count(*) FROM rockdev.lead_matches WHERE state='PENDING') "pendingMatches",
     (SELECT count(*) FROM rockdev.lead_identity_events WHERE kind='REMOVED') "removalEvents"
     FROM rockdev.leads`);
@@ -237,6 +256,9 @@ export async function leadReconciliationReport(c:Db):Promise<LeadReconciliationR
     check('Every retired match left a receipt',source.retiredMatches!,outcomes.retiredMatchReceipts!),
     check('Every discovery origin is kept',source.discoveryOrigins!,outcomes.discoveryOrigins!),
     check('Every removal is recorded',source.removedObjects!,outcomes.removalEvents!),
+    check('Every find inside an open area is kept',0,outcomes.areaDiscoveriesNotKept!),
+    check('No open lead is closed on the opportunity map',0,outcomes.openLeadsClosedOnTheMap!),
+    check('No completed lead is open on the opportunity map',0,outcomes.completedLeadsOpenOnTheMap!),
     check('Every import snapshot is a dataset edition',source.importSnapshots!,identities.importEditions!),
     check('Every scanner revision is a detector version',source.scannerRevisions!,identities.detectorVersions!),
     check('Every scan job is processing history',source.scanJobs!,identities.processingHistory!),
@@ -262,7 +284,7 @@ export function startLeadProjection(projection:LeadProjection,onError:(error:unk
   let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
   const run=async()=>{
     let busy=false;
-    try{const step=await projection.step();busy=step.ran&&(step.remaining>0||step.migration?.state==='RUNNING');}
+    try{const step=await projection.step();busy=step.ran&&(step.remaining>0||step.reopened>0||step.migration?.state==='RUNNING');}
     catch(error){onError(error);}
     if(!stopped){timer=setTimeout(()=>{pending=run();},busy?pause.busy:pause.idle);timer.unref();}
   };

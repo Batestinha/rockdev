@@ -76,7 +76,7 @@ async function cellScannedByCurrentRevision(c:PoolClient,sourceId:string,crs:num
 export const VISIBLE_MAP_CANDIDATES=`(EXISTS(SELECT 1 FROM rockdev.discovery_scan_revision_bindings binding WHERE binding.job_id=discovery_candidates.job_id AND rockdev.discovery_visible_scanner_revision(binding.revision_id)) AND modality='LIDAR'
           OR pipeline<>'LIDAR_SCANNER' AND import_snapshot_id IN (SELECT DISTINCT ON(a.pipeline) a.snapshot_id FROM rockdev.candidate_import_activations a
             JOIN rockdev.candidate_pipelines p ON p.key=a.pipeline AND p.enabled ORDER BY a.pipeline,a.id DESC))
-        AND NOT EXISTS(SELECT 1 FROM rockdev.opportunity_consumptions consumed WHERE consumed.object_id=discovery_candidates.object_id AND consumed.outcome='SUCCEEDED')
+        AND NOT EXISTS(SELECT 1 FROM rockdev.opportunity_outcomes consumed WHERE consumed.object_id=discovery_candidates.object_id AND consumed.outcome='SUCCEEDED')
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_candidate_removals removed WHERE removed.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=discovery_candidates.object_id)
         AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_boulder_links link WHERE link.object_id=discovery_candidates.object_id)
@@ -615,10 +615,10 @@ export class DiscoveryService {
       SELECT c.id,c.object_id,c.kind,ST_AsGeoJSON(c.location)::jsonb location,c.score,c.presence,c.modalities,
         CASE WHEN $12 AND c.payload ? 'areaType' THEN (SELECT ST_AsGeoJSON(CASE WHEN ST_IsEmpty(simple) OR GeometryType(simple)<>'POLYGON' THEN c.footprint ELSE simple END,7)::jsonb
           FROM ST_SimplifyPreserveTopology(c.footprint,0.00001) simple) END footprint,
-        c.payload||jsonb_build_object('consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=c.object_id)) payload,c.geological_gate->>'decision' geological_decision FROM rockdev.discovery_effective_candidate_read($11::uuid[]) c
+        c.payload||jsonb_build_object('consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_outcomes WHERE object_id=c.object_id)) payload,c.geological_gate->>'decision' geological_decision FROM rockdev.discovery_effective_candidate_read($11::uuid[]) c
       WHERE c.location && ST_MakeEnvelope($1,$2,$3,$4,4326) AND c.score >= $5 AND ($6::text IS NULL OR c.kind=$6) AND ($7 OR NOT c.excluded)
         AND c.id=ANY($8::uuid[]) AND ($9::text IS NULL OR
-          coalesce((SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=c.object_id),'UNREVIEWED')=$9)
+          coalesce((SELECT outcome FROM rockdev.opportunity_outcomes WHERE object_id=c.object_id),'UNREVIEWED')=$9)
       ORDER BY c.id LIMIT $10`,[q.west,q.south,q.east,q.north,q.minimumScore,q.kind??null,q.includeExcluded,ids,q.status??null,q.limit,[...new Set(examined.map(r=>r.object_id))],options.footprints===true]):{rows:[]};
     const sourceLabels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
     const markers=mapMarkers(await mapRowsInImportCountries(rows.rows.slice(0,q.limit)),sourceLabels);
@@ -639,7 +639,7 @@ export class DiscoveryService {
       ) SELECT c.id,c.object_id,c.kind,ST_AsGeoJSON(c.location)::jsonb location,c.score,c.presence,c.modalities,
         CASE WHEN $3 AND c.payload ? 'areaType' THEN (SELECT ST_AsGeoJSON(CASE WHEN ST_IsEmpty(simple) OR GeometryType(simple)<>'POLYGON' THEN c.footprint ELSE simple END,7)::jsonb
           FROM ST_SimplifyPreserveTopology(c.footprint,0.00001) simple) END footprint,
-        c.payload||jsonb_build_object('consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=c.object_id)) payload,c.geological_gate->>'decision' geological_decision
+        c.payload||jsonb_build_object('consumptionOutcome',(SELECT outcome FROM rockdev.opportunity_outcomes WHERE object_id=c.object_id)) payload,c.geological_gate->>'decision' geological_decision
         FROM rockdev.discovery_effective_candidate_read($1::uuid[]) c JOIN visible v ON v.id=c.id
         WHERE $2 OR NOT c.excluded ORDER BY c.id`,[ids,includeExcluded,footprints]);
       const labels=new Map((await client.query<{key:string;label:string}>('SELECT key,label FROM rockdev.candidate_pipelines LIMIT 200')).rows.map(r=>[r.key,r.label]));
@@ -677,7 +677,7 @@ export class DiscoveryService {
     return DiscoveryCandidateSchema.parse({candidateId:id,...(row.payload.detectionEvidence?{detectionEvidence:row.payload.detectionEvidence}:{}),scannerRevision:row.payload.scannerRevision,superseded:row.payload.superseded,...(row.payload.measurementStatus?{measurementStatus:row.payload.measurementStatus}:{}),...(pointCloud&&row.payload.pointEvidence?{pointEvidence:row.payload.pointEvidence}:{}),
       ...(row.payload.scanFreshness?{scanFreshness:row.payload.scanFreshness}:{}),
       ...(point?.excerpt?{pointExcerpt:point.excerpt}:{}),...(point?.omission?{pointExcerptOmission:point.omission}:{}),objectId:row.object_id,location:row.location,candidateKind:row.kind,...(rockfallFeedback?{rockfallFeedback}:{}),...(areaFeedback?{areaFeedback}:{}),
-      status:(await client.query('SELECT outcome FROM rockdev.opportunity_consumptions WHERE object_id=$1',[row.object_id])).rows[0]?.outcome==='BUSTED'?'BUSTED':row.place_lifecycle??'UNREVIEWED',reviewedPlaceId:row.reviewed_place_id??null,
+      status:(await client.query('SELECT outcome FROM rockdev.opportunity_outcomes WHERE object_id=$1',[row.object_id])).rows[0]?.outcome==='BUSTED'?'BUSTED':row.place_lifecycle??'UNREVIEWED',reviewedPlaceId:row.reviewed_place_id??null,
       score:row.score,modalities:row.modalities,
       geologicalDecision:(row.geological_gate as {decision:string}).decision,
       ...candidateProvenance(row.payload),
@@ -734,7 +734,7 @@ export class DiscoveryService {
     const [counts,sources,geology,learning]=await Promise.all([
       // Admission now removes invalid rockfall proposals before storage. Status
       // needs base eligibility counts, not per-search-area feedback scoring.
-      this.pool.query(`WITH candidates AS MATERIALIZED (SELECT excluded FROM rockdev.discovery_candidate_base_read(NULL) candidate WHERE NOT EXISTS(SELECT 1 FROM rockdev.opportunity_consumptions consumed WHERE consumed.object_id=candidate.object_id) AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=candidate.object_id)) SELECT count(*) FILTER(WHERE state IN ('QUEUED','RUNNING'))::int queued,count(*) FILTER(WHERE state='COMPLETED')::int completed,
+      this.pool.query(`WITH candidates AS MATERIALIZED (SELECT excluded FROM rockdev.discovery_candidate_base_read(NULL) candidate WHERE NOT EXISTS(SELECT 1 FROM rockdev.opportunity_outcomes consumed WHERE consumed.object_id=candidate.object_id AND consumed.outcome IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM rockdev.discovery_reviewed_objects review WHERE review.object_id=candidate.object_id)) SELECT count(*) FILTER(WHERE state IN ('QUEUED','RUNNING'))::int queued,count(*) FILTER(WHERE state='COMPLETED')::int completed,
         count(*) FILTER(WHERE failure_code IS NOT NULL AND state IN ('QUEUED','RUNNING'))::int failed,
         (SELECT count(*)::int FROM candidates WHERE NOT excluded) "candidateCount",
         (SELECT count(*)::int FROM candidates WHERE excluded) "excludedCount" FROM rockdev.discovery_jobs j WHERE rockdev.discovery_scanner_job_active(j)`),

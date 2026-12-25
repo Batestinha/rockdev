@@ -1,7 +1,7 @@
 // Reading and contributing to leads. Reads never return busted, resolved, excluded or superseded leads unless each
 // is asked for. Every write answers the same mutation the same way however often it arrives.
 import type {PoolClient} from 'pg';
-import {LEADS_CONTRACT,LeadDossierSchema,LeadFindingRequestSchema,LeadFindingWithdrawalRequestSchema,LeadMatchDecisionRequestSchema,LeadMergeRequestSchema,
+import {LEADS_CONTRACT,LeadDossierSchema,LeadFindingRequestSchema,LeadFindingWithdrawalRequestSchema,LeadMatchDecisionRequestSchema,LeadMergeRequestSchema,LeadResolutionRequestSchema,LeadSearchedRequestSchema,LeadSearchedWithdrawalRequestSchema,
   LeadMutationReceiptSchema,LeadPageSchema,LeadQuerySchema,LeadReportRequestSchema,LeadSplitRequestSchema,LeadAssessmentSchema,
   type LeadDossier,type LeadMutationReceipt,type LeadQuery,type LeadSummary} from '@topomare/rockdev-contracts';
 import type {DatabasePool} from '../database.js';
@@ -14,6 +14,7 @@ const iso=(value:unknown)=>value instanceof Date?value.toISOString():value===nul
 const SUMMARY=`l.id,l.revision,l.target,l.scope,l.area_type,l.state,l.resolution,l.place_id,ST_AsGeoJSON(l.location,7)::jsonb location,l.uncertainty_metres,
   l.sources,l.evidence_count,l.current_evidence_count,l.finding_count,l.last_finding,l.last_finding_at,l.discovery_count,l.excluded,l.exclusion_reasons,
   l.confidence,l.height_metres,l.area_square_metres,l.potential,l.accessibility,l.uncertainty,l.rank_default,l.nearest_place_metres,l.created_at,l.updated_at,l.legacy_object_id,
+  l.searched_share,l.searched_square_metres,l.searched_patches,l.exploration_revision,
   (SELECT e.summary->>'label' FROM rockdev.lead_evidence e WHERE e.id=l.primary_evidence_id) label`;
 const SHAPE=`(SELECT ST_AsGeoJSON(CASE WHEN ST_IsEmpty(simple) OR GeometryType(simple) NOT IN ('POLYGON','MULTIPOLYGON') THEN l.geometry ELSE simple END,7)::jsonb
   FROM ST_SimplifyPreserveTopology(l.geometry,0.00001) simple) geometry`;
@@ -24,6 +25,8 @@ function summary(row:Row):LeadSummary{
     uncertaintyMetres:(row.uncertainty_metres as number|null)??null,label:(row.label as string|null)??null,sources:row.sources as string[],
     evidenceCount:row.evidence_count as number,currentEvidenceCount:row.current_evidence_count as number,findingCount:row.finding_count as number,
     lastFinding:(row.last_finding as LeadSummary['lastFinding'])??null,lastFindingAt:iso(row.last_finding_at),discoveryCount:row.discovery_count as number,
+    searched:{share:(row.searched_share as number|null)??null,squareMetres:(row.searched_square_metres as number|null)??null,patches:row.searched_patches as number},
+    explorationRevision:row.exploration_revision as number,
     excluded:row.excluded as boolean,exclusionReasons:row.exclusion_reasons as string[],
     confidence:(row.confidence as number|null)??null,heightMetres:(row.height_metres as number|null)??null,areaSquareMetres:(row.area_square_metres as number|null)??null,
     potential:(row.potential as number|null)??null,accessibility:(row.accessibility as number|null)??null,uncertainty:(row.uncertainty as number|null)??null,
@@ -75,8 +78,8 @@ export class LeadService{
     if(q.minimumHeightMetres!==undefined)where.push(`l.height_metres>=${bind(q.minimumHeightMetres)}`);
     if(q.maximumHeightMetres!==undefined)where.push(`l.height_metres<=${bind(q.maximumHeightMetres)}`);
     if(q.minimumAreaSquareMetres!==undefined)where.push(`l.area_square_metres>=${bind(q.minimumAreaSquareMetres)}`);
-    if(q.exploration==='unsearched')where.push('l.last_finding IS NULL');
-    if(q.exploration==='searched')where.push('l.last_finding IS NOT NULL');
+    if(q.exploration==='unsearched')where.push('l.last_finding IS NULL AND l.searched_patches=0');
+    if(q.exploration==='searched')where.push('(l.last_finding IS NOT NULL OR l.searched_patches>0)');
     if(q.evidence==='several')where.push('cardinality(l.sources)>1');
     else if(q.evidence!=='any')where.push(`EXISTS(SELECT 1 FROM rockdev.lead_evidence_links k JOIN rockdev.lead_evidence e ON e.id=k.evidence_id
       WHERE k.lead_id=l.id AND k.currency='CURRENT' AND e.kind=${bind({detected:'DETECTION',imported:'IMPORT',reported:'REPORT'}[q.evidence])})`);
@@ -129,6 +132,9 @@ export class LeadService{
       const counted=resolutions.filter(row=>row.basis!=='MATCH_RETIRED'&&!(row.basis==='AUTOMATIC_CONTAINMENT'&&retired.has(row.source_key)));
       const discoveries=(await c.query<Row>(`SELECT DISTINCT ON(d.place_id) d.place_id,d.place_kind,d.recorded_at,d.source
         FROM rockdev.lead_discoveries d WHERE d.lead_id IN ${family} ORDER BY d.place_id,d.recorded_at LIMIT 500`,[id])).rows;
+      const patches=(await c.query<Row>(`SELECT p.id,p.whole,ST_AsGeoJSON(p.geometry,7)::jsonb geometry,p.actor_id,p.searched_at,p.recorded_at,p.lead_revision,
+          p.exploration_revision,p.note,EXISTS(SELECT 1 FROM rockdev.lead_searched_withdrawals w WHERE w.patch_id=p.id) withdrawn
+        FROM rockdev.lead_searched_patches p WHERE p.lead_id IN ${family} ORDER BY p.recorded_at DESC,p.id LIMIT 400`,[id])).rows;
       const identity=(await c.query<Row>(`SELECT kind,related_lead_ids,evidence_ids,actor_id,recorded_at,detail FROM rockdev.lead_identity_events
         WHERE lead_id IN ${family} ORDER BY id LIMIT 200`,[id])).rows;
       const matches=(await c.query<Row>(`SELECT id,lead_id,other_lead_id,place_id,basis,distance_metres,overlap,state,decided_by,decided_at,created_at
@@ -152,6 +158,9 @@ export class LeadService{
         resolutions:resolutions.map(row=>({id:row.id,resolution:row.resolution,basis:row.basis,placeId:row.place_id??null,placeKind:row.place_kind??null,actor:row.actor_id??null,
           recordedAt:iso(row.recorded_at),inForce:row===counted[0],detail:row.detail})),
         discoveries:discoveries.map(row=>({placeId:row.place_id,placeKind:row.place_kind,recordedAt:iso(row.recorded_at),source:row.source})),
+        exploration:exploration(lead,discoveries.length),
+        searchedGround:patches.map(row=>({id:row.id,whole:row.whole,geometry:row.geometry??null,actor:row.actor_id,searchedAt:iso(row.searched_at),recordedAt:iso(row.recorded_at),
+          leadRevision:row.lead_revision,explorationRevision:row.exploration_revision,note:row.note,withdrawn:row.withdrawn})),
         identity:identity.map(row=>({kind:row.kind,relatedLeadIds:row.related_lead_ids,evidenceIds:row.evidence_ids,actor:row.actor_id??null,recordedAt:iso(row.recorded_at),detail:row.detail})),
         matches:matches.map(matchOf),
         nearby:{leads:leads.map(row=>({id:row.id,target:row.target,scope:row.scope,resolution:row.resolution,distanceMetres:row.distance,confidence:row.confidence??null})),
@@ -210,6 +219,82 @@ export class LeadService{
     }));
   }
 
+  /** Ground someone looked at, drawn or the whole area. Nothing else establishes searched ground: not a find, not a
+   * GPS track, not a visit. Recording it closes nothing. */
+  async recordSearched(actor:string,requested:string,raw:unknown){
+    const request=LeadSearchedRequestSchema.parse(raw),actorId='user:'+actor;
+    return discoveryTransaction(this.pool,c=>once(c,request.mutationId,'searched',actorId,{requested,request},async()=>{
+      const id=await this.resolve(c,requested);
+      if(!id)return leadFail(404,'lead_not_found','This lead does not exist.');
+      const lead=(await c.query<{revision:number;state:string;resolution:string;exploration_revision:number;shape:string}>(
+        'SELECT revision,state,resolution,exploration_revision,GeometryType(geometry) shape FROM rockdev.leads WHERE id=$1 FOR UPDATE',[id])).rows[0]!;
+      if(lead.state==='REMOVED')leadFail(409,'lead_removed','This lead was removed.');
+      if(request.expectedRevision!==undefined&&request.expectedRevision!==lead.revision)
+        leadFail(409,'lead_changed','This lead changed since it was read.',{leadId:id,revision:lead.revision});
+      if(lead.shape==='POINT')leadFail(409,'lead_has_no_area','Searched ground is recorded on a lead that has a boundary.');
+      if(lead.resolution!=='OPEN')leadFail(409,'lead_not_open','This lead is closed. Open it again before recording searched ground.',{resolution:lead.resolution});
+      if((await c.query('SELECT 1 FROM rockdev.lead_searched_patches WHERE id=$1',[request.patchId])).rowCount)
+        leadFail(409,'lead_patch_exists','This patch was already recorded.');
+      const drawn=request.geometry?JSON.stringify(request.geometry):null;
+      if(drawn){
+        const shape=(await c.query<{empty:boolean;touches:boolean}>(`WITH patch AS (SELECT ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($2),4326)),3) geometry)
+          SELECT ST_IsEmpty(patch.geometry) empty,ST_Intersects(patch.geometry,l.geometry) touches FROM patch,rockdev.leads l WHERE l.id=$1`,[id,drawn])).rows[0]!;
+        if(shape.empty)leadFail(400,'lead_patch_invalid','This patch encloses no ground.');
+        if(!shape.touches)leadFail(409,'lead_patch_outside','This patch lies outside the lead.');
+      }
+      await c.query(`INSERT INTO rockdev.lead_searched_patches(id,lead_id,whole,geometry,actor_id,searched_at,lead_revision,exploration_revision,note,mutation_id)
+        VALUES($1,$2,$3,CASE WHEN $4::text IS NULL THEN NULL ELSE ST_Multi(ST_CollectionExtract(ST_MakeValid(ST_SetSRID(ST_GeomFromGeoJSON($4),4326)),3)) END,$5,$6,$7,$8,$9,$10)`,
+        [request.patchId,id,request.whole,drawn,actorId,request.searchedAt??new Date().toISOString(),lead.revision,lead.exploration_revision,request.note,request.mutationId]);
+      await refreshLeads(c,[id]);
+      return {leadId:id,revision:await revisionOf(c,id),patchId:request.patchId};
+    }));
+  }
+
+  /** Only the person who recorded a patch takes it back. It stays in the history, marked withdrawn. */
+  async withdrawSearched(actor:string,patchId:string,raw:unknown){
+    const request=LeadSearchedWithdrawalRequestSchema.parse(raw),actorId='user:'+actor;
+    return discoveryTransaction(this.pool,c=>once(c,request.mutationId,'searched.withdraw',actorId,{patchId,request},async()=>{
+      const patch=(await c.query<{lead_id:string;actor_id:string}>('SELECT lead_id,actor_id FROM rockdev.lead_searched_patches WHERE id=$1',[patchId])).rows[0];
+      if(!patch)return leadFail(404,'lead_patch_not_found','This searched patch does not exist.');
+      if(patch.actor_id!==actorId)leadFail(403,'lead_patch_not_yours','Only the person who recorded searched ground can withdraw it.');
+      const id=(await c.query<{id:string}>('SELECT rockdev.lead_current($1) id',[patch.lead_id])).rows[0]!.id;
+      await c.query('SELECT 1 FROM rockdev.leads WHERE id=$1 FOR UPDATE',[id]);
+      await c.query('INSERT INTO rockdev.lead_searched_withdrawals(patch_id,reason,actor_id,mutation_id) VALUES($1,$2,$3,$4) ON CONFLICT(patch_id) DO NOTHING',
+        [patchId,request.reason,actorId,request.mutationId]);
+      await refreshLeads(c,[id]);
+      return {leadId:id,revision:await revisionOf(c,id),patchId};
+    }));
+  }
+
+  /** Completing an area, busting a lead and opening a completed area again. Each is a decision someone makes and
+   * signs: a find never completes an area, and no climbing place is made for a bust. A bust is final. */
+  async resolveLead(actor:string,requested:string,raw:unknown){
+    const request=LeadResolutionRequestSchema.parse(raw),actorId='user:'+actor;
+    return discoveryTransaction(this.pool,c=>once(c,request.mutationId,'resolution',actorId,{requested,request},async()=>{
+      const id=await this.resolve(c,requested);
+      if(!id)return leadFail(404,'lead_not_found','This lead does not exist.');
+      const lead=(await c.query<{revision:number;state:string;resolution:string;scope:string;exploration_revision:number}>(
+        'SELECT revision,state,resolution,scope,exploration_revision FROM rockdev.leads WHERE id=$1 FOR UPDATE',[id])).rows[0]!;
+      if(lead.state==='REMOVED')leadFail(409,'lead_removed','This lead was removed.');
+      if(request.expectedRevision!==lead.revision)leadFail(409,'lead_changed','This lead changed since it was read.',{leadId:id,revision:lead.revision});
+      if(request.resolution==='OPEN'){
+        if(lead.resolution==='BUSTED')leadFail(409,'lead_busted','A busted lead stays busted.');
+        if(lead.resolution!=='COMPLETED')leadFail(409,'lead_not_completed','Only a completed area is opened again.',{resolution:lead.resolution});
+      }else{
+        if(lead.resolution!=='OPEN')leadFail(409,'lead_not_open','This lead is already closed.',{resolution:lead.resolution});
+        if(request.resolution==='COMPLETED'&&lead.scope!=='AREA')leadFail(409,'lead_not_an_area','Only an area is completed. A single object is confirmed or busted.');
+      }
+      const inForce=(await c.query<{id:string}>(`SELECT r.id FROM rockdev.lead_resolutions r WHERE r.lead_id IN (SELECT member_id FROM rockdev.lead_family(ARRAY[$1::uuid]))
+        AND r.basis<>'MATCH_RETIRED' ORDER BY r.recorded_at DESC,r.id DESC LIMIT 1`,[id])).rows[0]?.id??null;
+      const resolutionId=discoveryUuid('lead-resolution:'+request.mutationId);
+      await c.query(`INSERT INTO rockdev.lead_resolutions(id,lead_id,resolution,basis,actor_id,mutation_id,supersedes,detail) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`,
+        [resolutionId,id,request.resolution,request.resolution==='OPEN'?'REOPENED':'EXPLICIT',actorId,request.mutationId,inForce,
+          JSON.stringify({...(request.reason?{reason:request.reason}:{}),explorationRevision:lead.exploration_revision})]);
+      await refreshLeads(c,[id]);
+      return {leadId:id,revision:await revisionOf(c,id),resolutionId};
+    }));
+  }
+
   async merge(actor:string,id:string,raw:unknown){
     const request=LeadMergeRequestSchema.parse(raw),actorId='user:'+actor;
     return discoveryTransaction(this.pool,c=>once(c,request.mutationId,'merge',actorId,{id,request},()=>
@@ -225,6 +310,17 @@ export class LeadService{
     return discoveryTransaction(this.pool,c=>once(c,request.mutationId,'match.decide',actorId,{matchId,request},async()=>
       ({...await decideLeadMatch(c,matchId,request.decision,actorId,request.mutationId,request.reason),matchIds:[matchId]})));
   }
+}
+/** Data coverage and detector processing coverage belong to the datasets and the detectors. Until they are measured
+ * for a lead's shape they are stated as unknown; they are never guessed from the lead having been detected. */
+function exploration(lead:Row,discoveries:number){
+  const unknown={share:null,status:'UNKNOWN' as const,basis:null},area=(lead.geometry as {type?:string}|null)?.type!=='Point';
+  const share=(lead.searched_share as number|null)??null;
+  return {revision:lead.exploration_revision as number,dataCoverage:unknown,processingCoverage:unknown,
+    searched:{share:area?share:null,status:!area?'NOT_APPLICABLE' as const:share===null?'UNKNOWN' as const:'MEASURED' as const,
+      basis:area&&share!==null?'Ground recorded as searched by people':null,
+      squareMetres:(lead.searched_square_metres as number|null)??null,patches:lead.searched_patches as number},
+    discoveries};
 }
 function matchOf(row:Row){
   return {id:row.id,leadId:row.lead_id,otherLeadId:row.other_lead_id??null,placeId:row.place_id??null,basis:row.basis,distanceMetres:row.distance_metres??null,

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "8031d4b71b2c481964683393ae9e7890aa0c6e8a0884889a96442b3333db986f",
+  "catalogueSha256": "55bf2951f32679c69d8961b8dec2802ff8de8541c8f233211773703a5ca5b509",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3652,6 +3652,44 @@
       "method": "POST",
       "routeTemplate": "/v1/rockdev/leads/migration",
       "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.searched",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/searched",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.searched.by-id.withdrawal",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/searched/:id/withdrawal",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.resolution",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/resolution",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.search-areas",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/search-areas",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.search-areas.by-id.exploration",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/search-areas/:id/exploration",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
     }
   ]
 }
