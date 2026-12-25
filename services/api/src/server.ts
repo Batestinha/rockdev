@@ -279,6 +279,19 @@ const CoverageViewportQuerySchema = z.object({
   }
 });
 
+// The unified RockDB origin reaches this API only under /vN/rockdev/. Its Drawpile sign-in handoff therefore asks for
+// the editor identity and authorization under that prefix; both names resolve to the one existing operation each,
+// so permissions, the browser-session requirement and the Platform's origin check stay exactly as they are.
+const UNIFIED_DRAWPILE_ROUTES: Readonly<Record<string, string>> = {
+  "/v1/rockdev/drawpile/identity": "/v1/drawpile/identity",
+  "/v1/rockdev/drawpile/auth": "/v1/drawpile/auth",
+};
+export function unifiedDrawpileRoute(url: string): string {
+  const query = url.indexOf("?");
+  const target = UNIFIED_DRAWPILE_ROUTES[query < 0 ? url : url.slice(0, query)];
+  return target === undefined ? url : target + (query < 0 ? "" : url.slice(query));
+}
+
 function credentialFromRequest(request: FastifyRequest): PlatformCredential | undefined {
   const machineDelegation = request.headers["x-topomare-machine-delegation"];
   const authorization = request.headers.authorization;
@@ -369,7 +382,8 @@ export function createServer(input: {
     cesium3D?:boolean;
   };
 }) {
-  const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152,routerOptions:{maxParamLength:8192} });
+  const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152,routerOptions:{maxParamLength:8192},
+    rewriteUrl: (request) => unifiedDrawpileRoute(request.url ?? "/") });
   server.addHook('preValidation',async(request,reply)=>{
     const path=request.url.split('?')[0]!;
     if(olderPathWrite(request.method,path)||legacyPathTransport(path)&&needsPathEditorUpgrade(request.body)||sharedPathTransportNeedsUpgrade(path,request.body))return reply.code(426).send(pathUpgradeResponse);

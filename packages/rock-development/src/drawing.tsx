@@ -30,7 +30,7 @@ function Editor({ctx,problem,reload,draw,number}: {ctx:Context;problem:Problem;r
     {session ? <>
       <small>{t('Access expires','Acesso válido até')} {new Date(session.expiresAt).toLocaleString(lang)}</small>
       <div className="rd-actions">
-        {link(session.editorUrl) && <Button href={link(session.editorUrl)} target="_blank" rel="noopener noreferrer"
+        {link(session.editorUrl) && <Button href={link(session.editorUrl)} target="_blank" rel="noopener" {...({referrerPolicy:'strict-origin'} as object)}
           icon={<ExternalLink/>}>{t('Open Drawpile','Abrir Drawpile')}</Button>}
         <Button busy={busy} onClick={()=>void send(path+'/editor-done',session,()=>({launchId:session.launchId}),()=>{set(undefined);reload()})}>
           {t('Finish drawing','Concluir desenho')}</Button>

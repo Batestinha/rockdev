@@ -257,7 +257,7 @@ export function DrawpileCanvas({ctx, title, photo, sidebar, onChanged, onTarget,
       <div className="rd-canvas-body">
         <div className="rd-canvas-surface" aria-busy={!canvasReady}>
           {entry && origin && <iframe key={workflowId} ref={frame} title={t('Problem drawing canvas', 'Tela de desenho do problema')} allow="cross-origin-isolated"
-            src={entry + '?workflow=' + encodeURIComponent(workflowId) + '&locale=' + (lang.startsWith('pt') ? 'pt_PT' : 'en_US')} referrerPolicy="no-referrer"/>}
+            src={entry + '?workflow=' + encodeURIComponent(workflowId) + '&locale=' + (lang.startsWith('pt') ? 'pt_PT' : 'en_US')} referrerPolicy="strict-origin"/>}
           {!canvasReady && visible && <div className="rd-canvas-loading">
             {photo(visible.photoId)}
             {error || initialError ? <AdwaitaBanner>{error ?? initialError}</AdwaitaBanner> : <p role="status">{phases[phase]}</p>}
