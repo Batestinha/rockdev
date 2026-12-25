@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, AdwaitaStatusPage, Button} from '@topomare/ui'
-import {ArrowLeft, Check, Compass, Lock, MapPin, Pencil, Plus, Radar, RefreshCw} from 'lucide-react'
+import {ArrowLeft, Check, Compass, Database, Lock, MapPin, Pencil, Plus, Radar, RefreshCw} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {Browse, can, kindName, Read, Row, useSave} from './common.js'
 import {Add, Edit, RecordLoader} from './editor.js'
@@ -12,6 +12,7 @@ import {Osm} from './osm.js'
 import {segment} from './records.js'
 import {Review, type Candidate} from './opportunity.js'
 import {Scanning} from './scanning.js'
+import {Datasets} from './datasets.js'
 import './development.css'
 
 interface WorkItem {
@@ -122,7 +123,14 @@ function Page({ctx}: {ctx:Context}) {
   if (page==='paths') return <Paths ctx={ctx}/>
   if (page==='osm') return <Osm ctx={ctx}/>
   if (page==='discovery') return <Discovery ctx={ctx}/>
-  if (page==='admin') return <Sources ctx={ctx} admin/>
+  if (page==='admin') return params.get('admin')==='datasets' ? <Datasets ctx={ctx}/> : <>
+    <Group title={t('Geography','Geografia')}>
+      <Row icon={<Database/>} title={t('Geographical datasets','Conjuntos de dados geográficos')}
+        subtitle={t('Regions, point clouds, elevation, imagery, geology and mapped features','Regiões, nuvens de pontos, elevação, imagens, geologia e elementos cartografados')}
+        open={()=>navigate('admin',{admin:'datasets'})}/>
+    </Group>
+    <Sources ctx={ctx} admin/>
+  </>
   if (page==='add'&&!selected) return <Add ctx={ctx} selected={null}/>
   if (!selected) return <Browse ctx={ctx} title={t('Choose a record','Escolher registo')} kinds={page==='draw'?['BOULDER']:[]}
     pick={node=>navigate(page,{selected:node.problemId ?? node.placeId})}/>
@@ -140,6 +148,7 @@ export default function Development(ctx:Context) {
     return <AdwaitaStatusPage icon={<Lock/>} title={ctx.t('Access restricted','Acesso restrito')}/>
   // A tool keeps its state while the map is shown or hidden and while its photo canvas opens and closes.
   const identity=new URLSearchParams(ctx.params)
-  for(const key of ['view','canvas'])identity.delete(key)
+  // Dataset administration moves between regions and registrations without starting over: its screen decides what is new.
+  for(const key of ['view','canvas','registration','region'])identity.delete(key)
   return <div className="rd"><Page key={ctx.page+'?'+identity.toString()} ctx={ctx}/></div>
 }

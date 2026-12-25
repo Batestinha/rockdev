@@ -82,3 +82,33 @@ button.rd-row:hover { background: var(--adw-hover); }
 .rd-photos ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .rd-photos li { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
 .rd-photos li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+
+/* Dataset administration: registration steps, choices and the small sketch of a region. */
+.rd-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .87rem; color: var(--adw-dim); }
+.rd-steps li { display: flex; align-items: center; gap: 6px; }
+.rd-steps li > span { display: grid; place-items: center; inline-size: 22px; block-size: 22px; border-radius: 50%; border: 1px solid currentColor; font-size: .78rem; font-weight: 700; }
+.rd-steps li[aria-current] { color: inherit; font-weight: 700; }
+.rd-steps li[aria-current] > span, .rd-steps li[data-done=true] > span { background: var(--ui-accent, var(--accent-color, Highlight)); border-color: transparent; color: var(--ui-accent-fg, HighlightText); }
+.rd-choice { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: 8px; }
+.rd-choice button { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; min-block-size: 44px; text-align: start; font: inherit; color: inherit; cursor: pointer;
+  background: transparent; border: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); border-radius: 12px; }
+.rd-choice button[aria-checked=true] { border-color: var(--ui-accent, var(--accent-color, Highlight)); background: var(--ui-selected, color-mix(in srgb, currentColor 10%, transparent)); }
+.rd-choice button:focus-visible { outline: 2px solid var(--accent-color, Highlight); outline-offset: 2px; }
+.rd-choice svg { inline-size: 20px; block-size: 20px; flex: none; margin-block-start: 2px; }
+.rd .rd-check { grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 10px; font-weight: 400; min-block-size: 32px; }
+.rd .rd-check input { inline-size: 18px; block-size: 18px; margin: 2px 0 0; accent-color: var(--ui-accent, var(--accent-color, Highlight)); }
+.rd .rd-check input:disabled + span { color: var(--adw-dim); }
+.rd .rd-rule { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap: 8px; align-items: end; padding-block-end: 10px;
+  border-block-end: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 14%, transparent)); }
+.rd-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rd-files li { display: flex; gap: 10px; justify-content: space-between; min-inline-size: 0; }
+.rd-files li > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.rd-list { display: flex; flex-direction: column; max-block-size: 22rem; overflow-y: auto; }
+.rd-note { display: block; color: var(--adw-dim); font-size: .87rem; }
+.rd progress { inline-size: 100%; }
+.rd-sketch { overflow: hidden; inline-size: 100%; max-inline-size: 22rem; block-size: auto; align-self: center; color: var(--adw-dim); }
+.rd-sketch-region { fill: color-mix(in srgb, currentColor 8%, transparent); stroke: currentColor; stroke-width: 1; fill-rule: evenodd; }
+.rd-sketch-extent { fill: none; stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.rd-sketch-file { fill: color-mix(in srgb, var(--ui-accent, Highlight) 25%, transparent); stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: .75; }
+.rd-sketch-feature { fill: color-mix(in srgb, var(--ui-accent, Highlight) 35%, transparent); stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: 1.25; }
+.rd-sketch-feature path { fill-rule: evenodd; }
