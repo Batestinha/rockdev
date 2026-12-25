@@ -1,6 +1,8 @@
 # A JavaScript-only release of the Drawpile web client: the prior image's WASM application is kept byte for byte,
 # the shell learns the exact list of applications that may open it (RockDev and the unified RockDB), the versioned
 # application manifest is rebuilt for the changed shell, and the frame policy names the same list.
+# Build with `--add-host api:127.0.0.1 --add-host drawpile-server:127.0.0.1`: the closing `nginx -t` reads the
+# configuration with its compose upstream names, which exist only at run time.
 ARG ROCKDEV_DRAWPILE_WEB_BASE_IMAGE
 ARG ROCKDEV_NODE_IMAGE
 FROM ${ROCKDEV_DRAWPILE_WEB_BASE_IMAGE} AS prior-web

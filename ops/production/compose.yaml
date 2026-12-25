@@ -1281,7 +1281,9 @@ services:
       ROCKDEV_DRAWPILE_REVISION_MEDIA_CONTROL_ORIGIN: http://media-gateway:59090
       ROCKDEV_DRAWPILE_REVISION_MEDIA_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de
       ROCKDEV_DRAWPILE_REVISION_MEDIA_TOKEN_FILE: /run/secrets/media-token
-      ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN: https://rockdev.topomare.de
+      # The origin the producer presents when it stores a rendered revision: the media gateway accepts exactly one
+      # application origin (ROCKDEV_MEDIA_GATEWAY_ROCKDEV_ORIGIN above), and refuses any other with 403 origin_rejected.
+      ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN: https://rockdb.topomare.de
       ROCKDEV_DRAWPILE_REVISION_ARTIFACT_ROOT: /var/lib/rockdev-drawpile-exports
       # Native output is staged in memory and only new content reaches the export volume (staging on the volume
       # wrote every artifact twice: ~31 GB a day, ~300 GB during the 11-09 re-render storm). A large recording
