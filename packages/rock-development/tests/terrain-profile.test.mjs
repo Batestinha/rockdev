@@ -101,7 +101,7 @@ test('the chart says how much taller it is drawn than the ground', () => {
   const samples = [0, 50, 100].map((distance, index) => ({distance, point:here, elevation:100 + index * 5}))
   const drawn = chart(samples, 600, 220)
   assert.ok(drawn.exaggeration > 2)
-  assert.ok(drawn.x(0) === 44 && Math.abs(drawn.x(100) - 590) < 1e-9)
+  assert.ok(drawn.x(0) === 52 && Math.abs(drawn.x(100) - 586) < 1e-9)
   assert.ok(drawn.y(110) < drawn.y(100))
   assert.deepEqual(tilePoint([0, 0], 1), [1, 1])
 })

@@ -159,7 +159,7 @@ export interface Chart {
   floor:number; ceiling:number
 }
 /** Lays a profile out in a box. Height is drawn true to length where that leaves it readable, and stretched (and said so) where it would be flat. */
-export function chart(samples:readonly Sample[], width:number, height:number, pad = {left:44, right:10, top:10, bottom:22}):Chart|null {
+export function chart(samples:readonly Sample[], width:number, height:number, pad = {left:52, right:14, top:16, bottom:28}):Chart|null {
   const summary = measures(samples)
   if (summary.lowest === null || summary.highest === null || !(summary.lengthMetres > 0)) return null
   const w = width - pad.left - pad.right, h = height - pad.top - pad.bottom

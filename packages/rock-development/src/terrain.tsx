@@ -13,7 +13,7 @@ import {between, chart, elevationAt, fallBearing, groundResolution, lineLength, 
 
 interface TileSet extends ElevationSource { kind:string; rights?:{viewAllowed?:boolean} }
 const lengths = [60, 120, 250, 500]
-const WIDTH = 600, HEIGHT = 220
+const WIDTH = 600, HEIGHT = 240
 
 async function loadTile(source:ElevationSource, zoom:number, x:number, y:number):Promise<ElevationTile|null> {
   const response = await fetch('/api/v1/explorer/tiles/' + encodeURIComponent(source.id) + '/' + encodeURIComponent(source.revision) + '/' + zoom + '/' + x + '/' + y, {credentials:'same-origin'})
@@ -177,8 +177,10 @@ function Section({ctx, at, uncertainty}: {ctx:Context; at:Pair; uncertainty:numb
         <figcaption>
           <output data-terrain-readout>{pointed ? metres(pointed.distance) + ' · ' + (pointed.elevation === null ? t('no elevation data', 'sem dados de elevação') : number(pointed.elevation, 1) + ' m ' + t('above sea level', 'de altitude'))
             : t('Point at the profile to read it. Press two points to measure between them.', 'Aponte para o perfil para o ler. Marque dois pontos para medir entre eles.')}</output>
-          <small>{drawnChart.exaggeration > 1.15 || drawnChart.exaggeration < .87
+          <small>{drawnChart.exaggeration > 1.15
             ? t(`Heights are drawn ${number(drawnChart.exaggeration, 1)} times taller than lengths.`, `As alturas estão desenhadas ${number(drawnChart.exaggeration, 1)} vezes maiores do que os comprimentos.`)
+            : drawnChart.exaggeration < .87
+            ? t(`Lengths are drawn ${number(1 / drawnChart.exaggeration, 1)} times longer than heights, so slopes look gentler than they are.`, `Os comprimentos estão desenhados ${number(1 / drawnChart.exaggeration, 1)} vezes maiores do que as alturas, pelo que as encostas parecem mais suaves do que são.`)
             : t('Heights and lengths are drawn to the same scale.', 'Alturas e comprimentos estão desenhados à mesma escala.')}
             {marker ? ' ' + (band ? t(`The vertical line is this place; the shaded band is how uncertain its position is (± ${number(uncertainty!)} m).`, `A linha vertical é este local; a faixa sombreada é a incerteza da sua posição (± ${number(uncertainty!)} m).`)
               : t('The vertical line is this place.', 'A linha vertical é este local.')) : ''}</small>
