@@ -19,6 +19,7 @@ import {Datasets} from './datasets.js'
 import {Detection} from './detection.js'
 import {Learning} from './learning.js'
 import {Ground} from './ground.js'
+import {Terrain} from './terrain.js'
 import './development.css'
 
 interface WorkItem {
@@ -130,6 +131,7 @@ function Page({ctx}: {ctx:Context}) {
   if (page==='photos') return selected ? <PhotoTool ctx={ctx} id={selected}/> :
     <Browse ctx={ctx} title={t('Choose a boulder','Escolher bloco')} kinds={['BOULDER']} pick={node=>navigate('photos',{selected:node.placeId})}/>
   if (page==='ground') return <Ground ctx={ctx}/>
+  if (page==='terrain') return <Terrain ctx={ctx}/>
   if (page==='paths') return <Paths ctx={ctx}/>
   if (page==='osm') return <Osm ctx={ctx}/>
   if (page==='discovery') return <Discovery ctx={ctx}/>

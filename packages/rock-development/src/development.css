@@ -125,3 +125,17 @@ button.rd-row:hover { background: var(--adw-hover); }
 .rd-preview circle { fill: none; stroke: #fff; stroke-width: 3; paint-order: stroke; filter: drop-shadow(0 0 1px #000); }
 .rd-preview figcaption { font-size: .87rem; }
 .rd fieldset legend { font-weight: 500; padding: 0; margin-block-end: 6px; }
+/* Terrain canvas: one profile, drawn with the map's own colours. */
+.rd-terrain { margin: 0; display: grid; gap: 6px; padding: 0 2px; }
+.rd-terrain svg { display: block; inline-size: 100%; block-size: auto; touch-action: none; cursor: crosshair; border-radius: 10px; background: var(--adw-hover); }
+.rd-terrain svg:focus-visible { outline: 2px solid var(--adw-accent-color); outline-offset: 2px; }
+.rd-terrain-grid line { stroke: currentColor; stroke-opacity: .16; stroke-width: 1; }
+.rd-terrain-grid text, text.rd-terrain-grid, .rd-terrain-cursor text { fill: currentColor; fill-opacity: .72; font-size: 11px; font-variant-numeric: tabular-nums; }
+.rd-terrain-ground { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.rd-terrain-place { stroke: var(--adw-accent-color); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.rd-terrain-band { fill: var(--adw-accent-color); fill-opacity: .14; }
+.rd-terrain-hover { stroke: currentColor; stroke-opacity: .5; stroke-width: 1; }
+.rd-terrain-cursor circle { fill: var(--adw-accent-bg-color, var(--adw-accent-color)); stroke: var(--adw-window-bg-color, #fff); stroke-width: 2; }
+.rd-terrain-cut { stroke: var(--adw-accent-color); stroke-width: 1.5; }
+.rd-terrain figcaption { display: grid; gap: 2px; }
+.rd-terrain output { font-variant-numeric: tabular-nums; }

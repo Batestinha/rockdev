@@ -229,6 +229,8 @@ export function LeadTool({ctx, id}: {ctx:Context; id:string}) {
 
       {/* 2. Imagery and terrain. */}
       <Previews ctx={ctx} location={lead.location.coordinates} footprint={shape}/>
+      <div className="rd-actions"><Button icon={<Mountain/>} data-open-terrain onClick={() => navigate('terrain', {at:lon.toFixed(7) + ',' + lat.toFixed(7),
+        u:lead.uncertaintyMetres === null ? null : String(Math.round(lead.uncertaintyMetres)), selected:null})}>{t('Inspect terrain', 'Inspecionar terreno')}</Button></div>
 
       {/* 3. Estimated physical characteristics. */}
       <Part name="physical" title={t('What it may be like', 'Como poderá ser')}
