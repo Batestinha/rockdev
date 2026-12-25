@@ -44,3 +44,35 @@ button.rd-row:hover { background: var(--adw-hover); }
 .rd .rd-file:focus-within { outline: 2px solid var(--accent-color, Highlight); outline-offset: 2px; }
 .rd details > summary { cursor: pointer; padding: 6px 0; }
 .rd input[type=range] { width: 100%; }
+
+/* The photo canvas: Drawpile over the selected photograph, taking the whole viewport. */
+.rd-canvas { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; background: var(--ui-window-bg, Canvas); color: var(--ui-window-fg, CanvasText); }
+.rd-canvas[hidden] { display: none; }
+.rd-canvas > header { display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 14px; min-height: 48px; border-bottom: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); }
+.rd-canvas > header strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rd-canvas > header [role=status] { flex: 1; min-width: 0; color: var(--ui-dim-fg, GrayText); font-size: .9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rd-canvas-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(220px,300px); }
+.rd-canvas-body:not(:has(> aside)) { grid-template-columns: minmax(0,1fr); }
+.rd-canvas-surface { position: relative; min-height: 0; background: #1d1f21; }
+.rd-canvas-surface iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; }
+.rd-canvas[data-ready=true] .rd-canvas-surface iframe { visibility: visible; }
+.rd-canvas-loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; overflow: auto; color: #f2f2f2; }
+.rd-canvas-loading img { max-width: 100%; max-height: 62%; object-fit: contain; border-radius: 8px; }
+.rd-canvas-body > aside { overflow-y: auto; border-left: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); padding: 8px; }
+.rd-canvas-problems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.rd-canvas-problems button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 9px;
+  background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.rd-canvas-problems button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.rd-canvas-problems button[aria-current] { background: var(--ui-selected, color-mix(in srgb, currentColor 14%, transparent)); opacity: 1; }
+.rd-canvas-problems button:disabled:not([aria-current]) { opacity: .55; cursor: default; }
+.rd-canvas-problems span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.rd-canvas-problems small { color: var(--ui-dim-fg, GrayText); }
+.rd-canvas-number { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: color-mix(in srgb, currentColor 12%, transparent); font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  /* Phone: the problems are a strip under the canvas, one row that scrolls sideways. */
+  .rd-canvas-body { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) auto; }
+  .rd-canvas-body > aside { border-left: 0; border-top: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); overflow-x: auto; overflow-y: hidden; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+  .rd-canvas-problems { flex-direction: row; }
+  .rd-canvas-problems li { flex: none; max-width: 70vw; }
+}

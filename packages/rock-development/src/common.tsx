@@ -32,24 +32,28 @@ function message(error: unknown, t: Context['t']) {
 interface ReadProps<T> {
   ctx: Context
   path: string | null
+  /** Keep showing what was read while it is read again, so a reload never unmounts what is open inside (a photo canvas). */
+  retain?: boolean
   children: (value: T, reload: () => void) => ReactNode
 }
 
-function Load<T>({ctx,path,children}: ReadProps<T>) {
+function Load<T>({ctx,path,retain,children}: ReadProps<T>) {
   const {request,t,development} = ctx
   const [data,set] = useState<{value?: T; error?: string}>({})
   const [attempt, retry] = useState(0)
-  function reload() { set({}); retry(n => n + 1) }
+  const read = useRef(-1)
+  function reload() { if (!retain) set({}); retry(n => n + 1) }
   useEffect(() => {
-    if (!development || !path || data.value !== undefined) return
+    if (!development || !path || read.current === attempt) return
     const controller = new AbortController()
     const {signal} = controller
     void request<T>(root + path, {signal,cache:'no-store'}).then(
-      value => {if (!signal.aborted) set({value})},
-      e => {if (!signal.aborted) set({error:message(e,t)})}
+      value => {if (!signal.aborted) { read.current = attempt; set({value}) }},
+      // A failed re-read keeps the retained value; the next reload tries again.
+      e => {if (!signal.aborted) set(previous => retain && previous.value !== undefined ? previous : {error:message(e,t)})}
     )
     return () => controller.abort()
-  }, [path, request, development, attempt, data.value])
+  }, [path, request, development, attempt])
   if (!path) return <AdwaitaStatusPage title={t('Invalid record link','Ligação inválida')}/>
   if (data.error) return <AdwaitaStatusPage icon={<CircleAlert/>} title={data.error}
     action={<Button onClick={reload}>{t('Try again','Tentar novamente')}</Button>}/>

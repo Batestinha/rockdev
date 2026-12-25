@@ -1,9 +1,10 @@
-import {useState} from 'react'
+import {useEffect, useRef, useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, AdwaitaStatusPage, Button, Input, TextArea} from '@topomare/ui'
 import {ExternalLink, Pencil, Plus, RefreshCw} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {can, Read, Row, useSave} from './common.js'
 import {link, segment, type Rock} from './records.js'
+import {DrawpileCanvas, embeddedDrawing, type DrawpileHandle, type DrawpileTarget} from './drawpile.js'
 
 interface Problem {
   id:string; presentationName:string; description:string; gradeValue?:string
@@ -17,13 +18,13 @@ interface Photo {
 interface Media {boulders:{id:string;name:string;photos:Photo[]}[]}
 interface Launch {launchId:string; editorUrl:string; expiresAt:string}
 
-function Editor({ctx,problem,reload}: {ctx:Context;problem:Problem;reload:()=>void}) {
+function Editor({ctx,problem,reload,draw,number}: {ctx:Context;problem:Problem;reload:()=>void;draw?:(()=>void)|undefined;number?:number|undefined}) {
   const {t,lang,navigate}=ctx
   const [session,set] = useState<Launch>()
   const {busy,alert,send}=useSave(ctx)
   const path = '/v6/rockdev/topo-problems/'+segment(problem.id)
   return <div className="rd-pad" data-unsaved={!!session}>
-    <strong>{[problem.presentationName,problem.gradeValue].filter(Boolean).join(' · ')}</strong>
+    <strong>{[number?number+'.':null,problem.presentationName,problem.gradeValue].filter(Boolean).join(' · ')}</strong>
     {problem.description && <p>{problem.description}</p>}
     {alert}
     {session ? <>
@@ -31,21 +32,43 @@ function Editor({ctx,problem,reload}: {ctx:Context;problem:Problem;reload:()=>vo
       <div className="rd-actions">
         {link(session.editorUrl) && <Button href={link(session.editorUrl)} target="_blank" rel="noopener noreferrer"
           icon={<ExternalLink/>}>{t('Open Drawpile','Abrir Drawpile')}</Button>}
-        <Button busy={busy} onClick={()=>void send(path+'/editor-done',session,()=>({launchId:session.launchId}),reload)}>
+        <Button busy={busy} onClick={()=>void send(path+'/editor-done',session,()=>({launchId:session.launchId}),()=>{set(undefined);reload()})}>
           {t('Finish drawing','Concluir desenho')}</Button>
       </div>
     </> : <div className="rd-actions">
       {can(ctx,'curate') && problem.climb && <Button disabled={busy} onClick={()=>navigate('edit',{selected:problem.climb!.id})}>{t('Edit','Editar')}</Button>}
       {problem.capabilities.canOpenEditor ?
-        <Button icon={<Pencil/>} busy={busy} variant="primary" onClick={()=>void send<Launch>(path+'/editor-launches',{},mutationId=>({mutationId}),set)}>
+        // Embedded: the editor opens over the photograph. Otherwise the scoped session opens in its own tab, as before.
+        <Button icon={<Pencil/>} busy={busy} variant="primary" data-draw={problem.id}
+          onClick={draw ?? (()=>void send<Launch>(path+'/editor-launches',{},mutationId=>({mutationId}),set))}>
           {t('Start drawing','Começar a desenhar')}</Button> :
         <small>{problem.editorLease.editorDisplayName ?? t('Editor unavailable','Editor indisponível')}</small>}
     </div>}
   </div>
 }
 
-function Topo({ctx,photo,boulder,reload}: {ctx:Context;photo:Photo;boulder:string;reload:()=>void}) {
-  const {t}=ctx
+function Topo({ctx,photo,boulder,name:title,reload}: {ctx:Context;photo:Photo;boulder:string;name:string;reload:()=>void}) {
+  const {t,params,navigate}=ctx
+  const embedded = embeddedDrawing()
+  const editor = useRef<DrawpileHandle>(null)
+  const [target,setTarget] = useState<DrawpileTarget>()
+  const [failure,fail] = useState<string>()
+  const open = target?.problemId ?? null, marked = params.get('canvas')
+  // The open canvas is a step in the browser history: Back closes and verifies the drawing before it leaves the tool.
+  const wasOpen = useRef<string|null>(null)
+  useEffect(()=>{
+    if (open && !wasOpen.current) navigate('draw',{canvas:open})
+    else if (open && wasOpen.current && open!==marked && marked) navigate('draw',{canvas:open},true)
+    else if (!open && wasOpen.current && marked) navigate('draw',{canvas:null},true)
+    wasOpen.current = open
+  },[open])
+  useEffect(()=>{
+    if (!marked && open && wasOpen.current===open && !target?.closing) editor.current?.close()
+    // A link or reload that still names a canvas has no live session behind it.
+    if (marked && !open && !wasOpen.current) navigate('draw',{canvas:null},true)
+  },[marked])
+  const start = (problemId:string)=>{ fail(undefined)
+    void editor.current?.switchTo(problemId,photo.id).catch((error:Error)=>fail(error.message)) }
   const [name,set] = useState('')
   const [description,describe] = useState('')
   const [grade,rate] = useState('')
@@ -62,8 +85,21 @@ function Topo({ctx,photo,boulder,reload}: {ctx:Context;photo:Photo;boulder:strin
       <p>{t('Preview unavailable','Pré-visualização indisponível')}</p>}</Read>
     {photo.provisional ? <p>{t('The original guide photo is read-only.', 'A fotografia do guia original é só de leitura.')}</p> : <>
       {!!problems.length && <Group title={t('Problems','Problemas')}>
-        {problems.map(problem=><Editor key={problem.id} {...{ctx,problem,reload}}/>)}
+        {problems.map(problem=><Editor key={problem.id} {...{ctx,problem,reload}} draw={embedded?()=>start(problem.id):undefined}/>)}
       </Group>}
+      {failure && <small role="status">{failure}</small>}
+      {embedded && <DrawpileCanvas ref={editor} ctx={ctx} title={title} onChanged={reload} onTarget={setTarget}
+        photo={id=><Read<{url:string}> ctx={ctx} path={'/v7/rockdev/photos/'+segment(id)+'/preview-authorization'}>{preview=>link(preview.url) ?
+          <img src={link(preview.url)} referrerPolicy="no-referrer" alt=""/> : null}</Read>}
+        sidebar={<ul className="rd-canvas-problems">{problems.map(problem=>{
+          const current=problem.id===target?.problemId, number=target?.numbers[problem.id]
+          return <li key={problem.id}><button type="button" aria-current={current||undefined} data-problem={problem.id}
+            disabled={current || !!target?.closing || !problem.capabilities.canOpenEditor} onClick={()=>start(problem.id)}>
+            <span className="rd-canvas-number">{number ?? '·'}</span>
+            <span><strong>{problem.presentationName}</strong>
+              <small>{problem.capabilities.canOpenEditor ? problem.gradeValue : problem.editorLease.editorDisplayName ?? t('Editor unavailable','Editor indisponível')}</small></span>
+          </button></li>
+        })}</ul>}/>}
       {(photo.canAddProblem ?? photo.drawing?.capabilities.canAddProblem ?? photo.canStartTopo) &&
         <>
         <Attach ctx={ctx} boulder={boulder} photo={photo.id} reload={reload}/>
@@ -91,7 +127,7 @@ export function Draw({ctx,record}: {ctx:Context;record:Rock}) {
       t('Leave this photo? Finish any drawing first. Unsaved fields will be lost.',
         'Sair desta fotografia? Conclua primeiro os desenhos. Os dados não guardados serão perdidos.'))
   }
-  return <Read<Media> ctx={ctx} path={id && '/v7/rockdev/places/'+id+'/media'}>{(media,reload)=>{
+  return <Read<Media> ctx={ctx} retain path={id && '/v7/rockdev/places/'+id+'/media'}>{(media,reload)=>{
     const photos = media.boulders.flatMap(b=>b.photos.map(photo=>({name:b.name,boulder:b.id,photo})))
     const active = photos.find(({photo})=>photo.id===selected) ??
       photos.find(({photo})=>photo.drawing?.problems.some(p=>p.climb?.id===record.id || p.id===record.id)) ?? photos[0]
@@ -100,7 +136,7 @@ export function Draw({ctx,record}: {ctx:Context;record:Rock}) {
       {photos.length>1 && <Group title={t('Photos','Fotografias')}>{photos.map(({name,photo},i)=>
         <Row key={photo.id} title={name+' · '+(i+1)} subtitle={new Date(photo.capturedAt).toLocaleDateString(lang)}
           open={()=>{if (photo.id!==active.photo.id && safeToLeave()) select(photo.id)}} end={photo.id===active.photo.id?'✓':null}/>)}</Group>}
-      <Topo ctx={ctx} key={active.photo.id} photo={active.photo} boulder={active.boulder} reload={reload}/>
+      <Topo ctx={ctx} key={active.photo.id} photo={active.photo} boulder={active.boulder} name={active.name} reload={reload}/>
     </>
   }}</Read>
 }

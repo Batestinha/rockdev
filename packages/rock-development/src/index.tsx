@@ -138,5 +138,8 @@ export default function Development(ctx:Context) {
       (ctx.page==='admin'&&!can(ctx,'admin')) || (ctx.page==='draw'&&!can(ctx,'topo.draw')) ||
       (ctx.page==='area'&&!can(ctx,'location.create')) || (ctx.page==='position'&&!can(ctx,'boulder.add')&&!can(ctx,'curate')))
     return <AdwaitaStatusPage icon={<Lock/>} title={ctx.t('Access restricted','Acesso restrito')}/>
-  return <div className="rd"><Page key={ctx.page+'?'+ctx.params.toString()} ctx={ctx}/></div>
+  // A tool keeps its state while the map is shown or hidden and while its photo canvas opens and closes.
+  const identity=new URLSearchParams(ctx.params)
+  for(const key of ['view','canvas'])identity.delete(key)
+  return <div className="rd"><Page key={ctx.page+'?'+identity.toString()} ctx={ctx}/></div>
 }
