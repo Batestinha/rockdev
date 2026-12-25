@@ -2,13 +2,13 @@ import {z} from 'zod';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingEditorPlacesQuerySchema,type ClimbingEditorPlacesQuery} from '@topomare/rockexplorer/climbing/editor-places';
 import {RecordIdSchema} from '@topomare/rockexplorer/climbing/model';
-import {isContainerKind,isPositionedRockKind} from '@topomare/rockexplorer/climbing/container-definitions';
+import {isPositionedRockKind} from '@topomare/rockexplorer/climbing/container-definitions';
 import {ClimbingTransportError} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingEditorPlaceMutationSchema} from '@topomare/rockexplorer/climbing/editor-places';
 import type {ClimbingCommandBatch} from '@topomare/rockexplorer/climbing/record-state';
 import {CreatePlaceCommandSchema} from '@topomare/rockexplorer/climbing/place-command';
 import {RockdevBoulderCreateV3RequestSchema,RockdevBoulderPositionRequestSchema,RockdevPlaceGeometryUpdateRequestSchema,
-  RockdevPlaceTransitionV2RequestSchema,RockdevPlaceDeleteRequestSchema,RockdevSearchAreaRadiusRequestSchema} from '@topomare/rockdev-contracts';
+  RockdevPlaceTransitionV2RequestSchema,RockdevPlaceDeleteRequestSchema,RockdevSearchAreaRadiusRequestSchema,RockdevPlaceBoundaryResetRequestSchema} from '@topomare/rockdev-contracts';
 import {DevelopmentStageSchema} from '@topomare/rockexplorer/climbing/model';
 import {createHash} from 'node:crypto';
 
@@ -36,6 +36,12 @@ export class ClimbingPlaces{
       operation:'STAGE',id:RecordIdSchema.parse(id),expectedRevision:body.expectedAggregateRevision,stage:body.lifecycle,observedAt}]});
   }
   geometry(credential:string,id:string,raw:unknown){
+    // A container's drawn boundary can be handed back to its members: no outline is sent, only the revisions.
+    if(raw&&typeof raw==='object'&&(raw as {automatic?:unknown}).automatic===true){
+      const body=RockdevPlaceBoundaryResetRequestSchema.parse(raw);
+      return this.execute(credential,{mutationId:body.mutationId,reason:body.reason,commands:[{
+        operation:'GEOMETRY',id:RecordIdSchema.parse(id),expectedRevision:body.expectedAggregateRevision,point:null,footprint:null}]});
+    }
     const body=RockdevPlaceGeometryUpdateRequestSchema.parse(raw);
     return this.execute(credential,{mutationId:body.mutationId,...(body.reason?{reason:body.reason}:{}),commands:[{
       operation:'GEOMETRY',id:RecordIdSchema.parse(id),expectedRevision:body.expectedAggregateRevision,point:body.labelPoint,footprint:body.footprint}]});
@@ -84,6 +90,7 @@ export class ClimbingPlaces{
     // mutation permission and revision again when the person acts.
     const direct={transport:'DIRECT' as const},blocked={transport:'BLOCKED' as const,reason:'invalid_place_kind' as const};
     return {...result,capabilities:{rename:direct,lifecycle:direct,position:physical?direct:blocked,
-      geometry:physical||isContainerKind(result.place.kind)?blocked:direct}};
+      // A container's boundary can be drawn; a rock's shape is its position.
+      geometry:physical?blocked:direct}};
   }
 }

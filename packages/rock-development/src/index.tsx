@@ -5,6 +5,7 @@ import type {Context} from '@rock/contract'
 import {Browse, can, kindName, Read, Row, useSave} from './common.js'
 import {Add, Edit, RecordLoader} from './editor.js'
 import {Draw} from './drawing.js'
+import {Boundary, Reposition} from './geometry.js'
 import {Paths} from './paths.js'
 import FieldWork, {PhotoTool} from './fieldwork.js'
 import {Osm} from './osm.js'
@@ -125,6 +126,9 @@ function Page({ctx}: {ctx:Context}) {
   if (page==='add'&&!selected) return <Add ctx={ctx} selected={null}/>
   if (!selected) return <Browse ctx={ctx} title={t('Choose a record','Escolher registo')} kinds={page==='draw'?['BOULDER']:[]}
     pick={node=>navigate(page,{selected:node.problemId ?? node.placeId})}/>
+  const draw=params.get('draw')
+  if (page==='position') return <Reposition ctx={ctx} id={selected}/>
+  if ((page==='edit'||page==='area')&&draw==='boundary') return <Boundary ctx={ctx} id={selected}/>
   return <RecordLoader ctx={ctx} id={selected}>{record=>page==='add'?<Add ctx={ctx} selected={record}/>:
     page==='draw'?<Draw ctx={ctx} record={record}/>:<Edit ctx={ctx} original={record}/>}</RecordLoader>
 }
@@ -132,7 +136,7 @@ function Page({ctx}: {ctx:Context}) {
 export default function Development(ctx:Context) {
   if (!ctx.access.development || (ctx.page==='add'&&!can(ctx,'location.create')) || (ctx.page==='edit'&&!can(ctx,'curate')) ||
       (ctx.page==='admin'&&!can(ctx,'admin')) || (ctx.page==='draw'&&!can(ctx,'topo.draw')) ||
-      (ctx.page==='area'&&!can(ctx,'location.create')))
+      (ctx.page==='area'&&!can(ctx,'location.create')) || (ctx.page==='position'&&!can(ctx,'boulder.add')&&!can(ctx,'curate')))
     return <AdwaitaStatusPage icon={<Lock/>} title={ctx.t('Access restricted','Acesso restrito')}/>
   return <div className="rd"><Page key={ctx.page+'?'+ctx.params.toString()} ctx={ctx}/></div>
 }

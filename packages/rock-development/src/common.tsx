@@ -12,6 +12,14 @@ export function can(ctx: Context, action: string) {
   return ctx.access.actions.includes('rockdev.' + action)
 }
 
+/** What the service said about a refused request: its status, its stable code and, for a conflict, its explanation. */
+export interface Failure {status:number|null; code?:string|undefined; detail?:string|undefined}
+export function failureOf(error: unknown): Failure {
+  const value = error && typeof error === 'object' ? error as Record<string,unknown> : {}
+  return {status:typeof value.status === 'number' ? value.status : null,
+    code:typeof value.code === 'string' ? value.code : undefined, detail:typeof value.detail === 'string' ? value.detail : undefined}
+}
+
 function message(error: unknown, t: Context['t']) {
   const code = error && typeof error === 'object' && 'status' in error ? error.status : null
   if (code === 403 || code === 401) return t('You don’t have access to this action.', 'Não tem acesso a esta ação.')
@@ -53,6 +61,7 @@ export function Read<T>(props: ReadProps<T>) { return <Load<T> key={props.path} 
 export function useSave(ctx: Context) {
   const [busy, setBusy] = useState(false)
   const [error,setError] = useState<string>()
+  const [failure,setFailure] = useState<Failure>()
   const attempt = useRef<{key:string; init:RequestInit} | undefined>(undefined)
   const running = useRef(false)
   async function send<T>(path:string, values:object, make:(id:string) => object, done:(result:T) => void, method='POST') {
@@ -60,16 +69,17 @@ export function useSave(ctx: Context) {
     running.current = true
     setBusy(true)
     setError(undefined)
+    setFailure(undefined)
     try {
       const key = JSON.stringify([path,method,values])
       if (attempt.current?.key !== key) attempt.current = {key,init:json(make(crypto.randomUUID()),method)}
       const response = await ctx.request<T>(root + path, attempt.current.init)
       attempt.current = undefined
       done(response)
-    } catch (e) {setError(message(e,ctx.t))}
+    } catch (e) {setError(message(e,ctx.t)); setFailure(failureOf(e))}
     finally {running.current = false; setBusy(false)}
   }
-  return {busy,send,alert:error && <AdwaitaBanner>{error}</AdwaitaBanner>}
+  return {busy,send,failure,alert:error && <AdwaitaBanner>{error}</AdwaitaBanner>}
 }
 
 export function Row({title, subtitle, icon, open, end}: {

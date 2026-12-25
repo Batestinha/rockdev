@@ -523,6 +523,15 @@ export const RockdevPlaceGeometryUpdateRequestSchema = z.object({
   footprint: FootprintSchema,
   reason: z.string().trim().min(1).max(2_000),
 }).strict();
+/** Hands a container's drawn boundary back to the outline its members give. Same route as a geometry update. */
+export const RockdevPlaceBoundaryResetRequestSchema = z.object({
+  mutationId: UuidSchema,
+  expectedAggregateRevision: RevisionSchema,
+  expectedGeometryRevision: RevisionSchema,
+  automatic: z.literal(true),
+  reason: z.string().trim().min(1).max(2_000),
+}).strict();
+export type RockdevPlaceBoundaryResetRequest = z.infer<typeof RockdevPlaceBoundaryResetRequestSchema>;
 export type RockdevPlaceGeometryUpdateRequest = z.infer<
   typeof RockdevPlaceGeometryUpdateRequestSchema
 >;

@@ -657,7 +657,12 @@ export function createServer(input: {
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(input.sharedClimbing&&error instanceof Error&&'code' in error&&error.code==='55000')
       return reply.code(503).header('retry-after','30').send({error:'climbing_workflow_pending',message:'This editor workflow is being connected to the shared climbing records. Please retry shortly.'});
-    if(error instanceof ClimbingTransportError)return reply.code(error.status).send({error:error.code});
+    // The owner's conflict explanation names records and rules, never private values: pass it on so the person can act on it.
+    if(error instanceof ClimbingTransportError){
+      // Present from the owner client that reads conflict bodies; absent with an older vendored client.
+      const {reason,detail}=error as ClimbingTransportError&{reason?:string;detail?:string};
+      return reply.code(error.status).send({error:error.code,...(reason?{reason}:{}),...(detail?{message:detail}:{})});
+    }
     if(error instanceof GeographyProviderError)return reply.code(error.statusCode).send({error:error.code,message:"Geographic data is temporarily unavailable. Please try again."});
     if(error instanceof ReviewedFactsError)return reply.code(error.status).send({error:error.code});
     if(error instanceof PublicationError)return reply.code(error.status).send({error:error.code,...error.detail});
