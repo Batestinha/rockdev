@@ -8,7 +8,7 @@ import {gunzipSync} from 'node:zlib';
 import {describe,it,expect} from 'vitest';
 import {DetectionSchedule,type GeographyCalls} from '../src/rockdev/detection-schedule.js';
 import {BUILT_IN_RUNNERS} from '../src/rockdev/detectors/runners.js';
-import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {runtimeDatabaseFixture as discoveryDatabaseFixture} from './discovery-database-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const recording=JSON.parse(gunzipSync(readFileSync(new URL('./fixtures/geography-recording.json.gz',import.meta.url))).toString('utf8')) as {answers:Record<string,unknown>};

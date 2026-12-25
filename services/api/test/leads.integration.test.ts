@@ -11,7 +11,7 @@ import {LeadProjection} from '../src/rockdev/lead-projection.js';
 import {LeadService,deliverLeadOrigins} from '../src/rockdev/lead-service.js';
 import {reconcileEvidence,refreshLeads} from '../src/rockdev/lead-reconciliation.js';
 import {discoveryDigest} from '../src/rockdev/discovery-support.js';
-import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {runtimeDatabaseFixture as discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import type {DatabasePool} from '../src/database.js';
 import {ClimbingTransportError,type ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingExplorerIndex} from '@topomare/rockexplorer/climbing/explorer';

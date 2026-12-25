@@ -7,7 +7,7 @@ import {cellBounds,cellKey,cellOf,cellWindow,cellsCovering,parseCellKey,projecto
 import {DetectionSchedule,type GeographyCalls} from '../src/rockdev/detection-schedule.js';
 import {BUILT_IN_RUNNERS} from '../src/rockdev/detectors/runners.js';
 import {LeadService} from '../src/rockdev/lead-service.js';
-import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {runtimeDatabaseFixture as discoveryDatabaseFixture} from './discovery-database-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 /** A hillside with a wall across it and three boulders, 400 m square. */

@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import {describe,it,expect} from 'vitest';
 import type {PoolClient} from 'pg';
 import type {GeographyClient} from '@topomare/geography-client';
-import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {runtimeDatabaseFixture as discoveryDatabaseFixture} from './discovery-database-fixture.js';
 import {resolvePrioritySelection} from '../src/rockdev/discovery-selection-service.js';
 import {bindScannerGrid,forgetScannerGrid,gridSql,readScannerGrid,SCANNER_INTEGRATION} from '../src/rockdev/regional-grid.js';
 

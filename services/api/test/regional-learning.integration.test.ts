@@ -11,7 +11,7 @@ import {discoveryDigest} from '../src/rockdev/discovery-support.js';
 import {reconcileEvidence} from '../src/rockdev/lead-reconciliation.js';
 import {LeadService} from '../src/rockdev/lead-service.js';
 import {RegionalLearning} from '../src/rockdev/regional-learning.js';
-import {discoveryDatabaseFixture} from './discovery-database-fixture.js';
+import {runtimeDatabaseFixture as discoveryDatabaseFixture} from './discovery-database-fixture.js';
 
 const file=process.env.ROCKDEV_DISCOVERY_TEST_DATABASE_FILE;
 const REGION='learning-fixture',DETECTOR='terrain-morphology@1',SOURCE='DATASET:learning-fixture:hills';
