@@ -12,6 +12,8 @@ import {Osm} from './osm.js'
 import {segment} from './records.js'
 import {Review, type Candidate} from './opportunity.js'
 import {Scanning} from './scanning.js'
+import {AreaTool} from './area.js'
+import {LeadTool} from './lead.js'
 import {Datasets} from './datasets.js'
 import './development.css'
 
@@ -117,6 +119,8 @@ function Page({ctx}: {ctx:Context}) {
   const {page,params,t,navigate}=ctx
   const selected=params.get('selected')
   if (page==='work' || page==='mywork') return <Work ctx={ctx}/>
+  // A lead chosen on the map or from work in progress opens its own panel. Reporting one still uses the earlier screen.
+  if (page==='lead'&&params.get('lead')) return <LeadTool ctx={ctx} id={params.get('lead')!}/>
   if (page==='lead') return <Discovery ctx={ctx}/>
   if (page==='photos') return selected ? <PhotoTool ctx={ctx} id={selected}/> :
     <Browse ctx={ctx} title={t('Choose a boulder','Escolher bloco')} kinds={['BOULDER']} pick={node=>navigate('photos',{selected:node.placeId})}/>
@@ -137,6 +141,7 @@ function Page({ctx}: {ctx:Context}) {
   const draw=params.get('draw')
   if (page==='position') return <Reposition ctx={ctx} id={selected}/>
   if ((page==='edit'||page==='area')&&draw==='boundary') return <Boundary ctx={ctx} id={selected}/>
+  if (page==='area') return <AreaTool ctx={ctx} id={selected}/>
   return <RecordLoader ctx={ctx} id={selected}>{record=>page==='add'?<Add ctx={ctx} selected={record}/>:
     page==='draw'?<Draw ctx={ctx} record={record}/>:<Edit ctx={ctx} original={record}/>}</RecordLoader>
 }
@@ -144,7 +149,7 @@ function Page({ctx}: {ctx:Context}) {
 export default function Development(ctx:Context) {
   if (!ctx.access.development || (ctx.page==='add'&&!can(ctx,'location.create')) || (ctx.page==='edit'&&!can(ctx,'curate')) ||
       (ctx.page==='admin'&&!can(ctx,'admin')) || (ctx.page==='draw'&&!can(ctx,'topo.draw')) ||
-      (ctx.page==='area'&&!can(ctx,'location.create')) || (ctx.page==='position'&&!can(ctx,'boulder.add')&&!can(ctx,'curate')))
+      (ctx.page==='area'&&ctx.params.get('draw')==='boundary'&&!can(ctx,'curate')) || (ctx.page==='position'&&!can(ctx,'boulder.add')&&!can(ctx,'curate')))
     return <AdwaitaStatusPage icon={<Lock/>} title={ctx.t('Access restricted','Acesso restrito')}/>
   // A tool keeps its state while the map is shown or hidden and while its photo canvas opens and closes.
   const identity=new URLSearchParams(ctx.params)
