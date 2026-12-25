@@ -12,6 +12,8 @@ const reasons: Record<string, Pair> = {
   REPORTED_AS_SUSPECTED: ['A person suspects it is there, without having seen it.', 'Uma pessoa suspeita que existe, sem a ter visto.'],
   QUALIFIED_DETECTOR_SCORE: ['The score of a detector that passed its evaluation.', 'A pontuação de um detetor que passou a avaliação.'],
   SOURCE_SCORE: ['The score its source gives it.', 'A pontuação dada pela fonte.'],
+  MODEL_CALIBRATED_SCORE: ['Its detector’s score, read through the model this region’s findings trained.', 'A pontuação do detetor, lida pelo modelo treinado com as observações desta região.'],
+  BELOW_MODEL_BAR: ['Below the bar under which people here mostly found nothing.', 'Abaixo do limiar em que aqui quase nunca se encontrou nada.'],
   NO_GEOLOGY_DATA: ['No geology data covers this ground.', 'Nenhum dado geológico cobre este terreno.'],
   BOULDER_BEARING_CONTEXT_MAPPED: ['Mapped geology here tends to hold boulders.', 'A geologia cartografada aqui costuma ter blocos.'],
   CONDITIONAL_CONTEXT_MAPPED: ['Mapped geology here sometimes holds climbable rock.', 'A geologia cartografada aqui tem por vezes rocha escalável.'],

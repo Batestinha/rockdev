@@ -1,6 +1,6 @@
 import {useState} from 'react'
 import {AdwaitaPreferencesGroup as Group, AdwaitaStatusPage, Button} from '@topomare/ui'
-import {ArrowLeft, Check, Compass, Database, Lock, MapPin, Pencil, Plus, Radar, RefreshCw, ScanSearch} from 'lucide-react'
+import {ArrowLeft, Check, Compass, Database, Lock, MapPin, Pencil, Plus, Radar, RefreshCw, ScanSearch, GraduationCap} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {Browse, can, kindName, Read, Row, useSave} from './common.js'
 import {Add, Edit, RecordLoader} from './editor.js'
@@ -17,6 +17,7 @@ import {LeadTool} from './lead.js'
 import {LeadReport} from './lead-report.js'
 import {Datasets} from './datasets.js'
 import {Detection} from './detection.js'
+import {Learning} from './learning.js'
 import {Ground} from './ground.js'
 import './development.css'
 
@@ -133,6 +134,7 @@ function Page({ctx}: {ctx:Context}) {
   if (page==='osm') return <Osm ctx={ctx}/>
   if (page==='discovery') return <Discovery ctx={ctx}/>
   if (page==='admin'&&params.get('admin')==='detection') return <Detection ctx={ctx}/>
+  if (page==='admin'&&params.get('admin')==='learning') return <Learning ctx={ctx}/>
   if (page==='admin') return params.get('admin')==='datasets' ? <Datasets ctx={ctx}/> : <>
     <Group title={t('Geography','Geografia')}>
       <Row icon={<Database/>} title={t('Geographical datasets','Conjuntos de dados geográficos')}
@@ -141,6 +143,9 @@ function Page({ctx}: {ctx:Context}) {
       <Row icon={<ScanSearch/>} title={t('Analysis','Análise')}
         subtitle={t('What detectors are working on, the queue, pausing and reprocessing','Em que trabalham os detetores, a fila, suspensão e reprocessamento')}
         open={()=>navigate('admin',{admin:'detection'})}/>
+      <Row icon={<GraduationCap/>} title={t('Learning','Aprendizagem')}
+        subtitle={t('Models in use, evaluations, false positives, missed places and rollback','Modelos em uso, avaliações, falsos positivos, locais falhados e reversão')}
+        open={()=>navigate('admin',{admin:'learning'})}/>
     </Group>
     <Sources ctx={ctx} admin/>
   </>
