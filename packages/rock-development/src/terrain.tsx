@@ -62,7 +62,8 @@ function Section({ctx, at, uncertainty}: {ctx:Context; at:Pair; uncertainty:numb
   const lineKey = line ? JSON.stringify(line) : ''
   const read = (zoom:number) => (point:Pair, loaded:Map<string, ElevationTile|null>) => elevationAt(point, zoom, (x, y) => loaded.get(tileKey(zoom, x, y)))
   useEffect(() => {
-    if (!source || !line || line.length < 2 || !(lineLength(line) > 0)) { if (source && sources) setProfile(line ? null : undefined); return }
+    // While the line is being redrawn there is briefly none: the last profile stays until the next one is cut.
+    if (!source || !line || line.length < 2 || !(lineLength(line) > 0)) return
     let live = true
     const timer = window.setTimeout(() => {
       const zoom = sectionZoom(line, source), wanted = tilesFor(line, zoom)
