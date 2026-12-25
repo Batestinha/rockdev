@@ -77,7 +77,8 @@ function Topo({ctx,photo,boulder,name:title,reload}: {ctx:Context;photo:Photo;bo
   const problems=photo.drawing?.problems.filter(p=>p.archiveState==='ACTIVE') ?? []
   function create() {
     const body = {problemName:name.trim()||null,description,...(grade.trim()?{gradeSystem:'Font',gradeValue:grade.trim()}:{})}
-    void send(path+'/problems',body,mutationId=>({...body,observedAt:new Date().toISOString(),mutationId}),reload)
+    void send(path+'/problems',body,mutationId=>({...body,observedAt:new Date().toISOString(),mutationId}),reload,'POST',
+      {title:t('New problem','Novo problema'),target:{id:photo.id,...(name.trim()?{name:name.trim()}:{})},kept:()=>{set('');describe('');rate('')}})
   }
   return <>
     <Read<{url:string}> ctx={ctx} path={path+'/preview-authorization'}>{preview=>link(preview.url) ?

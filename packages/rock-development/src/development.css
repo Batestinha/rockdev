@@ -76,3 +76,9 @@ button.rd-row:hover { background: var(--adw-hover); }
   .rd-canvas-problems { flex-direction: row; }
   .rd-canvas-problems li { flex: none; max-width: 70vw; }
 }
+
+/* Photographs chosen for a contribution, before it is saved. */
+.rd-photos { display: grid; gap: 6px; min-inline-size: 0; }
+.rd-photos ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rd-photos li { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+.rd-photos li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }

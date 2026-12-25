@@ -61,29 +61,73 @@ function Load<T>({ctx,path,retain,children}: ReadProps<T>) {
 }
 export function Read<T>(props: ReadProps<T>) { return <Load<T> key={props.path} {...props}/> }
 
+/** The request never reached the service, or its answer was lost: no status, only a transport failure. */
+export function lostConnection(error: unknown) {
+  return error instanceof TypeError || (error instanceof DOMException && error.name === 'TimeoutError')
+}
+export const savedOnDevice = (t: Context['t']) => t('Saved on this device. It will be sent when you are back online.',
+  'Guardado neste dispositivo. Será enviado quando voltar a ter ligação.')
+
+/**
+ * What to do when a save cannot reach the service: keep it on this device, to be sent by itself. Only for writes the
+ * service deduplicates by their mutation identifier.
+ */
+export interface Keep {
+  /** What the person did, for Activity: "Edit details". */
+  title: string
+  target?: {id:string; name?:string} | undefined
+  /** Where the record's current revisions can be read, to reapply a refused change on purpose. */
+  refresh?: {path:string; revisions:Record<string,string>}
+  /** The change is saved on this device instead of sent. */
+  kept?: () => void
+  /** Keep the work in another form (a batch with its photographs) instead of replaying this request. */
+  instead?: () => Promise<void>
+}
+
 // Reuse the same idempotency key and bytes for a retry of an unconfirmed submission.
 export function useSave(ctx: Context) {
   const [busy, setBusy] = useState(false)
   const [error,setError] = useState<string>()
   const [failure,setFailure] = useState<Failure>()
+  const [kept,setKept] = useState(false)
   const attempt = useRef<{key:string; init:RequestInit} | undefined>(undefined)
   const running = useRef(false)
-  async function send<T>(path:string, values:object, make:(id:string) => object, done:(result:T) => void, method='POST') {
+  async function send<T>(path:string, values:object, make:(id:string) => object, done:(result:T) => void, method='POST', keep?:Keep) {
     if (running.current || !ctx.development) return
     running.current = true
     setBusy(true)
     setError(undefined)
     setFailure(undefined)
+    setKept(false)
     try {
       const key = JSON.stringify([path,method,values])
       if (attempt.current?.key !== key) attempt.current = {key,init:json(make(crypto.randomUUID()),method)}
       const response = await ctx.request<T>(root + path, attempt.current.init)
       attempt.current = undefined
       done(response)
-    } catch (e) {setError(message(e,ctx.t)); setFailure(failureOf(e))}
+    } catch (e) {
+      // The same mutation is kept and sent later, so an answer that was only lost is never applied twice.
+      if (keep?.instead && ctx.contribute && lostConnection(e)) {
+        attempt.current = undefined
+        running.current = false; setBusy(false)
+        return keep.instead()
+      }
+      if (keep && ctx.contribute && lostConnection(e) && attempt.current) try {
+        const body = JSON.parse(attempt.current.init.body as string) as Record<string,unknown>
+        const id = body.mutationId ?? body.requestId
+        if (typeof id !== 'string') throw Error('No mutation identifier')
+        await ctx.contribute({id, kind:'REQUEST', title:keep.title, ...(keep.target ? {target:keep.target} : {}),
+          request:{method, path:root + path, body}, ...(keep.refresh ? {refresh:keep.refresh} : {})})
+        attempt.current = undefined
+        setKept(true)
+        keep.kept?.()
+        return
+      } catch { /* It could not be stored either: report the original failure. */ }
+      setError(message(e,ctx.t)); setFailure(failureOf(e))
+    }
     finally {running.current = false; setBusy(false)}
   }
-  return {busy,send,failure,alert:error && <AdwaitaBanner>{error}</AdwaitaBanner>}
+  return {busy,send,failure,kept,alert:error ? <AdwaitaBanner>{error}</AdwaitaBanner> : kept && <AdwaitaBanner>{savedOnDevice(ctx.t)}</AdwaitaBanner>}
 }
 
 export function Row({title, subtitle, icon, open, end}: {

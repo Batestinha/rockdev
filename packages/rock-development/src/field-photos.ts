@@ -36,16 +36,18 @@ interface Transport {
 }
 export type Stage = 'prepare'|'authorize'|'transfer'|'verify'
 
-async function describe(file:File,capturedAt:string) {
+/** What the service is told about a photograph before its bytes: name, size, format, dimensions, digest and time. */
+export async function declarePhoto(file:File,capturedAt:string) {
   if (!validPhoto(file)) throw Error('invalid_photo')
   const bitmap = await createImageBitmap(file)
   const {width,height} = bitmap
   bitmap.close()
   const digest = await crypto.subtle.digest('SHA-256',await file.arrayBuffer())
   const sha256 = Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,'0')).join('')
-  return {mutationId:crypto.randomUUID(),fileName:file.name.trim(),byteSize:file.size,mimeType:file.type,
+  return {fileName:file.name.trim(),byteSize:file.size,mimeType:file.type,
     width,height,sha256,capturedAt:new Date(capturedAt).toISOString()}
 }
+const describe = async (file:File,capturedAt:string) => ({mutationId:crypto.randomUUID(),...await declarePhoto(file,capturedAt)})
 
 // The gateway authenticates the signed URL. Never forward a browser session or follow a redirect.
 // Keep a single declaration per selection and retry an unconfirmed completion without another PUT.

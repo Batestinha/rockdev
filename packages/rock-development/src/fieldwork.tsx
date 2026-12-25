@@ -6,6 +6,7 @@ import type {Context} from '@rock/contract'
 import {Browse, can, json, kindName, Read, root, Row, useSave} from './common.js'
 import {formats, localCaptureTime, movePhoto, photoUpload, validPhoto, type Stage} from './field-photos.js'
 import {link} from './records.js'
+import {PhotographLater} from './contribute.js'
 
 const uuid = z.string().uuid()
 const time = z.string().datetime({offset:true})
@@ -288,6 +289,7 @@ function Photos({ctx,id}:Props) {
 /** Photo management for one boulder, opened over its record in Explore. */
 export function PhotoTool({ctx,id}:Props) {
   if (!ctx.development || !ctx.access.development) return null
+  if (uuid.safeParse(id).success && !navigator.onLine && can(ctx,'photo.add')) return <PhotographLater ctx={ctx} place={{id}}/>
   return uuid.safeParse(id).success ? <Photos ctx={ctx} id={id}/> :
     <p>{ctx.t('Photos are managed on the boulder that owns them.','As fotografias são geridas no bloco a que pertencem.')}</p>
 }

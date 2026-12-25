@@ -123,8 +123,11 @@ function RepositionForm({ctx, original}: {ctx:Context; original:Place}) {
     const body = {expectedAggregateRevision:place.aggregateRevision, expectedGeometryRevision:place.geometryRevision,
       location:{type:'Point', coordinates:picker.point}, positionSource:picker.measured ? 'GPS' : 'MANUAL',
       ...(picker.measured ? {accuracyMetres:Math.round(picker.measured.accuracy * 10) / 10, observedAt:picker.measured.at} : {})}
+    const point = body.location as Place['location']
     void send<{place:Place}>(placePath(place.placeId)! + '/position', body, mutationId => ({...body, mutationId}),
-      result => { update(result.place); picker.reset(); mark(true) })
+      result => { update(result.place); picker.reset(); mark(true) }, 'POST', {title:t('Reposition', 'Reposicionar'), target:{id:place.placeId, name:place.name},
+        // The form shows the position that was kept; the revisions stay the ones that were on screen.
+        kept:() => { update(place.kind === 'BOULDER' ? {...place, location:point} : {...place, labelPoint:point}); picker.reset() }})
   }
   return <>
     <header><h2>{place.name || kindName(place.kind, t)}</h2><small>{kindName(place.kind, t)} · {t('Reposition', 'Reposicionar')}</small></header>
@@ -153,10 +156,12 @@ function BoundaryForm({ctx, original}: {ctx:Context; original:Place}) {
   const [saved, mark] = useState<'drawn'|'automatic'|null>(null)
   const [radius, setRadius] = useState('50')
   const {send, busy, alert, failure} = useSave(ctx)
+  // A boundary kept on this device becomes the drawing's new starting point.
+  const [keptTimes, restart] = useState(0)
   const container = containers.includes(place.kind)
   const existing = outerRing(place.footprint)
   const {canvas, drawing} = useDrawing(['SEARCH_AREA', ...containers].includes(place.kind) ? {
-    id:'boundary:' + place.placeId + ':' + place.aggregateRevision, shape:'polygon', initial:existing,
+    id:'boundary:' + place.placeId + ':' + place.aggregateRevision + ':' + keptTimes, shape:'polygon', initial:existing,
     label:t('Boundary of', 'Limite de') + ' ' + (place.name || kindName(place.kind, t)),
     reference:existing ? [existing] : undefined, snap:existing ? [existing.coordinates[0]!] : undefined
   } : null)
@@ -170,7 +175,8 @@ function BoundaryForm({ctx, original}: {ctx:Context; original:Place}) {
   function save() {
     if (!outline || !dirty) return
     const body = {...revisions, labelPoint:{type:'Point', coordinates:centre(outline)}, footprint:outline, reason:'Boundary drawn in Explore'}
-    void send<{place:Place}>(path, body, mutationId => ({...body, mutationId}), result => { update(result.place); mark('drawn') }, 'PATCH')
+    void send<{place:Place}>(path, body, mutationId => ({...body, mutationId}), result => { update(result.place); mark('drawn') }, 'PATCH',
+      {title:t('Draw boundary', 'Desenhar limite'), target:{id:place.placeId, name:place.name}, kept:() => { update({...place, footprint:outline}); restart(n => n + 1) }})
   }
   function automatic() {
     const body = {...revisions, automatic:true, reason:'Boundary returned to its members in Explore'}

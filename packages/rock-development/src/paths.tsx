@@ -110,7 +110,8 @@ function TrailForm({ctx,trail,close}: {ctx:Context;trail:Trail|null; close:()=>v
       expectedRevision:trail?.revision}
     void send(path+(trail?'/'+encodeURIComponent(trail.trailId):''),values,mutationId=>({
       ...values,mutationId,observedAt:new Date().toISOString(),...(!trail?{trailId:crypto.randomUUID()}:{})
-    }),close,trail?'PATCH':'POST')
+    }),close,trail?'PATCH':'POST',{title:trail?t('Edit trail','Editar trilho'):t('New trail','Novo trilho'),
+      ...(trail?{target:{id:trail.trailId,...(trail.name?{name:trail.name}:{})}}:{}),kept:close})
   }
   return <Group title={trail ? trail.name ?? t('Trail','Trilho') : t('New trail','Novo trilho')}>
     <form className="rd-pad" data-unsaved={dirty} onSubmit={e=>{e.preventDefault();save()}}>
