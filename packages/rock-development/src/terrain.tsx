@@ -45,6 +45,7 @@ function Section({ctx, at, uncertainty}: {ctx:Context; at:Pair; uncertainty:numb
   const [cursors, setCursors] = useState<number[]>([])
   const tiles = useRef(new Map<string, Promise<ElevationTile|null>>())
   const oriented = useRef(false)
+  const shown = useRef<{line:Pair[]; zoom:number; count:number}|undefined>(undefined)
   useEffect(() => {
     let live = true
     request<{sources?:TileSet[]}>('/v2/explorer/maps').then(maps => { if (live) setSources((maps.sources ?? []).filter(source => source.kind === 'dem' && source.rights?.viewAllowed !== false)) },
@@ -78,13 +79,29 @@ function Section({ctx, at, uncertainty}: {ctx:Context; at:Pair; uncertainty:numb
         const loaded = new Map(entries), size = entries.find(entry => entry[1])?.[1]?.size ?? 256
         const pixelMetres = groundResolution(at[1], zoom, size)
         const samples = sampleProfile(line, zoom, stationCount(lineLength(line), pixelMetres), (x, y) => loaded.get(tileKey(zoom, x, y)))
-        fail(false); setProfile({samples, zoom, pixelMetres, line}); setCursors([]); setHover(undefined)
+        const show = () => {
+          // Marked points belong to a section. They go when the section changes, and stay when the same line is only
+          // cut again (the map handing the line back, a late tile).
+          const before = shown.current, same = !!before && before.zoom === zoom && before.count === samples.length && before.line.length === line.length &&
+            before.line.every((point, index) => Math.abs(point[0] - line[index]![0]) < 1e-7 && Math.abs(point[1] - line[index]![1]) < 1e-7)
+          shown.current = {line, zoom, count:samples.length}
+          fail(false); setProfile({samples, zoom, pixelMetres, line})
+          if (!same) { setCursors([]); setHover(undefined) }
+        }
         // The first section is turned to run down the slope, where a face shows best. Only once, and never over the user's own line.
         if (!oriented.current && !drawing?.dirty) {
           oriented.current = true
           const bearing = fallBearing(at, Math.max(pixelMetres * 2, 8), point => read(zoom)(point, loaded))
-          if (bearing !== null) { const next = sectionThrough(at, bearing, length); if (canvas.available) canvas.replace({type:'LineString', coordinates:next}); else setFallback(next) }
+          const next = bearing === null ? null : sectionThrough(at, bearing, length)
+          if (next && JSON.stringify(next) !== lineKey) {
+            if (canvas.available) canvas.replace({type:'LineString', coordinates:next}); else setFallback(next)
+            // The profile of the line that is being turned away is not shown: points marked on it would be lost a
+            // moment later, when the turned section arrives. Should the turn not take, it is shown after all.
+            window.setTimeout(() => { if (live) show() }, 1500)
+            return
+          }
         }
+        show()
       }, () => { if (live) { fail(true); setProfile(null) } })
     }, 180)
     return () => { live = false; window.clearTimeout(timer) }
