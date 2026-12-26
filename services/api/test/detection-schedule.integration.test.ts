@@ -244,6 +244,10 @@ describe.skipIf(!file)('detection schedule',()=>{
     expect((await c.query("SELECT count(*)::int n FROM rockdev.detection_cells WHERE state='RUNNING'")).rows[0].n).toBe(0);
     // Cancelling keeps what is finished and stops the rest; the catalogue does not bring it back; an administrator does.
     const plan=(await schedule.plans()).plans.find(item=>item.detector.key==='exposed-rock')!,finished=plan.cells.completed;
+    // A plan names the source its dataset's evidence carries, so a list of leads can be narrowed to that dataset.
+    expect(plan.source).toMatch(/^DATASET:[A-Za-z0-9_.:-]+$/u);
+    const named=(await c.query<{source:string}>("SELECT DISTINCT e.source FROM rockdev.lead_evidence e WHERE e.binding->>'planId'=$1",[plan.id])).rows.map(row=>row.source);
+    for(const source of named)expect(source).toBe(plan.source);
     const cancelled=await schedule.planAction(admin,plan.id,{mutationId:randomUUID(),action:'CANCEL'});
     expect(cancelled.plans.find(item=>item.id===plan.id)).toMatchObject({state:'CANCELLED',stoppedBy:'ADMINISTRATOR',cells:{completed:finished,waiting:0}});
     expect(await schedule.sync()).toEqual({created:0,superseded:0,stopped:0,resumed:0});

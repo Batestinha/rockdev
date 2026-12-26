@@ -4,6 +4,8 @@ import type {Context} from '@rock/contract'
 type T = Context['t']
 export interface PlanView {
   id:string; regionId:string; regionTitle:string; datasetId:string; datasetTitle:string; datasetKind:string
+  /** The name this dataset's evidence carries on a lead. Absent from an API older than 2026-12-26. */
+  source?:string
   detector:{key:string; version:string; title:string}; runner:'BUILT_IN'|'LEGACY_SCANNER'|'UNAVAILABLE'; state:'ACTIVE'|'PAUSED'|'SUPERSEDED'|'CANCELLED'; stoppedBy:string|null
   extent:'CELL'|'EDITION'; resolutionMetres:number|null; listed:boolean; cellsTotal:number|null; listingFailure:string|null
   cells:{waiting:number; running:number; completed:number; failed:number; superseded:number; cancelled:number}
