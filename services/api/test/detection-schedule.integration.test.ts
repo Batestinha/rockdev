@@ -248,6 +248,8 @@ describe.skipIf(!file)('detection schedule',()=>{
     expect(plan.source).toMatch(/^DATASET:[A-Za-z0-9_.:-]+$/u);
     const named=(await c.query<{source:string}>("SELECT DISTINCT e.source FROM rockdev.lead_evidence e WHERE e.binding->>'planId'=$1",[plan.id])).rows.map(row=>row.source);
     for(const source of named)expect(source).toBe(plan.source);
+    // A plan nothing here can run gives no leads and names no source.
+    for(const other of (await schedule.plans()).plans)expect('source' in other).toBe(other.runner!=='UNAVAILABLE');
     const cancelled=await schedule.planAction(admin,plan.id,{mutationId:randomUUID(),action:'CANCEL'});
     expect(cancelled.plans.find(item=>item.id===plan.id)).toMatchObject({state:'CANCELLED',stoppedBy:'ADMINISTRATOR',cells:{completed:finished,waiting:0}});
     expect(await schedule.sync()).toEqual({created:0,superseded:0,stopped:0,resumed:0});

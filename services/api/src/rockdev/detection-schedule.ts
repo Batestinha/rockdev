@@ -331,8 +331,9 @@ export class DetectionSchedule{
     const counts=Object.fromEntries(STATES.map(state=>[state.toLowerCase(),Number(row.counts[state]??0)])) as Record<Lowercase<typeof STATES[number]>,number>;
     const definition=definitionOf(row.detector_key),each=row.seconds??definition?.resources.typicalCellSeconds??null;
     return {id:row.id,regionId:row.region_id,regionTitle:row.region_title,datasetId:row.dataset_id,datasetTitle:row.dataset_title,datasetKind:row.dataset_kind,editionId:row.edition_id,
-      /** The name this dataset's evidence carries on a lead (`sources`), so a list of leads can be narrowed to it. */
-      source:datasetSource(row),
+      /** The name this plan's evidence carries on a lead (`sources`), so a list of leads can be narrowed to it. The
+       * national scanner's leads carry its own pipeline name; a plan nothing here can run produces none. */
+      ...(row.runner==='BUILT_IN'?{source:datasetSource(row)}:row.runner==='LEGACY_SCANNER'?{source:'LIDAR_SCANNER'}:{}),
       detector:{key:row.detector_key,version:row.detector_version,title:definition?.title??row.detector_key},runner:row.runner,state:row.state,stoppedBy:row.stopped_by,extent:row.extent,
       resolutionMetres:row.resolution_metres,listed:row.listed,cellsTotal:row.cells_total,listingFailure:row.listing_failure,cells:counts,
       /** Seconds one cell takes: measured from this plan's own receipts when it has any, otherwise what the detector declares. */
