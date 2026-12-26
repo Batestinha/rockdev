@@ -1,6 +1,7 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {useEffect, useState, useSyncExternalStore} from 'react'
 import {AdwaitaPreferencesGroup as Group, Button, Input, TextArea, AdwaitaBanner} from '@topomare/ui'
-import {Camera, Check, MapPin, Pencil, Plus} from 'lucide-react'
+import {Camera, Check, Pencil, Plus} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {Browse, can, kindName, Read, Row, useSave} from './common.js'
 import {Kept, PhotographLater, refusal, usePhotos} from './contribute.js'
@@ -63,7 +64,7 @@ export function Edit({ctx,original}: {ctx:Context;original:Rock}) {
       kept:()=>{const next={...record,...patch} as Rock; update(next); set(initial(next)); mark('queued')}})
   }
   return <>
-    <header><h2>{record.name || kindName(record.kind,t)}</h2>
+    <header><h2><ObjectIcon kind={record.kind} context="heading"/> {record.name || kindName(record.kind,t)}</h2>
       <small>{kindName(record.kind,t)} · {t('Revision','Revisão')} {record.revision}</small></header>
     <Group description={record.review === 'PENDING' ? t('Pending review','Em revisão') : online && saved!=='queued' &&
       t('Saved changes may appear in the public catalog.', 'As alterações podem aparecer no catálogo público.')}>
@@ -222,12 +223,12 @@ export function Add({ctx,selected}: {ctx:Context;selected:Rock|null}) {
   const chooseParent = <Browse ctx={ctx} kinds={kinds} title={t('Choose a parent','Escolher local de origem')}
     pick={node=>select(node.problemId ?? node.placeId ?? '')}/>
   return <>
-    <label>{t('Record type','Tipo de registo')}<select disabled={busy} value={kind} onChange={e=>choose(e.target.value)}>
+    <label><ObjectIcon kind={kind} context="type"/> {t('Record type','Tipo de registo')}<select disabled={busy} value={kind} onChange={e=>choose(e.target.value)}>
       {['BOULDER','CLIFF','PROBLEM','ROUTE','PITCH','SEARCH_AREA'].map(k=><option key={k} value={k}>{kindName(k,t)}</option>)}
     </select></label>
     {kind==='SEARCH_AREA' ? form(null) : parent ?
       <RecordLoader ctx={ctx} id={parent}>{record=>hasParent(kind,record.kind) ?
-        <><Group><Row title={record.name} subtitle={kindName(record.kind,t)} icon={<MapPin/>}
+        <><Group><Row title={record.name} subtitle={kindName(record.kind,t)} icon={<ObjectIcon kind={record.kind}/>}
           end={<Button disabled={busy} onClick={()=>select('')}>{t('Change','Alterar')}</Button>}/></Group>{form(record)}</> :
         <><AdwaitaBanner>{t('Choose a compatible parent.','Escolha um local compatível.')}</AdwaitaBanner>
           <Button onClick={()=>select('')}>{t('Change','Alterar')}</Button></>}</RecordLoader> :

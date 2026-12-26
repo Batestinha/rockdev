@@ -1,10 +1,11 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 // What a person does with a lead: say what they found, or confirm a single object as a climbing place. A finding is
 // history and closes nothing: an inconclusive visit, a place nobody could reach and a half-searched slope all stay
 // open. Confirming creates the place through the owner of climbing places, or names the place the catalogue already
 // has; the lead's position, the chosen evidence and where it was discovered go with it.
 import {useState} from 'react'
 import {AdwaitaBanner, AdwaitaPreferencesGroup as Group, Button, Input, TextArea} from '@topomare/ui'
-import {Check, Link2, Mountain, Plus} from 'lucide-react'
+import {Check, Link2, Plus} from 'lucide-react'
 import type {Context} from '@rock/contract'
 import {Browse, failureOf, kindName, Row, useSave, type Node} from './common.js'
 import {Refusal} from './geometry.js'
@@ -122,11 +123,11 @@ export function ConfirmForm({ctx, dossier, cancel, done}: {ctx:Context; dossier:
         ['LINK', t('It is already in the catalogue', 'Já está no catálogo'), t('Choose the place it turned out to be.', 'Escolha o local que afinal era.')]]}/>
       {way === 'CREATE' ? <>
         <label>{t('Name', 'Nome')}<Input value={name} maxLength={240} disabled={busy} onChange={event => setName(event.target.value)}/></label>
-        {cliff && (sector ? <Group><Row icon={<Mountain/>} title={sector.name} subtitle={t('Sector', 'Setor')}
+        {cliff && (sector ? <Group><Row icon={<ObjectIcon kind="SECTOR"/>} title={sector.name} subtitle={t('Sector', 'Setor')}
             end={<Button disabled={busy} onClick={() => pick(undefined)}>{t('Change', 'Alterar')}</Button>}/></Group>
           : <Browse ctx={ctx} title={t('Choose the sector it belongs to', 'Escolher o setor a que pertence')} kinds={['SECTOR']} pick={pick}/>)}
       </> : known ? <Group><Row icon={<Link2/>} title={known.name} end={<Button disabled={busy} onClick={() => link(undefined)}>{t('Change', 'Alterar')}</Button>}/></Group> : <>
-        {near.length > 0 && <Group title={t('Nearby', 'Por perto')}>{near.map(place => <Row key={place.id} icon={<Mountain/>} title={place.name || kindName(place.kind, t)}
+        {near.length > 0 && <Group title={t('Nearby', 'Por perto')}>{near.map(place => <Row key={place.id} icon={<ObjectIcon kind={place.kind}/>} title={place.name || kindName(place.kind, t)}
           subtitle={distance(place.distanceMetres, lang)} open={() => link({id:place.id, name:place.name || kindName(place.kind, t)})}/>)}</Group>}
         <Browse ctx={ctx} title={cliff ? t('Choose the cliff', 'Escolher a falésia') : t('Choose the boulder', 'Escolher o bloco')} kinds={[lead.target]}
           pick={node => node.placeId && link({id:node.placeId, name:node.name || kindName(node.kind, t)})}/>

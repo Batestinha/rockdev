@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 import {useEffect, useRef, useState, type ReactNode} from 'react'
 import {AdwaitaBanner, AdwaitaStatusPage, AdwaitaPreferencesGroup as Group, Button, Input} from '@topomare/ui'
 import {ChevronRight, CircleAlert, Search} from 'lucide-react'
@@ -167,7 +168,7 @@ export function Browse({ctx, title, pick, candidates=false, kinds=[]}: {
       {({nodes,nextCursor}) => {
         const rows = nodes.filter(node => !['PHOTO','BRANCH'].includes(node.kind) && (!kinds.length || kinds.includes(node.kind)))
         return <>
-          <Group title={title}>{rows.map(node => <Row key={node.nodeId} title={node.name || kindName(node.kind,t)}
+          <Group title={title}>{rows.map(node => <Row icon={<ObjectIcon kind={node.kind}/>} key={node.nodeId} title={node.name || kindName(node.kind,t)}
             subtitle={[kindName(node.kind,t), ...node.path.slice(0,-1).map(p=>p.name)].join(' · ')}
             end={node.grade} open={() => pick(node)}/>)}
             {!rows.length && <div className="rd-pad">{t('No matches on this page','Sem resultados nesta página')}</div>}

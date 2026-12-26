@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 // A search area someone created, explored inside Explore. Its record belongs to RockExplorer; RockDev forwards each
 // step, and the owner checks the grant and the revision again.
 import {useState} from 'react'
@@ -48,7 +49,7 @@ function AreaPanel({ctx, original}: {ctx:Context; original:Area}) {
   const stateName = area.state === 'BUSTED' ? t('Busted', 'Sem interesse') : area.state === 'COMPLETED'
     ? (area.closedByFirstFind ? t('Closed at its first find', 'Fechada à primeira descoberta') : t('Completed', 'Concluída')) : t('Open', 'Aberta')
   return <>
-    <header><h2>{area.name || t('Search area', 'Área de procura')}</h2>
+    <header><h2><ObjectIcon kind="SEARCH_AREA" context="heading" target={area.target} busted={area.state === 'BUSTED'}/> {area.name || t('Search area', 'Área de procura')}</h2>
       <small data-area-state={area.state}>{t('Search area', 'Área de procura')} · {area.target === 'CLIFF' ? t('Cliffs', 'Falésias') : t('Boulders', 'Blocos')} · {stateName}</small></header>
     <ExplorationPanel ctx={ctx} subject={exploredArea(area)} steps={steps} noun={{english:'search area', portuguese:'área de procura'}}/>
   </>

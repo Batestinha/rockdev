@@ -1,3 +1,4 @@
+import {ObjectIcon} from '@topomare/rockexplorer/ObjectIcon'
 // One lead inside Explore: where it is, what it may be, what supports it and what speaks against it, how its
 // assessment came about, what is near, how to get there, what people found, and what can be done next. A lead is a
 // hypothesis: what nobody measured is shown as unknown, a nearby place is never taken to be the same thing, and
@@ -136,7 +137,7 @@ function Keep({ctx, dossier}: {ctx:Context; dossier:LeadDossier}) {
         const path = '/development' + candidatePath(item.legacyCandidateId!)
         try { reads[path] = await ctx.request(path) } catch { /* Not theirs to read, or gone: the dossier still names it. */ }
       }
-      set(await library!.save({id:lead.id, name:leadName(lead, t), kind:'LEAD'}, reads))
+      set(await library!.save({id:lead.id, name:leadName(lead, t), kind:'LEAD', target:lead.target, areaType:lead.scope==='AREA'?lead.areaType??'UNCLASSIFIED':null}, reads))
     } catch { fail(true) } finally { work(false) }
   }
   async function remove() {
@@ -187,7 +188,7 @@ export function LeadTool({ctx, id}: {ctx:Context; id:string}) {
     const openPlace = (placeId:string) => navigate('explore', {selected:placeId, lead:null, at:null})
     const date = (value:string) => new Date(value).toLocaleDateString(lang)
     return <>
-      <header><h2>{leadName(lead, t)}</h2>
+      <header><h2><ObjectIcon kind="LEAD" context="heading" target={lead.target} areaType={lead.scope==='AREA'?lead.areaType??'UNCLASSIFIED':null} busted={lead.resolution==='BUSTED'}/> {leadName(lead, t)}</h2>
         <small data-lead-resolution={lead.resolution}>{t('Lead', 'Pista')} · {targetName(lead.target, t)} ·
           {' '}{object ? t('Single object', 'Objeto individual') : t('Area', 'Área')} · {resolutionName(lead, t)}</small></header>
       {dossier.requestedId && <AdwaitaBanner>{t('This lead continues one that was merged into it.', 'Esta pista continua outra que foi fundida nela.')}</AdwaitaBanner>}
@@ -213,7 +214,7 @@ export function LeadTool({ctx, id}: {ctx:Context; id:string}) {
           {object && !offline && <Button icon={<Check/>} onClick={() => { say(undefined); setMode('confirm') }}>{t('Confirm…', 'Confirmar…')}</Button>}
           {object && offline && <small role="note">{t('Confirming it as a climbing place needs a connection. A finding can be recorded now.', 'Confirmá-la como local de escalada requer ligação. Pode registar já o que encontrou.')}</small>}
         </div>}
-        {!confirmed && place && <Row icon={<Mountain/>} title={lead.resolution === 'ALREADY_KNOWN' ? t('The place it turned out to be', 'O local que afinal era') : t('The place it became', 'O local em que se tornou')}
+        {!confirmed && place && <Row icon={<ObjectIcon kind={lead.target}/>} title={lead.resolution === 'ALREADY_KNOWN' ? t('The place it turned out to be', 'O local que afinal era') : t('The place it became', 'O local em que se tornou')}
           open={() => openPlace(place)}/>}
         <Keep ctx={ctx} dossier={dossier}/>
       </Part>}
@@ -272,10 +273,10 @@ export function LeadTool({ctx, id}: {ctx:Context; id:string}) {
       <Part name="nearby" title={t('Nearby', 'Por perto')}
         description={nearby.leads.length + nearby.places.length ? t('A nearby place is never taken to be the same thing. Only a person says so.', 'Um local próximo nunca é dado como sendo a mesma coisa. Só uma pessoa o diz.')
           : t('No other lead and no known climbing place is near.', 'Não há outra pista nem local de escalada conhecido por perto.')}>
-        {nearby.places.map(item => <Row key={item.id} icon={<Mountain/>} title={item.name || kindName(item.kind, t)}
+        {nearby.places.map(item => <Row key={item.id} icon={<ObjectIcon kind={item.kind}/>} title={item.name || kindName(item.kind, t)}
           subtitle={kindName(item.kind, t) + (pending.some(match => match.placeId === item.id) ? ' · ' + t('could be the same: undecided', 'pode ser o mesmo: por decidir') : '')}
           end={distance(item.distanceMetres, lang)} open={() => openPlace(item.id)}/>)}
-        {nearby.leads.map(item => <Row key={item.id} icon={<Radar/>} title={leadName({label:null, target:item.target, scope:item.scope, areaType:null}, t)}
+        {nearby.leads.map(item => <Row key={item.id} icon={<ObjectIcon kind="LEAD" target={item.target} areaType={item.scope==='AREA'?'UNCLASSIFIED':null}/>} title={leadName({label:null, target:item.target, scope:item.scope, areaType:null}, t)}
           subtitle={resolutionName({state:'ACTIVE', resolution:item.resolution}, t)} end={distance(item.distanceMetres, lang)}
           open={() => navigate('lead', {lead:item.id, reported:null})}/>)}
       </Part>
@@ -301,7 +302,7 @@ export function LeadTool({ctx, id}: {ctx:Context; id:string}) {
               const body = {reason:'Withdrawn by its author in Explore'}
               void withdrawal.send(base + 'findings/' + segment(finding.id) + '/withdrawal', body, mutationId => ({...body, mutationId}), () => { reload(); recordsChanged() })
             }}>{t('Withdraw', 'Retirar')}</Button> : undefined}/>)}
-        {dossier.discoveries.map(found => <Row key={found.placeId} icon={<Mountain/>} title={t('Place found here', 'Local encontrado aqui')} subtitle={targetName(found.placeKind, t) + ' · ' + date(found.recordedAt)}
+        {dossier.discoveries.map(found => <Row key={found.placeId} icon={<ObjectIcon kind={found.placeKind}/>} title={t('Place found here', 'Local encontrado aqui')} subtitle={targetName(found.placeKind, t) + ' · ' + date(found.recordedAt)}
           open={() => openPlace(found.placeId)}/>)}
         {dossier.resolutions.filter(receipt => !receipt.inForce).map(receipt => <Row key={receipt.id} icon={<ClipboardList/>}
           title={resolutionName({state:'ACTIVE', resolution:receipt.resolution}, t)} subtitle={t('Earlier decision', 'Decisão anterior') + ' · ' + date(receipt.recordedAt)}/>)}
