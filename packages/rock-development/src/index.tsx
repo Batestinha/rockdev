@@ -20,6 +20,7 @@ import {Detection} from './detection.js'
 import {Learning} from './learning.js'
 import {Ground} from './ground.js'
 import {Terrain} from './terrain.js'
+import {DraftKeeper} from './draft-keeper.js'
 import './development.css'
 
 interface WorkItem {
@@ -171,5 +172,6 @@ export default function Development(ctx:Context) {
   const identity=new URLSearchParams(ctx.params)
   // Dataset administration moves between regions and registrations without starting over: its screen decides what is new.
   for(const key of ['view','canvas','registration','region'])identity.delete(key)
-  return <div className="rd"><Page key={ctx.page+'?'+identity.toString()} ctx={ctx}/></div>
+  const tool=ctx.page+'?'+identity.toString()
+  return <DraftKeeper key={tool} ctx={ctx} identity={tool}><Page key={tool} ctx={ctx}/></DraftKeeper>
 }

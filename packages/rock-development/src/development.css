@@ -105,6 +105,9 @@ button.rd-row:hover { background: var(--adw-hover); }
 .rd-files li > span { min-inline-size: 0; overflow-wrap: anywhere; }
 .rd-list { display: flex; flex-direction: column; max-block-size: 22rem; overflow-y: auto; }
 .rd-note { display: block; color: var(--adw-dim); font-size: .87rem; }
+/* Unsaved work kept in this tab, offered back after a reload. */
+.rd-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--ui-accent) 12%, transparent); }
+.rd-draft span { flex: 1 1 220px; }
 .rd progress { inline-size: 100%; }
 .rd-sketch { overflow: hidden; inline-size: 100%; max-inline-size: 22rem; block-size: auto; align-self: center; color: var(--adw-dim); }
 .rd-sketch-region { fill: color-mix(in srgb, currentColor 8%, transparent); stroke: currentColor; stroke-width: 1; fill-rule: evenodd; }
