@@ -733,3 +733,82 @@ when its heavy profile is dormant. Validate it against the exact signed
 terrain image; do not substitute a different digest to make a reader cutover
 pass until the actual discovery execution and its prior provenance are
 reconciled.
+
+## Leads
+
+Migration `424_leads.sql` adds the lead tables beside the discovery tables and changes nothing that exists. The
+discovery and opportunity tables stay the writers of scanner output, imports and the outcomes recorded through the
+current screens; triggers only note which discovery objects changed (`rockdev.lead_projection_queue`).
+
+Leads are filled and kept up to date by the API in the background, and only when `ROCKDEV_LEAD_PROJECTION=enabled`.
+Deploy with it disabled first. Then:
+
+1. Enable it and start one run: `POST /v1/rockdev/leads/migration` with `{"operation":"start","runId":"<new uuid>"}`
+   (administrator). The run queues every discovery object in batches of 2000 and the API works through the queue
+   200 objects at a time with a pause between steps. Stopping the API or disabling the switch only pauses it.
+2. Follow it with `GET /v1/rockdev/leads/migration`. When the run is `COMPLETED` its reconciliation report is there:
+   every check names an expected and an actual count. `consistent: false` means do not continue; the report says
+   which comparison disagrees. `{"operation":"report"}` makes a fresh report at any time.
+3. Running a second run later is harmless: every row it writes is keyed by the row it copies.
+
+To go back, disable the switch. The lead tables can stay; nothing reads them but the `/v1/rockdev/leads` routes.
+
+### Progressive exploration
+
+Migration `425_progressive_exploration.sql` is additive. It adds `rockdev.opportunity_outcomes`, the outcome in force
+for each discovery object, filled from `opportunity_consumptions` and kept by triggers; the opportunity map and lists
+read it where they read the receipts before, so they show the same as before until something reopens. It also adds
+the tables for finds inside open areas and for ground recorded as searched. The receipts in
+`opportunity_consumptions` are never changed.
+
+`ROCKDEV_PROGRESSIVE_AREAS` defaults to `disabled`: the first boulder created inside an area lead closes it, as
+before. With `enabled` (it needs `ROCKDEV_LEAD_PROJECTION=enabled` and a completed lead migration run; the API refuses
+to start otherwise):
+
+- a boulder created or imported inside an open area lead is recorded in `rockdev.area_discoveries`, the place gets its
+  discovery origin as before, and the lead stays open;
+- every area lead that only a first find had closed is opened again, once, by the background projection: one
+  `PROGRESSIVE_REOPEN` receipt per lead, naming the first-find receipt it follows. Busted leads, directly confirmed
+  leads and removed objects are not touched. `GET /v1/rockdev/leads/migration` reports `reopenedFirstFinds` and
+  `firstFindsStillClosed` (0 when done) under `outcomes`, and three checks compare the leads with the opportunity map.
+
+Switch it on together with RockExplorer's `CLIMBING_PROGRESSIVE_SEARCH_AREAS`, which does the same for the search
+areas people create (RockExplorer `ops/climbing/README.md`); RockDev must already run with rockexplorer 2.17.0.
+
+Recording searched ground (`POST /v1/rockdev/leads/:id/searched`), completing, busting and reopening
+(`POST /v1/rockdev/leads/:id/resolution`) do not depend on the switch. A bust made there shows as busted on the
+opportunity map without a consumption receipt.
+
+To go back, set the switch to `disabled`: new finds close areas again. Leads already reopened stay open and keep
+their discoveries and searched ground; nothing is removed.
+
+
+### Detection on catalogue datasets
+
+Migrations `427_detection_schedule.sql` and `428_detection_context.sql` are additive. `ROCKDEV_DETECTION_SCHEDULER`
+defaults to `disabled`: no plan is made and no cell is run; Administration → Analysis still reads plans, coverage and
+priorities. With `enabled` the API plans eligible coverage of every active catalogue dataset whose detector is
+switched on for its region, and works through the cells in the background within the limits of the region's
+configuration. Enable it for one region first: detectors are switched on per region in Administration, so a region
+without any enabled detector gets no work.
+
+- Portugal's provider datasets (DGT, LNEG, OSM, EspeleoPT) stay with the national scanner. The scheduler never plans
+  them, so the two never write the same evidence.
+- A plan is bound to the dataset edition, the region's grid, the detector version and its settings. A new edition or
+  new settings supersede the plan; completed receipts stay.
+- "Prioritise analysis" only reorders waiting cells. It never creates work, and it stays within the same limits.
+- To go back, set the switch to `disabled`: running cells finish, waiting cells stay waiting, nothing is removed.
+
+### Regional learning
+
+Migration `429_regional_learning.sql` is additive. `ROCKDEV_REGIONAL_LEARNING` defaults to `disabled`: no round runs
+by itself and "Run a round now" answers `learning_disabled`; Administration → Learning still shows what was found.
+With `enabled`, a round per region and detector trains only when enough judged detections exist, evaluates on ground
+it never trained on, and promotes only through the gates; the database itself refuses an activation without a passed
+evaluation of that model. Until a model is in use the detector's rules decide, exactly as before.
+
+- Hold a scope from Administration (or `PUT /v1/rockdev/learning/regional/controls`) to stop it learning without
+  touching the others.
+- Roll back from Administration (or `POST /v1/rockdev/learning/regional/rollbacks`): the previous model, or the
+  rules, come back into use and the scope is held. Receipts are kept.
+- To go back entirely, set the switch to `disabled`. A model already in use stays in use until rolled back.

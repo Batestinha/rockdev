@@ -1,11 +1,11 @@
 {
-  "version": "2.15.7",
-  "artifact": "rockexplorer-2.15.7-920a659710d0f581.tgz",
-  "sha256": "920a659710d0f581cef3f082a75c3fe349eeb3999b9acd606c496cf25ec869d6",
+  "version": "2.18.0",
+  "artifact": "rockexplorer-2.18.0-b8a51cd7cee0fb1b.tgz",
+  "sha256": "b8a51cd7cee0fb1b03f0456df16a397860d606d8e432bc9908ed3b8ed1a3af6b",
   "repository": "https://github.com/Batestinha/rockexplorer",
-  "integrity": "sha512-WjMVWDSzq8aweT32FZRjCoeWicDpjQxFb5X3QhrypsL1gAnVyDhOSr9apmIdHtFOBFn7RNHDjZlP8CO01nfIkA==",
-  "commit": "a0937a20b89f53df88e90ddf76feddf684d99dc6",
-  "tree": "86f844260b39133f6675a3396c791445c136899b",
+  "integrity": "sha512-+wgkDoUXcWbBpOLv1qaYKPNuU5wxaDnpspVDeCydmuwD1SY62EO++u2SEir0rXnU1zjQrHBFfwTuXk+M2Ab1fA==",
+  "commit": "0a53265e333f674dca4e0a6d3c4746ecb93bb0b6",
+  "tree": "05bb3e30ee68f6a50ac7ebedca3d078b36a17430",
   "release": null,
   "administrativeAreas": {
     "version": "2024.1.0",

@@ -6,11 +6,12 @@ import {areaLearningSupport} from '@topomare/rockexplorer/climbing/learning';
 import type {DatabasePool} from '../database.js';
 import {discoveryDigest} from './discovery-support.js';
 import {consumeAreaOpportunities,deliverOpportunityProvenance} from './opportunity-consumption.js';
+import {deliverLeadOrigins} from './lead-service.js';
 import {writeCorePointEvidence} from './discovery-core-learning.js';
 
 /** The cursor and every derived learning input commit together. A retry cannot
  * make an earlier record revision current, or retain an archived area's label. */
-export async function applyClimbingReplica(c:PoolClient,after:string,raw:ClimbingReplica,reconcileAllGuideTrails=false){
+export async function applyClimbingReplica(c:PoolClient,after:string,raw:ClimbingReplica,reconcileAllGuideTrails=false,progressiveAreas=false){
   const page=ClimbingReplicaSchema.parse(raw);
   // Guide trails follow the owner's shown walks: any changed approach or path segment re-evaluates all of them.
   let accessChanged=reconcileAllGuideTrails;
@@ -32,7 +33,7 @@ export async function applyClimbingReplica(c:PoolClient,after:string,raw:Climbin
     }
     if(result.rowCount){await bindGuideTrails(c,entry.record,entry.available);
       if(entry.record.kind==='APPROACH'||entry.record.kind==='PATH_SEGMENT')accessChanged=true;}
-    await consumeAreaOpportunities(c,entry.record,!prior,entry.available,entry.createdAt);
+    await consumeAreaOpportunities(c,entry.record,!prior,entry.available,entry.createdAt,progressiveAreas);
     await writeCorePointEvidence(c,entry.record,entry.available);
     if(!['BOULDER','AREA','SECTOR'].includes(entry.record.kind)){
       await c.query(`UPDATE rockdev.discovery_area_learning_evidence SET active=false,updated_at=clock_timestamp()
@@ -60,7 +61,7 @@ const logDelivery=(error:unknown,failures:number)=>console.error(JSON.stringify(
 export class ClimbingCache{
   private deliveryFailures=0;private deliveryLoggedAt=-Infinity;private guideTrailsReconciled=false;
   constructor(private readonly pool:DatabasePool,private readonly client:ClimbingClient,
-    private readonly onDeliveryError:(error:unknown,failures:number)=>void=logDelivery){}
+    private readonly onDeliveryError:(error:unknown,failures:number)=>void=logDelivery,private readonly progressiveAreas=false){}
   /** Owner deliveries never hold the replica cursor, the start-up bootstrap or each other: a rejected delivery stays
    * queued and is retried on the next pass (live 2026-11-19: a rejected trail update stopped rockdev-api starting). */
   private async deliver(work:()=>Promise<void>,now=Date.now()){
@@ -73,9 +74,9 @@ export class ClimbingCache{
     const state=(await c.query('SELECT through::text FROM rockdev.climbing_cache_state WHERE singleton FOR UPDATE')).rows[0];
     await c.query('UPDATE rockdev.climbing_cache_state SET configured=true WHERE singleton');
     const page=await this.client.replica('rockdev-cache',{after:state.through,limit:100});
-    await applyClimbingReplica(c,state.through,page,!this.guideTrailsReconciled);await c.query('COMMIT');this.guideTrailsReconciled=true;
+    await applyClimbingReplica(c,state.through,page,!this.guideTrailsReconciled,this.progressiveAreas);await c.query('COMMIT');this.guideTrailsReconciled=true;
     await this.deliver(()=>deliverGuideTrailUpdates(c,this.client));
-    await this.deliver(()=>deliverOpportunityProvenance(c,this.client));return page.hasMore;
+    await this.deliver(()=>deliverOpportunityProvenance(c,this.client));await this.deliver(()=>deliverLeadOrigins(c,this.client));return page.hasMore;
   }catch(error){await c.query('ROLLBACK');throw error;}finally{c.release();}}
 }
 export function startClimbingCache(service:ClimbingCache,onError:(error:unknown)=>void){

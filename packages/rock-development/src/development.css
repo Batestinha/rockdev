@@ -39,3 +39,106 @@ button.rd-row:hover { background: var(--adw-hover); }
 .rd-row:first-child { border-start-start-radius: 12px; border-start-end-radius: 12px; }
 .rd-row:last-child { border-end-start-radius: 12px; border-end-end-radius: 12px; }
 .rd-trail { width: 100%; max-height: 16rem; background: var(--adw-hover); color: var(--ui-accent-ink); border-radius: 8px; }
+.rd .rd-file { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; padding: 6px 12px; min-height: 36px;
+  border-radius: 9px; background: color-mix(in srgb, currentColor 9%, transparent); cursor: pointer; font-weight: 600; }
+.rd .rd-file:focus-within { outline: 2px solid var(--accent-color, Highlight); outline-offset: 2px; }
+.rd details > summary { cursor: pointer; padding: 6px 0; }
+.rd input[type=range] { width: 100%; }
+
+/* The photo canvas: Drawpile over the selected photograph, taking the whole viewport. */
+.rd-canvas { position: fixed; inset: 0; z-index: 2000; display: flex; flex-direction: column; background: var(--ui-window-bg, Canvas); color: var(--ui-window-fg, CanvasText); }
+.rd-canvas[hidden] { display: none; }
+.rd-canvas > header { display: flex; align-items: center; gap: 12px; padding: 6px 8px 6px 14px; min-height: 48px; border-bottom: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); }
+.rd-canvas > header strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rd-canvas > header [role=status] { flex: 1; min-width: 0; color: var(--ui-dim-fg, GrayText); font-size: .9em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rd-canvas-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0,1fr) minmax(220px,300px); }
+.rd-canvas-body:not(:has(> aside)) { grid-template-columns: minmax(0,1fr); }
+.rd-canvas-surface { position: relative; min-height: 0; background: #1d1f21; }
+.rd-canvas-surface iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; visibility: hidden; }
+.rd-canvas[data-ready=true] .rd-canvas-surface iframe { visibility: visible; }
+.rd-canvas-loading { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 16px; overflow: auto; color: #f2f2f2; }
+.rd-canvas-loading img { max-width: 100%; max-height: 62%; object-fit: contain; border-radius: 8px; }
+.rd-canvas-body > aside { overflow-y: auto; border-left: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); padding: 8px; }
+.rd-canvas-problems { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.rd-canvas-problems button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 6px 10px; border: 0; border-radius: 9px;
+  background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.rd-canvas-problems button:hover:not(:disabled) { background: color-mix(in srgb, currentColor 8%, transparent); }
+.rd-canvas-problems button[aria-current] { background: var(--ui-selected, color-mix(in srgb, currentColor 14%, transparent)); opacity: 1; }
+.rd-canvas-problems button:disabled:not([aria-current]) { opacity: .55; cursor: default; }
+.rd-canvas-problems span:last-child { display: flex; flex-direction: column; min-width: 0; }
+.rd-canvas-problems small { color: var(--ui-dim-fg, GrayText); }
+.rd-canvas-number { flex: none; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%;
+  background: color-mix(in srgb, currentColor 12%, transparent); font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 720px) {
+  /* Phone: the problems are a strip under the canvas, one row that scrolls sideways. */
+  .rd-canvas-body { grid-template-columns: minmax(0,1fr); grid-template-rows: minmax(0,1fr) auto; }
+  .rd-canvas-body > aside { border-left: 0; border-top: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); overflow-x: auto; overflow-y: hidden; padding: 6px 8px calc(6px + env(safe-area-inset-bottom)); }
+  .rd-canvas-problems { flex-direction: row; }
+  .rd-canvas-problems li { flex: none; max-width: 70vw; }
+}
+
+/* Photographs chosen for a contribution, before it is saved. */
+.rd-photos { display: grid; gap: 6px; min-inline-size: 0; }
+.rd-photos ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rd-photos li { display: flex; align-items: center; gap: 8px; min-inline-size: 0; }
+.rd-photos li > span { flex: 1; min-inline-size: 0; overflow-wrap: anywhere; }
+
+/* Dataset administration: registration steps, choices and the small sketch of a region. */
+.rd-steps { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .87rem; color: var(--adw-dim); }
+.rd-steps li { display: flex; align-items: center; gap: 6px; }
+.rd-steps li > span { display: grid; place-items: center; inline-size: 22px; block-size: 22px; border-radius: 50%; border: 1px solid currentColor; font-size: .78rem; font-weight: 700; }
+.rd-steps li[aria-current] { color: inherit; font-weight: 700; }
+.rd-steps li[aria-current] > span, .rd-steps li[data-done=true] > span { background: var(--ui-accent, var(--accent-color, Highlight)); border-color: transparent; color: var(--ui-accent-fg, HighlightText); }
+.rd-choice { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,15rem),1fr)); gap: 8px; }
+.rd-choice button { display: flex; align-items: flex-start; gap: 10px; padding: 10px 12px; min-block-size: 44px; text-align: start; font: inherit; color: inherit; cursor: pointer;
+  background: transparent; border: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 18%, transparent)); border-radius: 12px; }
+.rd-choice button[aria-checked=true] { border-color: var(--ui-accent, var(--accent-color, Highlight)); background: var(--ui-selected, color-mix(in srgb, currentColor 10%, transparent)); }
+.rd-choice button:focus-visible { outline: 2px solid var(--accent-color, Highlight); outline-offset: 2px; }
+.rd-choice svg { inline-size: 20px; block-size: 20px; flex: none; margin-block-start: 2px; }
+.rd .rd-check { grid-template-columns: 18px minmax(0, 1fr); align-items: start; gap: 10px; font-weight: 400; min-block-size: 32px; }
+.rd .rd-check input { inline-size: 18px; block-size: 18px; margin: 2px 0 0; accent-color: var(--ui-accent, var(--accent-color, Highlight)); }
+.rd .rd-check input:disabled + span { color: var(--adw-dim); }
+.rd .rd-rule { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,10rem),1fr)); gap: 8px; align-items: end; padding-block-end: 10px;
+  border-block-end: 1px solid var(--ui-divider, color-mix(in srgb, currentColor 14%, transparent)); }
+.rd-files { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+.rd-files li { display: flex; gap: 10px; justify-content: space-between; min-inline-size: 0; }
+.rd-files li > span { min-inline-size: 0; overflow-wrap: anywhere; }
+.rd-list { display: flex; flex-direction: column; max-block-size: 22rem; overflow-y: auto; }
+.rd-note { display: block; color: var(--adw-dim); font-size: .87rem; }
+/* Unsaved work kept in this tab, offered back after a reload. */
+.rd-draft { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 12px; padding: 10px 12px; border-radius: 12px; background: color-mix(in srgb, var(--ui-accent) 12%, transparent); }
+.rd-draft span { flex: 1 1 220px; }
+.rd progress { inline-size: 100%; }
+.rd-sketch { overflow: hidden; inline-size: 100%; max-inline-size: 22rem; block-size: auto; align-self: center; color: var(--adw-dim); }
+.rd-sketch-region { fill: color-mix(in srgb, currentColor 8%, transparent); stroke: currentColor; stroke-width: 1; fill-rule: evenodd; }
+.rd-sketch-extent { fill: none; stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: 1.5; stroke-dasharray: 4 3; }
+.rd-sketch-file { fill: color-mix(in srgb, var(--ui-accent, Highlight) 25%, transparent); stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: .75; }
+.rd-sketch-feature { fill: color-mix(in srgb, var(--ui-accent, Highlight) 35%, transparent); stroke: var(--ui-accent, var(--accent-color, Highlight)); stroke-width: 1.25; }
+.rd-sketch-feature path { fill-rule: evenodd; }
+
+/* A lead's dossier: its explanations, and still frames of imagery and terrain around it. */
+.rd-reasons { margin: 0; padding: 0 14px 10px 44px; display: grid; gap: 4px; color: var(--adw-dim); font-size: .87rem; }
+.rd-rows { display: grid; }
+.rd-previews { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,11rem),15rem)); gap: 12px; padding: 12px 14px; }
+.rd-preview { margin: 0; display: grid; gap: 6px; min-inline-size: 0; }
+.rd-preview > div { position: relative; display: grid; grid-template-columns: repeat(3,1fr); aspect-ratio: 1; overflow: hidden; border-radius: 10px; background: var(--adw-hover); }
+.rd-preview img, .rd-preview > div > span { display: block; inline-size: 100%; block-size: 100%; object-fit: cover; }
+.rd-preview svg { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; }
+.rd-preview polygon { fill: color-mix(in srgb, #e8930c 14%, transparent); stroke: #e8930c; stroke-width: 2; stroke-dasharray: 6 4; }
+.rd-preview circle { fill: none; stroke: #fff; stroke-width: 3; paint-order: stroke; filter: drop-shadow(0 0 1px #000); }
+.rd-preview figcaption { font-size: .87rem; }
+.rd fieldset legend { font-weight: 500; padding: 0; margin-block-end: 6px; }
+/* Terrain canvas: one profile, drawn with the map's own colours. */
+.rd-terrain { margin: 0; display: grid; gap: 6px; padding: 0 2px; }
+.rd-terrain svg { display: block; inline-size: 100%; block-size: auto; touch-action: none; cursor: crosshair; border-radius: 10px; background: var(--adw-hover); }
+.rd-terrain svg:focus-visible { outline: 2px solid var(--ui-accent); outline-offset: 2px; }
+.rd-terrain-grid line { stroke: currentColor; stroke-opacity: .16; stroke-width: 1; }
+.rd-terrain-grid text, text.rd-terrain-grid, .rd-terrain-cursor text { fill: currentColor; fill-opacity: .8; font-size: 14px; font-variant-numeric: tabular-nums; }
+.rd-terrain-ground { fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.rd-terrain-place { stroke: var(--ui-accent); stroke-width: 2.5; stroke-dasharray: 6 4; }
+.rd-terrain-band { fill: var(--ui-accent); fill-opacity: .14; }
+.rd-terrain-hover { stroke: currentColor; stroke-opacity: .5; stroke-width: 1; }
+.rd-terrain-cursor circle { fill: var(--ui-accent); stroke: var(--adw-window-bg-color, #fff); stroke-width: 2; }
+.rd-terrain-cut { stroke: var(--ui-accent); stroke-width: 1.5; }
+.rd-terrain figcaption { display: grid; gap: 2px; }
+.rd-terrain output { font-variant-numeric: tabular-nums; }

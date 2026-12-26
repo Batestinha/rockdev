@@ -39,6 +39,7 @@ COPY vendor/drawpile/rockdev-overlay/spatial-route-numbers.patch /tmp/rockdev-sp
 COPY vendor/drawpile/rockdev-overlay/boulder-route-numbers.patch /tmp/rockdev-boulder-route-numbers.patch
 COPY vendor/drawpile/rockdev-overlay/source-import-route-ink.patch /tmp/rockdev-source-import-route-ink.patch
 COPY vendor/drawpile/rockdev-overlay/webadmin-high-descriptors.patch /tmp/rockdev-webadmin-high-descriptors.patch
+COPY vendor/drawpile/rockdev-overlay/application-origins.patch /tmp/rockdev-application-origins.patch
 RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-integration.patch \
     && git apply --check /tmp/rockdev-contribution-replay.patch \
@@ -97,6 +98,9 @@ RUN git apply --check /tmp/rockdev-integration.patch \
     && git apply /tmp/rockdev-source-import-route-ink.patch \
     && git apply --check /tmp/rockdev-webadmin-high-descriptors.patch \
     && git apply /tmp/rockdev-webadmin-high-descriptors.patch \
+    && git apply --check /tmp/rockdev-application-origins.patch \
+    && git apply /tmp/rockdev-application-origins.patch \
+    && rm /tmp/rockdev-application-origins.patch \
     && rm /tmp/rockdev-webadmin-high-descriptors.patch \
     && rm /tmp/rockdev-source-import-route-ink.patch \
     && rm /tmp/rockdev-spatial-route-numbers.patch \

@@ -1,7 +1,12 @@
 import {sourceMapBytes} from "./rockdev/source-map-bytes.js";
-import {GeographyClient} from '@topomare/geography-client';
+import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
+import {bindScannerGrid} from './rockdev/regional-grid.js';
 import {ClimbingClient} from '@topomare/rockexplorer/climbing/client';
 import {ClimbingCache,startClimbingCache} from './rockdev/climbing-cache.js';
+import {LeadProjection,startLeadProjection} from './rockdev/lead-projection.js';
+import {DetectionSchedule,startDetectionSchedule} from './rockdev/detection-schedule.js';
+import {RegionalLearning,startRegionalLearning} from './rockdev/regional-learning.js';
+import {BUILT_IN_RUNNERS} from './rockdev/detectors/runners.js';
 import {proxyArchiveCatalog} from './rockdev/shared-geography.js';
 import {activateGeographyProfile,loadGeographyProfile} from './rockdev/geography-profile.js';
 import {CatalogSourceImporter,startCatalogSourceImports} from './rockdev/catalog-source-importer.js';
@@ -52,7 +57,11 @@ import { createServer } from "./server.js";
 const config = await loadConfig();
 const pool = createDatabasePool(config.databaseUrl);
 if(config.sharedClimbing)await pool.query('UPDATE rockdev.climbing_cache_state SET configured=true,ready=false WHERE singleton');
-const climbingCache=config.sharedClimbing?new ClimbingCache(pool,new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.cacheToken)):undefined;
+// Progressive exploration: a find inside an area lead is recorded and the area stays open (ops notes, "Progressive
+// exploration"). Leads carry the reopening and the outcome in force, so it needs the lead projection.
+const progressiveAreas=process.env.ROCKDEV_PROGRESSIVE_AREAS==='enabled';
+if(progressiveAreas&&process.env.ROCKDEV_LEAD_PROJECTION!=='enabled')throw new Error('ROCKDEV_PROGRESSIVE_AREAS=enabled needs ROCKDEV_LEAD_PROJECTION=enabled');
+const climbingCache=config.sharedClimbing?new ClimbingCache(pool,new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.cacheToken),undefined,progressiveAreas):undefined;
 const sharedClimbing=config.sharedClimbing?new ClimbingClient(config.sharedClimbing.origin,config.sharedClimbing.token):undefined;
 if(climbingCache)while(await climbingCache.poll()){ /* Finish owner bootstrap before specialist jobs start. */ }
 if(config.geographyProfileFile)await activateGeographyProfile(pool,await loadGeographyProfile(config.geographyProfileFile));
@@ -121,12 +130,28 @@ const drawpileExternalAuth = config.drawpileExternalAuth
   : undefined;
 const sharedGeography=config.sharedGeography?new GeographyClient(config.sharedGeography.origin,config.sharedGeography.token):undefined;
 if(process.env.ROCKDEV_DEPLOYMENT_MODE!=='development'&&!sharedGeography)throw Error('Production geography requires the Rockexplorer service');
+// The scanner's grid comes from the installed regional configuration. An older Geography service, or one without the
+// catalogue, leaves whatever grid is already bound; the API starts either way.
+const bindRegionalGrid=async()=>{
+  if(!sharedGeography)return;
+  try{const outcome=await bindScannerGrid(pool,sharedGeography);if(outcome.state!=='UNCHANGED')console.info(JSON.stringify({event:'rockdev.scanner_grid',...outcome}));}
+  catch(error){console.warn(JSON.stringify({event:'rockdev.scanner_grid',state:'UNAVAILABLE',code:error instanceof GeographyProviderError?error.code:'failed'}));}
+};
+void bindRegionalGrid();
 const mapCatalog = sharedGeography?proxyArchiveCatalog(await sharedGeography.json('/v1/catalog'),process.env.ROCKDEV_PUBLIC_ORIGIN??(()=>{throw Error('ROCKDEV_PUBLIC_ORIGIN is required for same-origin geographic archives');})()):config.mapCatalogFile
   ? await loadRockdevMapCatalog(config.mapCatalogFile)
   : undefined;
 const reviewedFactBoundary=config.reviewedDeliveryToken?new HttpReviewedFactBoundary(config.rockdb.origin,config.platformAuthorization.origin,config.reviewedDeliveryToken,()=>platformServiceToken.token(),config.rockdb.timeoutMs):undefined;
 const catalogSourceImports=!config.sharedClimbing&&config.projectionToken?new CatalogSourceImporter(pool,config.rockdb.origin,config.projectionToken):undefined;
+const leadProjection=new LeadProjection(pool,{progressiveAreas});
+const detectionSchedule=new DetectionSchedule(pool,sharedGeography,BUILT_IN_RUNNERS,'rockdev-api:'+process.pid);
+// Learning from findings is switched on per installation, after its detectors run (rollout step 9).
+const regionalLearning=new RegionalLearning(pool,{enabled:process.env.ROCKDEV_REGIONAL_LEARNING==='enabled'});
 const server = createServer({
+  leadProjection,
+  detectionSchedule,
+  regionalLearning,
+  regionalGridChanged:bindRegionalGrid,
   ...(sharedClimbing?{sharedClimbing,climbingCache}:{}),
   ...(config.projectionToken?{sourceMapBytes:sourceMapBytes(config.rockdb.origin,config.projectionToken)}:{}),
   ...(sharedGeography?{sharedGeography}:{}),
@@ -168,6 +193,14 @@ const server = createServer({
 const stopImageryWarm=sharedGeography?startImageryWarm({extents:()=>placeExtents(pool),geography:sharedGeography,
   onError:error=>server.log.warn({err:error},'Imagery warm request retained for the next daily run'),
   onRequested:summary=>server.log.info(summary,'Requested shared imagery warming'),intervalMs:IMAGERY_WARM_CHECK_MS,claim:()=>claimImageryWarm(pool)}):async()=>{};
+// Leads follow the discovery tables in the background once the installation switches it on (see ops notes).
+const stopLeadProjection=process.env.ROCKDEV_LEAD_PROJECTION==='enabled'?startLeadProjection(leadProjection,error=>server.log.error({err:error},'Lead projection step retained for retry')):async()=>{};
+// Detection on catalogue datasets runs in the background only where the installation switches it on; plans, coverage
+// and priorities are readable either way. Provider datasets stay with the national scanner.
+const stopDetectionSchedule=process.env.ROCKDEV_DETECTION_SCHEDULER==='enabled'&&sharedGeography
+  ?startDetectionSchedule(detectionSchedule,error=>server.log.error({err:error},'Detection schedule step retained for retry')):async()=>{};
+const stopRegionalLearning=process.env.ROCKDEV_REGIONAL_LEARNING==='enabled'
+  ?startRegionalLearning(regionalLearning,error=>server.log.error({err:error},'Regional learning round retained for retry')):async()=>{};
 const stopClimbingCache=climbingCache?startClimbingCache(climbingCache,error=>server.log.error({err:error},'Climbing specialist cache retained for retry')):async()=>{};
 const stopClimbingRenders=sharedClimbing?startClimbingRenderSync(new ClimbingRenderSync(pool),error=>server.log.error({err:error,event:'climbing-render-retained-for-retry'})):async()=>{};
 const stopPublicScoutingContext=startPublicScoutingContextCache(pool,new CatalogScoutingContextService(config.rockdb.origin,config.rockdb.timeoutMs),error=>server.log.warn({err:error},'Public scouting context unavailable; scanning continues'));
@@ -200,6 +233,9 @@ const shutdown = async (): Promise<void> => {
   await stopPublicScoutingContext();
   await stopImageryWarm();
   await stopClimbingCache();
+  await stopLeadProjection();
+  await stopDetectionSchedule();
+  await stopRegionalLearning();
   await stopCatalogProjection();
   await stopCatalogSourceImports();
   await stopReviewedFactsWorker();

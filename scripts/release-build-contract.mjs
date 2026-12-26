@@ -239,6 +239,7 @@ export async function validateDrawpileUpstreamSource(repositoryRoot) {
     "boulder-route-numbers.patch",
     "source-import-route-ink.patch",
     "webadmin-high-descriptors.patch",
+    "application-origins.patch",
   ];
   invariant(Array.isArray(overlay.patches) &&
     overlay.patches.length === expectedOverlayPatches.length,

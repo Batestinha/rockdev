@@ -173,6 +173,16 @@ services:
       ROCKDEV_OFFLINE_SYNC_V10_ENABLED: ${ROCKDEV_OFFLINE_SYNC_V10_ENABLED:-false}
       ROCKDEV_OSM_ORIGIN: ${ROCKDEV_OSM_ORIGIN:-https://www.openstreetmap.org}
       ROCKDEV_OSM_PUBLISH_ENABLED: ${ROCKDEV_OSM_PUBLISH_ENABLED:-false}
+      # Leads follow the discovery tables in the background only when this says enabled (OPERATIONS.md, Leads).
+      ROCKDEV_LEAD_PROJECTION: ${ROCKDEV_LEAD_PROJECTION:-disabled}
+      # Progressive exploration: a find inside an area lead is recorded and the area stays open. Needs the lead projection.
+      # Switch on together with RockExplorer's CLIMBING_PROGRESSIVE_SEARCH_AREAS (OPERATIONS.md, "Progressive exploration").
+      ROCKDEV_PROGRESSIVE_AREAS: ${ROCKDEV_PROGRESSIVE_AREAS:-disabled}
+      # Background analysis of catalogue datasets: plans are made and cells are run only when this says enabled.
+      # Administration can read plans and coverage either way (OPERATIONS.md, "Detection").
+      ROCKDEV_DETECTION_SCHEDULER: ${ROCKDEV_DETECTION_SCHEDULER:-disabled}
+      # Regional learning rounds: models are trained, evaluated and promoted only when this says enabled.
+      ROCKDEV_REGIONAL_LEARNING: ${ROCKDEV_REGIONAL_LEARNING:-disabled}
       ROCKDEV_CESIUM_3D_ENABLED: ${ROCKDEV_CESIUM_3D_ENABLED:-false}
     secrets:
       - source: climbing_token
@@ -1271,7 +1281,9 @@ services:
       ROCKDEV_DRAWPILE_REVISION_MEDIA_CONTROL_ORIGIN: http://media-gateway:59090
       ROCKDEV_DRAWPILE_REVISION_MEDIA_PUBLIC_ORIGIN: https://rockdevphotos.topomare.de
       ROCKDEV_DRAWPILE_REVISION_MEDIA_TOKEN_FILE: /run/secrets/media-token
-      ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN: https://rockdev.topomare.de
+      # The origin the producer presents when it stores a rendered revision: the media gateway accepts exactly one
+      # application origin (ROCKDEV_MEDIA_GATEWAY_ROCKDEV_ORIGIN above), and refuses any other with 403 origin_rejected.
+      ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN: https://rockdb.topomare.de
       ROCKDEV_DRAWPILE_REVISION_ARTIFACT_ROOT: /var/lib/rockdev-drawpile-exports
       # Native output is staged in memory and only new content reaches the export volume (staging on the volume
       # wrote every artifact twice: ~31 GB a day, ~300 GB during the 11-09 re-render storm). A large recording

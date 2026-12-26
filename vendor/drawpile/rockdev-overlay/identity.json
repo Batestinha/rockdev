@@ -96,6 +96,10 @@
     {
       "path": "webadmin-high-descriptors.patch",
       "sha256": "35281965f9ab18910327819749aa48a22430f6950479e0acea46d4b20a71a086"
+    },
+    {
+      "path": "application-origins.patch",
+      "sha256": "d5b72c3ac18ff2f65a1782b3581c975bdb3d671db494838fe7919b239283022f"
     }
   ],
   "ownership": "ROCKDEV",
@@ -126,6 +130,7 @@
     "spatial-route-numbers",
     "boulder-wide-route-numbers",
     "source-import-route-ink",
-    "webadmin-high-file-descriptors"
+    "webadmin-high-file-descriptors",
+    "unified-application-origins"
   ]
 }

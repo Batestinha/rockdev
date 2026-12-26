@@ -1,0 +1,87 @@
+diff --git a/src/desktop/wasm/topomare-policy.mjs b/src/desktop/wasm/topomare-policy.mjs
+index 473e320..a4dd488 100644
+--- a/src/desktop/wasm/topomare-policy.mjs
++++ b/src/desktop/wasm/topomare-policy.mjs
+@@ -3,7 +3,37 @@
+ export const TOPOMARE_DRAWPILE_ORIGIN =
+   "https://rockdevdraw.topomare.de";
+ 
+-export const TOPOMARE_AUTH_ORIGIN = "https://rockdev.topomare.de";
++// The applications that may open this editor, embed it and sign its sessions.
++export const TOPOMARE_APPLICATION_ORIGINS = Object.freeze([
++  "https://rockdev.topomare.de",
++  "https://rockdb.topomare.de",
++]);
++
++// The application this editor was opened from. Sessions belong to one host, so
++// the authorization frame and the workflow bridge both use that application's
++// origin. Only the browser's own record of the embedding or opening document is
++// consulted, and only an origin on the exact list is ever chosen; every message
++// is still sent to and accepted from that one origin alone.
++export function topomareApplicationOrigin(context) {
++  const fallback = TOPOMARE_APPLICATION_ORIGINS[0];
++  if (!context) return fallback;
++  try {
++    if (context.parent && context.parent !== context) {
++      const ancestors = context.location?.ancestorOrigins;
++      if (ancestors && ancestors.length > 0)
++        return TOPOMARE_APPLICATION_ORIGINS.includes(ancestors[0]) ? ancestors[0] : fallback;
++    }
++    const referrer = context.document?.referrer;
++    if (typeof referrer === "string" && referrer !== "") {
++      const origin = new URL(referrer).origin;
++      if (TOPOMARE_APPLICATION_ORIGINS.includes(origin)) return origin;
++    }
++  } catch { /* An unreadable opener is not an application. */ }
++  return fallback;
++}
++
++export const TOPOMARE_AUTH_ORIGIN = topomareApplicationOrigin(
++  typeof window === "undefined" ? undefined : window);
+ 
+ const SESSION_PATTERN = /^[0-7][0-9a-hjkmnp-tv-z]{25}$/u;
+ const UUID_PATTERN = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/iu;
+diff --git a/src/desktop/wasm/topomare-policy.test.mjs b/src/desktop/wasm/topomare-policy.test.mjs
+index 0ebd6cb..668fb24 100644
+--- a/src/desktop/wasm/topomare-policy.test.mjs
++++ b/src/desktop/wasm/topomare-policy.test.mjs
+@@ -4,6 +4,8 @@ import { readFile } from "node:fs/promises";
+ import test from "node:test";
+ import {
+   TOPOMARE_DRAWPILE_ORIGIN,
++  TOPOMARE_AUTH_ORIGIN,
++  topomareApplicationOrigin,
+   parseTopomareAuthenticatePayload,
+   parseTopomareLaunch,
+   topomareAuthPageUrl,
+@@ -218,3 +220,30 @@ test('boulder numbering crosses the authenticated workflow boundary without chan
+   assert.equal(trustedTopomareWorkflowMessage({...event,data:{...message,presentation:{...presentation,numbering:{...presentation.numbering,offset:-1}}}},parent,workflow),undefined);
+   assert.equal(trustedTopomareWorkflowMessage({...event,origin:'https://untrusted.invalid'},parent,workflow),undefined);
+ });
++
++test('the opening application is chosen from the exact list by the browser\'s own record', () => {
++  const rockdev = 'https://rockdev.topomare.de', rockdb = 'https://rockdb.topomare.de';
++  assert.equal(TOPOMARE_AUTH_ORIGIN, rockdev);
++  assert.equal(topomareApplicationOrigin(undefined), rockdev);
++  const embedded = (ancestors, referrer = '') => {
++    const context = {parent:{}, location:ancestors ? {ancestorOrigins:ancestors} : {}, document:{referrer}};
++    return topomareApplicationOrigin(context);
++  };
++  assert.equal(embedded([rockdb]), rockdb);
++  assert.equal(embedded([rockdev, rockdb]), rockdev, 'The immediate embedder decides');
++  assert.equal(embedded([rockdb, 'https://attacker.example']), rockdb);
++  // An embedder off the list never selects an origin, whatever the referrer claims.
++  assert.equal(embedded(['https://attacker.example'], rockdb + '/'), rockdev);
++  assert.equal(embedded(['https://rockdb.topomare.de.attacker.example']), rockdev);
++  // Without ancestor origins the navigation's referrer is the record.
++  assert.equal(embedded(undefined, rockdb + '/'), rockdb);
++  assert.equal(embedded(undefined, 'https://rockdb.topomare.de.attacker.example/'), rockdev);
++  assert.equal(embedded(undefined, 'not a url'), rockdev);
++  assert.equal(embedded(undefined), rockdev);
++  // Opened in its own tab from an application.
++  const tab = referrer => { const context = {document:{referrer}, location:{ancestorOrigins:[]}}; context.parent = context; return topomareApplicationOrigin(context); };
++  assert.equal(tab(rockdb + '/?page=draw'), rockdb);
++  assert.equal(tab(rockdev + '/'), rockdev);
++  assert.equal(tab('https://rockdevdraw.topomare.de/drawpile/'), rockdev);
++  assert.equal(tab(''), rockdev);
++});

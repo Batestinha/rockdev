@@ -28,6 +28,15 @@ const modalJavascript = 'function dispatch(kind){switch(kind){case"APPROACH_CREA
   'render("/v2/rockdev/overlays", "efc0df03-936b-5a52-9b8b-61c983706de3", "rock-type-layer-status", "/v3/rockdev/access", "Draw approach");'+
   'render("Manual scanning selections", "/v2/rockdev/scanning/selections", "/v2/rockdev/scanning/sources");';
 
+// The media gateway takes uploads from exactly one application origin. Since photographs moved to the unified RockDB
+// (2026-12-23) the drawing revision producer has to present that same origin, or no drawing is ever stored (403).
+test('the drawing revision producer presents the origin the media gateway accepts',async()=>{
+  const compose=await readFile(resolve(repositoryRoot,'ops/production/compose.yaml'),'utf8');
+  const value=key=>{const found=[...compose.matchAll(new RegExp('^\\s+'+key+': (\\S+)$','gmu'))].map(match=>match[1]);
+    assert.equal(found.length,1,key);return found[0];};
+  assert.equal(value('ROCKDEV_DRAWPILE_REVISION_ROCKDEV_ORIGIN'),value('ROCKDEV_MEDIA_GATEWAY_ROCKDEV_ORIGIN'));
+});
+
 test('production rejects the retired approach editor in build inputs and image metadata',()=>{
   requireProductionSharedApproaches('true');validateSharedApproachesImageLabels({[SHARED_APPROACHES_IMAGE_LABEL]:'true'});
   for(const value of [undefined,null,'','false','TRUE','1',true]){

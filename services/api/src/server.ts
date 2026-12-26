@@ -178,6 +178,15 @@ import {ApproachNetworkBindingSchema,ApproachCoordinateSchema,ApproachSnapRadius
   SectorApproachPreferencesV3Schema,RockdevParkingCreateRequestV3Schema,RockdevParkingUpdateRequestV3Schema,
   RockdevParkingRetireRequestV3Schema} from '@topomare/rockdev-contracts';
 import type { DatabasePool } from "./database.js";
+import {registerGeographyCatalogueRoutes} from './rockdev/geography-catalogue-routes.js';
+import {registerLeadRoutes} from './rockdev/lead-routes.js';
+import {registerDetectionRoutes} from './rockdev/detection-routes.js';
+import {DetectionSchedule} from './rockdev/detection-schedule.js';
+import {RegionalLearning} from './rockdev/regional-learning.js';
+import {BUILT_IN_RUNNERS} from './rockdev/detectors/runners.js';
+import {registerSearchAreaRoutes,SearchAreas} from './rockdev/search-areas.js';
+import {LeadService} from './rockdev/lead-service.js';
+import {LeadProjection} from './rockdev/lead-projection.js';
 import {
   DrawpileExternalAuthError,
   type DrawpileExternalAuthService,
@@ -279,6 +288,19 @@ const CoverageViewportQuerySchema = z.object({
   }
 });
 
+// The unified RockDB origin reaches this API only under /vN/rockdev/. Its Drawpile sign-in handoff therefore asks for
+// the editor identity and authorization under that prefix; both names resolve to the one existing operation each,
+// so permissions, the browser-session requirement and the Platform's origin check stay exactly as they are.
+const UNIFIED_DRAWPILE_ROUTES: Readonly<Record<string, string>> = {
+  "/v1/rockdev/drawpile/identity": "/v1/drawpile/identity",
+  "/v1/rockdev/drawpile/auth": "/v1/drawpile/auth",
+};
+export function unifiedDrawpileRoute(url: string): string {
+  const query = url.indexOf("?");
+  const target = UNIFIED_DRAWPILE_ROUTES[query < 0 ? url : url.slice(0, query)];
+  return target === undefined ? url : target + (query < 0 ? "" : url.slice(query));
+}
+
 function credentialFromRequest(request: FastifyRequest): PlatformCredential | undefined {
   const machineDelegation = request.headers["x-topomare-machine-delegation"];
   const authorization = request.headers.authorization;
@@ -349,6 +371,11 @@ export function createServer(input: {
   };
   mapCatalog?: RockdevNationalMapCatalog;
   sharedGeography?:GeographyClient;
+  /** Called after a regional configuration is installed, so the scanner grid can follow it. */
+  regionalGridChanged?:()=>Promise<unknown>;
+  leadProjection?:LeadProjection;
+  detectionSchedule?:DetectionSchedule;
+  regionalLearning?:RegionalLearning;
   sharedClimbing?:ClimbingClient;
   climbingCache?:ClimbingCache|undefined;
   /** A place's original guide map image from RockDB (SOURCE_MAP media, provider CATALOG). */
@@ -369,7 +396,8 @@ export function createServer(input: {
     cesium3D?:boolean;
   };
 }) {
-  const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152,routerOptions:{maxParamLength:8192} });
+  const server = Fastify({ logger: input.logger ?? true, trustProxy: false, bodyLimit: 2_097_152,routerOptions:{maxParamLength:8192},
+    rewriteUrl: (request) => unifiedDrawpileRoute(request.url ?? "/") });
   server.addHook('preValidation',async(request,reply)=>{
     const path=request.url.split('?')[0]!;
     if(olderPathWrite(request.method,path)||legacyPathTransport(path)&&needsPathEditorUpgrade(request.body)||sharedPathTransportNeedsUpgrade(path,request.body))return reply.code(426).send(pathUpgradeResponse);
@@ -657,7 +685,12 @@ export function createServer(input: {
   const domainError = (error: unknown, reply: FastifyReply): FastifyReply => {
     if(input.sharedClimbing&&error instanceof Error&&'code' in error&&error.code==='55000')
       return reply.code(503).header('retry-after','30').send({error:'climbing_workflow_pending',message:'This editor workflow is being connected to the shared climbing records. Please retry shortly.'});
-    if(error instanceof ClimbingTransportError)return reply.code(error.status).send({error:error.code});
+    // The owner's conflict explanation names records and rules, never private values: pass it on so the person can act on it.
+    if(error instanceof ClimbingTransportError){
+      // Present from the owner client that reads conflict bodies; absent with an older vendored client.
+      const {reason,detail}=error as ClimbingTransportError&{reason?:string;detail?:string};
+      return reply.code(error.status).send({error:error.code,...(reason?{reason}:{}),...(detail?{message:detail}:{})});
+    }
     if(error instanceof GeographyProviderError)return reply.code(error.statusCode).send({error:error.code,message:"Geographic data is temporarily unavailable. Please try again."});
     if(error instanceof ReviewedFactsError)return reply.code(error.status).send({error:error.code});
     if(error instanceof PublicationError)return reply.code(error.status).send({error:error.code,...error.detail});
@@ -929,6 +962,11 @@ export function createServer(input: {
   }));
   server.get('/v1/rockdev/geography',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{const p=geographyProfile();if(!p)return reply.code(503).send({error:'geography_not_configured'});return publicGeography(p);}));
   registerGeographicSearchRoute(server,input.sharedGeography,(request,reply,work)=>authorized(request,reply,'rockdev.view',work));
+  registerGeographyCatalogueRoutes(server,authorized,input.sharedGeography,input.regionalGridChanged);
+  registerLeadRoutes(server,authorized,new LeadService(input.pool,input.sharedClimbing?{owner:input.sharedClimbing,candidate:id=>discovery.candidate(id,true)}:undefined),
+    input.leadProjection??new LeadProjection(input.pool),climbingCredential);
+  registerDetectionRoutes(server,authorized,input.detectionSchedule??new DetectionSchedule(input.pool,input.sharedGeography,BUILT_IN_RUNNERS),input.regionalLearning??new RegionalLearning(input.pool));
+  registerSearchAreaRoutes(server,authorized,new SearchAreas(input.pool,input.sharedClimbing),climbingCredential,domainError);
   server.get('/v6/rockdev/map-catalog',async(request,reply)=>authorized(request,reply,'rockdev.view',async()=>{
     if(!publicMapCatalog)return reply.code(503).send({error:'map_catalog_unavailable'});
     return reply.header('cache-control','private, no-store').send(publicMapCatalog);

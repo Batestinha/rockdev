@@ -35,15 +35,33 @@ function fixture(kind:ClimbingRecord['kind']='BOULDER'){
   return {client,service:new ClimbingPlaces(client),transport,loseReply(){lost=true;},revoke(){allowed=false;}};
 }
 describe('existing place writes transport owner commands',()=>{
-  it('offers physical positioning while container geometry stays derived by the owner',async()=>{
+  it('offers positioning for rocks and a drawn boundary for containers',async()=>{
     for(const kind of ['REGION','AREA','SECTOR'] as const){
       const owner=fixture(kind),detail=await owner.service.detail('credential','canonical:physical');
-      expect(detail.capabilities.geometry.transport).toBe('BLOCKED');
+      expect(detail.capabilities.geometry.transport).toBe('DIRECT');
       expect(detail.capabilities.position.transport).toBe('BLOCKED');
       expect(owner.transport.mock.calls.every(([,init])=>init?.method!=='POST')).toBe(true);
     }
-    for(const kind of ['BOULDER','CLIFF'] as const)
-      expect((await fixture(kind).service.detail('credential','canonical:physical')).capabilities.position.transport).toBe('DIRECT');
+    for(const kind of ['BOULDER','CLIFF'] as const){
+      const detail=await fixture(kind).service.detail('credential','canonical:physical');
+      expect(detail.capabilities.position.transport).toBe('DIRECT');
+      expect(detail.capabilities.geometry.transport).toBe('BLOCKED');
+    }
+  });
+  it('sends a drawn boundary and its return to the members as the owner geometry command',async()=>{
+    const owner=fixture('SECTOR'),commands=()=>owner.transport.mock.calls.filter(([,init])=>init?.method==='POST')
+      .map(([,init])=>JSON.parse(String(init!.body)).command.commands[0]);
+    const footprint={type:'Polygon' as const,coordinates:[[[-8,40],[-7.99,40],[-7.99,40.01],[-8,40.01],[-8,40]]]};
+    const basis={expectedAggregateRevision:8,expectedGeometryRevision:8};
+    await owner.service.geometry('credential','canonical:physical',{...basis,mutationId:randomUUID(),
+      labelPoint:{type:'Point',coordinates:[-7.995,40.005]},footprint,reason:'Boundary drawn in Explore'});
+    await owner.service.geometry('credential','canonical:physical',{...basis,mutationId:randomUUID(),automatic:true,reason:'Back to members'});
+    expect(commands()).toEqual([
+      {operation:'GEOMETRY',id:'canonical:physical',expectedRevision:8,point:{type:'Point',coordinates:[-7.995,40.005]},footprint},
+      {operation:'GEOMETRY',id:'canonical:physical',expectedRevision:8,point:null,footprint:null}]);
+    // The reset carries no outline; an outline smuggled beside it is refused before the owner is asked.
+    expect(()=>owner.service.geometry('credential','canonical:physical',{...basis,mutationId:randomUUID(),automatic:true,reason:'x',footprint})).toThrow(/footprint/);
+    expect(commands()).toHaveLength(2);
   });
   it('lets the owner authorize its direct bridge and forwards a denial without consulting native route grants',async()=>{
     const transport=vi.fn<typeof fetch>().mockResolvedValue(Response.json({},{status:403})),authorize=vi.fn(()=>{throw Error('Duplicate native authorization');}),

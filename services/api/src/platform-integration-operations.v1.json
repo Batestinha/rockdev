@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "catalogueSha256": "3a4317d6b21f35548883a49c3caeb8b16fa3c7c48c96206bab7ce1838baf56b9",
+  "catalogueSha256": "ba6533137a16cd372d860b6624e773ff01c17ecaf371412f853e522220d1c4e1",
   "operations": [
     {
       "id": "rockdev.delete.v1.access.parkings.by-parkingId",
@@ -3528,6 +3528,249 @@
         "placeId": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
         "assetId": "(?:[-_.:A-Za-z0-9]|%3[Aa]){1,200}",
         "sha256": "[0-9a-f]{64}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue.regions.by-regionId.datasets",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/regions/:regionId/datasets",
+      "parameterPatterns": {
+        "regionId": "[a-z][a-z0-9-]{1,62}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue.regions.by-regionId.coverage",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/regions/:regionId/coverage",
+      "parameterPatterns": {
+        "regionId": "[a-z][a-z0-9-]{1,62}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.geography.catalogue.datasets.by-id",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/datasets/:id",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.geography.catalogue.operations",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/operations",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.put.v1.geography.catalogue.uploads.by-group.by-name",
+      "method": "PUT",
+      "routeTemplate": "/v1/rockdev/geography/catalogue/uploads/:group/:name",
+      "parameterPatterns": {
+        "group": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}",
+        "name": "[A-Za-z0-9][A-Za-z0-9._-]{0,199}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.leads",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.leads.matches",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/matches",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.leads.migration",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/migration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.leads.by-id",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/:id",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.findings",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/findings",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.findings.by-id.withdrawal",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/findings/:id/withdrawal",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.merge",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/merge",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.split",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/split",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.matches.by-id.decision",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/matches/:id/decision",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.migration",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/migration",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.searched",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/searched",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.searched.by-id.withdrawal",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/searched/:id/withdrawal",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.resolution",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/resolution",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.post.v1.leads.by-id.confirmation",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/leads/:id/confirmation",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.get.v1.leads.searched",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/leads/searched",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.detection.coverage",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/detection/coverage",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.overview",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/overview",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.priorities",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/priorities",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.detection.plans",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/detection/plans",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.plans.by-id.actions",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/plans/:id/actions",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
+      }
+    },
+    {
+      "id": "rockdev.put.v1.detection.controls",
+      "method": "PUT",
+      "routeTemplate": "/v1/rockdev/detection/controls",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.detection.sync",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/detection/sync",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.learning.regional",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/learning/regional",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.learning.regional.rounds",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/learning/regional/rounds",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.learning.regional.rollbacks",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/learning/regional/rollbacks",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.put.v1.learning.regional.controls",
+      "method": "PUT",
+      "routeTemplate": "/v1/rockdev/learning/regional/controls",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.get.v1.search-areas",
+      "method": "GET",
+      "routeTemplate": "/v1/rockdev/search-areas",
+      "parameterPatterns": {}
+    },
+    {
+      "id": "rockdev.post.v1.search-areas.by-id.exploration",
+      "method": "POST",
+      "routeTemplate": "/v1/rockdev/search-areas/:id/exploration",
+      "parameterPatterns": {
+        "id": "[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
       }
     }
   ]
