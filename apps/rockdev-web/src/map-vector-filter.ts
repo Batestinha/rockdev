@@ -72,8 +72,9 @@ export function placeVectorKind(place: RockdevPlaceV4): MapVectorKind {
   const artwork=placeArtwork({kind:place.kind,prospect:placeProspect(place)});
   // Protection gear changes the badge, while the object remains in the cliff filter.
   if(artwork==='SPORT_ROUTE'||artwork==='TRAD_ROUTE'||artwork==='MIXED_ROUTE')return 'CLIFF';
-  // Whereabouts artwork needs the sketch flag, which this filter never passes; a stray one filters as a search area.
   if(artwork==='GYM_BOULDERING'||artwork==='GYM_ROPED'||artwork==='GYM_MIXED')return 'CLIMBING_FACILITY';
+  // LEAD is a mixed-group symbol. It has no individual place filter.
+  if(artwork==='LEAD')return 'PLACE';
   return artwork==="GUIDE_WHEREABOUTS"?"BOULDER_SEARCH_AREA":artwork ?? "BOULDER";
 }
 
