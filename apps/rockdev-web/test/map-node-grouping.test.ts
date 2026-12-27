@@ -48,15 +48,20 @@ describe("one named map hierarchy",()=>{
     expect([...mapNodeSelectionAncestors(["boulder"],hierarchy)]).toContain("region");
   });
 
-  it("uses named markers for coincident places and provides a tap-only chooser",()=>{
+  it("groups coincident places and still offers both when one is selected",()=>{
     const places=[parent,child("a",-9.09),child("b",-9.09)];
     const nodes=buildMapNodesV1(places,22);
-    expect(nodes.map(node=>node.key)).toEqual(["place:a","place:b"]);
-    expect(nodes.every(node=>node.kind==="PLACE")).toBe(true);
-    const overlap=mapPlaceOverlapV1(nodes,"place:a",22,places);
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0]).toMatchObject({kind:"COUNT_GROUP",immediateMemberCount:2,nextExpansionZoom:null});
+    expect(nodes[0]!.children.map(child=>child.placeId)).toEqual(["a","b"]);
+    const features=mapPointsGeoJson(places,undefined,22).features;
+    expect(features).toHaveLength(1);
+    expect(features[0]?.properties?.nodeKind).toBe("COUNT_GROUP");
+    const selected=buildMapNodesV1(places,22,undefined,undefined,{selectedId:"a"});
+    expect(selected.map(node=>node.key)).toEqual(["place:a","place:b"]);
+    const overlap=mapPlaceOverlapV1(selected,"place:a",22,places);
     expect(overlap).toMatchObject({kind:"COUNT_GROUP",immediateMemberCount:2,nextExpansionZoom:null});
     expect(overlap?.children.map(child=>child.placeId)).toEqual(["a","b"]);
-    expect(mapPointsGeoJson(places,undefined,22).features.every(feature=>feature.properties?.nodeKind==="PLACE")).toBe(true);
   });
 
   it("retains the same boundaries regardless of footprint size, child separation or legacy threshold",()=>{
@@ -100,7 +105,7 @@ describe("one named map hierarchy",()=>{
     const low=buildMapNodesV1(places,11)[0]!;
     expect(low).toMatchObject({immediateMemberCount:3,underlyingPlaceCount:4});
     expect(low.children.map(child=>child.placeId)).toEqual(["a","b","far"]);
-    const nodes=buildMapNodesV1(places,17);
+    const nodes=buildMapNodesV1(places,17,undefined,undefined,{selectedId:"a"});
     expect(mapPlaceOverlapV1(nodes,"place:a",17,places)?.children.map(child=>child.placeId)).toEqual(["a","b"]);
     expect(mapPlaceOverlapV1(nodes,"place:far",17,places)).toBeNull();
     expect(mapPlaceOverlapV1(nodes,"missing",17,places)).toBeNull();

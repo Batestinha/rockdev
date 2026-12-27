@@ -1,3 +1,5 @@
+import {hierarchyArt} from '@topomare/rockexplorer/map/pictograms';
+import {leadArt} from '@topomare/rockexplorer/map/lead-artwork';
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -13,7 +15,7 @@ describe("search area and opportunity symbols (user, 2026-11-13)", () => {
     for(const kind of ['MACHINE_BOULDER','MACHINE_CLIFF','COMPLEX_CLUSTER','EXPOSED_BEDROCK','ROCKFALL_RECEIVING'] as const){
       const html=renderToStaticMarkup(createElement(MapVectorSymbol,{kind}));
       expect(html).toContain('data-role="OPPORTUNITY"');expect(html).toContain('#e8930c');expect(html).not.toContain('<line');
-      expect(html).toContain('data-badge="opportunity"');expect(html).toContain('>?</text>');
+      expect(html).toContain('data-badge="lead"');expect(html).toContain(leadArt.LEAD.outline);
     }
     const boulder=renderToStaticMarkup(createElement(MapVectorSymbol,{kind:'BOULDER'}));
     expect(boulder).toContain('data-role="PLACE"');expect(boulder).not.toContain('#e8930c');expect(boulder).not.toContain('data-protection-gear');
@@ -52,15 +54,21 @@ describe("container place symbols", () => {
   ] as const)("uses %s as the main icon and the derived lifecycle as its badge", (kind, letter) => {
     const early=renderToStaticMarkup(createElement(PlaceSymbol,{kind,lifecycle:"DEVELOPMENT_STARTED"}));
     const advanced=renderToStaticMarkup(createElement(PlaceSymbol,{kind,lifecycle:"DEVELOPMENT_ADVANCED"}));
-    expect(early).toContain(`>${letter}</text>`);
+    const art=hierarchyArt[kind];
+    expect(art.badge).toBe(letter);
+    for(const html of [early,advanced]){
+      expect(html).toContain(`data-container="${kind}"`);
+      expect(html).toContain(art.layers[0][1]);
+    }
     expect(early).toContain('fill="#5278A7"');expect(early).toContain('>⋯</text>');
-    expect(advanced).toContain(`>${letter}</text>`);
     expect(advanced).toContain('fill="#44D62C"');expect(advanced).toContain('>✓</text>');
   });
-  it("draws sector, area and region legend symbols as plain letters", () => {
+  it("draws sector, area and region legend symbols as unbadged letter outlines", () => {
     for (const [kind, letter] of [["SECTOR", "S"], ["AREA", "A"], ["REGION", "R"]] as const) {
       const html=renderToStaticMarkup(createElement(MapVectorSymbol,{kind}));
-      expect(html).toContain(`>${letter}</text>`);
+      expect(hierarchyArt[kind].badge).toBe(letter);
+      expect(html).toContain(hierarchyArt[kind].layers[0][1]);
+      expect(html).not.toContain("<text");
       expect(html).not.toContain("◆");
       expect(html).not.toContain("#5278A7");
     }

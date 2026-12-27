@@ -28,7 +28,7 @@ describe('Rockdev map legend',()=>{
   });
   it('builds the shared places and lifecycle sections, with opportunities between them and scan coverage last',()=>{
     const html=render();
-    const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="CLIFF"','data-artwork="SPORT_ROUTE"','data-artwork="TRAD_ROUTE"','data-legend-kind="SECTOR"','data-artwork="PARKING"','Approach path · Rockdev','Container marker behavior',
+    const order=['data-legend-section="places"','data-legend-kind="BOULDER"','data-legend-kind="CLIFF"','data-artwork="CLIFF"','data-legend-kind="CLIMBING_FACILITY"','data-legend-kind="SECTOR"','data-artwork="PARKING"','Approach path · Rockdev','data-legend-rings="true"','Container marker behavior',
       'data-legend-section="search-areas"','Boulder search area','data-legend-section="opportunities"','Rock cluster','data-legend-section="lifecycle"','data-legend-section="scan"'];
     const positions=order.map(label=>html.indexOf(label));
     expect(positions.every(index=>index>=0)).toBe(true);expect(positions).toEqual([...positions].sort((a,b)=>a-b));
@@ -48,8 +48,10 @@ describe('Rockdev map legend',()=>{
   it.each(['en','pt'] as const)('shows the cliff and protection icons in %s even when cliff markers are filtered out or offline',language=>{
     for(const candidates of [true,false]){
       const html=render({candidates,kinds:mapVectorKinds.filter(kind=>kind!=='CLIFF')},language);
-      for(const artwork of ['CLIFF','SPORT_ROUTE','TRAD_ROUTE','MIXED_ROUTE'])expect(html).toContain(`data-artwork="${artwork}"`);
-      for(const label of language==='pt'?['Falésia','Escalada desportiva','Clássica','Misto']:['Cliff','Sport climbing','Traditional','Mixed'])expect(html).toContain(label);
+      expect(html).toContain('data-artwork="CLIFF"');
+      expect(html).toContain('data-discipline="UNKNOWN"');
+      for(const discipline of ['BOULDERING','SPORT','TRAD'])expect(html).toContain(`data-discipline-icon="${discipline}"`);
+      for(const label of language==='pt'?['Falésia','Escalada desportiva','Escalada clássica','Proteção não registada']:['Cliff','Sport climbing','Traditional climbing','Protection not recorded'])expect(html).toContain(label);
       expect(html).toContain(language==='pt'?'aria-label="Mostrar Falésia"':'aria-label="Show Cliff"');
     }
   });
