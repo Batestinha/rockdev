@@ -24,6 +24,7 @@ export function registerLeadRoutes(server:FastifyInstance,authorized:Authorized,
     }));
   // Everyone who works in RockDev sees leads. Ordinary climbers have no RockDev permission and see none.
   route('get','/v1/rockdev/leads','rockdev.view',request=>leads.query(request.query));
+  route('get','/v1/rockdev/leads/geography','rockdev.view',request=>leads.geography(request.query));
   route('get','/v1/rockdev/leads/matches','rockdev.view',request=>{
     const query=z.object({state:z.enum(['PENDING','SAME','DIFFERENT','OBSOLETE']).default('PENDING'),limit:z.coerce.number().int().min(1).max(500).default(100)}).strict().parse(request.query);
     return leads.matches(query.state,query.limit);

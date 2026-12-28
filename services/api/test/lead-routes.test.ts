@@ -9,7 +9,7 @@ const person='7b0e1f0a-3c1d-4a56-9d6c-0d2a5c1f9e10',id='018fd3dd-7f55-7c33-b2c7-
 function harness(permissions:string[]){
   const calls:[string,...unknown[]][]=[];
   const record=(name:string,answer:unknown={ok:name})=>vi.fn(async(...args:unknown[])=>{calls.push([name,...args]);return answer;});
-  const leads={query:record('query'),matches:record('matches'),dossier:record('dossier'),report:record('report'),recordFinding:record('finding'),
+  const leads={geography:record('geography'),query:record('query'),matches:record('matches'),dossier:record('dossier'),report:record('report'),recordFinding:record('finding'),
     withdrawFinding:record('withdraw'),merge:record('merge'),split:record('split'),decideMatch:record('decide'),
     recordSearched:record('searched'),withdrawSearched:record('unsearch'),resolveLead:record('resolve')};
   const projection={status:record('status'),startMigration:record('start'),report:record('fresh')};
@@ -20,6 +20,18 @@ function harness(permissions:string[]){
   return {server,calls,leads};
 }
 describe('lead routes',()=>{
+  it('only serves private geographic totals and branches to RockDev viewers',async()=>{
+    for(const permissions of [[],['rockdev.view']]){
+      const {server,calls}=harness(permissions);
+      for(const suffix of ['','&branch=region:nuts:PT19']){
+        const response=await server.inject({method:'GET',url:'/v1/rockdev/leads/geography?family=boulder'+suffix});
+        expect(response.statusCode).toBe(permissions.length?200:403);
+        if(permissions.length)expect(response.headers['cache-control']).toBe('private, no-store');
+      }
+      expect(calls.map(c=>c[0])).toEqual(permissions.length?['geography','geography']:[]);
+      await server.close();
+    }
+  });
   it('lets everyone in RockDev read leads and nothing else',async()=>{
     const {server,calls}=harness(['rockdev.view']);
     for(const url of ['/v1/rockdev/leads?west=-9&south=38&east=-8&north=39',`/v1/rockdev/leads/${id}`,'/v1/rockdev/leads/matches','/v1/rockdev/leads/migration']){
