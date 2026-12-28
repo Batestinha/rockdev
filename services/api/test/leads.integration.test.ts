@@ -76,6 +76,12 @@ describe.skipIf(!file)('leads',()=>{
     expect((await c.query(`SELECT (SELECT count(*) FROM rockdev.lead_evidence)::int e,(SELECT count(*) FROM rockdev.lead_assessments)::int a,(SELECT count(*) FROM rockdev.lead_identity_events)::int i,(SELECT sum(revision) FROM rockdev.leads)::int r`)).rows[0]).toEqual(before);
     const service=new LeadService(pool),page=await service.query(view);
     expect(page.leads).toHaveLength(4);expect(page.nextCursor).toBeNull();
+    const params={...view,family:'boulder,cliff,terrain'};
+    const totals=await service.geography(params);
+    expect(totals.groups?.reduce((sum,g)=>sum+g.count,0)).toBe(4);
+    expect(totals.leads).toBeUndefined();
+    const branch=await service.geography({...params,branch:totals.groups![0]!.region});
+    expect(branch.leads?.map(l=>l.id).sort()).toEqual(page.leads.map(l=>l.id).sort());
     expect(page.leads.every(lead=>lead.accessibility===null&&lead.uncertaintyMetres===null&&lead.heightMetres===null)).toBe(true);
     // An old link that names the candidate or the object opens the same lead.
     const dossier=(await service.dossier(rows[2].candidate))!;
@@ -105,6 +111,9 @@ describe.skipIf(!file)('leads',()=>{
     expect((await service.query(view)).leads.map(l=>l.label)).toEqual(['Rock keep']);
     expect((await service.query({...view,busted:'true'})).leads.map(l=>l.resolution).sort()).toEqual(['BUSTED','OPEN']);
     expect((await service.query({...view,resolved:'true'})).leads.map(l=>l.resolution).sort()).toEqual(['COMPLETED','OPEN']);
+    const busted=await service.geography({...view,busted:'true',family:'busted'});
+    expect(busted.groups?.reduce((n,g)=>n+g.count,0)).toBe(1);
+    expect((await service.geography({...view,family:'boulder'})).groups?.reduce((n,g)=>n+g.count,0)).toBe(1);
     // A new edition of the source lists the same things again.
     await publish(c,pool,'b',[direct('bust'),direct('keep',at(400)),area('bedrock'),direct('new',at(800))]);
     await settle(projection);

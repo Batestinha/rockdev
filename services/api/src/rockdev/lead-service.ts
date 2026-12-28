@@ -1,3 +1,4 @@
+import {geographyRequest,groupLeadPoints,type LeadPoint} from './lead-geography.js';
 // Reading and contributing to leads. Reads never return busted, resolved, excluded or superseded leads unless each
 // is asked for. Every write answers the same mutation the same way however often it arrives.
 import type {PoolClient} from 'pg';
@@ -68,7 +69,7 @@ export class LeadService{
   constructor(private readonly pool:DatabasePool,private readonly conversion?:LeadConversion){}
   private read<T>(work:(c:PoolClient)=>Promise<T>){return discoveryTransaction(this.pool,async c=>{await c.query("SET LOCAL statement_timeout='10s'");return work(c);});}
 
-  async query(raw:unknown){
+  private predicates(raw:unknown){
     const q=LeadQuerySchema.parse(raw),values:unknown[]=[],bind=(value:unknown)=>{values.push(value);return '$'+values.length;};
     const where:string[]=[];
     // A view across the antimeridian is two boxes.
@@ -91,6 +92,30 @@ export class LeadService{
     if(q.evidence==='several')where.push('cardinality(l.sources)>1');
     else if(q.evidence!=='any')where.push(`EXISTS(SELECT 1 FROM rockdev.lead_evidence_links k JOIN rockdev.lead_evidence e ON e.id=k.evidence_id
       WHERE k.lead_id=l.id AND k.currency='CURRENT' AND e.kind=${bind({detected:'DETECTION',imported:'IMPORT',reported:'REPORT'}[q.evidence])})`);
+    return {q,where,values,bind};
+  }
+
+  /** The same filters as the marker read, before its viewport cap. Only an opened branch needs dossiers. */
+  async geography(raw:unknown){
+    const {family,branch,after,...filters}=geographyRequest.parse(raw);
+    const {q,where,values,bind}=this.predicates(filters);
+    if(q.cursor||q.excluded||q.superseded||(!branch&&after))return leadFail(400,'lead_geography_invalid','Choose an active branch.');
+    const kind="CASE WHEN l.scope='AREA' THEN 'terrain' WHEN l.target='CLIFF' THEN 'cliff' ELSE 'boulder' END";
+    if(family==='busted')where.push("l.resolution='BUSTED'");
+    else where.push(`(${kind})=ANY(${bind(family.split(','))}::text[])`);
+    const match=where.join(' AND ');
+    const rows=await this.read(async c=>(await c.query<LeadPoint>(`SELECT l.id,ST_X(l.location) lng,ST_Y(l.location) lat,${kind} kind
+      FROM rockdev.leads l WHERE ${match} ORDER BY l.id DESC LIMIT 100001`,values)).rows);
+    if(rows.length>100000)return leadFail(422,'lead_geography_limit','Narrow the search to see geographic counts.');
+    const {groups,ids,next}=await groupLeadPoints(rows,branch,after);
+    if(!branch)return {groups};
+    const leads=ids.length?await this.read(async c=>(await c.query<Row>(`SELECT ${SUMMARY} FROM rockdev.leads l
+      WHERE ${match} AND l.id=ANY(${bind(ids)}::uuid[]) ORDER BY l.id DESC`,values)).rows.map(summary)):[];
+    return {leads,next};
+  }
+
+  async query(raw:unknown){
+    const {q,where,values,bind}=this.predicates(raw);
     const near=q.nearLongitude!==undefined?`${bind(q.nearLongitude)},${bind(q.nearLatitude)}`:null;
     const key=ORDER[q.sort].replace('$NEAR',near??'0,0');
     if(q.cursor){
