@@ -239,6 +239,7 @@ const shutdown = async (): Promise<void> => {
   await stopRegionalLearning();
   await stopCatalogProjection();
   await stopCatalogSourceImports();
+  await stopSourceTopoImports();
   await stopReviewedFactsWorker();
   await stopScanningMaintenance();
   await stopScanningSourceMaintenance();
