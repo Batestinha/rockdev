@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {createHash} from "node:crypto";
 import {z} from "zod";
 import {canonicalJson,RockdevOfflineMarkupV1Schema} from "@topomare/rockdev-contracts";
@@ -726,16 +727,12 @@ async function sourcePhotoImport(client:PoolClient,sourceId:string,photoId:strin
 
 
 export function startSourceTopoImports(importer:SourceTopoImporter,feed:SourceTopoFeed|undefined,onError:(error:unknown)=>void){
-  let pending:Promise<unknown>|undefined,stopped=false;
-  const run=()=>{if(!pending&&!stopped)pending=(async()=>{
-    // Imports already admitted are drawn even when receiving or admitting new photos fails:
-    // one bad inbox row must not hold back every other photo.
-    if(feed)await (async()=>{await feed.receive();await feed.admit();})().catch(onError);
-    await importer.tick();})().catch(onError).finally(()=>{pending=undefined;});};
-  const timer=setInterval(run,15_000);timer.unref();run();
-  return async()=>{stopped=true;clearInterval(timer);await pending;};
+  const stopFeed=feed?durablePass('topo-receive',async()=>{
+    await feed.receive();await feed.admit();return 15000;
+  },onError):undefined;
+  const stopDrawing=durablePass('topo-import',async()=>{await importer.tick();return 15000;},onError);
+  return async()=>{await Promise.all([stopFeed?.(),stopDrawing()]);};
 }
-
 /** What the source topo importer is doing, for operators: a pending import whose boulder the owner currently hides is
  * parked by design (it resumes when a delivery shows the boulder again), never stuck. */
 export async function sourceTopoImportStatus(pool:Pick<DatabasePool,'query'>){

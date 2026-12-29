@@ -1,3 +1,4 @@
+import {listenForWork} from './durable-pass.js';
 import {sourceMapBytes} from "./rockdev/source-map-bytes.js";
 import {GeographyClient,GeographyProviderError} from '@topomare/geography-client';
 import {bindScannerGrid} from './rockdev/regional-grid.js';
@@ -253,6 +254,7 @@ process.on("SIGTERM", () => void shutdown());
 
 const activityProvider = await startActivityProvider(query => readRockdevActivity(pool, query));
 server.addHook("onClose", async () => { await activityProvider?.close(); });
+listenForWork();
 await server.listen({ host: config.httpHost, port: config.httpPort });
 
 // Recreate services holding a frozen catalog after a verified publication.

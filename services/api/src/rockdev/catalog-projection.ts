@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {SOURCE_IMPORT_ACTOR} from './source-topo-importer.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {RockdevCatalogProjectionV1Schema,RockdevCatalogProjectionV2Schema,ProjectionNodeV2Schema,ProjectionReceiptV1Schema,ProjectionReceiptV2Schema,
@@ -227,6 +228,5 @@ export class CatalogProjectionProducer {
   }catch(e){await client.query('ROLLBACK').catch(()=>undefined);throw e;}finally{client.release();}}
 }
 export function startCatalogProjection(producer:CatalogProjectionProducer,onError:(e:unknown)=>void){
-  let pending:Promise<void>|undefined;const run=()=>{if(!pending)pending=(async()=>{await producer.capture();await producer.deliver();})().catch(onError).finally(()=>{pending=undefined;});};
-  const timer=setInterval(run,15000);timer.unref();run();return async()=>{clearInterval(timer);await pending;};
+  return durablePass('projection',async()=>{await producer.capture();await producer.deliver();return 15000;},onError);
 }

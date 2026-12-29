@@ -1,3 +1,4 @@
+import {serveWorker} from './durable-pass.js';
 import { randomUUID } from "node:crypto";
 import { rm, writeFile } from "node:fs/promises";
 import pg from "pg";
@@ -30,20 +31,14 @@ const worker = new MediaRetentionWorker(
   },
 );
 
-let stopping = false;
-process.once("SIGINT", () => { stopping = true; });
-process.once("SIGTERM", () => { stopping = true; });
-
 try {
   await database.assertAccessBoundary();
   await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
-  while (!stopping) {
-    const handled = await worker.runOnce();
+  await serveWorker('media-retention',async()=>{
+    const handled=await worker.runOnce();
     await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
-    if (!handled) {
-      await new Promise<void>((resolve) => setTimeout(resolve, config.pollMilliseconds));
-    }
-  }
+    return handled?100:config.pollMilliseconds;
+  },error=>console.error('Retention pass failed',error instanceof Error?error.name:'unknown'));
 } finally {
   await rm(READINESS_PATH, { force: true }).catch(() => undefined);
   await pool.end();

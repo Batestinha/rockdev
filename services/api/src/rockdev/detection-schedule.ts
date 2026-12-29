@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 // The detection schedule. Activating a dataset with detectors is all it takes: the schedule reads the geographic
 // catalogue, binds each detector to the edition in use (a plan), lists the region's processing cells the edition has
 // data in, and works through them in the background. A new edition makes a new plan in which only cells whose own
@@ -483,18 +484,11 @@ export class DetectionSchedule{
 
 /** Keep the schedule working in the background. Returns how to stop it. */
 export function startDetectionSchedule(schedule:DetectionSchedule,onError:(error:unknown)=>void,options:{idleMilliseconds?:number;syncMilliseconds?:number}={}):()=>Promise<void>{
-  let stopped=false,lastSync=0,timer:NodeJS.Timeout|undefined,wake:(()=>void)|undefined;
-  const loop=(async()=>{
-    while(!stopped){
-      let busy=false;
-      try{
-        const sync=Date.now()-lastSync>=(options.syncMilliseconds??300_000);
-        if(sync)lastSync=Date.now();
-        const round=await schedule.tick({sync});busy=round.listed>0||round.processed>0;
-      }catch(error){onError(error);}
-      if(stopped)break;
-      await new Promise<void>(done=>{wake=done;timer=setTimeout(done,busy?250:options.idleMilliseconds??15_000);timer.unref();});
-    }
-  })();
-  return async()=>{stopped=true;clearTimeout(timer);wake?.();await loop;};
+  let lastSync=0;
+  return durablePass('detection',async()=>{
+    const sync=Date.now()-lastSync>=(options.syncMilliseconds??300_000);
+    const round=await schedule.tick({sync});
+    if(sync)lastSync=Date.now();
+    return round.listed>0||round.processed>0?250:options.idleMilliseconds??15_000;
+  },onError);
 }

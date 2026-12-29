@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 // Keeps leads in step with the discovery tables, which stay the writers of scanner output, imports and the outcomes
 // recorded through the screens that exist today. Work is bounded: one batch of queued objects per step, one step at
 // a time. The first run queues every discovery object in batches; after it, triggers queue what changes.
@@ -281,13 +282,8 @@ export async function leadReconciliationReport(c:Db):Promise<LeadReconciliationR
 
 /** Runs steps in the background, pausing between them so the map stays responsive while leads catch up. */
 export function startLeadProjection(projection:LeadProjection,onError:(error:unknown)=>void,pause={busy:1500,idle:15000}){
-  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
-  const run=async()=>{
-    let busy=false;
-    try{const step=await projection.step();busy=step.ran&&(step.remaining>0||step.reopened>0||step.migration?.state==='RUNNING');}
-    catch(error){onError(error);}
-    if(!stopped){timer=setTimeout(()=>{pending=run();},busy?pause.busy:pause.idle);timer.unref();}
-  };
-  pending=run();
-  return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+  return durablePass('leads',async()=>{
+    const step=await projection.step();
+    return step.ran&&(step.remaining>0||step.reopened>0||step.migration?.state==='RUNNING')?pause.busy:pause.idle;
+  },onError);
 }

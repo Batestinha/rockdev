@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {createHash,randomUUID} from 'node:crypto';
 import {PrepareReviewedPlaceV1Schema,ReviewedPlaceDraftV1Schema,ApproveReviewedPlaceV1Schema,
   ReviewedPlaceStatusV1Schema,RockdevReviewedFactsV1Schema,RockdevReviewSealRequestV1Schema,RockdevReviewSealV1Schema,
@@ -283,6 +284,5 @@ export class ReviewedFactsService {
   }
 }
 export function startReviewedFactsWorker(service:ReviewedFactsService,onError:(e:unknown)=>void){
-  let pending:Promise<unknown>|undefined;const timer=setInterval(()=>{if(!pending)pending=service.deliverOne().catch(onError).finally(()=>{pending=undefined;});},5000);
-  timer.unref();return async()=>{clearInterval(timer);await pending;};
+  return durablePass('facts',async()=>{await service.deliverOne();return 5000;},onError);
 }

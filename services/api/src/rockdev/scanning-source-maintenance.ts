@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {refreshOverlayDisplays} from './overlay-display-builder.js';
 import {refreshIcnfComposite} from './icnf-overlay-service.js';
 import {randomUUID} from 'node:crypto';
@@ -41,13 +42,10 @@ export async function runScanningSourceMaintenancePass(pool:DatabasePool,signal:
 }
 
 export function startScanningSourceMaintenance(pool:DatabasePool,report:(error:unknown)=>void){
-  const controller=new AbortController();
-  let timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
-  const pass=async()=>{
-    try{await runScanningSourceMaintenancePass(pool,controller.signal);if(!controller.signal.aborted)await refreshIcnfComposite(pool,controller.signal);if(!controller.signal.aborted&&process.env.ROCKDEV_VECTOR_OVERLAYS_ENABLED==='true')await refreshOverlayDisplays(pool,controller.signal);}
-    catch(error){if(!controller.signal.aborted)report(error);}
-    finally{if(!controller.signal.aborted){timer=setTimeout(()=>{pending=pass();},60_000);timer.unref();}}
-  };
-  timer=setTimeout(()=>{pending=pass();},5_000);timer.unref();
-  return async()=>{controller.abort();if(timer)clearTimeout(timer);await pending;};
+  return durablePass('source-maintenance',async signal=>{
+    await runScanningSourceMaintenancePass(pool,signal);
+    if(!signal.aborted)await refreshIcnfComposite(pool,signal);
+    if(!signal.aborted&&process.env.ROCKDEV_VECTOR_OVERLAYS_ENABLED==='true')await refreshOverlayDisplays(pool,signal);
+    return 60_000;
+  },report);
 }

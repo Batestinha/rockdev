@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import type {DatabasePool} from '../database.js';
 import {CatalogScoutingContextService} from './catalog-scouting-context.js';
 import {discoveryTransaction} from './discovery-support.js';
@@ -20,8 +21,5 @@ export async function refreshPublicScoutingContext(pool:DatabasePool,feed:Catalo
   return {through:result.through,count:items.length};
 }
 export function startPublicScoutingContextCache(pool:DatabasePool,feed:CatalogScoutingContextService,onError:(error:unknown)=>void){
-  let pending:Promise<unknown>|undefined,stopped=false;
-  const tick=()=>{if(stopped||pending)return;pending=refreshPublicScoutingContext(pool,feed).catch(onError).finally(()=>{pending=undefined;});};
-  const timer=setInterval(tick,5*60_000);timer.unref();tick();
-  return async()=>{stopped=true;clearInterval(timer);await pending;};
+  return durablePass('scouting',async()=>{await refreshPublicScoutingContext(pool,feed);return 300000;},onError);
 }

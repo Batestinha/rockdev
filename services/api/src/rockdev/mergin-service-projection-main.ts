@@ -1,3 +1,4 @@
+import {serveWorker} from '../durable-pass.js';
 import {rm,writeFile} from "node:fs/promises";
 import {readPlatformClientSecret} from "../config.js";
 import {createDatabasePool} from "../database.js";
@@ -19,9 +20,7 @@ const leases=new HttpPlatformMerginServiceWriterProvider(config.platformOrigin,(
 const publisher=new MerginServiceProjectionPublisher(pool,leases,
   new MerginCeOfflinePublisherTransport(config.merginOrigin,config.requestTimeoutMs),
   config.workerInstanceId,config.recoverySeconds);
-let stopping=false,wake:(()=>void)|undefined,cycleStartedAt=Date.now();
-const stop=()=>{stopping=true;wake?.();};
-process.once("SIGINT",stop);process.once("SIGTERM",stop);
+let stopping=false,cycleStartedAt=Date.now();
 // Readiness says the loop is alive. A cycle legitimately blocks for minutes while it
 // waits out the recovery lease of a publication a restart interrupted, so the marker is
 // refreshed on a heartbeat during a cycle, and only a cycle stuck beyond the recovery
@@ -40,7 +39,7 @@ const heartbeat=setInterval(()=>{void beat();},15_000);heartbeat.unref();
 let lastPublicationAt=0,echoNotBefore=0,echoBackoffMs=0,lastEchoAt=0;
 const log=(event:string,detail:Record<string,unknown>)=>process.stdout.write(`${JSON.stringify({event,...detail})}\n`);
 try{
-  while(!stopping){
+  await serveWorker('publication',async()=>{
     let delayMs=config.pollIntervalMs;
     try{
       cycleStartedAt=Date.now();
@@ -70,9 +69,7 @@ try{
       }else if(!echoed)delayMs=Math.min(Math.max(publishDueInMs,config.pollIntervalMs),config.publishIntervalMs);
       await writeFile(readiness,`${Date.now()}\n`,{mode:0o600});
     }catch(error){process.stderr.write(`${JSON.stringify({event:"rockdev.service_projection.cycle_failed",
-      errorKind:error instanceof Error?error.constructor.name:"UnexpectedError"})}\n`);}
-    if(stopping)break;
-    await new Promise<void>(resolve=>{const timer=setTimeout(resolve,delayMs);
-      wake=()=>{clearTimeout(timer);resolve();};});wake=undefined;
-  }
+      errorKind:error instanceof Error?error.constructor.name:"UnexpectedError"})}\n`);throw error;}
+    return delayMs;
+  },()=>{},()=>{stopping=true;});
 }finally{await rm(readiness,{force:true}).catch(()=>undefined);await pool.end();}

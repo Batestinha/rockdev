@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {ClimbingRecordSchema} from '@topomare/rockexplorer/climbing/model';
 import {canonicalValue} from '@topomare/rockexplorer/climbing/record-state';
 import {topoNumberingPlan,type NativeTopoPhoto} from '@topomare/rockexplorer/climbing/topo-numbering';
@@ -214,8 +215,5 @@ export async function followOwnerBoulder(c:{query:(sql:string,values?:unknown[])
 /** Historical compatibility entry point; source labels are evidence only. */
 export function withPrintedLabels(plan:ReturnType<typeof topoNumberingPlan>){return plan;}
 export function startClimbingRenderSync(service:ClimbingRenderSync,onError:(error:unknown)=>void){
-  let stopped=false,timer:ReturnType<typeof setTimeout>|undefined,pending:Promise<void>|undefined;
-  const run=async()=>{let more=false;try{more=await service.poll();}catch(error){onError(error);}
-    if(!stopped){timer=setTimeout(()=>{pending=run();},more?100:5000);timer.unref();}};
-  pending=run();return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+  return durablePass('renders',async()=>await service.poll()?100:5000,onError);
 }

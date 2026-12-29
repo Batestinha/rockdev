@@ -1,3 +1,4 @@
+import {serveWorker} from '../durable-pass.js';
 import { rm, writeFile } from "node:fs/promises";
 import type { Pool } from "pg";
 import { createDatabasePool } from "../database.js";
@@ -77,16 +78,8 @@ async function main(): Promise<void> {
       })}\n`,
     );
 
-    let stopping = false;
-    const requestStop = (): void => {
-      stopping = true;
-      wake.close();
-    };
-    process.once("SIGINT", requestStop);
-    process.once("SIGTERM", requestStop);
     await wake.listen();
-
-    while (!stopping) {
+    await serveWorker('drawpile',async()=>{
       wake.beginCycle();
       let drained=false;
       try {
@@ -116,10 +109,11 @@ async function main(): Promise<void> {
             errorKind: errorKind(error),
           })}\n`,
         );
+        throw error;
       }
-      if (stopping) break;
       if(!drained)await wake.wait();
-    }
+      return 100;
+    },()=>{},()=>wake.close());
   } finally {
     wake.close();
     await clearReady();

@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 // Regional learning. Each region's detector learns from what people found where it pointed, and from the known
 // places it did not point at. Nothing here reads an image, and nothing a detector, an import or another model said
 // is ever taken for a label: only what a person determined counts.
@@ -235,17 +236,9 @@ export class RegionalLearning{
 
 /** Rounds in the background: learning is slow work, so a round every ten minutes is plenty; waiting leads are read in between. */
 export function startRegionalLearning(learning:RegionalLearning,onError:(error:unknown)=>void,options:{roundMilliseconds?:number;idleMilliseconds?:number}={}):()=>Promise<void>{
-  let stopped=false,lastRound=0,timer:NodeJS.Timeout|undefined,wake:(()=>void)|undefined;
-  const loop=(async()=>{
-    while(!stopped){
-      let busy=false;
-      try{
-        if(Date.now()-lastRound>=(options.roundMilliseconds??600_000)){lastRound=Date.now();await learning.run();}
-        busy=await learning.assessWaiting()>0;
-      }catch(error){onError(error);}
-      if(stopped)break;
-      await new Promise<void>(done=>{wake=done;timer=setTimeout(done,busy?500:options.idleMilliseconds??30_000);timer.unref();});
-    }
-  })();
-  return async()=>{stopped=true;clearTimeout(timer);wake?.();await loop;};
+  let lastRound=0;
+  return durablePass('learning',async()=>{
+    if(Date.now()-lastRound>=(options.roundMilliseconds??600_000)){await learning.run();lastRound=Date.now();}
+    return await learning.assessWaiting()>0?500:options.idleMilliseconds??30_000;
+  },onError);
 }

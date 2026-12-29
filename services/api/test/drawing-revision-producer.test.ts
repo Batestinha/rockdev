@@ -83,10 +83,11 @@ describe("drawing revision producer boundary", () => {
       return { status: "IDLE" as const };
     });
     const stop = startDrawingRevisionWorker({ processNext }, vi.fn(), 250);
+    const delivery=stop.run('drawing-test');
     await vi.waitFor(() => expect(processNext).toHaveBeenCalledOnce());
     const stopping = stop();
     release();
-    await stopping;
+    await Promise.all([delivery,stopping]);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(processNext).toHaveBeenCalledOnce();
   });

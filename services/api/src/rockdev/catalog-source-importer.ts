@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {createHash} from 'node:crypto';
 import {geographyProfile,workingAreaContains} from './geography-profile.js';
 import {ScopedFactFeedSchema} from '@topomare/rockdev-contracts';
@@ -376,8 +377,5 @@ export class CatalogSourceImporter {
   }
 }
 export function startCatalogSourceImports(importer:CatalogSourceImporter,onError:(error:unknown)=>void){
-  let pending:Promise<unknown>|undefined,stopped=false;
-  const run=()=>{if(!pending&&!stopped)pending=importer.tick().catch(onError).finally(()=>{pending=undefined;});};
-  const timer=setInterval(run,15000);timer.unref();run();
-  return async()=>{stopped=true;clearInterval(timer);await pending;};
+  return durablePass('catalog-import',async()=>{await importer.tick();return 15000;},onError);
 }

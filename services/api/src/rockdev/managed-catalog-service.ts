@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {
   CatalogCharacteristicV3Schema,
   CatalogManagedLinkCreateRequestSchema,
@@ -431,27 +432,10 @@ export function startManagedCatalogWorker(
   intervalMs = 1_000,
 ): () => Promise<void> {
   if (!Number.isInteger(intervalMs) || intervalMs < 250 || intervalMs > 60_000) throw new Error("managed RockDB worker interval is invalid");
-  let stopped = false;
-  let timer: NodeJS.Timeout | undefined;
-  let inFlight: Promise<void> | undefined;
-  const cycle = () => {
-    if (stopped) return;
-    inFlight = (async () => {
-      try {
-        for (let count = 0; count < 10 && !stopped; count += 1) {
-          if ((await service.processNext()).status === "IDLE") break;
-        }
-      } catch (error) { onError(error); }
-      finally {
-        inFlight = undefined;
-        if (!stopped) timer = setTimeout(cycle, intervalMs);
-      }
-    })();
-  };
-  timer = setTimeout(cycle, 0);
-  return async () => {
-    stopped = true;
-    if (timer) clearTimeout(timer);
-    await inFlight;
-  };
+  return durablePass('managed',async signal=>{
+    for(let i=0;i<10&&!signal.aborted;i++){
+      if((await service.processNext()).status==='IDLE')break;
+    }
+    return intervalMs;
+  },onError);
 }

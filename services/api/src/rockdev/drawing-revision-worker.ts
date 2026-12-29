@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import {DrawingRenderedPresentationSchema} from '@topomare/rockdev-contracts';
 import { createHash, randomUUID } from "node:crypto";
 import {
@@ -473,35 +474,16 @@ export function startDrawingRevisionWorker(
   worker: Pick<DrawingRevisionWorker, "processNext">,
   onError: (error: unknown) => void,
   intervalMs = 1_000,
-): () => Promise<void> {
+) {
   if (!Number.isInteger(intervalMs) || intervalMs < 250 || intervalMs > 60_000) {
     throw new Error("drawing revision worker interval is invalid");
   }
-  let stopped = false;
-  let timer: NodeJS.Timeout | undefined;
-  let inFlight: Promise<void> | undefined;
-  const cycle = () => {
-    if (stopped) return;
-    inFlight = (async () => {
-      try {
-        for (let count = 0; count < 10 && !stopped; count += 1) {
-          const result = await worker.processNext();
-          if (result.status !== "SUCCEEDED") break;
-        }
-      } catch (error) {
-        onError(error);
-      } finally {
-        inFlight = undefined;
-        if (!stopped) timer = setTimeout(cycle, intervalMs);
-      }
-    })();
-  };
-  timer = setTimeout(cycle, 0);
-  return async () => {
-    stopped = true;
-    if (timer) clearTimeout(timer);
-    await inFlight;
-  };
+  return durablePass('drawing',async signal=>{
+    for(let i=0;i<10&&!signal.aborted;i++){
+      if((await worker.processNext()).status!=='SUCCEEDED')break;
+    }
+    return intervalMs;
+  },onError);
 }
 
 /** The boulder numbering a drawing is rendered with; printed labels only when the owner planned them for this photo. */

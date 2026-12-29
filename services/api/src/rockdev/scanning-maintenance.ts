@@ -1,3 +1,4 @@
+import {durablePass} from '../durable-pass.js';
 import type {DatabasePool} from '../database.js';
 import type {DiscoverySourceRegistrationSchema} from '@topomare/rockdev-contracts';
 import type {z} from 'zod';
@@ -99,38 +100,30 @@ export const PREPARATION_PAGE=64;
 export const preparationPage={size:PREPARATION_PAGE};
 
 export function startScanningMaintenance(pool:DatabasePool,report:(error:unknown)=>void){
-  const service=new DiscoveryService(pool);let stopped=false;let failures=0;let timer:ReturnType<typeof setTimeout>|undefined;let pending:Promise<void>|undefined;
-  const pass=async()=>{
+  const service=new DiscoveryService(pool);
+  return durablePass('scanning',async()=>{
     let busy=false;
+    const queue=await maintainScanningQueue(pool);busy=queue.busy;
+    if(queue.paused)return 5000;
+    if(queue.preparationError)report(queue.preparationError);
+    let compiling:string|undefined;
     try{
-      const queue=await maintainScanningQueue(pool);busy=queue.busy;
-      if(queue.paused){failures=0;return;}
-      if(queue.preparationError)report(queue.preparationError);
-      let compiling:string|undefined;
-      try{
-        const compiled=await discoveryTransaction(pool,async c=>{
-          await c.query("SET LOCAL statement_timeout='20s'");
-          const build=(await c.query<{revision:string;failures:number}>(`SELECT revision,failures FROM rockdev.scanning_plan_builds
-            WHERE state='BUILDING' AND NOT rockdev.scanning_manual_only() ORDER BY revision FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
-          if(!build)return false;compiling=build.revision;
-          return advanceScanningPreview(c,Math.max(8,Math.floor(64/2**build.failures)));
-        });busy=busy||compiled;
-      }catch(error){
-        if(compiling)await pool.query(`UPDATE rockdev.scanning_plan_builds SET failures=failures+1,
-          state=CASE WHEN failures>=2 THEN 'FAILED' ELSE state END,failure=$2,updated_at=clock_timestamp()
-          WHERE revision=$1 AND state='BUILDING'`,[compiling,String(error).slice(0,2000)]);
-        throw error;
-      }
-      const registered=await discoveryTransaction(pool,c=>queueScanningRegistration(c,input=>service.register(input,null,c)));
-      const ready=await service.registerReadyCells();
-      busy=busy||registered||ready>0;
-      failures=0;
-    }catch(error){failures=Math.min(6,failures+1);report(error);}
-    finally{if(!stopped){
-      const delay=failures?Math.min(300_000,5000*2**failures):busy?250:5000;
-      timer=setTimeout(()=>{pending=pass();},delay);timer.unref();
-    }}
-  };
-  timer=setTimeout(()=>{pending=pass();},1000);timer.unref();
-  return async()=>{stopped=true;if(timer)clearTimeout(timer);await pending;};
+      const compiled=await discoveryTransaction(pool,async c=>{
+        await c.query("SET LOCAL statement_timeout='20s'");
+        const build=(await c.query<{revision:string;failures:number}>(`SELECT revision,failures FROM rockdev.scanning_plan_builds
+          WHERE state='BUILDING' AND NOT rockdev.scanning_manual_only() ORDER BY revision FOR UPDATE SKIP LOCKED LIMIT 1`)).rows[0];
+        if(!build)return false;compiling=build.revision;
+        return advanceScanningPreview(c,Math.max(8,Math.floor(64/2**build.failures)));
+      });busy=busy||compiled;
+    }catch(error){
+      if(compiling)await pool.query(`UPDATE rockdev.scanning_plan_builds SET failures=failures+1,
+        state=CASE WHEN failures>=2 THEN 'FAILED' ELSE state END,failure=$2,updated_at=clock_timestamp()
+        WHERE revision=$1 AND state='BUILDING'`,[compiling,String(error).slice(0,2000)]);
+      throw error;
+    }
+    const registered=await discoveryTransaction(pool,c=>queueScanningRegistration(c,input=>service.register(input,null,c)));
+    const ready=await service.registerReadyCells();
+    busy=busy||registered||ready>0;
+    return busy?250:5000;
+  },report);
 }

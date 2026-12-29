@@ -1,3 +1,4 @@
+import {serveWorker} from '../durable-pass.js';
 import { createDatabasePool } from "../database.js";
 import { MerginCe2025_7_3Adapter } from "./mergin-ce-2025-7-3-adapter.js";
 import { MerginCe2025_7_3HttpTransport } from "./mergin-ce-2025-7-3-http-transport.js";
@@ -44,19 +45,9 @@ const poller = new MerginPollerService(
   },
 );
 
-let stopping = false;
-let wake: (() => void) | undefined;
-const requestStop = (): void => {
-  stopping = true;
-  wake?.();
-};
-process.once("SIGINT", requestStop);
-process.once("SIGTERM", requestStop);
-
 try {
   if (commandAuthority !== null) await assertMerginCommandDatabase(pool);
-  while (!stopping) {
-    try {
+  await serveWorker('intake',async()=>{
       let recovery: PlaceCommandRecoveryResult | undefined;
       try {
         recovery = await commandRecovery?.recoverNext(config.providerNamespace);
@@ -85,24 +76,15 @@ try {
           ...(recovery === undefined ? {} : { commandRecovery: recovery }),
         })}\n`,
       );
-    } catch (error) {
+      return config.pollIntervalMs;
+  },error=>{
       process.stderr.write(
         `${JSON.stringify({
           event: "topomare.mergin.poll_cycle.failed",
           errorKind: error instanceof Error ? error.constructor.name : "UnexpectedError",
         })}\n`,
       );
-    }
-    if (stopping) break;
-    await new Promise<void>((resolve) => {
-      const timeout = setTimeout(resolve, config.pollIntervalMs);
-      wake = () => {
-        clearTimeout(timeout);
-        resolve();
-      };
-    });
-    wake = undefined;
-  }
+  });
 } finally {
   await rm(READINESS_PATH, { force: true }).catch(() => undefined);
   await pool.end();

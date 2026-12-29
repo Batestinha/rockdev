@@ -1,3 +1,4 @@
+import {serveWorker} from '../durable-pass.js';
 import {
   MerginAttachmentDatabase,
   MerginAttachmentWorker,
@@ -42,38 +43,19 @@ const worker = new MerginAttachmentWorker(
   },
 );
 
-let stopping = false;
-let wake: (() => void) | undefined;
-const requestStop = (): void => {
-  stopping = true;
-  wake?.();
-};
-process.once("SIGINT", requestStop);
-process.once("SIGTERM", requestStop);
-
 try {
   await database.assertAccessBoundary();
-  while (!stopping) {
-    try {
+  await serveWorker('attachment',async()=>{
       const handled = await worker.runOnce();
       await writeFile(READINESS_PATH, `${Date.now()}\n`, { mode: 0o600 });
-      if (handled) continue;
-    } catch (error) {
+      if (handled) return 100;
+      return config.pollMilliseconds;
+  },error=>{
       process.stderr.write(`${JSON.stringify({
         event: "topomare.mergin_attachment.cycle_failed",
         errorKind: error instanceof Error ? error.constructor.name : "UnexpectedError",
       })}\n`);
-    }
-    if (stopping) break;
-    await new Promise<void>((resolve) => {
-      const timeout = setTimeout(resolve, config.pollMilliseconds);
-      wake = () => {
-        clearTimeout(timeout);
-        resolve();
-      };
-    });
-    wake = undefined;
-  }
+  });
 } finally {
   await rm(READINESS_PATH, { force: true }).catch(() => undefined);
   await pool.end();
