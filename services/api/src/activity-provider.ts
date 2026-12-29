@@ -57,13 +57,13 @@ export const ROCKDEV_BACKGROUND_QUEUES_SQL=`SELECT 'queue' kind,'topo-drawings' 
    FROM rockdev.outbox WHERE delivered_at IS NULL AND settled_at IS NULL AND topic='drawing.revision.reconcile' AND attempts>8) q WHERE q.failing>0
  UNION ALL ${ROCKDEV_SETTLED_FAILURES_SQL}
  UNION ALL SELECT 'queue','offline-maps',jsonb_build_object('id','mergin-publication','executor','rockdev-mergin-publisher',
-  'title','Offline maps (Mergin) · '||q.pending||CASE WHEN q.pending=1 THEN ' change' ELSE ' changes' END||' to publish',
-  'state',CASE WHEN l.live THEN 'running' WHEN l.retry>now() THEN 'retrying' ELSE 'waiting' END,
-  'created_at',q.oldest,'updated_at',now(),'attempts',l.attempts,'retry_after',CASE WHEN NOT l.live THEN l.retry END,'path','/')
+  'title','Offline maps (Mergin) · '||CASE WHEN q.pending>0 THEN q.pending||' to prepare · ' ELSE '' END||l.pending||' to publish',
+  'state',CASE WHEN l.live THEN 'running' WHEN q.pending=0 AND l.retry>now() THEN 'retrying' ELSE 'waiting' END,
+  'created_at',least(q.oldest,l.oldest),'updated_at',now(),'attempts',l.attempts,'retry_after',CASE WHEN NOT l.live AND q.pending=0 THEN l.retry END,'path','/')
  FROM (SELECT count(*) pending,min(changed_at) oldest FROM rockdev.service_projection_dirty_v6 WHERE processed_at IS NULL) q
- CROSS JOIN (SELECT coalesce(bool_or(state='PUBLISHING' AND lease_expires_at>now()),false) live,
+ CROSS JOIN (SELECT count(*) pending,min(created_at) oldest,coalesce(bool_or(state='PUBLISHING' AND lease_expires_at>now()),false) live,
    min(next_attempt_at) FILTER(WHERE state='PENDING') retry,coalesce(max(attempt_count),0) attempts
-   FROM rockdev.service_projection_ledger_v6 WHERE state IN ('PUBLISHING','PENDING')) l WHERE q.pending>0
+   FROM rockdev.service_projection_ledger_v6 WHERE state IN ('PUBLISHING','PENDING')) l WHERE q.pending>0 OR l.pending>0
  UNION ALL SELECT 'queue','rockdb-publication',jsonb_build_object('id','rockdb-delivery','executor','rockdev-rockdb-delivery',
   'title','RockDB · '||q.pending||CASE WHEN q.pending=1 THEN ' update' ELSE ' updates' END||' to deliver',
   'state',CASE WHEN q.attempts>0 AND q.next_attempt>now() THEN 'retrying' ELSE 'waiting' END,
