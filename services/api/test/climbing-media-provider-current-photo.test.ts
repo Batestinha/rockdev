@@ -44,3 +44,22 @@ describe('current native media proof vs retained historical bytes',()=>{
     }finally{await app.close();vi.unstubAllGlobals();}
   });
 });
+
+it('returns only original photo fingerprints, excluding importer and restyled guide assets even on mixed rocks',async()=>{
+  const id=randomUUID(),other=randomUUID(),requestId=randomUUID(),sha256='c'.repeat(64)
+  const query=vi.fn(async(sql:string,args:unknown[])=>{
+    expect(args[0]).toEqual([id,other])
+    for(const key of ['p.uploader_user_id<>','s.uploader_user_id<>','source_topo_imports','source_topo_restyles',
+      'climbing_presented_photos','p.deleted_at IS NULL','s.archived_at IS NULL','b.purged_at IS NULL'])expect(sql).toContain(key)
+    return {rows:[{id,sha256}]}
+  })
+  const server=Fastify(),auth=vi.fn(async()=>{})
+  registerClimbingMediaProvider({server,pool:{query} as unknown as DatabasePool},auth)
+  try{
+    const response=await server.inject({method:'POST',url:'/v1/providers/rockdb-explorer/original-photos',
+      payload:{requestId,ids:[id,other]}})
+    expect(response.statusCode).toBe(200)
+    expect(response.json()).toEqual({requestId,photos:[{id,sha256}]})
+    expect(auth).toHaveBeenCalledOnce()
+  }finally{await server.close()}
+})

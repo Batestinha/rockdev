@@ -1,4 +1,5 @@
 import {TopoPresentationSchema} from '@topomare/rockexplorer/model';
+import {SOURCE_IMPORT_ACTOR} from './source-topo-actor.js';
 import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
@@ -39,6 +40,22 @@ export function registerClimbingMediaProvider(input:{server:FastifyInstance;pool
       ORDER BY feed.revision LIMIT $2`,[query.after,query.limit+1])).rows;
     const entries=rows.slice(0,query.limit).map(row=>({sequence:row.sequence,placeId:row.place_id}));
     return reply.header('cache-control','no-store').send(MediaChangesSchema.parse({entries,through:entries.at(-1)?.sequence??query.after,hasMore:rows.length>query.limit}));
+  });
+  // Imports also used the direct upload workflow. Resolve the physical photo,
+  // including restyled guide pages, independently of place or drawing ownership.
+  input.server.post(base+'/original-photos',options,async(request,reply)=>{
+    const {requestId,ids}=z.object({requestId:uuid,ids:z.array(uuid).min(1).max(4096)}).strict().parse(request.body);
+    const photos=(await input.pool.query(`SELECT p.id,b.sha256 FROM rockdev.protected_photos p
+      JOIN rockdev.photo_submissions s ON s.id=p.submission_id
+      JOIN rockdev.media_blobs b ON b.id=p.blob_id
+      WHERE p.id=ANY($1::uuid[]) AND p.publication_state='ACTIVE' AND p.deleted_at IS NULL
+        AND s.archived_at IS NULL AND b.purged_at IS NULL
+        AND p.uploader_user_id<>$2::uuid AND s.uploader_user_id<>$2::uuid
+        AND NOT EXISTS(SELECT 1 FROM rockdev.source_topo_imports i WHERE i.photo_id=p.id)
+        AND NOT EXISTS(SELECT 1 FROM rockdev.source_topo_restyles r WHERE r.replacement_id=p.replacement_id)
+        AND EXISTS(SELECT 1 FROM rockdev.climbing_presented_photos shown WHERE shown.photo_id=p.id)
+      ORDER BY p.id LIMIT 4096`,[ids,SOURCE_IMPORT_ACTOR])).rows;
+    return reply.header('cache-control','no-store').send({requestId,photos:z.array(z.object({id:uuid,sha256:hash}).strict()).parse(photos)});
   });
   input.server.post(base+'/climbing-media-snapshot',options,async(request,reply)=>{
     const body=MediaSnapshotRequestSchema.parse(request.body);uuid.parse(body.placeId);
