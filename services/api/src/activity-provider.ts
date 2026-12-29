@@ -15,6 +15,8 @@ import { readSqlActivity } from './activity-sql.js';
 // failure code and a link to the photo. Rows whose drawing or photo is archived, and
 // topics nobody reads (ABANDONED_TARGET_ARCHIVED, NO_CONSUMER), stay quiet. A failed
 // render stops asking once a later render of the same drawing was delivered.
+// A terminal outbox receipt needs attention for one day. Older receipts
+// remain failed in history and exact lookups. A live lease never ages out here.
 export const ROCKDEV_SETTLED_FAILURES_SQL=`SELECT 'outbox-failure','topo-drawings',jsonb_build_object('id',o.id::text,
   'executor',CASE WHEN o.topic='drawing.revision.reconcile' THEN 'rockdev-drawing-revisions' ELSE 'rockdev-drawpile-worker' END,
   'title','Topo drawing · '||CASE o.topic WHEN 'drawing.revision.reconcile' THEN 'render gave up'
@@ -23,7 +25,8 @@ export const ROCKDEV_SETTLED_FAILURES_SQL=`SELECT 'outbox-failure','topo-drawing
     WHEN 'drawpile.route_layer.rename' THEN 'problem layer could not be renamed'
     WHEN 'drawpile.topo_contribution.replay' THEN 'offline drawing could not be replayed'
     ELSE 'command failed' END||coalesce(' · '||nullif(left(s.boulder_name,80),''),''),
-  'state','blocked','failure_code',CASE WHEN o.topic='drawing.revision.reconcile' THEN 'drawing_render_attempts_exhausted'
+  'state',CASE WHEN o.settled_at<now()-interval '24 hours' THEN 'failed' ELSE 'blocked' END,
+  'completed_at',o.settled_at,'failure_code',CASE WHEN o.topic='drawing.revision.reconcile' THEN 'drawing_render_attempts_exhausted'
     WHEN o.settlement_reason ~ '^[a-z][a-z0-9_]{0,127}$' THEN o.settlement_reason ELSE 'drawpile_command_failed' END,
   'created_at',o.created_at,'updated_at',o.settled_at,'attempts',o.attempts,
   'drawing_document_id',d.id,'outbox_topic',o.topic,'settlement_reason',o.settlement_reason,
@@ -66,8 +69,12 @@ export const ROCKDEV_BACKGROUND_QUEUES_SQL=`SELECT 'queue' kind,'topo-drawings' 
    FROM rockdev.service_projection_ledger_v6 WHERE state IN ('PUBLISHING','PENDING')) l WHERE q.pending>0 OR l.pending>0
  UNION ALL SELECT 'queue','offline-maps',jsonb_build_object('id','mergin-rejected-'||md5(coalesce(f.failure_code,'')),'executor','rockdev-mergin-publisher',
   'title','Offline maps (Mergin) · '||count(*)||' rejected changes','state','blocked',
-  'created_at',min(f.created_at),'updated_at',max(f.created_at),'failure_code',f.failure_code,'attempts',max(f.attempt_count),'path','/')
- FROM rockdev.service_projection_ledger_v6 f WHERE f.state='FAILED' AND NOT EXISTS(
+  'created_at',min(greatest(f.created_at,f.next_attempt_at)),'updated_at',max(greatest(f.created_at,f.next_attempt_at)),'failure_code',f.failure_code,'attempts',max(f.attempt_count),'path','/')
+ FROM rockdev.service_projection_ledger_v6 f WHERE f.state='FAILED'
+  -- Count recent rejected attempts, including an older record tried again.
+  -- Keep immutable failures in the ledger without refreshing them on every poll.
+  AND greatest(f.created_at,f.next_attempt_at)>=now()-interval '24 hours'
+  AND NOT EXISTS(
   SELECT 1 FROM rockdev.service_projection_ledger_v6 later WHERE later.record_kind=f.record_kind AND later.record_id=f.record_id
    AND later.enqueue_order>f.enqueue_order AND later.state IN ('PENDING','PUBLISHING','VERIFIED','FAILED'))
  GROUP BY f.failure_code
@@ -193,7 +200,8 @@ scan_jobs AS MATERIALIZED(
 export const SHARED_PROJECTION_MS=10_000;
 const SHARED_ROWS_SQL=`SELECT coalesce(jsonb_agg(jsonb_build_object('kind',kind,'activity',activity,'j',j)),'[]'::jsonb) AS rows
  FROM (${ROCKDEV_ACTIVITY_SQL.replaceAll('$2','NULL::text').replaceAll('$6','$1::timestamptz')}) projection`;
-export const SHARED_ACTIVITY_SQL=`SELECT r.kind,r.activity,r.j FROM jsonb_to_recordset($11::jsonb) AS r(kind text,activity text,j jsonb)`;
+export const SHARED_ACTIVITY_SQL=`SELECT r.kind,r.activity,r.j FROM jsonb_to_recordset($11::jsonb) AS r(kind text,activity text,j jsonb)
+ WHERE r.kind<>'outbox-failure' OR $7 IN ('history','all') OR r.j->>'state'<>'failed'`;
 type Shared={at:number;horizon:number;rows:Promise<string>};
 let shared:Shared|undefined;
 export function resetSharedActivity(){shared=undefined;}
