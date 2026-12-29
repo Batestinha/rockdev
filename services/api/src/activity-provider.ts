@@ -156,7 +156,10 @@ scan_jobs AS MATERIALIZED(
   'updated_at',coalesce(j.retired_at,j.progress_at,j.completed_at,j.queued_at),'failure_code',coalesce(j.retired_reason,lower(j.failure_code)),
   'service_class',CASE WHEN rockdev.discovery_manual_job(base_job) THEN 'foreground' ELSE 'background' END,'path','/?panel=discovery&discoveryView=activity')
  FROM scan_jobs j JOIN rockdev.discovery_jobs base_job ON base_job.id=j.id LEFT JOIN rockdev.national_processing_control p ON p.territory=j.territory
- WHERE ($2='rockdev:discovery:'||j.id OR NOT EXISTS(SELECT 1 FROM request_jobs link
+ -- A Hub detail query used to classify every retained discovery job before
+  -- applying its ID filter, even for an unrelated offline map or drawing.
+ WHERE ($2::text IS NULL OR $2='rockdev:discovery:'||j.id)
+  AND ($2 IS NOT NULL OR NOT EXISTS(SELECT 1 FROM request_jobs link
    JOIN rockdev.scanning_selections s ON s.id=link.selection_id WHERE link.job_id=j.id AND s.state<>'DRAFT'))
   -- Apply the same history horizon before expensive per-job classification.
   -- Exact-ID reads still expose every retained child and historical record.
@@ -173,9 +176,10 @@ scan_jobs AS MATERIALIZED(
     WHEN a.national AND (SELECT paused FROM rockdev.scanning_selection_control) THEN 'scan_queue_paused'
     WHEN NOT a.live AND a.claim_id IS NOT NULL AND a.state IN('DOWNLOADING','VALIDATING','PUBLISHING') THEN 'worker_claim_ended'
     ELSE lower(coalesce(a.failure_code,a.cell_failure)) END)
- FROM acquisitions a WHERE $2='rockdev:acquisition:'||a.id OR NOT EXISTS(
+ FROM acquisitions a WHERE ($2::text IS NULL OR $2='rockdev:acquisition:'||a.id)
+  AND ($2 IS NOT NULL OR NOT EXISTS(
   SELECT 1 FROM request_acquisitions link JOIN rockdev.scanning_selections s ON s.id=link.selection_id
-  WHERE link.job_id=a.id AND s.state<>'DRAFT' AND a.retired_reason IS NULL)
+  WHERE link.job_id=a.id AND s.state<>'DRAFT' AND a.retired_reason IS NULL))
  UNION ALL SELECT 'map-pack','map-packs',to_jsonb(w)||jsonb_build_object('executor','rockdev-map-pack','id',r.id,'title','Map preparation · '||left(r.id::text,8),'created_at',r.requested_at,'actor_user_id',r.actor_user_id,'path','/')
  FROM rockdev.national_map_pack_requests r JOIN rockdev.national_map_pack_work w ON w.pack_id=r.id
  UNION ALL SELECT 'export','exports',to_jsonb(j)||jsonb_build_object('executor','rockdev-export','actor_user_id',j.requested_by,'title','Drawing export · '||left(j.drawing_document_id::text,8),'path','/') FROM rockdev.drawing_export_jobs j
