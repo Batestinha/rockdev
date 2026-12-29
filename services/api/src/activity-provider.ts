@@ -44,11 +44,12 @@ export const ROCKDEV_SETTLED_FAILURES_SQL=`SELECT 'outbox-failure','topo-drawing
       AND later.delivered_at IS NOT NULL))`;
 export const ROCKDEV_BACKGROUND_QUEUES_SQL=`SELECT 'queue' kind,'topo-drawings' activity,jsonb_build_object('id','drawing-revisions',
   'executor','rockdev-drawing-revisions','title','Topo drawings · '||q.pending||CASE WHEN q.pending=1 THEN ' revision' ELSE ' revisions' END||' to render',
-  'state',CASE WHEN q.fresh>0 THEN 'running' ELSE 'retrying' END,'failure_code',CASE WHEN q.fresh=0 THEN 'drawing_render_retrying' END,
-  'created_at',q.oldest,'started_at',q.oldest,'updated_at',now(),'attempts',q.attempts,'path','/') j
+  'state',CASE WHEN q.started IS NOT NULL THEN 'running' WHEN q.fresh>0 THEN 'waiting' ELSE 'retrying' END,'failure_code',CASE WHEN q.started IS NULL AND q.fresh=0 THEN 'drawing_render_retrying' END,
+  'created_at',q.oldest,'started_at',q.started,'updated_at',now(),'attempts',q.attempts,'path','/') j
  FROM (SELECT count(*) FILTER(WHERE attempts<=8) pending,count(*) FILTER(WHERE attempts=0) fresh,coalesce(max(attempts) FILTER(WHERE attempts<=8),0) attempts,
-   min(created_at) FILTER(WHERE attempts<=8) oldest
-   FROM rockdev.outbox WHERE delivered_at IS NULL AND settled_at IS NULL AND topic='drawing.revision.reconcile') q WHERE q.pending>0
+   min(o.created_at) FILTER(WHERE attempts<=8) oldest,
+   min(a.updated_at) FILTER(WHERE attempts<=8 AND a.state='PROCESSING' AND a.lease_expires_at>now()) started
+   FROM rockdev.outbox o LEFT JOIN rockdev.drawing_revision_attempts a ON a.outbox_id=o.id WHERE delivered_at IS NULL AND settled_at IS NULL AND topic='drawing.revision.reconcile') q WHERE q.pending>0
  UNION ALL SELECT 'queue','topo-drawings',jsonb_build_object('id','drawing-revisions-failing','executor','rockdev-drawing-revisions',
   'title','Topo drawings · '||q.failing||CASE WHEN q.failing=1 THEN ' revision keeps' ELSE ' revisions keep' END||' failing',
   'state','blocked','failure_code','drawing_render_failing','created_at',q.oldest,'updated_at',now(),'attempts',q.attempts,'path','/') j
@@ -57,11 +58,15 @@ export const ROCKDEV_BACKGROUND_QUEUES_SQL=`SELECT 'queue' kind,'topo-drawings' 
  UNION ALL ${ROCKDEV_SETTLED_FAILURES_SQL}
  UNION ALL SELECT 'queue','offline-maps',jsonb_build_object('id','mergin-publication','executor','rockdev-mergin-publisher',
   'title','Offline maps (Mergin) · '||q.pending||CASE WHEN q.pending=1 THEN ' change' ELSE ' changes' END||' to publish',
-  'state','running','created_at',q.oldest,'started_at',q.oldest,'updated_at',now(),'attempts',0,'path','/')
- FROM (SELECT count(*) pending,min(changed_at) oldest FROM rockdev.service_projection_dirty_v6 WHERE processed_at IS NULL) q WHERE q.pending>0
+  'state',CASE WHEN l.live THEN 'running' WHEN l.retry>now() THEN 'retrying' ELSE 'waiting' END,
+  'created_at',q.oldest,'updated_at',now(),'attempts',l.attempts,'retry_after',CASE WHEN NOT l.live THEN l.retry END,'path','/')
+ FROM (SELECT count(*) pending,min(changed_at) oldest FROM rockdev.service_projection_dirty_v6 WHERE processed_at IS NULL) q
+ CROSS JOIN (SELECT coalesce(bool_or(state='PUBLISHING' AND lease_expires_at>now()),false) live,
+   min(next_attempt_at) FILTER(WHERE state='PENDING') retry,coalesce(max(attempt_count),0) attempts
+   FROM rockdev.service_projection_ledger_v6 WHERE state IN ('PUBLISHING','PENDING')) l WHERE q.pending>0
  UNION ALL SELECT 'queue','rockdb-publication',jsonb_build_object('id','rockdb-delivery','executor','rockdev-rockdb-delivery',
   'title','RockDB · '||q.pending||CASE WHEN q.pending=1 THEN ' update' ELSE ' updates' END||' to deliver',
-  'state',CASE WHEN q.attempts>0 AND q.next_attempt>now() THEN 'retrying' ELSE 'running' END,
+  'state',CASE WHEN q.attempts>0 AND q.next_attempt>now() THEN 'retrying' ELSE 'waiting' END,
   'failure_code',CASE WHEN q.attempts>0 AND q.next_attempt>now() THEN 'rockdb_delivery_retrying' END,'retry_after',q.next_attempt,
   'created_at',coalesce(q.first_attempt,now()),'updated_at',now(),'attempts',q.attempts,'path','/')
  FROM (SELECT count(*) pending,coalesce(max(attempts),0) attempts,min(next_attempt_at) next_attempt,min(next_attempt_at) first_attempt
