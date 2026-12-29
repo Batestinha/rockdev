@@ -24,8 +24,8 @@ export const problem=(mutationId:string,recordId:string,boulderId:string,name:st
   record:{id:recordId,stable_code:"R001",problem_name:name,grade_system:null,grade_value:null,description:null,
     metadata_revision:revision,boulder_source_feature_id:boulderId,updated_at:observedAt}});
 
-const setup=()=>{
-  const fake=fakeMerginProject({projectId,namespace:"field",name:"rockdev",author:"service-writer",gpkg:fieldV5GeoPackage()});
+const setup=(gpkg=fieldV5GeoPackage())=>{
+  const fake=fakeMerginProject({projectId,namespace:"field",name:"rockdev",author:"service-writer",gpkg});
   const transport=new MerginCeOfflinePublisherTransport("https://mergin.example.test",1000,fake.fetcher);
   const credential={login:"service-writer",password:"private",expiresAt:new Date(Date.now()+90_000).toISOString()};
   const target={projectPath:"field/rockdev",upstreamProjectId:projectId,credential};
@@ -33,6 +33,16 @@ const setup=()=>{
 };
 
 describe("service projection batches in one Mergin version",()=>{
+  it("publishes and verifies field packages larger than the per-chunk limit",async()=>{
+    const gpkg=fieldV5GeoPackage(db=>db.exec("CREATE TABLE payload AS SELECT zeroblob(11534336) AS data"));
+    const {fake,transport,target}=setup(gpkg);
+    const snapshots=[region(id(1),id(11),"Region")];
+    const result=await transport.publishServiceProjectionBatch({...target,snapshots,firstAttempt:true});
+    expect(result.status).toBe("PUBLISHED");
+    expect(fake.file("rockdev.gpkg")!.length).toBeGreaterThan(10*1024*1024);
+    const evidence=await transport.verifyNativeServiceProjectionBatch({...target,snapshots,projectVersion:3});
+    expect(evidence.markers.map(marker=>marker.ledgerId)).toEqual([id(1)]);
+  });
   it("commits a burst as one version and proves every member against it",async()=>{
     const {fake,transport,target}=setup();
     const snapshots=[region(id(1),id(11),"Region"),boulder(id(2),id(12),"Boulder",id(11)),problem(id(3),id(13),id(12),"Problem")];

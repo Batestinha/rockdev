@@ -78,7 +78,7 @@ export function fakeMerginProject(options:{projectId:string;namespace:string;nam
       state.pushes++;return json({transaction});
     }
     const chunk=/^\/v1\/project\/push\/chunk\/([^/]+)\/([^/]+)$/u.exec(url.pathname);
-    if(chunk){chunks.set(chunk[2]!,Buffer.from(init?.body as Uint8Array));return json({ok:true});}
+    if(chunk){if((init?.body as Uint8Array).byteLength>10*1024*1024)return json({detail:"Too big chunk"},400);chunks.set(chunk[2]!,Buffer.from(init?.body as Uint8Array));return json({ok:true});}
     const finish=/^\/v1\/project\/push\/finish\/([^/]+)$/u.exec(url.pathname);
     if(finish){
       const pending=transactions.get(finish[1]!);
@@ -90,7 +90,7 @@ export function fakeMerginProject(options:{projectId:string;namespace:string;nam
         if(!bytes||bytes.length!==file.size||sha1(bytes)!==file.checksum)throw Error("removed file differs");
         files.delete(file.path);return meta(file.path,bytes);
       });
-      for(const file of [...pending.changes.added,...pending.changes.updated])files.set(file.path,chunks.get(file.chunks[0]!)!);
+      for(const file of [...pending.changes.added,...pending.changes.updated])files.set(file.path,Buffer.concat(file.chunks.map(key=>chunks.get(key)!)));
       commit(options.author,{added:pending.changes.added.map(file=>meta(file.path,files.get(file.path)!)),
         updated:pending.changes.updated.map(file=>meta(file.path,files.get(file.path)!)),removed},files);
       if(state.failNextFinishAfterCommit){state.failNextFinishAfterCommit=false;return json({detail:"gateway timeout"},504);}

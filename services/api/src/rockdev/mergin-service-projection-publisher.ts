@@ -68,6 +68,37 @@ const PROJECT_READY=`project.enabled AND project.field_schema_version='rockdev-f
     ON intent.id=old.intent_id WHERE intent.target_project_id=project.id
       AND old.status IN ('PUBLISHING','MERGIN_COMMITTED'))`;
 
+// A parent waiting for a transport retry will be absent from this version.
+// Keep children queued until the same project can publish their parent.
+export const PARENT_AVAILABLE=`NOT EXISTS (
+  SELECT 1 FROM rockdev.service_projection_ledger_v6 parent
+  WHERE parent.record_kind='PLACE'
+    AND parent.record_id=coalesce(ledger.snapshot#>>'{record,parent_feature_id}',ledger.snapshot#>>'{record,boulder_source_feature_id}')::uuid
+    AND (parent.target_project_id=project.id OR parent.target_project_id IS NULL)
+    AND parent.state='PENDING' AND parent.next_attempt_at>statement_timestamp()
+    AND (ledger.snapshot#>>'{record,deleted}')::boolean IS NOT TRUE
+    AND (parent.snapshot#>>'{record,deleted}')::boolean IS NOT TRUE)`;
+
+// A failed insert may have preceded its parent. Only a new, verified native
+// parent receipt can make that same immutable snapshot eligible again. Never
+// replay superseded work, deletes, uncertain pushes, or committed children.
+export const WAKE_CHILDREN=`UPDATE rockdev.service_projection_ledger_v6 child
+  SET state='PENDING',next_attempt_at=clock_timestamp(),failure_code='parent_published'
+  FROM rockdev.service_projection_ledger_v6 parent
+  WHERE parent.mutation_id=ANY($1::uuid[]) AND parent.state='VERIFIED' AND parent.record_kind='PLACE'
+    AND parent.target_project_id=child.target_project_id AND parent.native_version IS NOT NULL
+    AND (parent.snapshot#>>'{record,deleted}')::boolean IS NOT TRUE
+    AND coalesce(parent.snapshot#>>'{record,source_feature_id}',parent.snapshot#>>'{record,id}')=
+        coalesce(child.snapshot#>>'{record,parent_feature_id}',child.snapshot#>>'{record,boulder_source_feature_id}')
+    AND child.state='FAILED' AND child.failure_code='field_schema_rejected'
+    AND child.publication_batch_id IS NULL AND child.native_version IS NULL AND child.native_receipt IS NULL
+    AND child.verified_at IS NULL AND child.lease_owner IS NULL AND child.attempt_count<1000
+    AND (child.snapshot#>>'{record,deleted}')::boolean IS NOT TRUE
+    AND NOT EXISTS (SELECT 1 FROM rockdev.service_projection_ledger_v6 newer
+      WHERE newer.record_kind=child.record_kind AND newer.record_id=child.record_id
+        AND (newer.target_project_id IS NULL OR newer.target_project_id=child.target_project_id)
+        AND newer.enqueue_order>child.enqueue_order)`;
+
 const backoffSeconds=(attempts:number)=>Math.min(900,5*2**Math.min(8,Math.max(0,attempts-1)));
 const failureCode=(error:unknown)=>error instanceof TerminalPublicationError?error.code:
   `retry_${error instanceof Error?error.constructor.name:"unknown"}`.toLowerCase().replaceAll(/[^a-z0-9_-]/gu,"_").slice(0,128);
@@ -234,6 +265,8 @@ export class MerginServiceProjectionPublisher {
             throw Error("Service projection claim changed before receipt");
         }
       }
+      if(claim.members.some(member=>(member.snapshot as {recordKind:string}).recordKind==="PLACE"))
+        await client.query(WAKE_CHILDREN,[ids]);
       const byPath=new Map(prune.map(item=>[item.path,item]));
       const recorded:Array<[PruneCandidate,number|null]>=[];
       for(const [paths,version] of [[publication.pruned,publication.projectVersion],[publication.absent,null]] as const)
@@ -572,7 +605,7 @@ export class MerginServiceProjectionPublisher {
   // (2026-11-09: 678 corrected problems sat behind schema-rejected priors until superseded by hand).
   private async freshBatch(client:PoolClient):Promise<Claim|undefined>{
     const direct=(await client.query<CandidateRow>(`SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_SOURCE}
-      WHERE ledger.state='PENDING' AND ledger.next_attempt_at<=clock_timestamp() AND ledger.publication_batch_id IS NULL
+      WHERE ledger.state='PENDING' AND ledger.next_attempt_at<=clock_timestamp() AND ledger.publication_batch_id IS NULL AND ${PARENT_AVAILABLE}
         AND ${PROJECT_READY}
         AND NOT EXISTS(SELECT 1 FROM rockdev.service_projection_ledger_v6 held
           WHERE held.target_project_id=project.id AND held.state='PENDING' AND held.publication_batch_id IS NOT NULL)
@@ -590,7 +623,7 @@ export class MerginServiceProjectionPublisher {
     // route-addressed entry followed by a project-addressed one) follow them in it.
     for(let round=0;round<4&&candidates.length<BATCH_MAXIMUM;round++){
       const chained=(await client.query<CandidateRow>(`SELECT ${CANDIDATE_COLUMNS} ${CANDIDATE_SOURCE}
-        WHERE ledger.state='PENDING' AND ledger.next_attempt_at<=clock_timestamp() AND ledger.publication_batch_id IS NULL
+        WHERE ledger.state='PENDING' AND ledger.next_attempt_at<=clock_timestamp() AND ledger.publication_batch_id IS NULL AND ${PARENT_AVAILABLE}
           AND project.id=$1 AND ledger.mutation_id<>ALL($2::uuid[])
           AND (ledger.record_kind,ledger.record_id) IN (SELECT kind,id FROM unnest($3::text[],$4::uuid[]) AS member(kind,id))
           AND NOT EXISTS(SELECT 1 FROM rockdev.service_projection_ledger_v6 prior

@@ -227,6 +227,20 @@ describe.skipIf(!file)("v6 service projection batches against PostGIS",()=>{
     });
   },60_000);
 
+  it("wakes a rejected child only after the parent version commits",async()=>{
+    await discoveryDatabaseFixture(file!,async(owner,pool)=>{
+      const f=await fieldProject(owner,pool);
+      const boulderId=randomUUID();
+      const orphan=await f.enqueue(f.snapshot("PROBLEM",randomUUID(),"Waiting for its boulder",1,boulderId));
+      expect(await f.run()).toMatchObject({status:"FAILED",mutationId:orphan,failureCode:"field_schema_rejected"});
+      const parent=await f.enqueue(f.snapshot("BOULDER",boulderId,"Boulder"));
+      expect(await f.run()).toMatchObject({status:"VERIFIED",mutationId:parent});
+      expect((await f.rows()).find(row=>row.mutation_id===orphan)?.state).toBe("PENDING");
+      expect(await f.run()).toMatchObject({status:"ECHO_VERIFIED"});
+      expect(await f.run()).toMatchObject({status:"VERIFIED",mutationId:orphan});
+    });
+  },60_000);
+
   it("releases the rest of a batch when one member cannot be applied",async()=>{
     await discoveryDatabaseFixture(file!,async(owner,pool)=>{
       const f=await fieldProject(owner,pool);

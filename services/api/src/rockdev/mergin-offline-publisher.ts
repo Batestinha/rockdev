@@ -654,7 +654,7 @@ export class MerginCeOfflinePublisherTransport implements
           bytes: object.bytes,
           change: "added" as const,
         })),
-      ].map((upload) => ({ ...upload, chunkId: randomUUID() }));
+      ].map(chunkedUpload);
       const changes = {
         added: uploads.filter((upload) => upload.change === "added").map(descriptor),
         updated: uploads.filter((upload) => upload.change === "updated").map(descriptor),
@@ -669,14 +669,14 @@ export class MerginCeOfflinePublisherTransport implements
           maximumBytes: 16_384,
         }),
       );
-      for (const upload of uploads) {
+      for (const upload of uploads) for(const chunk of upload.parts) {
         await this.json(
-          `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(upload.chunkId)}`,
+          `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(chunk.id)}`,
           {
             method: "POST",
             token,
             headers: { "content-type": "application/octet-stream" },
-            body: Buffer.from(upload.bytes),
+            body: Buffer.from(chunk.bytes),
             maximumBytes: 16_384,
           },
         );
@@ -816,7 +816,7 @@ export class MerginCeOfflinePublisherTransport implements
       const uploads = [
         { path: GEOPACKAGE_PATH, bytes: updatedGeoPackage, change: "updated" as const },
         { path: markerPath, bytes: marker, change: "added" as const },
-      ].map((upload) => ({ ...upload, chunkId: randomUUID() }));
+      ].map(chunkedUpload);
       const changes = {
         added: uploads.filter(({ change }) => change === "added").map(descriptor),
         updated: uploads.filter(({ change }) => change === "updated").map(descriptor),
@@ -833,13 +833,13 @@ export class MerginCeOfflinePublisherTransport implements
           },
         ),
       );
-      for (const upload of uploads) {
+      for (const upload of uploads) for(const chunk of upload.parts) {
         await this.json(
-          `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(upload.chunkId)}`,
+          `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(chunk.id)}`,
           {
             method: "POST", token,
             headers: { "content-type": "application/octet-stream" },
-            body: Buffer.from(upload.bytes),
+            body: Buffer.from(chunk.bytes),
             maximumBytes: 16_384,
           },
         );
@@ -1001,8 +1001,8 @@ export class MerginCeOfflinePublisherTransport implements
       }finally{database.close();}
       if(rejected.length)return {status:"REJECTED",rejected};
       const updated=await readFile(path);
-      const uploads=[{path:GEOPACKAGE_PATH,bytes:updated,change:"updated" as const,chunkId:randomUUID()},
-        ...members.map(member=>({path:member.path,bytes:member.marker,change:"added" as const,chunkId:randomUUID()}))];
+      const uploads=[{path:GEOPACKAGE_PATH,bytes:updated,change:"updated" as const},
+        ...members.map(member=>({path:member.path,bytes:member.marker,change:"added" as const}))].map(chunkedUpload);
       const changes={added:uploads.filter(item=>item.change==="added").map(descriptor),
         updated:uploads.filter(item=>item.change==="updated").map(descriptor),
         removed:pruning.map(({path,size,checksum})=>({path,size,checksum}))};
@@ -1012,9 +1012,9 @@ export class MerginCeOfflinePublisherTransport implements
         `v1/project/push/${encodeURIComponent(namespace)}/${encodeURIComponent(projectName)}`,{
           method:"POST",token,headers:{"content-type":"application/json"},
           body:JSON.stringify({version:current.version,changes}),maximumBytes:16_384}));
-      for(const upload of uploads)await this.json(
-        `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(upload.chunkId)}`,{
-          method:"POST",token,headers:{"content-type":"application/octet-stream"},body:Buffer.from(upload.bytes),
+      for(const upload of uploads)for(const chunk of upload.parts)await this.json(
+        `v1/project/push/chunk/${encodeURIComponent(started.transaction)}/${encodeURIComponent(chunk.id)}`,{
+          method:"POST",token,headers:{"content-type":"application/octet-stream"},body:Buffer.from(chunk.bytes),
           maximumBytes:16_384});
       if(Date.parse(input.credential.expiresAt)<=Date.now()+5_000)
         throw Error("Service writer lease expired before native commit");
@@ -1216,12 +1216,21 @@ interface RequestOptions {
   maximumBytes: number;
 }
 
-function descriptor(upload: { path: string; bytes: Uint8Array; chunkId: string }) {
+// The service accepts at most 10 MiB per chunk. Keep file size and checksum
+// over the entire payload and retain the exact order declared at push start.
+const CHUNK_BYTES=8*1024*1024;
+function chunkedUpload<T extends {bytes:Uint8Array}>(file:T){
+  const parts=Array.from({length:Math.max(1,Math.ceil(file.bytes.byteLength/CHUNK_BYTES))},(_,i)=>({
+    id:randomUUID(), bytes:file.bytes.subarray(i*CHUNK_BYTES,(i+1)*CHUNK_BYTES),
+  }));
+  return {...file,parts};
+}
+function descriptor(upload: { path: string; bytes: Uint8Array; parts:{id:string}[] }) {
   return {
     path: upload.path,
     checksum: sha1(upload.bytes),
     size: upload.bytes.byteLength,
-    chunks: [upload.chunkId],
+    chunks: upload.parts.map(part=>part.id),
   };
 }
 
