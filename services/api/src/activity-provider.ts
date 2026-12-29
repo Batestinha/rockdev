@@ -64,6 +64,13 @@ export const ROCKDEV_BACKGROUND_QUEUES_SQL=`SELECT 'queue' kind,'topo-drawings' 
  CROSS JOIN (SELECT count(*) pending,min(created_at) oldest,coalesce(bool_or(state='PUBLISHING' AND lease_expires_at>now()),false) live,
    min(next_attempt_at) FILTER(WHERE state='PENDING') retry,coalesce(max(attempt_count),0) attempts
    FROM rockdev.service_projection_ledger_v6 WHERE state IN ('PUBLISHING','PENDING')) l WHERE q.pending>0 OR l.pending>0
+ UNION ALL SELECT 'queue','offline-maps',jsonb_build_object('id','mergin-rejected-'||md5(coalesce(f.failure_code,'')),'executor','rockdev-mergin-publisher',
+  'title','Offline maps (Mergin) · '||count(*)||' rejected changes','state','blocked',
+  'created_at',min(f.created_at),'updated_at',max(f.created_at),'failure_code',f.failure_code,'attempts',max(f.attempt_count),'path','/')
+ FROM rockdev.service_projection_ledger_v6 f WHERE f.state='FAILED' AND NOT EXISTS(
+  SELECT 1 FROM rockdev.service_projection_ledger_v6 later WHERE later.record_kind=f.record_kind AND later.record_id=f.record_id
+   AND later.enqueue_order>f.enqueue_order AND later.state IN ('PENDING','PUBLISHING','VERIFIED','FAILED'))
+ GROUP BY f.failure_code
  UNION ALL SELECT 'queue','rockdb-publication',jsonb_build_object('id','rockdb-delivery','executor','rockdev-rockdb-delivery',
   'title','RockDB · '||q.pending||CASE WHEN q.pending=1 THEN ' update' ELSE ' updates' END||' to deliver',
   'state',CASE WHEN q.attempts>0 AND q.next_attempt>now() THEN 'retrying' ELSE 'waiting' END,
