@@ -31,6 +31,10 @@ const readinessHeartbeat = setInterval(() => {
 readinessHeartbeat.unref();
 
 const ioGate=new PipelineIoGate();
+const pipeline=runOnce&&process.env.ROCKDEV_PIPELINE_MEMBER==='true';
+// A download-only throttle can recover in the same quantum. Once bulk
+// admission closes too, release the pair at the next file boundary.
+const yielding=()=>pipeline&&!ioGate.allowed('bulk');
 let stopping = false;
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => { stopping = true; });
@@ -49,8 +53,8 @@ while (!stopping) {
         // An explicit admission exhausted by catalog work must not start a file.
         if (quantumMilliseconds === 0 || remaining > 0) await runDgtQuantum({tick:stop=>agent.tick(()=>stop()||!ioGate.allowed('download')),waitingForResources:()=>agent.waitingForResources()}, {
           milliseconds: remaining,
-          stopped: () => stopping,
-          waitForWork:process.env.ROCKDEV_PIPELINE_MEMBER==='true',
+          stopped: () => stopping||yielding(),
+          waitForWork:pipeline,
           afterStep: () => writeFile(readinessPath, "ready\n", { mode: 0o600 }),
         });
       } else worked = await agent.tick(() => stopping||!ioGate.allowed('download'));
@@ -76,7 +80,8 @@ while (!stopping) {
 }
 
 clearInterval(readinessHeartbeat);
+const deferred=agent.waitingForResources()||yielding()||!ioGate.allowed('download');
 if(runOnce&&!process.exitCode)console.log(JSON.stringify({schemaVersion:'topomare.worker-result.v1',
- outcome:agent.waitingForResources()||!ioGate.allowed('download')?'deferred':'progressed',
- reason:agent.waitingForResources()?'storage_or_io_wait':!ioGate.allowed('download')?'io_pressure':'acquisition_progress',
- retryAt:agent.waitingForResources()||!ioGate.allowed('download')?new Date(Date.now()+30000).toISOString():null}));
+ outcome:deferred?'deferred':'progressed',
+ reason:agent.waitingForResources()?'storage_or_io_wait':deferred?'io_pressure':'acquisition_progress',
+ retryAt:deferred?new Date(Date.now()+30000).toISOString():null}));

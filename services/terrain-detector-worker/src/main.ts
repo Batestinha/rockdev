@@ -1,3 +1,4 @@
+import { PipelineIoGate } from "@topomare/rockdev-contracts/pipeline-io";
 import { writeFile } from "node:fs/promises";
 import { loadConfig } from "./config.js";
 import { DiscoveryWorker } from "./worker.js";
@@ -12,6 +13,11 @@ if (runOnceValue !== "true" && runOnceValue !== "false") {
 }
 const runOnce = runOnceValue === "true";
 const pipeline=process.env.ROCKDEV_PIPELINE_MEMBER==='true';
+// The host closes bulk admission for a waiting release/browser or sustained
+// pressure. Finish the current claim, then give back the DBOS slot, including
+// during the long idle backoff. A standalone worker retains its own polling.
+const gate=runOnce&&pipeline?new PipelineIoGate():undefined;
+const yielding=()=>gate!==undefined && !gate.allowed("bulk");
 const quantum=Number(process.env.TOPOMARE_WORK_QUANTUM_SECONDS??780);
 if(!Number.isInteger(quantum)||quantum<60||quantum>86400)throw Error('Invalid worker quantum');
 const deadline=performance.now()+Math.min(780,quantum)*1000-60000;
@@ -28,19 +34,20 @@ const stop = () => { stopped = true; worker.requestStop(); };
 process.once("SIGINT", stop);
 process.once("SIGTERM", stop);
 
-while (!stopped&&(!runOnce||performance.now()<deadline)) {
+while (!stopped&&!yielding()&&(!runOnce||performance.now()<deadline)) {
   if(retentionOnly){const cleaned=await worker.cleanupScratch();process.stdout.write(JSON.stringify(cleaned)+'\n');if(!cleaned.jobs)break;continue;}
   const worked = await worker.runOnce();
   progressed=progressed||worked;await ready();
-  if(runOnce&&!pipeline)break;
+  if(runOnce&&(!pipeline||worker.waitingForResources))break;
   idle=worked?0:idle+1;
   if(!worked||worker.waitingForResources){
     const until=performance.now()+(!pipeline?config.pollMilliseconds:worker.waitingForResources?5000:idleWait(idle));
-    while(!stopped&&performance.now()<until&&(!runOnce||performance.now()<deadline))
+    while(!stopped&&!yielding()&&performance.now()<until&&(!runOnce||performance.now()<deadline))
       await new Promise(resolve=>setTimeout(resolve,Math.min(1000,until-performance.now())));
   }
 }
 
 clearInterval(heartbeat);
-if(runOnce)console.log(JSON.stringify({schemaVersion:'topomare.worker-result.v1',outcome:worker.waitingForResources?'deferred':progressed?'progressed':'idle',
- reason:worker.waitingForResources?'io_pressure':progressed?'scan_progress':'no_ready_input',retryAt:worker.waitingForResources?new Date(Date.now()+30000).toISOString():null}));
+const deferred=worker.waitingForResources||yielding();
+if(runOnce)console.log(JSON.stringify({schemaVersion:'topomare.worker-result.v1',outcome:deferred?'deferred':progressed?'progressed':'idle',
+ reason:deferred?'io_pressure':progressed?'scan_progress':'no_ready_input',retryAt:deferred?new Date(Date.now()+30000).toISOString():null}));
